@@ -316,11 +316,11 @@ Claude-Session: https://claude.ai/code/session_012jCETNwasCmaeLaCD466fc"
   - private `fn split(node: &mut ChunkNode, layout: &RecordLayout, quantizer: &Quantizer, params: IndexParams)`
   - private `fn local_pos(layout: &RecordLayout, quantizer: &Quantizer, record: &[u8]) -> [f64; 3]`
 
-- [ ] **Step 1: Declare the module**
+- [x] **Step 1: Declare the module**
 
 Edit `crates/cirrus-core/src/convert/mod.rs` — add `pub mod indexer;` directly above `pub mod sampler;`. Leave the `pub use sampler::OccupancyGrid;` line alone; Task 5 finishes the re-export block.
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 Create `crates/cirrus-core/src/convert/indexer.rs` containing only the test module for now:
 
@@ -465,12 +465,12 @@ mod tests {
 }
 ```
 
-- [ ] **Step 3: Run the tests to verify they fail**
+- [x] **Step 3: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib convert::indexer`
 Expected: FAIL to compile, `error[E0433]: failed to resolve: use of undeclared type `ChunkNode`` and `error[E0425]: cannot find function `split` in this scope`.
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Prepend to `crates/cirrus-core/src/convert/indexer.rs`, above the test module:
 
@@ -617,17 +617,17 @@ fn split(node: &mut ChunkNode, layout: &RecordLayout, quantizer: &Quantizer, par
 }
 ```
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib convert::indexer`
 Expected: PASS — `test result: ok. 2 passed; 0 failed; 0 ignored`.
 
-- [ ] **Step 6: Lint**
+- [x] **Step 6: Lint**
 
 Run: `cargo clippy --all-targets -- -D warnings`
 Expected: `Finished` with no warnings emitted.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add crates/cirrus-core/src/convert/indexer.rs crates/cirrus-core/src/convert/mod.rs
