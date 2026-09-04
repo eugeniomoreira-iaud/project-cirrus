@@ -859,7 +859,7 @@ Claude-Session: https://claude.ai/code/session_012jCETNwasCmaeLaCD466fc"
 
 **Extra Bytes VLR layout (LAS 1.4 spec, `user_id == "LASF_Spec"`, `record_id == 4`):** the payload is N x 192 bytes; each 192-byte descriptor is `reserved u8[2]` at 0, `data_type u8` at 2, `options u8` at 3, `name [u8; 32]` (NUL-terminated) at 4, `unused [u8; 4]` at 36, `no_data [u8; 24]` at 40, `min [u8; 24]` at 64, `max [u8; 24]` at 88, `scale [f64; 3]` at 112, `offset [f64; 3]` at 136, `description [u8; 32]` at 160. `options` bit 3 (`0x08`) = scale present, bit 4 (`0x10`) = offset present. Only element `[0]` of `scale`/`offset` is used. `data_type`: 1=u8, 2=i8, 3=u16, 4=i16, 5=u32, 6=i32, 7=u64, 8=i64, 9=f32, 10=f64. Type `0` means undocumented opaque bytes whose width the descriptor does not state, and anything above 10 is a deprecated array type; either makes the record stride unknowable, so **if any descriptor is unsupported we warn and expose no extras at all from this file** rather than mis-slicing every point.
 
-- [ ] **Step 1: Write the failing extra-bytes unit tests**
+- [x] **Step 1: Write the failing extra-bytes unit tests**
 
 Create `crates/cirrus-core/src/source/las.rs` containing only:
 
@@ -965,12 +965,12 @@ mod tests {
 }
 ```
 
-- [ ] **Step 2: Run the unit tests to verify they fail**
+- [x] **Step 2: Run the unit tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib source::las::`
 Expected: FAIL to compile with `error[E0433]: failed to resolve: use of undeclared crate or module 'source::las'` because the module is not declared yet. After Step 3 declares it, the error becomes `error[E0425]: cannot find function 'parse_extra_bytes_vlr' in this scope`.
 
-- [ ] **Step 3: Declare the module**
+- [x] **Step 3: Declare the module**
 
 In `crates/cirrus-core/src/source/mod.rs`, immediately after the `use` block, add:
 
@@ -982,7 +982,7 @@ pub use self::las::LasSource;
 
 `self::` is required: a bare `use las::…` in this file resolves to the external `las` crate, not to this submodule.
 
-- [ ] **Step 4: Write the extra-bytes parser**
+- [x] **Step 4: Write the extra-bytes parser**
 
 Put this at the top of `crates/cirrus-core/src/source/las.rs`, above the test module:
 
@@ -1111,12 +1111,12 @@ fn extra_value(d: &ExtraByteDescriptor, bytes: &[u8]) -> f32 {
 }
 ```
 
-- [ ] **Step 5: Run the unit tests to verify they pass**
+- [x] **Step 5: Run the unit tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib source::las::`
 Expected: PASS — `parses_an_f32_extra_byte_descriptor ... ok`, `applies_scale_and_offset_flags_and_stacks_byte_offsets ... ok`, `one_unsupported_data_type_drops_every_extra ... ok`, `missing_vlr_yields_no_extras ... ok`, `decodes_scaled_u16_extra_value ... ok`; `test result: ok. 5 passed`.
 
-- [ ] **Step 6: Write the failing reader integration tests**
+- [x] **Step 6: Write the failing reader integration tests**
 
 Append to `crates/cirrus-core/tests/sources.rs`:
 
@@ -1233,12 +1233,12 @@ fn las_callback_error_stops_reading_and_propagates() {
 }
 ```
 
-- [ ] **Step 7: Run the integration tests to verify they fail**
+- [x] **Step 7: Run the integration tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --test sources las`
 Expected: FAIL to compile with `error[E0432]: unresolved import 'cirrus_core::source::LasSource'`.
 
-- [ ] **Step 8: Implement `LasSource`**
+- [x] **Step 8: Implement `LasSource`**
 
 Append to `crates/cirrus-core/src/source/las.rs`, above the test module:
 
@@ -1383,17 +1383,17 @@ fn source_error(path: &Path, offset: u64, e: &las::Error) -> Error {
 
 LAS point format 2 always stores a colour, so `point.color` is `Some` whenever `has_color` is true; the `unwrap_or` exists only so a malformed file cannot panic.
 
-- [ ] **Step 9: Run all LAS tests to verify they pass**
+- [x] **Step 9: Run all LAS tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --test sources las` then `cargo test -p cirrus-core --lib source::las::`
 Expected: PASS — `las_round_trips_ten_thousand_points ... ok`, `las_batches_are_capped_at_batch_size ... ok`, `las_callback_error_stops_reading_and_propagates ... ok`, `laz_round_trips_ten_thousand_points ... ok` (4 passed), then `test result: ok. 5 passed` for the unit tests.
 
-- [ ] **Step 10: Run clippy**
+- [x] **Step 10: Run clippy**
 
 Run: `cargo clippy -p cirrus-core --all-targets -- -D warnings`
 Expected: `Finished` with no warnings.
 
-- [ ] **Step 11: Commit**
+- [x] **Step 11: Commit**
 
 ```bash
 git add crates/cirrus-core/src/source/las.rs crates/cirrus-core/src/source/mod.rs crates/cirrus-core/tests/sources.rs
