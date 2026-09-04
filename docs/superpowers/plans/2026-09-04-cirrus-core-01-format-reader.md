@@ -275,7 +275,7 @@ git commit -m "chore: scaffold cargo workspace and crate" -m "Co-Authored-By: Cl
   - `Aabb { pub min: [f64; 3], pub max: [f64; 3] }` with `new`, `size`, `center`, `contains`, `child(index: u8) -> Aabb`, `child_index_of(p: [f64; 3]) -> u8`, `union(&self, other: &Aabb) -> Aabb`, `cubed() -> Aabb`.
   - `Node { id: NodeId, parent: Option<NodeId>, level: u32, child_index: u8, bbox: Aabb, num_points: u32, child_mask: u8, node_type: NodeType, byte_offset: i64, byte_size: i64 }` — `Debug + Clone + Copy + PartialEq`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `crates/cirrus-core/src/format/node.rs` containing *only* this test module for now:
 
@@ -358,12 +358,12 @@ Add the module declaration to `crates/cirrus-core/src/format/mod.rs` (full file 
 pub mod node;
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib format::node`
 Expected: FAIL to compile with `error[E0412]: cannot find type 'Aabb' in this scope` (repeated for each use).
 
-- [ ] **Step 3: Write the implementation**
+- [x] **Step 3: Write the implementation**
 
 Insert this above the `#[cfg(test)] mod tests` block in `crates/cirrus-core/src/format/node.rs`:
 
@@ -500,12 +500,12 @@ pub struct Node {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib format::node`
 Expected: PASS — `test result: ok. 6 passed; 0 failed`.
 
-- [ ] **Step 5: Re-export from the crate root**
+- [x] **Step 5: Re-export from the crate root**
 
 `crates/cirrus-core/src/lib.rs` (full file after the edit):
 
@@ -523,7 +523,7 @@ pub use error::{Error, Result};
 pub use format::node::{Aabb, Node, NodeId};
 ```
 
-- [ ] **Step 6: Verify the crate is lint-clean**
+- [x] **Step 6: Verify the crate is lint-clean**
 
 ```powershell
 cargo clippy --all-targets -- -D warnings
@@ -531,7 +531,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: no warnings, exit 0.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```powershell
 git add crates/cirrus-core/src/format crates/cirrus-core/src/lib.rs
