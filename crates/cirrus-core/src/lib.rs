@@ -9,3 +9,4 @@ pub mod source;
 
 pub use error::{Error, Result};
 pub use format::node::{Aabb, Node, NodeId};
+pub use reader::{Descend, NodeData, Octree};

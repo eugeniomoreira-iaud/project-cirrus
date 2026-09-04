@@ -29,6 +29,22 @@ impl RecordLayout {
         let mut extras = Vec::new();
 
         for a in attrs {
+            let element_size = a.attr_type.element_size();
+            let expected_size = a.num_elements.checked_mul(element_size).ok_or_else(|| {
+                crate::Error::Attr {
+                    name: a.name.clone(),
+                    detail: "attribute size overflows".to_string(),
+                }
+            })?;
+            if a.element_size != element_size || a.size != expected_size {
+                return Err(crate::Error::Attr {
+                    name: a.name.clone(),
+                    detail: format!(
+                        "declared size {} and element size {} do not match {:?} x {}",
+                        a.size, a.element_size, a.attr_type, a.num_elements
+                    ),
+                });
+            }
             match a.name.as_str() {
                 "position" => {
                     if a.attr_type != AttributeType::Int32 || a.num_elements != 3 {
@@ -57,7 +73,10 @@ impl RecordLayout {
                     }
                 }
             }
-            offset += a.size as usize;
+            offset = offset.checked_add(a.size as usize).ok_or_else(|| crate::Error::Attr {
+                name: a.name.clone(),
+                detail: "record stride overflows".to_string(),
+            })?;
         }
 
         let position = position.ok_or_else(|| crate::Error::Attr {
@@ -213,6 +232,20 @@ mod tests {
 
         let wrong_type = vec![Attribute::new("position", AttributeType::Float, 3)];
         let err = RecordLayout::from_attributes(&wrong_type).unwrap_err();
+        assert!(matches!(err, crate::Error::Attr { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn declared_attribute_sizes_must_match_their_schema() {
+        let mut position = Attribute::new("position", AttributeType::Int32, 3);
+        position.size = 0;
+        let err = RecordLayout::from_attributes(&[position]).unwrap_err();
+        assert!(matches!(err, crate::Error::Attr { .. }), "got {err:?}");
+
+        let mut rgb = Attribute::new("rgb", AttributeType::Uint16, 3);
+        rgb.size = 2;
+        let attrs = vec![Attribute::new("position", AttributeType::Int32, 3), rgb];
+        let err = RecordLayout::from_attributes(&attrs).unwrap_err();
         assert!(matches!(err, crate::Error::Attr { .. }), "got {err:?}");
     }
 
