@@ -26,3 +26,11 @@ tempfile = "3"
 [[bin]]
 name = "cirrus-convert"
 path = "src/bin/cirrus-convert.rs"
+
+[[bench]]
+name = "read_node"
+harness = false
+
+[[bench]]
+name = "hierarchy"
+harness = false
