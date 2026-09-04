@@ -5,9 +5,11 @@ use std::path::PathBuf;
 
 pub mod e57;
 pub mod las;
+pub mod ply;
 
 pub use self::e57::E57Source;
 pub use self::las::LasSource;
+pub use self::ply::PlySource;
 
 use crate::format::layout::RecordLayout;
 use crate::format::metadata::Attribute;

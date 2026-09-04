@@ -1,10 +1,9 @@
-#![allow(unused_imports)]
-
 mod common;
 
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use cirrus_core::source::E57Source;
+use cirrus_core::source::PlySource;
 use cirrus_core::source::{LasSource, PointBatch, PointSource};
 use cirrus_core::Aabb;
 use cirrus_core::Error;
@@ -13,6 +12,7 @@ use common::{
     write_laz, write_ply_ascii, write_ply_binary, TestPoint,
 };
 use e57::{Quaternion, Transform, Translation};
+use std::io::Write as _;
 use tempfile::TempDir;
 
 fn test_bbox() -> Aabb {
@@ -24,6 +24,149 @@ fn assert_non_empty(path: &std::path::Path) {
         .unwrap_or_else(|e| panic!("{path:?} was not created: {e}"))
         .len();
     assert!(len > 0, "{path:?} is empty");
+}
+
+fn check_ply(path: &std::path::Path, pts: &[TestPoint], xyz_tol: f64) {
+    let mut src = PlySource::open(path).expect("open ply source");
+    let info = src.info().clone();
+    assert_eq!(info.num_points, Some(pts.len() as u64));
+    assert_eq!(info.bbox, None, "a PLY header carries no bounds");
+    assert!(info.has_rgb);
+    assert!(info.has_intensity);
+    assert!(!info.has_normals);
+    assert!(info.extras.is_empty());
+
+    let (batches, total) = drain(&mut src, 4096);
+    assert_eq!(total, pts.len());
+
+    let (xyz, rgb, intensity) = flatten(&batches);
+    let expected_xyz: Vec<[f64; 3]> = pts.iter().map(|p| p.xyz).collect();
+    assert_same_points(&expected_xyz, &xyz, xyz_tol);
+
+    for (i, p) in pts.iter().enumerate() {
+        let expected = [
+            (p.rgb[0] >> 8) * 257,
+            (p.rgb[1] >> 8) * 257,
+            (p.rgb[2] >> 8) * 257,
+        ];
+        assert_eq!(rgb[i], expected, "rgb at {i}");
+        assert_eq!(intensity[i], p.intensity, "intensity at {i}");
+    }
+}
+
+#[test]
+fn ply_binary_round_trips_ten_thousand_points() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(10_000, 31, test_bbox());
+    let path = dir.path().join("cloud.ply");
+    write_ply_binary(&path, &pts);
+    check_ply(&path, &pts, 0.0);
+}
+
+#[test]
+fn ply_ascii_round_trips_ten_thousand_points() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(10_000, 32, test_bbox());
+    let path = dir.path().join("cloud.ply");
+    write_ply_ascii(&path, &pts);
+    check_ply(&path, &pts, 0.0);
+}
+
+#[test]
+fn ply_maps_unknown_scalar_properties_to_extras() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("curv.ply");
+    let n = 256usize;
+
+    let mut file = std::fs::File::create(&path).expect("create ply");
+    let header = format!(
+        "ply\n\
+         format binary_little_endian 1.0\n\
+         element vertex {n}\n\
+         property float x\n\
+         property float y\n\
+         property float z\n\
+         property float curvature\n\
+         end_header\n"
+    );
+    file.write_all(header.as_bytes()).expect("write header");
+    for i in 0..n {
+        for v in [i as f32, (i * 2) as f32, (i * 3) as f32, i as f32 * 0.25] {
+            file.write_all(&v.to_le_bytes()).expect("write value");
+        }
+    }
+    drop(file);
+
+    let mut src = PlySource::open(&path).expect("open ply source");
+    assert_eq!(src.info().num_points, Some(n as u64));
+    assert!(!src.info().has_rgb);
+    assert!(!src.info().has_intensity);
+    assert_eq!(src.info().extras, vec!["curvature".to_string()]);
+
+    let (batches, total) = drain(&mut src, 100);
+    assert_eq!(total, n);
+
+    let mut xyz = Vec::new();
+    let mut curvature = Vec::new();
+    for b in &batches {
+        assert_eq!(b.extras.len(), 1);
+        assert_eq!(b.extras[0].0, "curvature");
+        xyz.extend_from_slice(&b.xyz);
+        curvature.extend_from_slice(&b.extras[0].1);
+    }
+    for i in 0..n {
+        assert_eq!(xyz[i], [i as f64, (i * 2) as f64, (i * 3) as f64], "xyz at {i}");
+        assert_eq!(curvature[i], i as f32 * 0.25, "curvature at {i}");
+    }
+}
+
+#[test]
+fn ply_truncated_binary_data_reports_the_file_length() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(10_000, 33, test_bbox());
+    let path = dir.path().join("cut.ply");
+    write_ply_binary(&path, &pts);
+
+    let full_len = std::fs::metadata(&path).expect("metadata").len();
+    let truncated_len = full_len - 5;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("reopen ply");
+    file.set_len(truncated_len).expect("truncate ply");
+    drop(file);
+
+    let mut src = PlySource::open(&path).expect("open ply source");
+    let err = src
+        .read_batches(4096, &mut |_| Ok(()))
+        .expect_err("truncated data must fail");
+
+    match err {
+        Error::Source { file, offset, detail } => {
+            assert_eq!(file, path);
+            assert_eq!(offset, truncated_len, "offset must be the file length");
+            assert!(detail.contains("truncated"), "detail was {detail:?}");
+        }
+        other => panic!("expected Error::Source, got {other:?}"),
+    }
+}
+
+#[test]
+fn ply_big_endian_is_rejected() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("be.ply");
+    std::fs::write(
+        &path,
+        b"ply\nformat binary_big_endian 1.0\nelement vertex 1\n\
+          property float x\nproperty float y\nproperty float z\nend_header\n",
+    )
+    .expect("write ply");
+
+    let err = PlySource::open(&path).expect_err("big-endian must be rejected");
+    match err {
+        Error::Source { detail, .. } => assert_eq!(detail, "big-endian PLY not supported"),
+        other => panic!("expected Error::Source, got {other:?}"),
+    }
 }
 
 #[test]
