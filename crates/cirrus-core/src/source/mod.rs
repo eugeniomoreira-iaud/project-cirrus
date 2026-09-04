@@ -1,7 +1,7 @@
 //! Input point sources. Every reader normalises to [`PointBatch`]: global f64
 //! coordinates, 16-bit colour and intensity, f32 normals and f32 extra scalars.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub mod e57;
 pub mod las;
@@ -138,6 +138,26 @@ impl AttributeSet {
     }
 }
 
+/// Opens a point source by file extension, case-insensitively.
+pub fn open_source(path: &Path) -> crate::Result<Box<dyn PointSource>> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    match extension.as_str() {
+        "las" | "laz" => Ok(Box::new(LasSource::open(path)?)),
+        "e57" => Ok(Box::new(E57Source::open(path)?)),
+        "ply" => Ok(Box::new(PlySource::open(path)?)),
+        _ => Err(crate::Error::Source {
+            file: path.to_path_buf(),
+            offset: 0,
+            detail: "unsupported extension".to_string(),
+        }),
+    }
+}
+
 /// True if every source has the attribute. Otherwise warns once, naming the
 /// first file that lacks it, and returns false.
 fn keep_flag(infos: &[SourceInfo], name: &str, present: impl Fn(&SourceInfo) -> bool) -> bool {
@@ -158,6 +178,7 @@ fn keep_flag(infos: &[SourceInfo], name: &str, present: impl Fn(&SourceInfo) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn info(path: &str, rgb: bool, extras: &[&str]) -> SourceInfo {
         SourceInfo {
@@ -226,5 +247,34 @@ mod tests {
                 extras: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn open_source_rejects_an_unknown_extension() {
+        let err = match open_source(Path::new("foo.xyz")) {
+            Err(error) => error,
+            Ok(_) => panic!("xyz is not a point format"),
+        };
+        match err {
+            crate::Error::Source {
+                file,
+                offset,
+                detail,
+            } => {
+                assert_eq!(file, PathBuf::from("foo.xyz"));
+                assert_eq!(offset, 0);
+                assert_eq!(detail, "unsupported extension");
+            }
+            other => panic!("expected Error::Source, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn open_source_rejects_a_missing_extension() {
+        let err = match open_source(Path::new("noext")) {
+            Err(error) => error,
+            Ok(_) => panic!("no extension is not a point format"),
+        };
+        assert!(matches!(err, crate::Error::Source { .. }));
     }
 }

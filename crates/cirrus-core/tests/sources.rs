@@ -2,6 +2,7 @@ mod common;
 
 use std::f64::consts::FRAC_1_SQRT_2;
 
+use cirrus_core::source::open_source;
 use cirrus_core::source::E57Source;
 use cirrus_core::source::PlySource;
 use cirrus_core::source::{LasSource, PointBatch, PointSource};
@@ -115,7 +116,11 @@ fn ply_maps_unknown_scalar_properties_to_extras() {
         curvature.extend_from_slice(&b.extras[0].1);
     }
     for i in 0..n {
-        assert_eq!(xyz[i], [i as f64, (i * 2) as f64, (i * 3) as f64], "xyz at {i}");
+        assert_eq!(
+            xyz[i],
+            [i as f64, (i * 2) as f64, (i * 3) as f64],
+            "xyz at {i}"
+        );
         assert_eq!(curvature[i], i as f32 * 0.25, "curvature at {i}");
     }
 }
@@ -142,7 +147,11 @@ fn ply_truncated_binary_data_reports_the_file_length() {
         .expect_err("truncated data must fail");
 
     match err {
-        Error::Source { file, offset, detail } => {
+        Error::Source {
+            file,
+            offset,
+            detail,
+        } => {
             assert_eq!(file, path);
             assert_eq!(offset, truncated_len, "offset must be the file length");
             assert!(detail.contains("truncated"), "detail was {detail:?}");
@@ -384,4 +393,28 @@ fn e57_num_points_sums_every_scan() {
     let mut src = E57Source::open(&path).expect("open e57 source");
     assert_eq!(src.info().num_points, Some(1000));
     assert_eq!(drain(&mut src, 256).1, 1000);
+}
+
+#[test]
+fn open_source_dispatches_on_the_file_extension() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(128, 51, test_bbox());
+    let las_path = dir.path().join("cloud.LAS");
+    write_las(&las_path, &pts);
+    let laz_path = dir.path().join("cloud.laz");
+    write_laz(&laz_path, &pts);
+    let e57_path = dir.path().join("cloud.e57");
+    write_e57(&e57_path, &pts, None);
+    let ply_path = dir.path().join("cloud.ply");
+    write_ply_binary(&ply_path, &pts);
+
+    for path in [&las_path, &laz_path, &e57_path, &ply_path] {
+        let mut src = open_source(path).unwrap_or_else(|error| panic!("open {path:?}: {error}"));
+        assert_eq!(src.info().num_points, Some(128), "num_points for {path:?}");
+        assert_eq!(
+            drain(src.as_mut(), 64).1,
+            128,
+            "streamed points for {path:?}"
+        );
+    }
 }
