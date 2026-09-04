@@ -2021,7 +2021,7 @@ git commit -m "feat: add point record layout" -m "Co-Authored-By: Claude Fable 5
 - Produces: `NodeData { positions: Vec<[f32; 3]>, rgb: Option<Vec<[u16; 3]>>, intensity: Option<Vec<u16>>, normals: Option<Vec<[f32; 3]>>, extras: Vec<(String, Vec<f32>)> }` with `len`, `is_empty`, and `decode(bytes: &[u8], layout: &RecordLayout, quantizer: &Quantizer) -> NodeData`. Derives `Debug + Clone + Default + PartialEq` (the overview lists no derives; `Default` is needed by `Octree::read_node` for empty nodes, the rest are for tests).
 - Positions are **local**: `q * scale`, relative to `Metadata::offset`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `crates/cirrus-core/src/reader/node_data.rs` containing *only* this test module for now:
 
@@ -2125,12 +2125,12 @@ pub mod node_data;
 pub use node_data::NodeData;
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib reader::node_data`
 Expected: FAIL to compile with `error[E0433]: failed to resolve: use of undeclared type 'NodeData'`.
 
-- [ ] **Step 3: Write the implementation**
+- [x] **Step 3: Write the implementation**
 
 Insert this above the `#[cfg(test)] mod tests` block in `crates/cirrus-core/src/reader/node_data.rs`:
 
@@ -2214,12 +2214,12 @@ impl NodeData {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib reader::node_data`
 Expected: PASS — `test result: ok. 3 passed; 0 failed`.
 
-- [ ] **Step 5: Verify the crate is lint-clean**
+- [x] **Step 5: Verify the crate is lint-clean**
 
 ```powershell
 cargo clippy --all-targets -- -D warnings
@@ -2227,7 +2227,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: no warnings, exit 0.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add crates/cirrus-core/src/reader

@@ -6,7 +6,7 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 
-**Status:** 5 of 31 tasks done.
+**Status:** 6 of 31 tasks done.
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
@@ -29,7 +29,7 @@ File: `2026-09-04-cirrus-core-01-format-reader.md` · depends on: nothing
 | 3 | `format/metadata.rs` — metadata.json, fingerprints, quantizer | done | `dfe99f7` | 2026-09-04 01:38 |
 | 4 | `format/hierarchy.rs` — records, chunking, `encode_hierarchy` | done | `354536c` | 2026-09-04 01:41 |
 | 5 | `format/layout.rs` — byte layout of one point record | done | `781c956` | 2026-09-04 01:46 |
-| 6 | `reader/node_data.rs` — deinterleave one node | todo | | |
+| 6 | `reader/node_data.rs` — deinterleave one node | done | `823b0d8` | 2026-09-04 01:51 |
 | 7 | `reader/octree.rs` — open, lazy hierarchy, read, traverse | todo | | |
 | 8 | PotreeConverter compatibility fixture (read direction) | todo | | |
 | 9 | Read benchmarks and `BENCH.md` | todo | | |
