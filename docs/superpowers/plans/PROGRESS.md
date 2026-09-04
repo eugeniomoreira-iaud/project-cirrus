@@ -9,13 +9,13 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-█████████░░░░░░░░░░░  45%   14/31 tasks
+██████████░░░░░░░░░░  48%   15/31 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
 | 01 format and reader | `████████████████████` | 9/9 |
-| 02 point sources | `██████████████░░░░░░` | 5/7 |
+| 02 point sources | `█████████████████░░░` | 6/7 |
 | 03 indexer and sampler | `░░░░░░░░░░░░░░░░░░░░` | 0/5 |
 | 04 pipeline and CLI | `░░░░░░░░░░░░░░░░░░░░` | 0/10 |
 
@@ -50,7 +50,7 @@ between tasks always leaves the repo in a working state.
 
 ## Plan 02 — Point sources
 
-`██████████████░░░░░░` 5/7 · File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
+`█████████████████░░░` 6/7 · File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -59,7 +59,7 @@ between tasks always leaves the repo in a working state.
 | 3 | `LasSource` — LAS/LAZ reader and Extra Bytes VLR parser | done | `d3ca380` | 2026-09-04 11:34 |
 | 4 | `E57Source` — per-scan pose, posed bounds union | done | `d6d58ba` | 2026-09-04 11:41 |
 | 5 | `PlySource` — own PLY reader, binary and ASCII paths | done | `ad645ef` | 2026-09-04 12:12 |
-| 6 | `open_source` extension dispatch | todo | | |
+| 6 | `open_source` extension dispatch | done | `931a3ec` | 2026-09-04 14:00 |
 | 7 | Cross-format attribute intersection with a captured warning | todo | | |
 
 ## Plan 03 — Chunk indexer and sampler

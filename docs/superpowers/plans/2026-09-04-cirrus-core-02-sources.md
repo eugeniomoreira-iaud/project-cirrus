@@ -2721,7 +2721,7 @@ Claude-Session: https://claude.ai/code/session_012jCETNwasCmaeLaCD466fc"
 - Consumes: `LasSource::open`, `E57Source::open`, `PlySource::open` from Tasks 3–5.
 - Produces: `pub fn open_source(path: &std::path::Path) -> crate::Result<Box<dyn PointSource>>`.
 
-- [ ] **Step 1: Write the failing unit test**
+- [x] **Step 1: Write the failing unit test**
 
 Add to the `mod tests` block in `crates/cirrus-core/src/source/mod.rs`:
 
@@ -2750,7 +2750,7 @@ Add to the `mod tests` block in `crates/cirrus-core/src/source/mod.rs`:
     }
 ```
 
-- [ ] **Step 2: Write the failing integration test**
+- [x] **Step 2: Write the failing integration test**
 
 Append to `crates/cirrus-core/tests/sources.rs`:
 
@@ -2780,12 +2780,12 @@ fn open_source_dispatches_on_the_file_extension() {
 }
 ```
 
-- [ ] **Step 3: Run both tests to verify they fail**
+- [x] **Step 3: Run both tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib source::tests::open_source` then `cargo test -p cirrus-core --test sources open_source_dispatches`
 Expected: both FAIL to compile with `error[E0425]: cannot find function 'open_source' in this scope` and `error[E0432]: unresolved import 'cirrus_core::source::open_source'`.
 
-- [ ] **Step 4: Implement the dispatch**
+- [x] **Step 4: Implement the dispatch**
 
 In `crates/cirrus-core/src/source/mod.rs`, widen the `std::path` import that Task 1 left as `PathBuf` only:
 
@@ -2820,17 +2820,17 @@ pub fn open_source(path: &Path) -> crate::Result<Box<dyn PointSource>> {
 
 `LasSource`, `E57Source` and `PlySource` are the `pub use self::…` re-exports at the top of this file, so no `self::` prefix is needed here.
 
-- [ ] **Step 5: Run both tests to verify they pass**
+- [x] **Step 5: Run both tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib source::tests::open_source` then `cargo test -p cirrus-core --test sources open_source_dispatches`
 Expected: PASS — `open_source_rejects_an_unknown_extension ... ok`, `open_source_rejects_a_missing_extension ... ok`, `open_source_dispatches_on_the_file_extension ... ok`.
 
-- [ ] **Step 6: Run clippy**
+- [x] **Step 6: Run clippy**
 
 Run: `cargo clippy -p cirrus-core --all-targets -- -D warnings`
 Expected: `Finished` with no warnings.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add crates/cirrus-core/src/source/mod.rs crates/cirrus-core/tests/sources.rs
