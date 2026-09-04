@@ -551,7 +551,7 @@ git commit -m "feat: add Aabb, NodeId and Node types" -m "Co-Authored-By: Claude
 - Consumes: `crate::Result`, `crate::Error::Format` (task 1).
 - Produces: `Metadata`, `HierarchyInfo`, `BoundingBox`, `AttributeType`, `Attribute`, `SourceFingerprint`, `Quantizer` with exactly the fields and signatures listed in the overview, plus two private helpers: `fn normalize_path(p: &std::path::Path) -> String` (canonical path with forward slashes, Windows `\\?\` prefix stripped) and `fn mtime_secs(meta: &std::fs::Metadata) -> i64`.
 
-- [ ] **Step 1: Write the failing unit tests**
+- [x] **Step 1: Write the failing unit tests**
 
 Create `crates/cirrus-core/src/format/metadata.rs` containing *only* this test module for now:
 
@@ -708,7 +708,7 @@ pub mod metadata;
 pub mod node;
 ```
 
-- [ ] **Step 2: Write the failing integration tests**
+- [x] **Step 2: Write the failing integration tests**
 
 Create `crates/cirrus-core/tests/format_roundtrip.rs`:
 
@@ -859,7 +859,7 @@ fn bad_json_is_a_format_error() {
 }
 ```
 
-- [ ] **Step 3: Run the tests to verify they fail**
+- [x] **Step 3: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib format::metadata`
 Expected: FAIL to compile with `error[E0412]: cannot find type 'AttributeType' in this scope`.
@@ -867,7 +867,7 @@ Expected: FAIL to compile with `error[E0412]: cannot find type 'AttributeType' i
 Run: `cargo test -p cirrus-core --test format_roundtrip`
 Expected: FAIL to compile with `error[E0432]: unresolved imports 'cirrus_core::format::metadata::Attribute', ...`.
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Insert this above the `#[cfg(test)] mod tests` block in `crates/cirrus-core/src/format/metadata.rs`:
 
@@ -1103,7 +1103,7 @@ impl Quantizer {
 }
 ```
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib format::metadata`
 Expected: PASS — `test result: ok. 7 passed; 0 failed`.
@@ -1111,7 +1111,7 @@ Expected: PASS — `test result: ok. 7 passed; 0 failed`.
 Run: `cargo test -p cirrus-core --test format_roundtrip`
 Expected: PASS — `test result: ok. 5 passed; 0 failed`.
 
-- [ ] **Step 6: Verify the crate is lint-clean**
+- [x] **Step 6: Verify the crate is lint-clean**
 
 ```powershell
 cargo clippy --all-targets -- -D warnings
@@ -1119,7 +1119,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: no warnings, exit 0.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```powershell
 git add crates/cirrus-core/src/format crates/cirrus-core/tests/format_roundtrip.rs
