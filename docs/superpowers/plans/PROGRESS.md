@@ -9,12 +9,12 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-████░░░░░░░░░░░░░░░░  19%   6/31 tasks
+█████░░░░░░░░░░░░░░░  23%   7/31 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
-| 01 format and reader | `█████████████░░░░░░░` | 6/9 |
+| 01 format and reader | `████████████████░░░░` | 7/9 |
 | 02 point sources | `░░░░░░░░░░░░░░░░░░░░` | 0/7 |
 | 03 indexer and sampler | `░░░░░░░░░░░░░░░░░░░░` | 0/5 |
 | 04 pipeline and CLI | `░░░░░░░░░░░░░░░░░░░░` | 0/10 |
@@ -34,7 +34,7 @@ between tasks always leaves the repo in a working state.
 
 ## Plan 01 — Workspace, format types, reader
 
-`█████████████░░░░░░░` 6/9 · File: `2026-09-04-cirrus-core-01-format-reader.md` · depends on: nothing
+`████████████████░░░░` 7/9 · File: `2026-09-04-cirrus-core-01-format-reader.md` · depends on: nothing
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -44,7 +44,7 @@ between tasks always leaves the repo in a working state.
 | 4 | `format/hierarchy.rs` — records, chunking, `encode_hierarchy` | done | `354536c` | 2026-09-04 01:41 |
 | 5 | `format/layout.rs` — byte layout of one point record | done | `781c956` | 2026-09-04 01:46 |
 | 6 | `reader/node_data.rs` — deinterleave one node | done | `823b0d8` | 2026-09-04 01:51 |
-| 7 | `reader/octree.rs` — open, lazy hierarchy, read, traverse | todo | | |
+| 7 | `reader/octree.rs` — open, lazy hierarchy, read, traverse | done | `f0ad696` | 2026-09-04 07:07 |
 | 8 | PotreeConverter compatibility fixture (read direction) | todo | | |
 | 9 | Read benchmarks and `BENCH.md` | todo | | |
 

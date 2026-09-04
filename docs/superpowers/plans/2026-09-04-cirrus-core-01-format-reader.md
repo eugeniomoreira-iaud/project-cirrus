@@ -2252,7 +2252,7 @@ git commit -m "feat: add node data deinterleave" -m "Co-Authored-By: Claude Fabl
   - Private: `struct NodeSlot { node: Node, first_child: u32 }`, `fn expand_chunk(nodes: &mut Vec<NodeSlot>, start: usize, records: &[NodeRecord])`, `Octree::ensure_expanded(&self, id: NodeId) -> crate::Result<()>`.
 - Storage: `nodes: RwLock<Vec<NodeSlot>>` (children of one node are contiguous — the k-th set bit of `child_mask` is `first_child + k`), `hierarchy: Mutex<File>`, `data: Mmap` over `octree.bin`.
 
-- [ ] **Step 1: Write the failing integration tests**
+- [x] **Step 1: Write the failing integration tests**
 
 Create `crates/cirrus-core/tests/reader.rs`. `write_test_octree` is the only way to get an octree on disk until plan 04 exists, so it is spelled out in full here and uses nothing but `format/` APIs.
 
@@ -2578,12 +2578,12 @@ fn byte_size_not_a_multiple_of_the_record_size_is_a_format_error() {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --test reader`
 Expected: FAIL to compile with `error[E0432]: unresolved imports 'cirrus_core::Descend', 'cirrus_core::Octree'`.
 
-- [ ] **Step 3: Write the reader**
+- [x] **Step 3: Write the reader**
 
 Create `crates/cirrus-core/src/reader/octree.rs`:
 
@@ -2898,7 +2898,7 @@ impl Octree {
 }
 ```
 
-- [ ] **Step 4: Export the reader**
+- [x] **Step 4: Export the reader**
 
 `crates/cirrus-core/src/reader/mod.rs` (full file after the edit):
 
@@ -2929,12 +2929,12 @@ pub use format::node::{Aabb, Node, NodeId};
 pub use reader::{Descend, NodeData, Octree};
 ```
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --test reader`
 Expected: PASS — `test result: ok. 9 passed; 0 failed`.
 
-- [ ] **Step 6: Verify the whole crate is green and lint-clean**
+- [x] **Step 6: Verify the whole crate is green and lint-clean**
 
 ```powershell
 cargo test -p cirrus-core
@@ -2943,7 +2943,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: every test binary reports `ok`; clippy prints no warnings.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```powershell
 git add crates/cirrus-core/src crates/cirrus-core/tests/reader.rs
