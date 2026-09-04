@@ -9,13 +9,13 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-██████░░░░░░░░░░░░░░  29%   9/31 tasks
+██████░░░░░░░░░░░░░░  32%   10/31 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
 | 01 format and reader | `████████████████████` | 9/9 |
-| 02 point sources | `░░░░░░░░░░░░░░░░░░░░` | 0/7 |
+| 02 point sources | `███░░░░░░░░░░░░░░░░░` | 1/7 |
 | 03 indexer and sampler | `░░░░░░░░░░░░░░░░░░░░` | 0/5 |
 | 04 pipeline and CLI | `░░░░░░░░░░░░░░░░░░░░` | 0/10 |
 
@@ -50,11 +50,11 @@ between tasks always leaves the repo in a working state.
 
 ## Plan 02 — Point sources
 
-`░░░░░░░░░░░░░░░░░░░░` 0/7 · File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
+`███░░░░░░░░░░░░░░░░░` 1/7 · File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
-| 1 | Source abstraction — `SourceInfo`, `PointBatch`, `PointSource`, `AttributeSet` | todo | | |
+| 1 | Source abstraction — `SourceInfo`, `PointBatch`, `PointSource`, `AttributeSet` | done | `b639f60` | 2026-09-04 10:27 |
 | 2 | Shared test fixture writers | todo | | |
 | 3 | `LasSource` — LAS/LAZ reader and Extra Bytes VLR parser | todo | | |
 | 4 | `E57Source` — per-scan pose, posed bounds union | todo | | |

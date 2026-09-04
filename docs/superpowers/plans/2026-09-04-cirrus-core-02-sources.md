@@ -76,7 +76,7 @@
 
 **Note:** `open_source` is NOT in this task — it dispatches to types that do not exist yet. It lands in Task 6.
 
-- [ ] **Step 1: Confirm `lib.rs` declares the module**
+- [x] **Step 1: Confirm `lib.rs` declares the module**
 
 Run: `cargo tree -p cirrus-core --depth 0` then open `crates/cirrus-core/src/lib.rs`. It must contain the line `pub mod source;`. If plan 01 left it out, add it so `lib.rs` matches the overview's re-export list:
 
@@ -95,7 +95,7 @@ pub use reader::{Descend, NodeData, Octree};
 
 Do not otherwise edit `lib.rs`. If `crates/cirrus-core/src/source/mod.rs` exists as an empty placeholder, its whole contents are replaced in Step 3.
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 Append to `crates/cirrus-core/src/source/mod.rs` (the file may still be empty — the tests will not compile until Step 3, which is the point):
 
@@ -175,12 +175,12 @@ mod tests {
 }
 ```
 
-- [ ] **Step 3: Run the tests to verify they fail**
+- [x] **Step 3: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib source::`
 Expected: FAIL to compile with `error[E0412]: cannot find type 'SourceInfo' in this scope` (and the same for `PointBatch`, `AttributeSet`, `PathBuf`).
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Put this **above** the `#[cfg(test)] mod tests` block in `crates/cirrus-core/src/source/mod.rs`:
 
@@ -337,17 +337,17 @@ fn keep_flag(infos: &[SourceInfo], name: &str, present: impl Fn(&SourceInfo) -> 
 
 The import is `PathBuf` only on purpose: `Path` is not needed until Task 6 adds `open_source`, and an unused import would fail `-D warnings`. Task 6 widens the line to `use std::path::{Path, PathBuf};`.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib source::`
 Expected: PASS — `test source::tests::intersect_keeps_only_attributes_present_everywhere ... ok`, `test source::tests::apply_drops_vectors_outside_the_set ... ok`, `test source::tests::intersect_of_empty_input_is_empty ... ok`; `test result: ok. 3 passed`.
 
-- [ ] **Step 6: Run clippy**
+- [x] **Step 6: Run clippy**
 
 Run: `cargo clippy -p cirrus-core --all-targets -- -D warnings`
 Expected: `Finished` with no warnings.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add crates/cirrus-core/src/source/mod.rs crates/cirrus-core/src/lib.rs
