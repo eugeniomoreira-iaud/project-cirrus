@@ -142,3 +142,53 @@ fn bad_json_is_a_format_error() {
         "expected Error::Format, got {err:?}"
     );
 }
+
+use cirrus_core::format::hierarchy::{
+    decode_chunk, encode_hierarchy, NodeType, TreeNode, NODE_RECORD_SIZE,
+};
+
+/// Perfect octree: `levels` levels below the root, every node holding all 8 children.
+fn full_tree(levels: u32) -> TreeNode {
+    let mut node = TreeNode { num_points: 7, byte_offset: 0, byte_size: 140, ..Default::default() };
+    for _ in 0..levels {
+        let mut parent = TreeNode { num_points: 7, byte_offset: 0, byte_size: 140, ..Default::default() };
+        for slot in parent.children.iter_mut() {
+            *slot = Some(Box::new(node.clone()));
+        }
+        node = parent;
+    }
+    node
+}
+
+#[test]
+fn every_node_is_reachable_by_walking_the_chunks() {
+    let tree = full_tree(3);
+    let enc = encode_hierarchy(&tree, 2);
+    assert_eq!(enc.depth, 3);
+
+    // Walk chunks exactly as the reader does and count the nodes we see.
+    let mut visited = 0usize;
+    let mut proxies = 0usize;
+    let mut queue = vec![(0usize, enc.first_chunk_size as usize)];
+    while let Some((offset, size)) = queue.pop() {
+        let records = decode_chunk(&enc.bytes[offset..offset + size]).unwrap();
+        for (i, rec) in records.iter().enumerate() {
+            if rec.node_type == NodeType::Proxy {
+                proxies += 1;
+                queue.push((rec.byte_offset as usize, rec.byte_size as usize));
+                if i == 0 {
+                    panic!("a chunk must never start with a proxy");
+                }
+            } else {
+                visited += 1;
+            }
+        }
+    }
+    // Each proxy is re-emitted as the first record of its own chunk, so the
+    // non-proxy records count every node exactly once.
+    assert_eq!(visited, tree.count_nodes());
+    assert_eq!(
+        enc.bytes.len() / NODE_RECORD_SIZE,
+        tree.count_nodes() + proxies
+    );
+}

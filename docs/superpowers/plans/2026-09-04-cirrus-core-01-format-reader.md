@@ -1148,7 +1148,7 @@ git commit -m "feat: add metadata types and quantizer" -m "Co-Authored-By: Claud
 
 **Chunking rule implemented here** (from the overview): a chunk rooted at node `R` at level `r` contains every node with level in `[r, r + step_size]`, breadth-first (by level, then child index). Nodes at exactly level `r + step_size` are written as type-2 proxies whose `byte_offset`/`byte_size` point at that node's own chunk inside `hierarchy.bin`; proxies keep their real `child_mask` and `num_points`. The first chunk starts at offset 0.
 
-- [ ] **Step 1: Write the failing unit tests**
+- [x] **Step 1: Write the failing unit tests**
 
 Create `crates/cirrus-core/src/format/hierarchy.rs` containing *only* this test module for now:
 
@@ -1372,7 +1372,7 @@ pub mod metadata;
 pub mod node;
 ```
 
-- [ ] **Step 2: Write the failing integration test**
+- [x] **Step 2: Write the failing integration test**
 
 Append to `crates/cirrus-core/tests/format_roundtrip.rs`:
 
@@ -1428,7 +1428,7 @@ fn every_node_is_reachable_by_walking_the_chunks() {
 }
 ```
 
-- [ ] **Step 3: Run the tests to verify they fail**
+- [x] **Step 3: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib format::hierarchy`
 Expected: FAIL to compile with `error[E0412]: cannot find type 'NodeRecord' in this scope`.
@@ -1436,7 +1436,7 @@ Expected: FAIL to compile with `error[E0412]: cannot find type 'NodeRecord' in t
 Run: `cargo test -p cirrus-core --test format_roundtrip`
 Expected: FAIL to compile with `error[E0432]: unresolved import 'cirrus_core::format::hierarchy'`.
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Insert this above the `#[cfg(test)] mod tests` block in `crates/cirrus-core/src/format/hierarchy.rs`:
 
@@ -1663,7 +1663,7 @@ pub fn encode_hierarchy(root: &TreeNode, step_size: u32) -> EncodedHierarchy {
 }
 ```
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib format::hierarchy`
 Expected: PASS — `test result: ok. 7 passed; 0 failed`.
@@ -1671,7 +1671,7 @@ Expected: PASS — `test result: ok. 7 passed; 0 failed`.
 Run: `cargo test -p cirrus-core --test format_roundtrip`
 Expected: PASS — `test result: ok. 6 passed; 0 failed`.
 
-- [ ] **Step 6: Verify the crate is lint-clean**
+- [x] **Step 6: Verify the crate is lint-clean**
 
 ```powershell
 cargo clippy --all-targets -- -D warnings
@@ -1679,7 +1679,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: no warnings, exit 0.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```powershell
 git add crates/cirrus-core/src/format crates/cirrus-core/tests/format_roundtrip.rs
