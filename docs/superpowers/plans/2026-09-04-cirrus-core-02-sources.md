@@ -1420,7 +1420,7 @@ Claude-Session: https://claude.ai/code/session_012jCETNwasCmaeLaCD466fc"
 
 **Pose maths.** An E57 scan's points are stored in scanner-local coordinates; the global point is `p' = q p q* + t` for the scan's `Transform { rotation: q, translation: t }`. For a unit quaternion `q = (w, qv)` this expands to `p' = p + w u + qv x u` with `u = 2 (qv x p)`, which is what `rotate` below implements. The same formula maps each of the 8 corners of a scan's `cartesian_bounds` box into the global frame; the union of those 8 posed corners over all scans is the file bbox. Any scan missing `cartesian_bounds`, or with any of its six bounds `None`, makes the whole file's bbox `None` (spec §4.1: "bbox from per-scan cartesian bounds").
 
-- [ ] **Step 1: Write the failing integration tests**
+- [x] **Step 1: Write the failing integration tests**
 
 Append to `crates/cirrus-core/tests/sources.rs`:
 
@@ -1506,12 +1506,12 @@ fn e57_num_points_sums_every_scan() {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --test sources e57_`
 Expected: FAIL to compile with `error[E0432]: unresolved import 'cirrus_core::source::E57Source'`.
 
-- [ ] **Step 3: Declare the module**
+- [x] **Step 3: Declare the module**
 
 In `crates/cirrus-core/src/source/mod.rs`, extend the module block added in Task 3:
 
@@ -1523,7 +1523,7 @@ pub use self::e57::E57Source;
 pub use self::las::LasSource;
 ```
 
-- [ ] **Step 4: Implement `E57Source`**
+- [x] **Step 4: Implement `E57Source`**
 
 Create `crates/cirrus-core/src/source/e57.rs`:
 
@@ -1742,17 +1742,17 @@ fn source_error(path: &Path, e: &e57::Error) -> Error {
 
 Borrow note for Step 4: `reader.pointclouds()` returns an owned `Vec`, so iterating it does not borrow `reader`; `points` (which holds `&mut reader`) is moved into the `for` loop and dropped at the end of each scan iteration, which is why the next `pointcloud_simple` call compiles.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --test sources e57_`
 Expected: PASS — `e57_applies_the_scan_pose_and_round_trips_attributes ... ok`, `e57_num_points_sums_every_scan ... ok`; `test result: ok. 2 passed`.
 
-- [ ] **Step 6: Run clippy**
+- [x] **Step 6: Run clippy**
 
 Run: `cargo clippy -p cirrus-core --all-targets -- -D warnings`
 Expected: `Finished` with no warnings.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add crates/cirrus-core/src/source/e57.rs crates/cirrus-core/src/source/mod.rs crates/cirrus-core/tests/sources.rs
