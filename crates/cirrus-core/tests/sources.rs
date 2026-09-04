@@ -4,7 +4,9 @@ mod common;
 
 use std::f64::consts::FRAC_1_SQRT_2;
 
+use cirrus_core::source::{LasSource, PointBatch, PointSource};
 use cirrus_core::Aabb;
+use cirrus_core::Error;
 use common::{
     assert_same_points, bbox_of, random_cloud, write_e57, write_e57_two_scans, write_las,
     write_laz, write_ply_ascii, write_ply_binary, TestPoint,
@@ -64,4 +66,114 @@ fn every_fixture_writer_produces_a_non_empty_file() {
     let ascii = dir.path().join("ascii.ply");
     write_ply_ascii(&ascii, &pts);
     assert_non_empty(&ascii);
+}
+
+fn drain(src: &mut dyn PointSource, batch_size: usize) -> (Vec<PointBatch>, usize) {
+    let mut batches = Vec::new();
+    src.read_batches(batch_size, &mut |batch| {
+        batches.push(batch);
+        Ok(())
+    })
+    .expect("read_batches");
+    let total = batches.iter().map(PointBatch::len).sum();
+    (batches, total)
+}
+
+fn flatten(batches: &[PointBatch]) -> (Vec<[f64; 3]>, Vec<[u16; 3]>, Vec<u16>) {
+    let mut xyz = Vec::new();
+    let mut rgb = Vec::new();
+    let mut intensity = Vec::new();
+    for batch in batches {
+        xyz.extend_from_slice(&batch.xyz);
+        rgb.extend_from_slice(batch.rgb.as_ref().expect("rgb present"));
+        intensity.extend_from_slice(batch.intensity.as_ref().expect("intensity present"));
+    }
+    (xyz, rgb, intensity)
+}
+
+fn check_las_like(path: &std::path::Path, pts: &[TestPoint]) {
+    let mut src = LasSource::open(path).expect("open las source");
+    let info = src.info().clone();
+    assert_eq!(info.num_points, Some(pts.len() as u64));
+    assert!(info.has_rgb);
+    assert!(info.has_intensity);
+    assert!(!info.has_normals);
+    assert!(info.extras.is_empty());
+
+    let (min, max) = bbox_of(pts);
+    let bbox = info.bbox.expect("las header carries bounds");
+    for axis in 0..3 {
+        assert!(
+            (bbox.min[axis] - min[axis]).abs() <= 0.001,
+            "bbox min axis {axis}"
+        );
+        assert!(
+            (bbox.max[axis] - max[axis]).abs() <= 0.001,
+            "bbox max axis {axis}: {} vs {}, delta {}",
+            bbox.max[axis],
+            max[axis],
+            (bbox.max[axis] - max[axis]).abs()
+        );
+    }
+
+    let (batches, total) = drain(&mut src, 4096);
+    assert_eq!(total, pts.len());
+    let (xyz, rgb, intensity) = flatten(&batches);
+    let expected_xyz: Vec<_> = pts.iter().map(|point| point.xyz).collect();
+    assert_same_points(&expected_xyz, &xyz, 0.001);
+    for (index, point) in pts.iter().enumerate() {
+        assert_eq!(rgb[index], point.rgb, "rgb at {index}");
+        assert_eq!(intensity[index], point.intensity, "intensity at {index}");
+    }
+}
+
+#[test]
+fn las_round_trips_ten_thousand_points() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(10_000, 11, test_bbox());
+    let path = dir.path().join("cloud.las");
+    write_las(&path, &pts);
+    check_las_like(&path, &pts);
+}
+
+#[test]
+fn laz_round_trips_ten_thousand_points() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(10_000, 12, test_bbox());
+    let path = dir.path().join("cloud.laz");
+    write_laz(&path, &pts);
+    check_las_like(&path, &pts);
+}
+
+#[test]
+fn las_batches_are_capped_at_batch_size() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(10_000, 13, test_bbox());
+    let path = dir.path().join("cloud.las");
+    write_las(&path, &pts);
+    let mut src = LasSource::open(&path).expect("open las source");
+    let (batches, total) = drain(&mut src, 3000);
+    assert_eq!(
+        batches.iter().map(PointBatch::len).collect::<Vec<_>>(),
+        [3000, 3000, 3000, 1000]
+    );
+    assert_eq!(total, 10_000);
+}
+
+#[test]
+fn las_callback_error_stops_reading_and_propagates() {
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(10_000, 14, test_bbox());
+    let path = dir.path().join("cloud.las");
+    write_las(&path, &pts);
+    let mut src = LasSource::open(&path).expect("open las source");
+    let mut seen = 0;
+    let err = src
+        .read_batches(3000, &mut |_| {
+            seen += 1;
+            Err(Error::Cancelled)
+        })
+        .expect_err("callback error must propagate");
+    assert!(matches!(err, Error::Cancelled), "got {err:?}");
+    assert_eq!(seen, 1);
 }

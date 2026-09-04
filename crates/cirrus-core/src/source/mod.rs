@@ -3,6 +3,10 @@
 
 use std::path::PathBuf;
 
+pub mod las;
+
+pub use self::las::LasSource;
+
 use crate::format::layout::RecordLayout;
 use crate::format::metadata::Attribute;
 use crate::format::node::Aabb;
