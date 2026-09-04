@@ -1788,7 +1788,7 @@ Claude-Session: https://claude.ai/code/session_012jCETNwasCmaeLaCD466fc"
 - Binary reads go through a `BufReader` with a 1 MiB buffer, pulling `record_size x batch_size` bytes per batch when the vertex record is fixed size.
 - `info`: `num_points = Some(vertex count)`, `bbox = None` (a PLY header carries no bounds).
 
-- [ ] **Step 1: Write the failing integration tests**
+- [x] **Step 1: Write the failing integration tests**
 
 Append to `crates/cirrus-core/tests/sources.rs`:
 
@@ -1950,12 +1950,12 @@ fn ply_big_endian_is_rejected() {
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --test sources ply_`
 Expected: FAIL to compile with `error[E0432]: unresolved import 'cirrus_core::source::PlySource'`.
 
-- [ ] **Step 3: Declare the module**
+- [x] **Step 3: Declare the module**
 
 In `crates/cirrus-core/src/source/mod.rs`, complete the module block:
 
@@ -1969,7 +1969,7 @@ pub use self::las::LasSource;
 pub use self::ply::PlySource;
 ```
 
-- [ ] **Step 4: Write the PLY header parser and types**
+- [x] **Step 4: Write the PLY header parser and types**
 
 Create `crates/cirrus-core/src/source/ply.rs` with this first half:
 
@@ -2334,7 +2334,7 @@ fn to_u16(ty: ScalarType, v: f64) -> u16 {
 }
 ```
 
-- [ ] **Step 5: Write the batch readers**
+- [x] **Step 5: Write the batch readers**
 
 Append the second half to `crates/cirrus-core/src/source/ply.rs`:
 
@@ -2685,21 +2685,21 @@ fn parse_token(token: Option<&str>, path: &Path, offset: u64) -> Result<f64> {
 }
 ```
 
-- [ ] **Step 6: Drop the temporary allow in the test file**
+- [x] **Step 6: Drop the temporary allow in the test file**
 
 Delete the `#![allow(unused_imports)]` line added at the top of `crates/cirrus-core/tests/sources.rs` in Task 2 — every import is now used.
 
-- [ ] **Step 7: Run the tests to verify they pass**
+- [x] **Step 7: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --test sources ply_`
 Expected: PASS — `ply_binary_round_trips_ten_thousand_points ... ok`, `ply_ascii_round_trips_ten_thousand_points ... ok`, `ply_maps_unknown_scalar_properties_to_extras ... ok`, `ply_truncated_binary_data_reports_the_file_length ... ok`, `ply_big_endian_is_rejected ... ok`; `test result: ok. 5 passed`.
 
-- [ ] **Step 8: Run the whole suite and clippy**
+- [x] **Step 8: Run the whole suite and clippy**
 
 Run: `cargo test -p cirrus-core` then `cargo clippy -p cirrus-core --all-targets -- -D warnings`
 Expected: every test green; clippy `Finished` with no warnings.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add crates/cirrus-core/src/source/ply.rs crates/cirrus-core/src/source/mod.rs crates/cirrus-core/tests/sources.rs
