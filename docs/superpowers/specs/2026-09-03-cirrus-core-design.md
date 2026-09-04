@@ -1,14 +1,14 @@
-# pc-core Design: Out-of-Core Point Cloud Storage and Conversion
+# cirrus-core Design: Out-of-Core Point Cloud Storage and Conversion
 
 **Date:** 2026-09-03
 **Status:** Approved design, pending implementation plan
-**Sub-project:** 1 of 4 (pc-core → pc-render → pc-app → pc-ops/pc-py)
+**Sub-project:** 1 of 4 (cirrus-core → cirrus-render → cirrus-app → cirrus-ops/cirrus-py)
 
 ## 1. Context
 
 Goal of the overall project: a CloudCompare alternative that handles multi-billion-point clouds on a laptop (16–32 GB RAM, RTX GPU, NVMe), with a Rust core, egui + wgpu UI, and Python bindings for extension.
 
-Priorities in order: (A) smooth rendering of billions of points, (B) fast open and low RAM footprint, (C) fast processing ops. `pc-core` is the foundation for A and B: the on-disk multi-resolution octree, the reader that renderer and ops consume, and the converter that builds the octree from scanner and photogrammetry files.
+Priorities in order: (A) smooth rendering of billions of points, (B) fast open and low RAM footprint, (C) fast processing ops. `cirrus-core` is the foundation for A and B: the on-disk multi-resolution octree, the reader that renderer and ops consume, and the converter that builds the octree from scanner and photogrammetry files.
 
 Decisions already made:
 
@@ -31,7 +31,7 @@ church.octree/
 
 ### 2.1 metadata.json
 
-Potree 2.0 schema. Fields used by pc-core:
+Potree 2.0 schema. Fields used by cirrus-core:
 
 | Field | Meaning |
 |---|---|
@@ -46,7 +46,7 @@ Potree 2.0 schema. Fields used by pc-core:
 | `attributes[]` | ordered list: `name`, `type`, `size`, `numElements`, `elementSize`, `min`, `max` |
 | `sources[]` (extension) | per input file: path, size, mtime — used for cache validation |
 
-`sources[]` is a pc-core extension; Potree ignores unknown fields.
+`sources[]` is a cirrus-core extension; Potree ignores unknown fields.
 
 ### 2.2 hierarchy.bin
 
@@ -87,7 +87,7 @@ Missing attributes are absent from the schema, never zero-filled.
 
 ### 2.5 Cache policy
 
-Converting `foo.laz` writes `foo.octree/` beside the source unless `-o` given. On open-by-source, pc-core reuses the existing octree if every entry in `sources[]` matches current file size and mtime; otherwise reconverts.
+Converting `foo.laz` writes `foo.octree/` beside the source unless `-o` given. On open-by-source, cirrus-core reuses the existing octree if every entry in `sources[]` matches current file size and mtime; otherwise reconverts.
 
 ### 2.6 Rationale
 
@@ -98,7 +98,7 @@ Potree-compatible rather than a custom format because: PotreeConverter output te
 ### 3.1 Crate layout
 
 ```
-pc-core/
+cirrus-core/
   src/
     lib.rs
     error.rs
@@ -106,7 +106,7 @@ pc-core/
     reader/     octree.rs, node_data.rs                 # open, traverse, read points
     source/     mod.rs (trait), las.rs, e57.rs, ply.rs  # input readers
     convert/    chunker.rs, indexer.rs, sampler.rs, writer.rs, progress.rs
-  src/bin/pc-convert.rs
+  src/bin/cirrus-convert.rs
 ```
 
 ### 3.2 Public surface
@@ -136,7 +136,7 @@ pub struct NodeData {
 ### 3.3 Properties
 
 - `Octree` is `Send + Sync`; all reads take `&self`. Renderer loader threads and rayon ops share one handle.
-- `octree.bin` is memory-mapped (`memmap2`). `read_node` touches only that node's byte range. The OS page cache is the only RAM cache in pc-core; VRAM/RAM caching policy belongs to the renderer.
+- `octree.bin` is memory-mapped (`memmap2`). `read_node` touches only that node's byte range. The OS page cache is the only RAM cache in cirrus-core; VRAM/RAM caching policy belongs to the renderer.
 - Positions are `f32` local plus `f64` offset in metadata. Consumers needing global coordinates add the offset in `f64`.
 - `traverse` with `Descend` is the single primitive for LOD selection (descend if projected size > threshold), bbox queries (descend if bbox intersects), and full scans.
 - No point-level random access. The node is the unit of I/O, matching disk and GPU granularity.
@@ -200,7 +200,7 @@ Chunk roots are nodes at level `L`. Sample upward `L → 0` with the same rule, 
 ### 4.7 CLI
 
 ```
-pc-convert <input>... -o <out.octree> [--spacing <m>] [--memory <size>] [--threads <n>] [--force]
+cirrus-convert <input>... -o <out.octree> [--spacing <m>] [--memory <size>] [--threads <n>] [--force]
 ```
 
 `--force` deletes a stale `.partial` directory or existing output.
@@ -211,7 +211,7 @@ pc-convert <input>... -o <out.octree> [--spacing <m>] [--memory <size>] [--threa
 
 ## 5. Error handling
 
-Single `pc_core::Error` enum via `thiserror`:
+Single `cirrus_core::Error` enum via `thiserror`:
 
 | Variant | When |
 |---|---|
@@ -266,14 +266,14 @@ Results recorded in `BENCH.md`; regression gate added once numbers stabilize.
 
 ## 7. Definition of done
 
-1. `pc-convert` converts a 2B-point multi-file input on a 32 GB laptop without running out of memory.
+1. `cirrus-convert` converts a 2B-point multi-file input on a 32 GB laptop without running out of memory.
 2. Reader opens the result in under 50 ms; `read_node` of a 50k-point node takes under 2 ms from page cache.
 3. All tests green; `cargo clippy -D warnings` clean.
 4. Potree compatibility fixture passes in both directions.
 
 ## 8. Out of scope for this sub-project
 
-- Rendering, GPU upload, VRAM caching (pc-render).
-- UI, tools, multi-cloud scene (pc-app).
-- Processing ops, Python bindings (pc-ops, pc-py).
+- Rendering, GPU upload, VRAM caching (cirrus-render).
+- UI, tools, multi-cloud scene (cirrus-app).
+- Processing ops, Python bindings (cirrus-ops, cirrus-py).
 - Brotli compression, columnar format v2, in-place octree editing, resumable conversion.
