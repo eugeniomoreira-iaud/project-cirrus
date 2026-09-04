@@ -1,0 +1,25 @@
+# Rust
+/target/
+**/*.rs.bk
+Cargo.lock.orig
+
+# Test fixtures fetched by script
+/tests/fixtures/external/
+
+# Benchmarks
+/target/criterion/
+
+# Point cloud data
+*.las
+*.laz
+*.e57
+*.ply
+*.octree/
+*.octree.partial/
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

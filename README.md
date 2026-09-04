@@ -1,0 +1,63 @@
+# Project Cirrus
+
+Fast, out-of-core point cloud viewer and toolkit. Built for multi-billion-point
+scans on a laptop.
+
+Cirrus is a CloudCompare alternative with a different foundation: clouds live on
+disk as a multi-resolution octree and stream to the GPU on demand, so the
+dataset never has to fit in RAM or VRAM. Rust core, egui + wgpu interface,
+Python bindings for extension.
+
+## Goals
+
+1. **Render** billions of points smoothly on an RTX-class laptop.
+2. **Open** huge files in milliseconds after a one-time conversion.
+3. **Process** with every core and the GPU: subsample, normals, distances, registration.
+
+Domain focus: terrestrial laser scanning and photogrammetry for heritage
+documentation (HBIM), but nothing in the core is heritage-specific.
+
+## Status
+
+Design phase. First sub-project (`cirrus-core`) specified, implementation
+starting. Nothing runnable yet.
+
+## Architecture
+
+Cargo workspace, one crate per sub-project, built in order:
+
+| Crate | Purpose |
+|---|---|
+| `cirrus-core` | On-disk octree format (Potree 2.0 compatible), memory-mapped reader, converter from LAS/LAZ, E57, PLY |
+| `cirrus-render` | wgpu renderer: LOD traversal, node streaming cache, eye-dome lighting, color modes |
+| `cirrus-app` | egui application: multi-cloud scene, navigation, segment, clip, measure, transform |
+| `cirrus-ops` / `cirrus-py` | Parallel processing ops and PyO3 bindings for scripting and plugins |
+
+Design documents live in `docs/superpowers/specs/`.
+
+## Why not CloudCompare
+
+CloudCompare loads whole clouds into RAM and VRAM, renders through OpenGL point
+sprites without level of detail, and runs most operations on one thread. That
+caps practical datasets around a few hundred million points on a workstation.
+Cirrus starts from the opposite assumption: the cloud is bigger than memory.
+
+## Formats
+
+Input: LAS/LAZ, E57, PLY (binary and ASCII). Attributes: position, RGB,
+intensity, optional normals, arbitrary extra scalars.
+
+Native storage: Potree 2.0 octree directory (`metadata.json`, `hierarchy.bin`,
+`octree.bin`). Output opens directly in the Potree web viewer.
+
+## Building
+
+Requires stable Rust (1.80+).
+
+```
+cargo build --release
+```
+
+## License
+
+To be decided before first release.
