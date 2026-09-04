@@ -5,7 +5,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 use cirrus_core::source::open_source;
 use cirrus_core::source::E57Source;
 use cirrus_core::source::PlySource;
-use cirrus_core::source::{LasSource, PointBatch, PointSource};
+use cirrus_core::source::{AttributeSet, LasSource, PointBatch, PointSource, SourceInfo};
 use cirrus_core::Aabb;
 use cirrus_core::Error;
 use common::{
@@ -14,6 +14,7 @@ use common::{
 };
 use e57::{Quaternion, Transform, Translation};
 use std::io::Write as _;
+use std::sync::{Mutex, Once, OnceLock};
 use tempfile::TempDir;
 
 fn test_bbox() -> Aabb {
@@ -417,4 +418,105 @@ fn open_source_dispatches_on_the_file_extension() {
             "streamed points for {path:?}"
         );
     }
+}
+
+static CAPTURED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static LOGGER_INIT: Once = Once::new();
+
+fn captured() -> &'static Mutex<Vec<String>> {
+    CAPTURED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+struct CaptureLogger;
+
+impl log::Log for CaptureLogger {
+    fn enabled(&self, _metadata: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        captured()
+            .lock()
+            .expect("capture mutex")
+            .push(record.args().to_string());
+    }
+
+    fn flush(&self) {}
+}
+
+fn install_capture_logger() {
+    LOGGER_INIT.call_once(|| {
+        log::set_boxed_logger(Box::new(CaptureLogger)).expect("install capture logger");
+        log::set_max_level(log::LevelFilter::Warn);
+    });
+}
+
+fn write_ply_without_colour(path: &std::path::Path, pts: &[TestPoint]) {
+    let mut file = std::fs::File::create(path).expect("create ply");
+    let header = format!(
+        "ply\n\
+         format binary_little_endian 1.0\n\
+         element vertex {}\n\
+         property double x\n\
+         property double y\n\
+         property double z\n\
+         property ushort intensity\n\
+         end_header\n",
+        pts.len()
+    );
+    file.write_all(header.as_bytes()).expect("write header");
+    for point in pts {
+        for value in point.xyz {
+            file.write_all(&value.to_le_bytes()).expect("write xyz");
+        }
+        file.write_all(&point.intensity.to_le_bytes())
+            .expect("write intensity");
+    }
+}
+
+#[test]
+fn a_missing_attribute_is_dropped_across_formats_and_warned_about() {
+    install_capture_logger();
+    let dir = TempDir::new().expect("temp dir");
+    let pts = random_cloud(256, 61, test_bbox());
+    let las_path = dir.path().join("with_rgb.las");
+    write_las(&las_path, &pts);
+    let e57_path = dir.path().join("with_rgb.e57");
+    write_e57(&e57_path, &pts, None);
+    let ply_path = dir.path().join("without_rgb.ply");
+    write_ply_without_colour(&ply_path, &pts);
+
+    let infos: Vec<SourceInfo> = [&las_path, &e57_path, &ply_path]
+        .into_iter()
+        .map(|path| {
+            open_source(path)
+                .unwrap_or_else(|error| panic!("open {path:?}: {error}"))
+                .info()
+                .clone()
+        })
+        .collect();
+    assert!(infos[0].has_rgb);
+    assert!(infos[1].has_rgb);
+    assert!(!infos[2].has_rgb);
+    assert!(infos.iter().all(|info| info.has_intensity));
+
+    let set = AttributeSet::intersect(&infos);
+    assert!(!set.rgb);
+    assert!(set.intensity);
+    assert!(!set.normals);
+    assert!(set.extras.is_empty());
+
+    let needle = ply_path.display().to_string();
+    let hits: Vec<_> = captured()
+        .lock()
+        .expect("capture mutex")
+        .iter()
+        .filter(|message| message.contains(&needle) && message.contains("rgb"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        hits.len(),
+        1,
+        "expected exactly one rgb warning naming the PLY file, got {hits:?}"
+    );
 }
