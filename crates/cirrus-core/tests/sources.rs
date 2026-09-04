@@ -299,6 +299,8 @@ fn check_las_like(path: &std::path::Path, pts: &[TestPoint]) {
     assert!(!info.has_normals);
     assert!(info.extras.is_empty());
 
+    // LAS header bounds round outward, whereas point coordinates round to the
+    // nearest quantization step. Their tolerances deliberately differ.
     let (min, max) = bbox_of(pts);
     let bbox = info.bbox.expect("las header carries bounds");
     for axis in 0..3 {
@@ -319,7 +321,7 @@ fn check_las_like(path: &std::path::Path, pts: &[TestPoint]) {
     assert_eq!(total, pts.len());
     let (xyz, rgb, intensity) = flatten(&batches);
     let expected_xyz: Vec<_> = pts.iter().map(|point| point.xyz).collect();
-    assert_same_points(&expected_xyz, &xyz, 0.001);
+    assert_same_points(&expected_xyz, &xyz, 0.0005 + 1e-10);
     for (index, point) in pts.iter().enumerate() {
         assert_eq!(rgb[index], point.rgb, "rgb at {index}");
         assert_eq!(intensity[index], point.intensity, "intensity at {index}");
