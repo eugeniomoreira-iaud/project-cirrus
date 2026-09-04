@@ -9,14 +9,14 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-████████████░░░░░░░░  58%   18/31 tasks
+████████████░░░░░░░░  61%   19/31 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
 | 01 format and reader | `████████████████████` | 9/9 |
 | 02 point sources | `████████████████████` | 7/7 |
-| 03 indexer and sampler | `████████░░░░░░░░░░░░` | 2/5 |
+| 03 indexer and sampler | `████████████░░░░░░░░` | 3/5 |
 | 04 pipeline and CLI | `░░░░░░░░░░░░░░░░░░░░` | 0/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
@@ -64,13 +64,13 @@ between tasks always leaves the repo in a working state.
 
 ## Plan 03 — Chunk indexer and sampler
 
-`████████░░░░░░░░░░░░` 2/5 · File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
+`████████████░░░░░░░░` 3/5 · File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
 | 1 | Occupancy grid | done | `62584c1` | 2026-09-04 14:43 |
 | 2 | `ChunkNode` and top-down split | done | `9ef6d18` | 2026-09-04 19:55 |
-| 3 | Bottom-up sampling and `index_chunk` | todo | | |
+| 3 | Bottom-up sampling and `index_chunk` | done | `d6abc08` | 2026-09-04 20:12 |
 | 4 | Property-based invariants | todo | | |
 | 5 | Wire-up and quality gate | todo | | |
 
