@@ -2968,7 +2968,7 @@ git commit -m "feat: add memory-mapped octree reader" -m "Co-Authored-By: Claude
 
 **Why this test earns its place:** PotreeConverter emits attributes we do not model (`intensity` we do, but also `returnNumber`, `numberOfReturns`, `classification`, `scanAngleRank`, `userData`, `pointSourceId`, `gps-time`). Reading its output exercises the "unknown attribute is skipped but still advances the stride" path of `RecordLayout::from_attributes` against real bytes.
 
-- [ ] **Step 1: Verify the ignore rule already covers the fixture**
+- [x] **Step 1: Verify the ignore rule already covers the fixture**
 
 ```powershell
 git check-ignore -v tests/fixtures/external/lion.octree/metadata.json
@@ -2976,7 +2976,7 @@ git check-ignore -v tests/fixtures/external/lion.octree/metadata.json
 
 Expected: `.gitignore:8:/tests/fixtures/external/	tests/fixtures/external/lion.octree/metadata.json` (the line number may differ). If the command prints nothing, stop and report it — do not add a duplicate rule without checking why.
 
-- [ ] **Step 2: Write the PowerShell fetch script**
+- [x] **Step 2: Write the PowerShell fetch script**
 
 Create `scripts/fetch-potree-fixture.ps1`:
 
@@ -3037,7 +3037,7 @@ Write-Host "fixture ready: $out"
 Write-Host "run: cargo test -p cirrus-core --test potree_compat -- --ignored"
 ```
 
-- [ ] **Step 3: Write the shell fetch script**
+- [x] **Step 3: Write the shell fetch script**
 
 Create `scripts/fetch-potree-fixture.sh`:
 
@@ -3094,7 +3094,7 @@ echo "fixture ready: $out"
 echo "run: cargo test -p cirrus-core --test potree_compat -- --ignored"
 ```
 
-- [ ] **Step 4: Write the compatibility test**
+- [x] **Step 4: Write the compatibility test**
 
 Create `crates/cirrus-core/tests/potree_compat.rs`:
 
@@ -3196,12 +3196,12 @@ fn reads_a_potree_converter_octree() {
 }
 ```
 
-- [ ] **Step 5: Confirm the test is skipped without the fixture**
+- [x] **Step 5: Confirm the test is skipped without the fixture**
 
 Run: `cargo test -p cirrus-core --test potree_compat`
 Expected: PASS with `test result: ok. 0 passed; 0 failed; 1 ignored`.
 
-- [ ] **Step 6: Fetch the fixture and run the test**
+- [x] **Step 6: Fetch the fixture and run the test**
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/fetch-potree-fixture.ps1
@@ -3212,7 +3212,7 @@ Expected: the script prints `fixture ready: ...\tests\fixtures\external\lion.oct
 
 (On Linux: `bash scripts/fetch-potree-fixture.sh` then the same cargo command.)
 
-- [ ] **Step 7: Confirm nothing from the fixture is staged**
+- [x] **Step 7: Confirm nothing from the fixture is staged**
 
 ```powershell
 git status --short
@@ -3220,7 +3220,7 @@ git status --short
 
 Expected: only `scripts/` and `crates/cirrus-core/tests/potree_compat.rs` appear; nothing under `tests/fixtures/external/`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```powershell
 git add scripts/fetch-potree-fixture.ps1 scripts/fetch-potree-fixture.sh crates/cirrus-core/tests/potree_compat.rs
