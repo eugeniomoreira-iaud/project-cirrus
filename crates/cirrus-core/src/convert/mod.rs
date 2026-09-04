@@ -6,4 +6,5 @@
 pub mod indexer;
 pub mod sampler;
 
+pub use indexer::{index_chunk, sample_children_into, ChunkNode, IndexParams};
 pub use sampler::OccupancyGrid;
