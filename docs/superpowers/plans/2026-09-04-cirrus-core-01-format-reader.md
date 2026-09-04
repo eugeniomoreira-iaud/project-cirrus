@@ -89,7 +89,7 @@ In bash use the same command with `$'Co-Authored-By: Claude Fable 5.1 <noreply@a
 - Consumes: nothing (first task in the repo).
 - Produces: `cirrus_core::Error` (variants `Io`, `Format { path: PathBuf, detail: String }`, `Source { file: PathBuf, offset: u64, detail: String }`, `Attr { name: String, detail: String }`, `Cancelled`, `OutOfMemory { needed: u64, budget: u64 }`), `cirrus_core::Result<T>`, and the module skeleton `cirrus_core::{format, reader, source, convert}`.
 
-- [ ] **Step 1: Update the toolchain**
+- [x] **Step 1: Update the toolchain**
 
 ```powershell
 rustup update stable
@@ -99,7 +99,7 @@ rustc --version
 
 Expected: `rustc 1.85.0` or newer. If the printed version is below 1.85, stop — `las` 0.11 (plan 02) is edition 2024 and will not compile.
 
-- [ ] **Step 2: Create the workspace manifest**
+- [x] **Step 2: Create the workspace manifest**
 
 `Cargo.toml`:
 
@@ -109,7 +109,7 @@ members = ["crates/cirrus-core"]
 resolver = "2"
 ```
 
-- [ ] **Step 3: Create the crate manifest**
+- [x] **Step 3: Create the crate manifest**
 
 `crates/cirrus-core/Cargo.toml`:
 
@@ -144,7 +144,7 @@ name = "cirrus-convert"
 path = "src/bin/cirrus-convert.rs"
 ```
 
-- [ ] **Step 4: Create the error type**
+- [x] **Step 4: Create the error type**
 
 `crates/cirrus-core/src/error.rs`:
 
@@ -172,7 +172,7 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 ```
 
-- [ ] **Step 5: Create the module skeleton**
+- [x] **Step 5: Create the module skeleton**
 
 `crates/cirrus-core/src/lib.rs`:
 
@@ -226,7 +226,7 @@ pub use error::{Error, Result};
 fn main() {}
 ```
 
-- [ ] **Step 6: Bump the Rust version floor in the README**
+- [x] **Step 6: Bump the Rust version floor in the README**
 
 In `README.md`, replace the line
 
@@ -240,7 +240,7 @@ with
 Requires stable Rust (1.85+).
 ```
 
-- [ ] **Step 7: Verify the workspace builds and is lint-clean**
+- [x] **Step 7: Verify the workspace builds and is lint-clean**
 
 ```powershell
 cargo build
@@ -249,7 +249,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: `cargo build` ends with `Finished dev profile [unoptimized + debuginfo] target(s)`; clippy prints no warnings and exits 0. (The first build downloads and compiles all pinned dependencies — several minutes.)
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```powershell
 git add Cargo.toml crates/cirrus-core/Cargo.toml crates/cirrus-core/src README.md
