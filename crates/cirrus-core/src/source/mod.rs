@@ -3,8 +3,10 @@
 
 use std::path::PathBuf;
 
+pub mod e57;
 pub mod las;
 
+pub use self::e57::E57Source;
 pub use self::las::LasSource;
 
 use crate::format::layout::RecordLayout;
