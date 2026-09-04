@@ -4,6 +4,7 @@
 //! (relative to `metadata.offset`), which is what `Quantizer::dequantize_local`
 //! produces.
 
+use crate::convert::sampler::OccupancyGrid;
 use crate::format::layout::RecordLayout;
 use crate::format::metadata::Quantizer;
 use crate::format::node::Aabb;
@@ -70,7 +71,6 @@ impl ChunkNode {
 /// `dequantize_local` returns f32; local magnitudes are bounded by the cube edge,
 /// where the f32 ulp is far below the quantization step, so widening here never
 /// moves a point across a cell or child boundary.
-#[allow(dead_code)]
 fn local_pos(layout: &RecordLayout, quantizer: &Quantizer, record: &[u8]) -> [f64; 3] {
     let p = quantizer.dequantize_local(layout.position_of(record));
     [p[0] as f64, p[1] as f64, p[2] as f64]
@@ -85,7 +85,6 @@ fn local_pos(layout: &RecordLayout, quantizer: &Quantizer, record: &[u8]) -> [f6
 /// nothing here — peak memory is 2× the node (source plus destination, then
 /// destination plus the children's copies), and a node is at most a few hundred
 /// KiB while the chunk budget is measured in gigabytes.
-#[allow(dead_code)]
 fn split(node: &mut ChunkNode, layout: &RecordLayout, quantizer: &Quantizer, params: IndexParams) {
     let record_size = layout.record_size;
     let num_points = node.records.len() / record_size;
@@ -148,9 +147,125 @@ fn split(node: &mut ChunkNode, layout: &RecordLayout, quantizer: &Quantizer, par
     }
 }
 
+/// Lifts one point per grid cell out of `parent`'s children into `parent`.
+///
+/// Children are visited in child-index order; within a child, records are
+/// visited in storage order — first come wins. Kept records MOVE (they are
+/// removed from the child), so every point stays in exactly one node.
+///
+/// Also used by pass 4 to sample chunk roots upward, which is why it takes the
+/// grid from the caller: one 256 KiB grid is reused for the whole tree.
+/// Existing parent records seed the grid, so repeated calls do not lift a
+/// conflicting child record into an occupied parent cell.
+pub fn sample_children_into(
+    parent: &mut ChunkNode,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+    grid: &mut OccupancyGrid,
+) {
+    let record_size = layout.record_size;
+    grid.clear();
+    // Copied out so the loop below can borrow `parent.children` mutably.
+    let bbox = parent.bbox;
+    for rec in parent.records.chunks_exact(record_size) {
+        let _ = grid.try_occupy(&bbox, local_pos(layout, quantizer, rec));
+    }
+    let mut kept: Vec<u8> = Vec::new();
+
+    for child in parent.children.iter_mut().flatten() {
+        let records = std::mem::take(&mut child.records);
+        let mut rest: Vec<u8> = Vec::with_capacity(records.len());
+        for rec in records.chunks_exact(record_size) {
+            if grid.try_occupy(&bbox, local_pos(layout, quantizer, rec)) {
+                kept.extend_from_slice(rec);
+            } else {
+                rest.extend_from_slice(rec);
+            }
+        }
+        child.records = rest;
+    }
+
+    // Appending once after the loop is equivalent to appending per child —
+    // children are visited in index order either way — and keeps the borrow of
+    // `parent.children` and the borrow of `parent.records` disjoint.
+    parent.records.extend_from_slice(&kept);
+}
+
+/// Drops children that sampling emptied *and* that have no children of their own.
+///
+/// An emptied child that still owns children must be kept: the parent's grid is
+/// exactly 2× coarser than the child's (one parent cell covers 2³ child cells),
+/// so all of a sparse inner child's points can be lifted at once. Dropping it
+/// would orphan its subtree. Such a node is written with `num_points = 0` and a
+/// non-zero `child_mask`, which `hierarchy.bin` allows.
+fn prune_empty_leaf_children(node: &mut ChunkNode) {
+    for slot in node.children.iter_mut() {
+        let drop_it = match slot.as_ref() {
+            Some(child) => child.records.is_empty() && child.is_leaf(),
+            None => false,
+        };
+        if drop_it {
+            *slot = None;
+        }
+    }
+}
+
+/// Post-order walk: sample every inner node only after its children are final.
+fn sample_post_order(
+    node: &mut ChunkNode,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+    grid: &mut OccupancyGrid,
+) {
+    if node.is_leaf() {
+        return;
+    }
+    for child in node.children.iter_mut().flatten() {
+        sample_post_order(child, layout, quantizer, grid);
+    }
+    // Every child is non-empty at this point: `split` never creates an empty
+    // child, and an inner child was just sampled, which always gives it at
+    // least one point. So the first record offered to the freshly cleared grid
+    // always passes and this node keeps >= 1 point.
+    sample_children_into(node, layout, quantizer, grid);
+    debug_assert!(
+        !node.records.is_empty(),
+        "inner node at level {} kept no points",
+        node.level
+    );
+    prune_empty_leaf_children(node);
+}
+
+/// Builds the local octree for one chunk.
+///
+/// Splits nodes above `max_leaf_points` top-down (counting sort by child index),
+/// then samples bottom-up with an `OccupancyGrid` (first come wins; kept points
+/// move to the parent). `bbox` and the records' positions are LOCAL coordinates;
+/// `level` is the chunk root's level in the global octree.
+pub fn index_chunk(
+    records: Vec<u8>,
+    bbox: Aabb,
+    level: u32,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+    params: IndexParams,
+) -> ChunkNode {
+    let mut root = ChunkNode {
+        level,
+        bbox,
+        records,
+        children: Default::default(),
+    };
+    split(&mut root, layout, quantizer, params);
+    let mut grid = OccupancyGrid::new();
+    sample_post_order(&mut root, layout, quantizer, &mut grid);
+    root
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::convert::sampler::GRID_SIZE;
     use crate::format::layout::RecordLayout;
     use crate::format::metadata::Quantizer;
     use crate::format::node::Aabb;
@@ -217,6 +332,34 @@ mod tests {
             records,
             children: Default::default(),
         }
+    }
+
+    fn leaf(level: u32, bbox: Aabb, records: Vec<u8>) -> Box<ChunkNode> {
+        Box::new(ChunkNode {
+            level,
+            bbox,
+            records,
+            children: Default::default(),
+        })
+    }
+
+    fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    }
+
+    /// Same cell arithmetic as `OccupancyGrid::try_occupy`, recomputed here so
+    /// the test does not trust the implementation it is checking.
+    fn cell_of(bbox: &Aabb, p: [f64; 3]) -> [i64; 3] {
+        let size = bbox.size();
+        let mut cell = [0i64; 3];
+        for (axis, slot) in cell.iter_mut().enumerate() {
+            let t = (p[axis] - bbox.min[axis]) / size[axis];
+            *slot = (t * GRID_SIZE as f64)
+                .floor()
+                .clamp(0.0, (GRID_SIZE - 1) as f64) as i64;
+        }
+        cell
     }
 
     #[test]
@@ -287,5 +430,242 @@ mod tests {
             "max_level must stop the recursion"
         );
         assert_eq!(deepest_points, 20_000, "all points land in one deep leaf");
+    }
+
+    #[test]
+    fn sampling_lifts_one_point_and_prunes_the_emptied_child() {
+        let layout = layout_pos_only();
+        let q = quantizer_mm();
+        let bbox = unit_cube();
+        // Both children hold one point at the same coordinate, so both map to
+        // the same parent grid cell: the first wins, the second stays put.
+        let pt = [[0.25_f64, 0.25, 0.25]];
+        let mut parent = ChunkNode {
+            level: 0,
+            bbox,
+            records: Vec::new(),
+            children: Default::default(),
+        };
+        parent.children[0] = Some(leaf(1, bbox.child(0), build_records(&pt, &layout, &q)));
+        parent.children[7] = Some(leaf(1, bbox.child(7), build_records(&pt, &layout, &q)));
+
+        let mut grid = OccupancyGrid::new();
+        sample_children_into(&mut parent, &layout, &q, &mut grid);
+
+        assert_eq!(
+            parent.num_points(&layout),
+            1,
+            "parent keeps the first point"
+        );
+        assert_eq!(parent.children[0].as_ref().unwrap().num_points(&layout), 0);
+        assert_eq!(parent.children[7].as_ref().unwrap().num_points(&layout), 1);
+
+        prune_empty_leaf_children(&mut parent);
+        assert!(
+            parent.children[0].is_none(),
+            "emptied leaf child is removed"
+        );
+        assert!(
+            parent.children[7].is_some(),
+            "child that kept a point stays"
+        );
+    }
+
+    #[test]
+    fn an_emptied_child_that_still_has_children_is_kept() {
+        let layout = layout_pos_only();
+        let q = quantizer_mm();
+        let bbox = unit_cube();
+        let mut parent = ChunkNode {
+            level: 0,
+            bbox,
+            records: Vec::new(),
+            children: Default::default(),
+        };
+        let mut mid = leaf(
+            1,
+            bbox.child(0),
+            build_records(&[[0.1_f64, 0.1, 0.1]], &layout, &q),
+        );
+        mid.children[0] = Some(leaf(
+            2,
+            bbox.child(0).child(0),
+            build_records(&[[0.05_f64, 0.05, 0.05]], &layout, &q),
+        ));
+        parent.children[0] = Some(mid);
+
+        let mut grid = OccupancyGrid::new();
+        sample_children_into(&mut parent, &layout, &q, &mut grid);
+        prune_empty_leaf_children(&mut parent);
+
+        assert_eq!(
+            parent.num_points(&layout),
+            1,
+            "the mid node's only point moved up"
+        );
+        let mid = parent.children[0]
+            .as_ref()
+            .expect("emptied inner child must be kept");
+        assert_eq!(mid.num_points(&layout), 0);
+        assert!(
+            mid.children[0].is_some(),
+            "its subtree must not be orphaned"
+        );
+    }
+
+    #[test]
+    fn repeated_sampling_respects_cells_already_held_by_the_parent() {
+        let layout = layout_pos_only();
+        let q = quantizer_mm();
+        let bbox = unit_cube();
+        let mut parent = ChunkNode {
+            level: 0,
+            bbox,
+            records: build_records(&[[0.25_f64, 0.25, 0.25]], &layout, &q),
+            children: Default::default(),
+        };
+        parent.children[0] = Some(leaf(
+            1,
+            bbox.child(0),
+            build_records(
+                &[[0.251_f64, 0.251, 0.251], [0.5_f64, 0.5, 0.5]],
+                &layout,
+                &q,
+            ),
+        ));
+
+        let mut grid = OccupancyGrid::new();
+        sample_children_into(&mut parent, &layout, &q, &mut grid);
+
+        assert_eq!(parent.num_points(&layout), 2);
+        assert_eq!(parent.children[0].as_ref().unwrap().num_points(&layout), 1);
+        let cells: Vec<[i64; 3]> = parent
+            .records
+            .chunks_exact(layout.record_size)
+            .map(|record| cell_of(&bbox, local_pos(&layout, &q, record)))
+            .collect();
+        assert_ne!(
+            cells[0], cells[1],
+            "parent must hold at most one point per cell"
+        );
+
+        sample_children_into(&mut parent, &layout, &q, &mut grid);
+
+        assert_eq!(parent.num_points(&layout), 2, "repeated sampling is stable");
+        assert_eq!(parent.children[0].as_ref().unwrap().num_points(&layout), 1);
+    }
+
+    #[test]
+    fn index_chunk_holds_every_point_exactly_once() {
+        let layout = layout_pos_only();
+        let q = quantizer_mm();
+        let pts = random_points(0x9e37_79b9_7f4a_7c15, 30_000);
+        let records = build_records(&pts, &layout, &q);
+
+        let root = index_chunk(records, unit_cube(), 0, &layout, &q, IndexParams::default());
+
+        let mut got: Vec<[i32; 3]> = Vec::new();
+        root.for_each(&mut |node| {
+            for rec in node.records.chunks_exact(layout.record_size) {
+                got.push(layout.position_of(rec));
+            }
+        });
+        let mut want: Vec<[i32; 3]> = pts.iter().map(|p| q.quantize(*p)).collect();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got.len(), 30_000, "no point dropped or duplicated");
+        assert_eq!(got, want, "tree holds exactly the input multiset");
+    }
+
+    #[test]
+    fn index_chunk_leaves_no_empty_leaf_child() {
+        let layout = layout_pos_only();
+        let q = quantizer_mm();
+        let pts = random_points(0xdead_beef_0000_0001, 30_000);
+        let records = build_records(&pts, &layout, &q);
+
+        let root = index_chunk(records, unit_cube(), 0, &layout, &q, IndexParams::default());
+
+        root.for_each(&mut |node| {
+            for child in node.children.iter().flatten() {
+                assert!(
+                    child.num_points(&layout) > 0 || !child.is_leaf(),
+                    "empty leaf child at level {} should have been pruned",
+                    child.level
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn inner_node_points_respect_level_spacing() {
+        let layout = layout_pos_only();
+        let q = quantizer_mm();
+        let params = IndexParams {
+            max_leaf_points: 500,
+            max_level: 24,
+        };
+        let pts = random_points(0x0123_4567_89ab_cdef, 5_000);
+        let records = build_records(&pts, &layout, &q);
+
+        let root = index_chunk(records, unit_cube(), 0, &layout, &q, params);
+
+        root.for_each(&mut |node| {
+            if node.is_leaf() {
+                return;
+            }
+            let spacing = node.bbox.size()[0] / GRID_SIZE as f64;
+            let points: Vec<[f64; 3]> = node
+                .records
+                .chunks_exact(layout.record_size)
+                .map(|rec| local_pos(&layout, &q, rec))
+                .collect();
+            let cells: Vec<[i64; 3]> = points.iter().map(|p| cell_of(&node.bbox, *p)).collect();
+
+            for (i, a) in points.iter().enumerate() {
+                for (j, b) in points.iter().enumerate().skip(i + 1) {
+                    assert_ne!(
+                        cells[i], cells[j],
+                        "two inner-node points share grid cell {:?}",
+                        cells[i]
+                    );
+                    let touching = (0..3).all(|axis| (cells[i][axis] - cells[j][axis]).abs() <= 1);
+                    assert!(
+                        touching || distance(*a, *b) >= 0.9 * spacing,
+                        "non-adjacent cells only {} apart, spacing {spacing}",
+                        distance(*a, *b)
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn for_each_visits_every_node_once_in_pre_order() {
+        let layout = layout_pos_only();
+        let q = quantizer_mm();
+        let pts = random_points(0x5151_5151_5151_5151, 30_000);
+        let records = build_records(&pts, &layout, &q);
+        let root = index_chunk(records, unit_cube(), 0, &layout, &q, IndexParams::default());
+
+        fn expected_pre_order(node: &ChunkNode, out: &mut Vec<*const ChunkNode>) {
+            out.push(node as *const ChunkNode);
+            for child in node.children.iter().flatten() {
+                expected_pre_order(child, out);
+            }
+        }
+
+        let mut expected = Vec::new();
+        expected_pre_order(&root, &mut expected);
+
+        let mut visited: Vec<*const ChunkNode> = Vec::new();
+        root.for_each(&mut |node| visited.push(node as *const ChunkNode));
+
+        assert_eq!(
+            visited.len(),
+            expected.len(),
+            "each node visited exactly once"
+        );
+        assert_eq!(visited, expected, "for_each must be pre-order");
     }
 }
