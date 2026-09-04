@@ -88,15 +88,25 @@ impl PointSource for E57Source {
                 };
                 batch.xyz.push([x, y, z]);
                 if let Some(rgb) = batch.rgb.as_mut() {
-                    let color = point.color.as_ref();
+                    let color = point.color.as_ref().ok_or_else(|| Error::Source {
+                        file: path.clone(),
+                        offset: index as u64,
+                        detail: "point has invalid colour despite scan colour channels".to_string(),
+                    })?;
                     rgb.push([
-                        unit_to_u16(color.map_or(0.0, |c| c.red)),
-                        unit_to_u16(color.map_or(0.0, |c| c.green)),
-                        unit_to_u16(color.map_or(0.0, |c| c.blue)),
+                        unit_to_u16(color.red),
+                        unit_to_u16(color.green),
+                        unit_to_u16(color.blue),
                     ]);
                 }
                 if let Some(intensity) = batch.intensity.as_mut() {
-                    intensity.push(unit_to_u16(point.intensity.unwrap_or(0.0)));
+                    let value = point.intensity.ok_or_else(|| Error::Source {
+                        file: path.clone(),
+                        offset: index as u64,
+                        detail: "point has invalid intensity despite scan intensity channel"
+                            .to_string(),
+                    })?;
+                    intensity.push(unit_to_u16(value));
                 }
                 if batch.len() >= batch_size {
                     let full = std::mem::replace(&mut batch, self.new_batch(batch_size));

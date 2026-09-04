@@ -66,6 +66,13 @@ fn expand_chunk(
             detail: "hierarchy chunk root must not be a proxy".to_string(),
         });
     }
+    let expected = nodes[start].node;
+    if expected.parent.is_some() && root.num_points != expected.num_points {
+        return Err(crate::Error::Format {
+            path: path.to_path_buf(),
+            detail: "hierarchy chunk root point count does not match its proxy".to_string(),
+        });
+    }
     let mut pending = 1usize;
     for record in records {
         if pending == 0 {
@@ -129,7 +136,10 @@ fn expand_chunk(
                     byte_size: 0,
                 };
                 order.push(nodes.len());
-                nodes.push(NodeSlot { node: child, first_child: 0 });
+                nodes.push(NodeSlot {
+                    node: child,
+                    first_child: 0,
+                });
             }
         }
         i += 1;
@@ -151,10 +161,12 @@ fn hierarchy_chunk_range(
             ),
         });
     }
-    let end = byte_offset.checked_add(byte_size).ok_or_else(|| crate::Error::Format {
-        path: path.to_path_buf(),
-        detail: format!("hierarchy chunk range at {byte_offset} overflows"),
-    })?;
+    let end = byte_offset
+        .checked_add(byte_size)
+        .ok_or_else(|| crate::Error::Format {
+            path: path.to_path_buf(),
+            detail: format!("hierarchy chunk range at {byte_offset} overflows"),
+        })?;
     if end > file_len {
         return Err(crate::Error::Format {
             path: path.to_path_buf(),
@@ -218,7 +230,10 @@ impl Octree {
             byte_offset: 0,
             byte_size: 0,
         };
-        let mut nodes = vec![NodeSlot { node: root, first_child: 0 }];
+        let mut nodes = vec![NodeSlot {
+            node: root,
+            first_child: 0,
+        }];
         expand_chunk(&mut nodes, 0, &records, &hierarchy_path)?;
 
         Ok(Octree {
@@ -287,9 +302,7 @@ impl Octree {
         if byte_offset < 0 || byte_size < 0 {
             return Err(crate::Error::Format {
                 path: self.dir.join("hierarchy.bin"),
-                detail: format!(
-                    "proxy chunk at {byte_offset} has a negative byte range"
-                ),
+                detail: format!("proxy chunk at {byte_offset} has a negative byte range"),
             });
         }
 
@@ -381,10 +394,12 @@ impl Octree {
             path: self.dir.join("octree.bin"),
             detail: format!("node {} byte offset does not fit this platform", id.0),
         })?;
-        let end = start.checked_add(byte_size).ok_or_else(|| crate::Error::Format {
-            path: self.dir.join("octree.bin"),
-            detail: format!("node {} byte range overflows", id.0),
-        })?;
+        let end = start
+            .checked_add(byte_size)
+            .ok_or_else(|| crate::Error::Format {
+                path: self.dir.join("octree.bin"),
+                detail: format!("node {} byte range overflows", id.0),
+            })?;
         if end > self.data.len() {
             return Err(crate::Error::Format {
                 path: self.dir.join("octree.bin"),

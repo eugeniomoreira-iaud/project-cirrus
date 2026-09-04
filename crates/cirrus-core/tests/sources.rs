@@ -180,6 +180,51 @@ fn ply_big_endian_is_rejected() {
 }
 
 #[test]
+fn ply_rejects_floating_list_count_types() {
+    let dir = TempDir::new().expect("temp dir");
+    for format in ["ascii", "binary_little_endian"] {
+        let path = dir.path().join(format!("{format}.ply"));
+        std::fs::write(
+            &path,
+            format!(
+                "ply\nformat {format} 1.0\nelement vertex 1\nproperty double x\nproperty double y\nproperty double z\nproperty list float int neighbours\nend_header\n"
+            ),
+        )
+        .expect("write ply");
+        let err = PlySource::open(&path).expect_err("floating list counts must fail");
+        assert!(matches!(err, Error::Source { .. }), "got {err:?}");
+    }
+}
+
+#[test]
+fn ply_ascii_error_reports_the_failing_token_offset() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("bad-token.ply");
+    let header = "ply\nformat ascii 1.0\nelement vertex 1\nproperty double x\nproperty double y\nproperty double z\nend_header\n";
+    std::fs::write(&path, format!("{header}1 bad 3\n")).expect("write ply");
+    let mut source = PlySource::open(&path).expect("open header");
+    let err = source
+        .read_batches(1, &mut |_| Ok(()))
+        .expect_err("bad token must fail");
+    match err {
+        Error::Source { offset, .. } => assert_eq!(offset, header.len() as u64 + 2),
+        other => panic!("expected Error::Source, got {other:?}"),
+    }
+}
+
+#[test]
+fn ply_invalid_utf8_is_a_source_error() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("bad-utf8.ply");
+    let mut bytes = b"ply\ncomment ".to_vec();
+    bytes.push(0xff);
+    bytes.extend_from_slice(b"\nformat ascii 1.0\nelement vertex 0\nproperty double x\nproperty double y\nproperty double z\nend_header\n");
+    std::fs::write(&path, bytes).expect("write ply");
+    let err = PlySource::open(&path).expect_err("invalid UTF-8 must fail");
+    assert!(matches!(err, Error::Source { .. }), "got {err:?}");
+}
+
+#[test]
 fn every_fixture_writer_produces_a_non_empty_file() {
     let dir = TempDir::new().expect("temp dir");
     let pts = random_cloud(64, 7, test_bbox());

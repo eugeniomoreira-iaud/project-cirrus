@@ -48,6 +48,10 @@ impl ScalarType {
         }
     }
 
+    fn is_integer(self) -> bool {
+        !matches!(self, ScalarType::F32 | ScalarType::F64)
+    }
+
     fn read_le(self, b: &[u8]) -> f64 {
         match self {
             ScalarType::I8 => b[0] as i8 as f64,
@@ -132,11 +136,20 @@ fn next_line(
     offset: &mut u64,
     line: &mut String,
 ) -> Result<()> {
-    line.clear();
-    let n = rdr.read_line(line).map_err(Error::Io)?;
+    let mut bytes = Vec::new();
+    let n = rdr.read_until(b'\n', &mut bytes).map_err(Error::Io)?;
     if n == 0 {
         return Err(bad(path, *offset, "unexpected end of file"));
     }
+    let decoded = std::str::from_utf8(&bytes).map_err(|error| {
+        bad(
+            path,
+            *offset + error.valid_up_to() as u64,
+            "invalid UTF-8 in PLY text",
+        )
+    })?;
+    line.clear();
+    line.push_str(decoded);
     *offset += n as u64;
     Ok(())
 }
@@ -198,6 +211,13 @@ fn parse_header(path: &Path, rdr: &mut BufReader<File>) -> Result<PlyHeader> {
                 if first == "list" {
                     let count_ty = ScalarType::parse(it.next().unwrap_or(""))
                         .ok_or_else(|| bad(path, line_start, "invalid list count type"))?;
+                    if !count_ty.is_integer() {
+                        return Err(bad(
+                            path,
+                            line_start,
+                            "PLY list count type must be integral",
+                        ));
+                    }
                     let item_ty = ScalarType::parse(it.next().unwrap_or(""))
                         .ok_or_else(|| bad(path, line_start, "invalid list item type"))?;
                     it.next()
@@ -556,7 +576,7 @@ impl PlySource {
             for _ in 0..n {
                 let line_start = offset;
                 next_line(&self.path, &mut rdr, &mut offset, &mut line)?;
-                let mut tokens = line.split_whitespace();
+                let mut cursor = 0;
                 let mut xyz = [0f64; 3];
                 let mut rgb = [0u16; 3];
                 let mut normal = [0f32; 3];
@@ -565,7 +585,7 @@ impl PlySource {
                 for (i, p) in h.elements[h.vertex].props.iter().enumerate() {
                     match p {
                         Property::Scalar { ty, .. } => {
-                            let v = parse_token(tokens.next(), &self.path, line_start)?;
+                            let v = parse_ascii_token(&line, &mut cursor, &self.path, line_start)?;
                             assign(
                                 h.roles[i],
                                 *ty,
@@ -578,12 +598,16 @@ impl PlySource {
                             );
                         }
                         Property::List { .. } => {
-                            let count = parse_token(tokens.next(), &self.path, line_start)?;
-                            if !(0.0..=f64::from(u32::MAX)).contains(&count) {
+                            let count =
+                                parse_ascii_token(&line, &mut cursor, &self.path, line_start)?;
+                            if !count.is_finite()
+                                || count.fract() != 0.0
+                                || !(0.0..=f64::from(u32::MAX)).contains(&count)
+                            {
                                 return Err(bad(&self.path, line_start, "invalid PLY list count"));
                             }
                             for _ in 0..count as u64 {
-                                parse_token(tokens.next(), &self.path, line_start)?;
+                                parse_ascii_token(&line, &mut cursor, &self.path, line_start)?;
                             }
                         }
                     }
@@ -699,9 +723,28 @@ fn skip_exact(
     Ok(())
 }
 
-fn parse_token(token: Option<&str>, path: &Path, offset: u64) -> Result<f64> {
-    let token = token.ok_or_else(|| bad(path, offset, "too few values on PLY vertex line"))?;
-    token
-        .parse::<f64>()
-        .map_err(|_| bad(path, offset, format!("invalid PLY number '{token}'")))
+fn parse_ascii_token(line: &str, cursor: &mut usize, path: &Path, line_start: u64) -> Result<f64> {
+    let bytes = line.as_bytes();
+    while *cursor < bytes.len() && bytes[*cursor].is_ascii_whitespace() {
+        *cursor += 1;
+    }
+    let start = *cursor;
+    while *cursor < bytes.len() && !bytes[*cursor].is_ascii_whitespace() {
+        *cursor += 1;
+    }
+    if start == *cursor {
+        return Err(bad(
+            path,
+            line_start + start as u64,
+            "too few values on PLY vertex line",
+        ));
+    }
+    let token = &line[start..*cursor];
+    token.parse::<f64>().map_err(|_| {
+        bad(
+            path,
+            line_start + start as u64,
+            format!("invalid PLY number '{token}'"),
+        )
+    })
 }

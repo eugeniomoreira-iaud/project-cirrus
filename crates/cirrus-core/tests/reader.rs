@@ -16,7 +16,10 @@ struct NodeSpec {
 }
 
 fn leaf(num_points: u32) -> NodeSpec {
-    NodeSpec { num_points, children: Vec::new() }
+    NodeSpec {
+        num_points,
+        children: Vec::new(),
+    }
 }
 
 /// root, 8 children, 4 grandchildren = 13 nodes, 364 points.
@@ -24,20 +27,37 @@ fn test_spec() -> NodeSpec {
     NodeSpec {
         num_points: 10,
         children: vec![
-            (0, NodeSpec { num_points: 20, children: vec![(0, leaf(40)), (3, leaf(41))] }),
+            (
+                0,
+                NodeSpec {
+                    num_points: 20,
+                    children: vec![(0, leaf(40)), (3, leaf(41))],
+                },
+            ),
             (1, leaf(21)),
             (2, leaf(22)),
             (3, leaf(23)),
             (4, leaf(24)),
             (5, leaf(25)),
             (6, leaf(26)),
-            (7, NodeSpec { num_points: 27, children: vec![(2, leaf(42)), (6, leaf(43))] }),
+            (
+                7,
+                NodeSpec {
+                    num_points: 27,
+                    children: vec![(2, leaf(42)), (6, leaf(43))],
+                },
+            ),
         ],
     }
 }
 
 fn count_points(spec: &NodeSpec) -> u64 {
-    u64::from(spec.num_points) + spec.children.iter().map(|(_, c)| count_points(c)).sum::<u64>()
+    u64::from(spec.num_points)
+        + spec
+            .children
+            .iter()
+            .map(|(_, c)| count_points(c))
+            .sum::<u64>()
 }
 
 /// Writes the records of one node into `data` and returns its `TreeNode`.
@@ -95,7 +115,10 @@ fn write_test_octree(dir: &Path, step_size: u32) -> (Metadata, TreeNode) {
     let attributes = RecordLayout::standard_attributes(true, true, false, &[]);
     let layout = RecordLayout::from_attributes(&attributes).unwrap();
     let offset = [1000.0, 2000.0, 3000.0];
-    let quantizer = Quantizer { offset, scale: [0.001, 0.001, 0.001] };
+    let quantizer = Quantizer {
+        offset,
+        scale: [0.001, 0.001, 0.001],
+    };
     let bbox = Aabb::new([1000.0, 2000.0, 3000.0], [1064.0, 2064.0, 3064.0]);
 
     let spec = test_spec();
@@ -120,7 +143,10 @@ fn write_test_octree(dir: &Path, step_size: u32) -> (Metadata, TreeNode) {
         offset,
         scale: [0.001, 0.001, 0.001],
         spacing: 0.5,
-        bounding_box: BoundingBox { min: bbox.min, max: bbox.max },
+        bounding_box: BoundingBox {
+            min: bbox.min,
+            max: bbox.max,
+        },
         encoding: "DEFAULT".to_string(),
         attributes,
         sources: Vec::new(),
@@ -190,7 +216,10 @@ fn children_have_potree_boxes_names_and_levels() {
     assert_eq!(grandchildren.len(), 2);
     assert_eq!(octree.node_name(grandchildren[0]), "r00");
     assert_eq!(octree.node_name(grandchildren[1]), "r03");
-    assert_eq!(octree.node(grandchildren[1]).bbox, root_bbox.child(0).child(3));
+    assert_eq!(
+        octree.node(grandchildren[1]).bbox,
+        root_bbox.child(0).child(3)
+    );
     assert_eq!(octree.node(grandchildren[1]).level, 2);
 }
 
@@ -273,7 +302,12 @@ fn read_node_returns_every_point_inside_the_node_box() {
     for id in ids {
         let node = octree.node(id);
         let data = octree.read_node(id).unwrap();
-        assert_eq!(data.len(), node.num_points as usize, "node {}", octree.node_name(id));
+        assert_eq!(
+            data.len(),
+            node.num_points as usize,
+            "node {}",
+            octree.node_name(id)
+        );
         assert_eq!(data.rgb.as_ref().unwrap().len(), data.len());
         assert_eq!(data.intensity.as_ref().unwrap().len(), data.len());
         total += u64::from(node.num_points);
@@ -323,7 +357,10 @@ fn byte_size_not_a_multiple_of_the_record_size_is_a_format_error() {
     let octree = Octree::open(&dir).unwrap();
     assert_eq!(octree.layout().record_size, 24);
     let err = octree.read_node(octree.root()).unwrap_err();
-    assert!(matches!(err, cirrus_core::Error::Format { .. }), "got {err:?}");
+    assert!(
+        matches!(err, cirrus_core::Error::Format { .. }),
+        "got {err:?}"
+    );
 }
 
 #[test]
@@ -339,7 +376,10 @@ fn hierarchy_chunk_past_the_file_is_a_format_error() {
     metadata.write(&path).unwrap();
 
     let err = Octree::open(&dir).unwrap_err();
-    assert!(matches!(err, cirrus_core::Error::Format { .. }), "got {err:?}");
+    assert!(
+        matches!(err, cirrus_core::Error::Format { .. }),
+        "got {err:?}"
+    );
 }
 
 #[test]
@@ -357,7 +397,10 @@ fn proxy_chunk_past_the_file_is_a_format_error() {
     let octree = Octree::open(&dir).unwrap();
     let proxy = octree.children(octree.root()).next().unwrap();
     let err = octree.read_node(proxy).unwrap_err();
-    assert!(matches!(err, cirrus_core::Error::Format { .. }), "got {err:?}");
+    assert!(
+        matches!(err, cirrus_core::Error::Format { .. }),
+        "got {err:?}"
+    );
 }
 
 #[test]
@@ -369,7 +412,10 @@ fn node_byte_size_must_match_its_point_count() {
 
     let octree = Octree::open(&dir).unwrap();
     let err = octree.read_node(octree.root()).unwrap_err();
-    assert!(matches!(err, cirrus_core::Error::Format { .. }), "got {err:?}");
+    assert!(
+        matches!(err, cirrus_core::Error::Format { .. }),
+        "got {err:?}"
+    );
 }
 
 #[test]
@@ -384,7 +430,10 @@ fn hierarchy_chunk_record_count_must_match_its_bfs_shape() {
     metadata.write(&path).unwrap();
 
     let err = Octree::open(&dir).unwrap_err();
-    assert!(matches!(err, cirrus_core::Error::Format { .. }), "got {err:?}");
+    assert!(
+        matches!(err, cirrus_core::Error::Format { .. }),
+        "got {err:?}"
+    );
 }
 
 #[test]
@@ -442,8 +491,40 @@ fn proxy_chunk_root_must_not_be_a_proxy_record() {
     let before = octree.node(leaf_proxy);
     let count_before = octree.node_count_loaded();
     let err = octree.read_node(leaf_proxy).unwrap_err();
-    assert!(matches!(err, cirrus_core::Error::Format { .. }), "got {err:?}");
+    assert!(
+        matches!(err, cirrus_core::Error::Format { .. }),
+        "got {err:?}"
+    );
     assert_eq!(octree.node(leaf_proxy), before);
+    assert_eq!(octree.node_count_loaded(), count_before);
+}
+
+#[test]
+fn proxy_chunk_root_point_count_must_match_without_mutation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("test.octree");
+    write_test_octree(&dir, 1);
+
+    let path = dir.join("hierarchy.bin");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let proxy_offset = i64::from_le_bytes(
+        bytes[NODE_RECORD_SIZE + 6..NODE_RECORD_SIZE + 14]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    bytes[proxy_offset + 2..proxy_offset + 6].copy_from_slice(&999u32.to_le_bytes());
+    std::fs::write(path, bytes).unwrap();
+
+    let octree = Octree::open(&dir).unwrap();
+    let proxy = octree.children(octree.root()).next().unwrap();
+    let before = octree.node(proxy);
+    let count_before = octree.node_count_loaded();
+    let err = octree.read_node(proxy).unwrap_err();
+    assert!(
+        matches!(err, cirrus_core::Error::Format { .. }),
+        "got {err:?}"
+    );
+    assert_eq!(octree.node(proxy), before);
     assert_eq!(octree.node_count_loaded(), count_before);
 }
 
@@ -464,6 +545,9 @@ fn open_rejects_unsupported_version_and_encoding() {
         metadata.write(&path).unwrap();
 
         let err = Octree::open(&dir).unwrap_err();
-        assert!(matches!(err, cirrus_core::Error::Format { .. }), "{field}: {err:?}");
+        assert!(
+            matches!(err, cirrus_core::Error::Format { .. }),
+            "{field}: {err:?}"
+        );
     }
 }
