@@ -234,7 +234,7 @@ proptest! {
     }
 }
 
-/// Manual sweep: `cargo test -p cirrus-core --test indexer_props -- --ignored`
+/// Manual sweep: `cargo test -p cirrus-core --release --test indexer_props -- --ignored`
 #[test]
 #[ignore = "1M points per case; run manually"]
 fn index_chunk_holds_the_spec_invariants_at_one_million() {

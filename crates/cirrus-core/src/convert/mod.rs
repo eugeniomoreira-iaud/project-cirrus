@@ -1,7 +1,7 @@
 //! Converter passes.
 //!
-//! Plan 03 lands the in-memory indexer and sampler; plan 04 adds the remaining
-//! conversion pipeline modules.
+//! Plan 03 lands the in-memory indexer and sampler; plan 04 adds bounds,
+//! chunker, writer, merge, progress and cache modules alongside them.
 
 pub mod indexer;
 pub mod sampler;
