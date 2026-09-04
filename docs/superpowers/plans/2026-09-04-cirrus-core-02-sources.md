@@ -381,7 +381,7 @@ Claude-Session: https://claude.ai/code/session_012jCETNwasCmaeLaCD466fc"
 
 **Colour convention:** `TestPoint::rgb` is 16-bit. LAS and PLY-`ushort` fixtures store it as-is. E57 and PLY-`uchar` fixtures store `rgb >> 8` as 8 bits, so a reader that applies the ×257 rule returns `((rgb >> 8) as u16) * 257`. Tests use that exact expression, never the original 16-bit value.
 
-- [ ] **Step 1: Write the fixture module**
+- [x] **Step 1: Write the fixture module**
 
 Create `crates/cirrus-core/tests/common/mod.rs`:
 
@@ -738,7 +738,7 @@ pub fn assert_same_points(a: &[[f64; 3]], b: &[[f64; 3]], tol: f64) {
 }
 ```
 
-- [ ] **Step 2: Write the smoke test**
+- [x] **Step 2: Write the smoke test**
 
 Create `crates/cirrus-core/tests/sources.rs`:
 
@@ -812,23 +812,23 @@ fn every_fixture_writer_produces_a_non_empty_file() {
 
 The `assert_same_points`, `bbox_of`, `FRAC_1_SQRT_2` and `TestPoint` imports are unused until Tasks 3–5; add `#![allow(unused_imports)]` as the very first line of `tests/sources.rs` for now and delete it in Task 5, when every import is used.
 
-- [ ] **Step 3: Verify the test would fail without the fixtures**
+- [x] **Step 3: Verify the test would fail without the fixtures**
 
 Temporarily rename `crates/cirrus-core/tests/common/mod.rs` to `mod.rs.bak` and run:
 `cargo test -p cirrus-core --test sources every_fixture_writer_produces_a_non_empty_file`
 Expected: FAIL to compile with `error[E0583]: file not found for module 'common'`. Rename it back before Step 4.
 
-- [ ] **Step 4: Run the smoke test to verify it passes**
+- [x] **Step 4: Run the smoke test to verify it passes**
 
 Run: `cargo test -p cirrus-core --test sources every_fixture_writer_produces_a_non_empty_file`
 Expected: PASS — `test every_fixture_writer_produces_a_non_empty_file ... ok`; `test result: ok. 1 passed`.
 
-- [ ] **Step 5: Run clippy**
+- [x] **Step 5: Run clippy**
 
 Run: `cargo clippy -p cirrus-core --all-targets -- -D warnings`
 Expected: `Finished` with no warnings.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/cirrus-core/tests/common/mod.rs crates/cirrus-core/tests/sources.rs
