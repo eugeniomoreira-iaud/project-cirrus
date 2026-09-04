@@ -3241,7 +3241,7 @@ git commit -m "test: add PotreeConverter compat fixture" -m "Co-Authored-By: Cla
 - Consumes: `format/` writers and `Octree` (tasks 2–7).
 - Produces: two criterion benchmarks. Benches cannot import test helpers, so each file carries its own complete octree writer.
 
-- [ ] **Step 1: Declare the benches**
+- [x] **Step 1: Declare the benches**
 
 Append to `crates/cirrus-core/Cargo.toml`:
 
@@ -3255,7 +3255,7 @@ name = "hierarchy"
 harness = false
 ```
 
-- [ ] **Step 2: Write the `read_node` benchmark**
+- [x] **Step 2: Write the `read_node` benchmark**
 
 Create `crates/cirrus-core/benches/read_node.rs`:
 
@@ -3370,7 +3370,7 @@ criterion_group!(benches, bench_read_node, bench_open);
 criterion_main!(benches);
 ```
 
-- [ ] **Step 3: Write the hierarchy expansion benchmark**
+- [x] **Step 3: Write the hierarchy expansion benchmark**
 
 Create `crates/cirrus-core/benches/hierarchy.rs`:
 
@@ -3520,7 +3520,7 @@ criterion_group!(benches, bench_expand_proxy_chunks);
 criterion_main!(benches);
 ```
 
-- [ ] **Step 4: Verify the benches compile and are lint-clean**
+- [x] **Step 4: Verify the benches compile and are lint-clean**
 
 ```powershell
 cargo bench -p cirrus-core --no-run
@@ -3529,7 +3529,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: both benchmark binaries build; clippy prints no warnings.
 
-- [ ] **Step 5: Create BENCH.md**
+- [x] **Step 5: Create BENCH.md**
 
 Create `BENCH.md`:
 
@@ -3569,7 +3569,7 @@ stabilise (spec §6).
 Benches added by later plans: `convert.rs` (10M synthetic points, plan 04).
 ````
 
-- [ ] **Step 6: Run the benchmarks and record the numbers**
+- [x] **Step 6: Run the benchmarks and record the numbers**
 
 ```powershell
 cargo bench -p cirrus-core
@@ -3577,7 +3577,7 @@ cargo bench -p cirrus-core
 
 Expected: criterion prints one block per benchmark, e.g. `read_node_50k    time:   [1.23 ms 1.25 ms 1.28 ms]`. Copy the three means into the `## Results` table in `BENCH.md`, filling the date, machine, and a `yes`/`no` in the Pass column against the target. If `read_node_50k` exceeds 2 ms or `open_single_node` exceeds 50 ms, record the number anyway and report it — do not tune the code inside this task.
 
-- [ ] **Step 7: Final verification of the whole plan**
+- [x] **Step 7: Final verification of the whole plan**
 
 ```powershell
 cargo test -p cirrus-core
@@ -3586,7 +3586,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: `format_roundtrip`, `reader`, and the unit tests all report `ok`; `potree_compat` reports `1 ignored`; clippy prints no warnings.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```powershell
 git add crates/cirrus-core/Cargo.toml crates/cirrus-core/benches BENCH.md
