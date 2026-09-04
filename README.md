@@ -52,7 +52,7 @@ Native storage: Potree 2.0 octree directory (`metadata.json`, `hierarchy.bin`,
 
 ## Building
 
-Requires stable Rust (1.80+).
+Requires stable Rust (1.85+).
 
 ```
 cargo build --release
