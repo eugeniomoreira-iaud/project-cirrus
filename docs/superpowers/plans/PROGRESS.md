@@ -6,12 +6,26 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 
-**Status:** 6 of 31 tasks done.
+## Overall
+
+```
+████░░░░░░░░░░░░░░░░  19%   6/31 tasks
+```
+
+| Plan | Progress | Done |
+|---|---|---|
+| 01 format and reader | `█████████████░░░░░░░` | 6/9 |
+| 02 point sources | `░░░░░░░░░░░░░░░░░░░░` | 0/7 |
+| 03 indexer and sampler | `░░░░░░░░░░░░░░░░░░░░` | 0/5 |
+| 04 pipeline and CLI | `░░░░░░░░░░░░░░░░░░░░` | 0/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
 (`git log --format='%h %ad' --date=format:'%Y-%m-%d %H:%M' -1`). Timestamps are
-local time. Leave a task `todo` until its tests and clippy are both green.
+local time. Leave a task `todo` until its tests and clippy are both green. Then
+redraw the bars: every bar is 20 cells wide, filled cells =
+`round(done / total * 20)`, using `█` for filled and `░` for empty. Update the
+overall bar, its percentage and count, and the row for the plan you touched.
 
 Every task ends with tests passing, clippy clean, and its own commit, so stopping
 between tasks always leaves the repo in a working state.
@@ -20,7 +34,7 @@ between tasks always leaves the repo in a working state.
 
 ## Plan 01 — Workspace, format types, reader
 
-File: `2026-09-04-cirrus-core-01-format-reader.md` · depends on: nothing
+`█████████████░░░░░░░` 6/9 · File: `2026-09-04-cirrus-core-01-format-reader.md` · depends on: nothing
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -36,7 +50,7 @@ File: `2026-09-04-cirrus-core-01-format-reader.md` · depends on: nothing
 
 ## Plan 02 — Point sources
 
-File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
+`░░░░░░░░░░░░░░░░░░░░` 0/7 · File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -50,7 +64,7 @@ File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
 
 ## Plan 03 — Chunk indexer and sampler
 
-File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
+`░░░░░░░░░░░░░░░░░░░░` 0/5 · File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -62,7 +76,7 @@ File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
 
 ## Plan 04 — Converter pipeline and CLI
 
-File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+`░░░░░░░░░░░░░░░░░░░░` 0/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
