@@ -1700,7 +1700,7 @@ git commit -m "feat: add hierarchy.bin encode and decode" -m "Co-Authored-By: Cl
 
 Recognition rules: `"position"` must be `int32` × 3 (otherwise `Error::Attr`); `"rgb"` is `uint16` × 3; `"intensity"` is `uint16` × 1; `"normal"` is `float` × 3. Any other attribute that is `float` × 1 becomes an extra; every other attribute is skipped but still advances the stride by its declared `size`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `crates/cirrus-core/src/format/layout.rs` containing *only* this test module for now:
 
@@ -1826,12 +1826,12 @@ pub mod metadata;
 pub mod node;
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib format::layout`
 Expected: FAIL to compile with `error[E0433]: failed to resolve: use of undeclared type 'RecordLayout'`.
 
-- [ ] **Step 3: Write the implementation**
+- [x] **Step 3: Write the implementation**
 
 Insert this above the `#[cfg(test)] mod tests` block in `crates/cirrus-core/src/format/layout.rs`:
 
@@ -1987,12 +1987,12 @@ impl RecordLayout {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib format::layout`
 Expected: PASS — `test result: ok. 5 passed; 0 failed`.
 
-- [ ] **Step 5: Verify the whole crate is green and lint-clean**
+- [x] **Step 5: Verify the whole crate is green and lint-clean**
 
 ```powershell
 cargo test -p cirrus-core
@@ -2001,7 +2001,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: all test binaries report `ok`; clippy prints no warnings.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add crates/cirrus-core/src/format
