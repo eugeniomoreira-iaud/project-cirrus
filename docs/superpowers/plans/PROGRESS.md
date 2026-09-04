@@ -9,13 +9,13 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-██████████░░░░░░░░░░  48%   15/31 tasks
+██████████░░░░░░░░░░  52%   16/31 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
 | 01 format and reader | `████████████████████` | 9/9 |
-| 02 point sources | `█████████████████░░░` | 6/7 |
+| 02 point sources | `████████████████████` | 7/7 |
 | 03 indexer and sampler | `░░░░░░░░░░░░░░░░░░░░` | 0/5 |
 | 04 pipeline and CLI | `░░░░░░░░░░░░░░░░░░░░` | 0/10 |
 
@@ -50,7 +50,7 @@ between tasks always leaves the repo in a working state.
 
 ## Plan 02 — Point sources
 
-`█████████████████░░░` 6/7 · File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
+`████████████████████` 7/7 · File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -60,7 +60,7 @@ between tasks always leaves the repo in a working state.
 | 4 | `E57Source` — per-scan pose, posed bounds union | done | `d6d58ba` | 2026-09-04 11:41 |
 | 5 | `PlySource` — own PLY reader, binary and ASCII paths | done | `ad645ef` | 2026-09-04 12:12 |
 | 6 | `open_source` extension dispatch | done | `931a3ec` | 2026-09-04 14:00 |
-| 7 | Cross-format attribute intersection with a captured warning | todo | | |
+| 7 | Cross-format attribute intersection with a captured warning | done | `6d601f1` | 2026-09-04 14:33 |
 
 ## Plan 03 — Chunk indexer and sampler
 

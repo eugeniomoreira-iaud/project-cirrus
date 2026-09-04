@@ -2853,7 +2853,7 @@ Spec §6 requires an integration test proving that "multi-file merge with mismat
 - Consumes: `cirrus_core::source::{open_source, AttributeSet, SourceInfo}`; the `log` crate (a `[dependencies]` entry of the package, so integration tests link it).
 - Produces: nothing — this is the last task.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `crates/cirrus-core/tests/sources.rs`:
 
@@ -2970,26 +2970,26 @@ fn a_missing_attribute_is_dropped_across_formats_and_warned_about() {
 }
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `cargo test -p cirrus-core --test sources a_missing_attribute_is_dropped`
 Expected: FAIL to compile with `error[E0432]: unresolved import 'cirrus_core::source::AttributeSet'` if the import line is missing, otherwise FAIL at runtime with `assertion 'left == right' failed: expected exactly one rgb warning naming the PLY file, got []` when the warning does not name the file.
 
-- [ ] **Step 3: Confirm no production change is needed**
+- [x] **Step 3: Confirm no production change is needed**
 
 `AttributeSet::intersect` from Task 1 already warns through `keep_flag`, naming the first file that lacks the attribute. Because the PLY is the only file without colour, that is the PLY path. If the assertion fails, fix `keep_flag` — do not weaken the assertion.
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [x] **Step 4: Run the test to verify it passes**
 
 Run: `cargo test -p cirrus-core --test sources a_missing_attribute_is_dropped`
 Expected: PASS — `a_missing_attribute_is_dropped_across_formats_and_warned_about ... ok`; `test result: ok. 1 passed`.
 
-- [ ] **Step 5: Run the whole crate suite and clippy**
+- [x] **Step 5: Run the whole crate suite and clippy**
 
 Run: `cargo test -p cirrus-core` then `cargo clippy -p cirrus-core --all-targets -- -D warnings`
 Expected: all unit tests and all `tests/sources.rs` tests green (17 integration tests: 1 fixture smoke, 4 LAS/LAZ, 2 E57, 5 PLY, 1 dispatch, 1 attribute drop, plus the helpers' assertions); clippy `Finished` with no warnings.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/cirrus-core/tests/sources.rs
