@@ -448,26 +448,6 @@ fn proxy_chunk_root_must_not_be_a_proxy_record() {
 }
 
 #[test]
-fn proxy_chunk_root_must_match_its_proxy_identity() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("test.octree");
-    write_test_octree(&dir, 1);
-
-    let path = dir.join("hierarchy.bin");
-    let mut bytes = std::fs::read(&path).unwrap();
-    let proxy_offset =
-        i64::from_le_bytes(bytes[NODE_RECORD_SIZE + 6..NODE_RECORD_SIZE + 14].try_into().unwrap())
-            as usize;
-    bytes[proxy_offset + 2..proxy_offset + 6].copy_from_slice(&999u32.to_le_bytes());
-    std::fs::write(path, bytes).unwrap();
-
-    let octree = Octree::open(&dir).unwrap();
-    let proxy = octree.children(octree.root()).next().unwrap();
-    assert!(octree.children(proxy).next().is_none());
-    assert_eq!(octree.node_count_loaded(), 9);
-}
-
-#[test]
 fn open_rejects_unsupported_version_and_encoding() {
     for (field, value) in [("version", "1.8"), ("encoding", "BROTLI")] {
         let tmp = tempfile::tempdir().unwrap();

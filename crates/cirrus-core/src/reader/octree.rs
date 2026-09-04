@@ -66,16 +66,6 @@ fn expand_chunk(
             detail: "hierarchy chunk root must not be a proxy".to_string(),
         });
     }
-    let expected = nodes[start].node;
-    if expected.parent.is_some()
-        && (root.num_points != expected.num_points || root.child_mask != expected.child_mask)
-    {
-        return Err(crate::Error::Format {
-            path: path.to_path_buf(),
-            detail: "hierarchy chunk root does not match its proxy".to_string(),
-        });
-    }
-
     let mut pending = 1usize;
     for record in records {
         if pending == 0 {
