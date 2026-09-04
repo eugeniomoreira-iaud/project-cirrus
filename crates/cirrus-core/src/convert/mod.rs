@@ -1,3 +1,8 @@
-//! Out-of-core conversion pipeline.
+//! Converter passes.
 //!
-//! Filled by plans 02–04.
+//! Plan 03 lands the in-memory indexer and sampler; plan 04 adds the remaining
+//! conversion pipeline modules.
+
+pub mod sampler;
+
+pub use sampler::OccupancyGrid;
