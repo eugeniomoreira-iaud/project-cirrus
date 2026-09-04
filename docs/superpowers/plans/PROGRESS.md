@@ -1,0 +1,98 @@
+# cirrus-core Implementation Progress
+
+Tracker for the four `cirrus-core` plans. One row per task. Read the shared
+contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
+
+**Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
+Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
+
+**Status:** 4 of 31 tasks done.
+
+**How to update this file:** when a task's commit lands, set its status to `done`,
+paste the short SHA, and record the commit's own timestamp
+(`git log --format='%h %ad' --date=format:'%Y-%m-%d %H:%M' -1`). Timestamps are
+local time. Leave a task `todo` until its tests and clippy are both green.
+
+Every task ends with tests passing, clippy clean, and its own commit, so stopping
+between tasks always leaves the repo in a working state.
+
+---
+
+## Plan 01 — Workspace, format types, reader
+
+File: `2026-09-04-cirrus-core-01-format-reader.md` · depends on: nothing
+
+| # | Task | Status | Commit | Completed |
+|---|---|---|---|---|
+| 1 | Toolchain and workspace scaffold | done | `b3d6912` | 2026-09-04 01:30 |
+| 2 | `format/node.rs` — node ids, boxes, node snapshot | done | `ad9c159` | 2026-09-04 01:33 |
+| 3 | `format/metadata.rs` — metadata.json, fingerprints, quantizer | done | `dfe99f7` | 2026-09-04 01:38 |
+| 4 | `format/hierarchy.rs` — records, chunking, `encode_hierarchy` | done | `354536c` | 2026-09-04 01:41 |
+| 5 | `format/layout.rs` — byte layout of one point record | todo | | |
+| 6 | `reader/node_data.rs` — deinterleave one node | todo | | |
+| 7 | `reader/octree.rs` — open, lazy hierarchy, read, traverse | todo | | |
+| 8 | PotreeConverter compatibility fixture (read direction) | todo | | |
+| 9 | Read benchmarks and `BENCH.md` | todo | | |
+
+## Plan 02 — Point sources
+
+File: `2026-09-04-cirrus-core-02-sources.md` · depends on: plan 01
+
+| # | Task | Status | Commit | Completed |
+|---|---|---|---|---|
+| 1 | Source abstraction — `SourceInfo`, `PointBatch`, `PointSource`, `AttributeSet` | todo | | |
+| 2 | Shared test fixture writers | todo | | |
+| 3 | `LasSource` — LAS/LAZ reader and Extra Bytes VLR parser | todo | | |
+| 4 | `E57Source` — per-scan pose, posed bounds union | todo | | |
+| 5 | `PlySource` — own PLY reader, binary and ASCII paths | todo | | |
+| 6 | `open_source` extension dispatch | todo | | |
+| 7 | Cross-format attribute intersection with a captured warning | todo | | |
+
+## Plan 03 — Chunk indexer and sampler
+
+File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
+
+| # | Task | Status | Commit | Completed |
+|---|---|---|---|---|
+| 1 | Occupancy grid | todo | | |
+| 2 | `ChunkNode` and top-down split | todo | | |
+| 3 | Bottom-up sampling and `index_chunk` | todo | | |
+| 4 | Property-based invariants | todo | | |
+| 5 | Wire-up and quality gate | todo | | |
+
+## Plan 04 — Converter pipeline and CLI
+
+File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+
+| # | Task | Status | Commit | Completed |
+|---|---|---|---|---|
+| 1 | Progress reporting and cancellation | todo | | |
+| 2 | Pass 1 — bounds, scale and spacing | todo | | |
+| 3 | Pass 2 — chunking sources into a grid of temp files | todo | | |
+| 4 | Serial `octree.bin` writer thread | todo | | |
+| 5 | Pass 3 — memory-gated parallel chunk indexing | todo | | |
+| 6 | Pass 4 — upper tree, hierarchy and finalize | todo | | |
+| 7 | `convert()` orchestration and integration tests | todo | | |
+| 8 | Cache policy | todo | | |
+| 9 | `cirrus-convert` CLI | todo | | |
+| 10 | Convert benchmark, Potree compatibility docs, done criteria | todo | | |
+
+---
+
+## Milestones
+
+| After | You can |
+|---|---|
+| Plan 01 task 7 | Open any Potree 2.0 octree and read its points |
+| Plan 01 task 9 | Reader is benchmarked against the under-50-ms open target |
+| Plan 02 | Read LAS, LAZ, E57 and PLY into a common point batch |
+| Plan 03 | Build and sample an octree for one chunk in memory |
+| Plan 04 task 7 | Convert a real file end to end and reopen the result |
+| Plan 04 task 10 | Definition of done in spec section 7 is met |
+
+## Resuming in a fresh session
+
+Point the session at the plan file and the task number from the first `todo` row
+above. Each task section is self-contained: it lists its files, the code, the
+test code, the commands with expected output, and its commit. A task's
+`- [x]` checkboxes inside the plan file mirror the status here.
