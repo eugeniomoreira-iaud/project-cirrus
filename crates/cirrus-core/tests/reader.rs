@@ -422,3 +422,68 @@ fn simultaneous_proxy_expansion_keeps_child_order_and_count_stable() {
     }
     assert_eq!(octree.node_count_loaded(), 11);
 }
+
+#[test]
+fn proxy_chunk_root_must_not_be_a_proxy_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("test.octree");
+    write_test_octree(&dir, 1);
+
+    let path = dir.join("hierarchy.bin");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let first_chunk = NODE_RECORD_SIZE * 2;
+    let leaf_chunk_offset =
+        i64::from_le_bytes(bytes[first_chunk + 6..first_chunk + 14].try_into().unwrap()) as usize;
+    bytes[leaf_chunk_offset] = 2;
+    std::fs::write(path, bytes).unwrap();
+
+    let octree = Octree::open(&dir).unwrap();
+    let leaf_proxy = octree.children(octree.root()).nth(1).unwrap();
+    let before = octree.node(leaf_proxy);
+    let count_before = octree.node_count_loaded();
+    let err = octree.read_node(leaf_proxy).unwrap_err();
+    assert!(matches!(err, cirrus_core::Error::Format { .. }), "got {err:?}");
+    assert_eq!(octree.node(leaf_proxy), before);
+    assert_eq!(octree.node_count_loaded(), count_before);
+}
+
+#[test]
+fn proxy_chunk_root_must_match_its_proxy_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("test.octree");
+    write_test_octree(&dir, 1);
+
+    let path = dir.join("hierarchy.bin");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let proxy_offset =
+        i64::from_le_bytes(bytes[NODE_RECORD_SIZE + 6..NODE_RECORD_SIZE + 14].try_into().unwrap())
+            as usize;
+    bytes[proxy_offset + 2..proxy_offset + 6].copy_from_slice(&999u32.to_le_bytes());
+    std::fs::write(path, bytes).unwrap();
+
+    let octree = Octree::open(&dir).unwrap();
+    let proxy = octree.children(octree.root()).next().unwrap();
+    assert!(octree.children(proxy).next().is_none());
+    assert_eq!(octree.node_count_loaded(), 9);
+}
+
+#[test]
+fn open_rejects_unsupported_version_and_encoding() {
+    for (field, value) in [("version", "1.8"), ("encoding", "BROTLI")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("test.octree");
+        write_test_octree(&dir, 1);
+
+        let path = dir.join("metadata.json");
+        let mut metadata = Metadata::read(&path).unwrap();
+        match field {
+            "version" => metadata.version = value.to_string(),
+            "encoding" => metadata.encoding = value.to_string(),
+            _ => unreachable!(),
+        }
+        metadata.write(&path).unwrap();
+
+        let err = Octree::open(&dir).unwrap_err();
+        assert!(matches!(err, cirrus_core::Error::Format { .. }), "{field}: {err:?}");
+    }
+}

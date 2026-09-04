@@ -56,6 +56,26 @@ fn expand_chunk(
     records: &[NodeRecord],
     path: &Path,
 ) -> crate::Result<()> {
+    let root = records.first().ok_or_else(|| crate::Error::Format {
+        path: path.to_path_buf(),
+        detail: "hierarchy chunk has no root record".to_string(),
+    })?;
+    if root.node_type == NodeType::Proxy {
+        return Err(crate::Error::Format {
+            path: path.to_path_buf(),
+            detail: "hierarchy chunk root must not be a proxy".to_string(),
+        });
+    }
+    let expected = nodes[start].node;
+    if expected.parent.is_some()
+        && (root.num_points != expected.num_points || root.child_mask != expected.child_mask)
+    {
+        return Err(crate::Error::Format {
+            path: path.to_path_buf(),
+            detail: "hierarchy chunk root does not match its proxy".to_string(),
+        });
+    }
+
     let mut pending = 1usize;
     for record in records {
         if pending == 0 {
@@ -163,7 +183,20 @@ fn hierarchy_chunk_range(
 impl Octree {
     /// Reads `metadata.json` and the first hierarchy chunk, and memory-maps `octree.bin`.
     pub fn open(dir: &Path) -> crate::Result<Self> {
-        let metadata = Metadata::read(&dir.join("metadata.json"))?;
+        let metadata_path = dir.join("metadata.json");
+        let metadata = Metadata::read(&metadata_path)?;
+        if metadata.version != "2.0" {
+            return Err(crate::Error::Format {
+                path: metadata_path,
+                detail: format!("unsupported Potree version {:?}", metadata.version),
+            });
+        }
+        if metadata.encoding != "DEFAULT" {
+            return Err(crate::Error::Format {
+                path: metadata_path,
+                detail: format!("unsupported Potree encoding {:?}", metadata.encoding),
+            });
+        }
         let layout = RecordLayout::from_attributes(&metadata.attributes)?;
         let quantizer = Quantizer::from_metadata(&metadata);
 

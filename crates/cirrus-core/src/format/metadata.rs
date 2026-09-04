@@ -126,9 +126,12 @@ pub struct SourceFingerprint {
 /// Canonical path as a string with forward slashes, without the Windows `\\?\` prefix.
 fn normalize_path(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
-    match s.strip_prefix("//?/") {
-        Some(rest) => rest.to_string(),
-        None => s,
+    match s.strip_prefix("//?/UNC/") {
+        Some(rest) => format!("//{rest}"),
+        None => match s.strip_prefix("//?/") {
+            Some(rest) => rest.to_string(),
+            None => s,
+        },
     }
 }
 
@@ -334,6 +337,14 @@ mod tests {
         let fp = SourceFingerprint::of(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(!fp.matches_disk());
+    }
+
+    #[test]
+    fn normalize_path_preserves_extended_unc_authority() {
+        assert_eq!(
+            normalize_path(std::path::Path::new(r"\\?\UNC\server\share\cloud.laz")),
+            "//server/share/cloud.laz"
+        );
     }
 
     #[test]
