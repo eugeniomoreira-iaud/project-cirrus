@@ -112,7 +112,7 @@ Tests assert that (it is what §2.4 "passing a Poisson-disk-like grid test at sp
 - Consumes: `crate::format::node::Aabb` — `Aabb::new`, `Aabb::size`.
 - Produces: `pub const GRID_SIZE: usize = 128;`, `pub struct OccupancyGrid` with `new()`, `clear(&mut self)`, `try_occupy(&mut self, bbox: &Aabb, local_pos: [f64; 3]) -> bool`, and `impl Default`.
 
-- [ ] **Step 1: Wire the module in so the file compiles**
+- [x] **Step 1: Wire the module in so the file compiles**
 
 Plan 01 left `crates/cirrus-core/src/convert/mod.rs` as a placeholder. Overwrite it with exactly:
 
@@ -132,7 +132,7 @@ Then confirm `src/lib.rs` declares the module:
 Run: `grep -n "pub mod convert;" crates/cirrus-core/src/lib.rs`
 Expected: one line, e.g. `12:pub mod convert;`. If the grep prints nothing, add `pub mod convert;` to `src/lib.rs` directly after the `pub mod source;` line.
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 Create `crates/cirrus-core/src/convert/sampler.rs` containing only the test module for now:
 
@@ -201,12 +201,12 @@ mod tests {
 }
 ```
 
-- [ ] **Step 3: Run the tests to verify they fail**
+- [x] **Step 3: Run the tests to verify they fail**
 
 Run: `cargo test -p cirrus-core --lib convert::sampler`
 Expected: FAIL to compile, `error[E0425]: cannot find value `GRID_SIZE` in this scope` and `error[E0433]: failed to resolve: use of undeclared type `OccupancyGrid``.
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Prepend to `crates/cirrus-core/src/convert/sampler.rs`, above the test module:
 
@@ -279,17 +279,17 @@ impl Default for OccupancyGrid {
 
 The `for axis in 0..3` loop folds `ix * 128 * 128 + iy * 128 + iz` via Horner, which is the linear index the spec requires.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `cargo test -p cirrus-core --lib convert::sampler`
 Expected: PASS — `test result: ok. 6 passed; 0 failed; 0 ignored`.
 
-- [ ] **Step 6: Lint**
+- [x] **Step 6: Lint**
 
 Run: `cargo clippy --all-targets -- -D warnings`
 Expected: `Finished` with no warnings emitted.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add crates/cirrus-core/src/convert/mod.rs crates/cirrus-core/src/convert/sampler.rs crates/cirrus-core/src/lib.rs
