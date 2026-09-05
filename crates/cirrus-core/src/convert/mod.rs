@@ -4,6 +4,7 @@
 //! chunker, writer, merge, progress and cache modules alongside them.
 
 pub(crate) mod bounds;
+pub(crate) mod chunker;
 pub mod indexer;
 pub mod progress;
 pub mod sampler;
