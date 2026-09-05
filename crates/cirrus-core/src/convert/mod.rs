@@ -6,6 +6,7 @@
 pub(crate) mod bounds;
 pub(crate) mod chunker;
 pub mod indexer;
+pub(crate) mod merge;
 pub mod progress;
 pub mod sampler;
 pub(crate) mod writer;
