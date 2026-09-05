@@ -396,6 +396,100 @@ mod tests {
         assert!(calls.load(Ordering::Relaxed) > after_first);
     }
 
+    #[test]
+    fn repeated_proxy_range_is_reconverted_without_hanging() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("cycle.las");
+        let point = crate::convert::test_support::TestPt {
+            xyz: [1.0, 2.0, 3.0],
+            rgb: [100, 200, 300],
+            intensity: 400,
+        };
+        write_test_las(&src, &vec![point; 10_001]);
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let octree = open_or_convert(&src, None, &|_| {}, &cancel).unwrap();
+        let output = octree_path_for(&src);
+        drop(octree);
+        repeat_a_later_proxy_range(&output);
+
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "convert::cache::tests::repeated_proxy_range_worker",
+                "--ignored",
+            ])
+            .env("CIRRUS_TEST_REPEATED_PROXY_CACHE", &output)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("cache validation did not finish within 2 seconds");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(status.success(), "cache validation worker failed: {status}");
+
+        let calls = AtomicUsize::new(0);
+        let sink = |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+        };
+        let octree = open_or_convert(&src, None, &sink, &cancel).unwrap();
+        assert_eq!(octree.metadata().points, 10_001);
+        assert!(calls.load(Ordering::Relaxed) > 0);
+    }
+
+    #[test]
+    #[ignore]
+    fn repeated_proxy_range_worker() {
+        let Some(output) = std::env::var_os("CIRRUS_TEST_REPEATED_PROXY_CACHE") else {
+            return;
+        };
+        assert!(!cache_is_valid(Path::new(&output)));
+    }
+
+    fn repeat_a_later_proxy_range(output: &Path) {
+        use crate::format::hierarchy::{NodeRecord, NODE_RECORD_SIZE};
+        use crate::format::node::NodeType;
+
+        let metadata =
+            crate::format::metadata::Metadata::read(&output.join("metadata.json")).unwrap();
+        let path = output.join("hierarchy.bin");
+        let mut bytes = std::fs::read(&path).unwrap();
+        let first_proxy = bytes[..metadata.hierarchy.first_chunk_size as usize]
+            .chunks_exact(NODE_RECORD_SIZE)
+            .map(|bytes| NodeRecord::decode(bytes.try_into().unwrap()).unwrap())
+            .find(|record| record.node_type == NodeType::Proxy)
+            .expect("deep tree must have a proxy in its first chunk");
+        let later_start = first_proxy.byte_offset as usize;
+        let later_end = later_start + first_proxy.byte_size as usize;
+        let relative_proxy = bytes[later_start..later_end]
+            .chunks_exact(NODE_RECORD_SIZE)
+            .position(|bytes| {
+                NodeRecord::decode(bytes.try_into().unwrap())
+                    .unwrap()
+                    .node_type
+                    == NodeType::Proxy
+            })
+            .expect("second hierarchy chunk must contain another proxy");
+        let record_start = later_start + relative_proxy * NODE_RECORD_SIZE;
+        let mut repeated = NodeRecord::decode(
+            (&bytes[record_start..record_start + NODE_RECORD_SIZE])
+                .try_into()
+                .unwrap(),
+        )
+        .unwrap();
+        repeated.byte_offset = first_proxy.byte_offset;
+        repeated.byte_size = first_proxy.byte_size;
+        bytes[record_start..record_start + NODE_RECORD_SIZE].copy_from_slice(&repeated.encode());
+        std::fs::write(path, bytes).unwrap();
+    }
+
     fn options(source: &Path, output: &Path, spacing: Option<f64>, force: bool) -> ConvertOptions {
         ConvertOptions {
             inputs: vec![source.to_path_buf()],

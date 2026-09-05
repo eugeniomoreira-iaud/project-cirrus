@@ -400,8 +400,26 @@ impl Octree {
     /// Validates every hierarchy chunk and node byte range without decoding points.
     pub(crate) fn validate_storage(&self) -> crate::Result<()> {
         let mut stack = vec![self.root()];
+        let mut proxy_ranges = std::collections::HashSet::new();
         let mut points = 0u64;
         while let Some(id) = stack.pop() {
+            let proxy_range = {
+                let nodes = self.nodes.read().unwrap();
+                let node = nodes[id.0 as usize].node;
+                (node.parent.is_some() && node.node_type == NodeType::Proxy)
+                    .then_some((node.byte_offset, node.byte_size))
+            };
+            if let Some(range) = proxy_range {
+                if !proxy_ranges.insert(range) {
+                    return Err(crate::Error::Format {
+                        path: self.dir.join("hierarchy.bin"),
+                        detail: format!(
+                            "repeated hierarchy proxy range ({}, {})",
+                            range.0, range.1
+                        ),
+                    });
+                }
+            }
             self.ensure_expanded(id)?;
             let (node, children) = {
                 let nodes = self.nodes.read().unwrap();
