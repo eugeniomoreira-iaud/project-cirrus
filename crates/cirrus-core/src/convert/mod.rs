@@ -14,17 +14,26 @@ pub(crate) mod writer;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use chunker::choose_chunk_level;
 pub use indexer::{index_chunk, sample_children_into, ChunkNode, IndexParams};
 pub use progress::{CancelToken, Pass, Progress, ProgressFn};
 pub use sampler::OccupancyGrid;
 
-use crate::convert::chunker::ChunkResult;
+use crate::convert::bounds::{choose_scale, choose_spacing, compute_bounds_with_batch_size};
+use crate::convert::chunker::{chunk_sources, ChunkLimits, ChunkResult};
+use crate::convert::merge::{
+    build_upper_tree_with_grid, estimate_upper_tree_memory_with_grid, fill_ranges, finalize,
+    graft_chunk_trees, sum_points, write_upper_tree,
+};
 use crate::convert::progress::{check_cancel, ProgressTracker};
+use crate::convert::sampler::GridConfig;
+use crate::convert::writer::OctreeWriter;
 use crate::convert::writer::{write_node, WriteJob, WRITER_BUFFER_CAPACITY};
 use crate::format::hierarchy::TreeNode;
 use crate::format::layout::RecordLayout;
-use crate::format::metadata::Quantizer;
+use crate::format::metadata::{BoundingBox, HierarchyInfo, Metadata, Quantizer, SourceFingerprint};
 use crate::format::node::Aabb;
+use crate::source::{open_source, AttributeSet, PointSource, SourceInfo};
 use crate::{Error, Result};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -35,12 +44,11 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Byte-range sentinel used until the writer map is applied in pass 4.
-#[allow(dead_code)]
 pub(crate) const UNSET: i64 = i64::MIN;
 
+#[cfg(test)]
 const OCCUPANCY_GRID_BYTES: u64 = (sampler::GRID_SIZE as u64).pow(3) / 8;
 
-#[allow(dead_code)]
 pub(crate) fn skeleton_node(num_points: u32) -> TreeNode {
     TreeNode {
         num_points,
@@ -194,7 +202,6 @@ impl Drop for MemoryReservation {
 
 /// Pass-3 output. Root record allocations remain live until pass 4.
 #[derive(Debug)]
-#[allow(dead_code)]
 pub(crate) struct ChunkTrees {
     pub skeletons: HashMap<String, TreeNode>,
     pub roots: HashMap<String, ChunkNode>,
@@ -332,7 +339,17 @@ fn max_chunk_nodes(points: u64, level: u32) -> u64 {
 
 /// Conservative peak for one chunk, excluding the separately charged writer
 /// buffer. It scales with the actual record stride and only this chunk's bytes.
+#[cfg(test)]
 fn estimate_chunk_memory(points: usize, file_bytes: usize, level: u32) -> u64 {
+    estimate_chunk_memory_with_grid(points, file_bytes, level, OCCUPANCY_GRID_BYTES)
+}
+
+fn estimate_chunk_memory_with_grid(
+    points: usize,
+    file_bytes: usize,
+    level: u32,
+    occupancy_grid_bytes: u64,
+) -> u64 {
     let params = IndexParams::default();
     let remaining_levels = params.max_level.saturating_sub(level) as u64;
     let raw = file_bytes as u64;
@@ -366,7 +383,7 @@ fn estimate_chunk_memory(points: usize, file_bytes: usize, level: u32) -> u64 {
 
     record_vectors
         .saturating_add(scratch)
-        .saturating_add(OCCUPANCY_GRID_BYTES)
+        .saturating_add(occupancy_grid_bytes)
         .saturating_add(structures)
         .saturating_add(writer_and_names)
         .saturating_add(output_maps)
@@ -389,12 +406,38 @@ fn chunk_metadata_bytes(chunks: &ChunkResult) -> u64 {
         .saturating_add(borrowed_worklist)
 }
 
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn index_chunks(
     chunks: &ChunkResult,
     cube_local: &Aabb,
     layout: &RecordLayout,
     quantizer: &Quantizer,
+    tx: &SyncSender<WriteJob>,
+    budget: u64,
+    progress: ProgressFn,
+    cancel: &CancelToken,
+) -> Result<ChunkTrees> {
+    index_chunks_with_grid(
+        chunks,
+        cube_local,
+        layout,
+        quantizer,
+        GridConfig::default(),
+        tx,
+        budget,
+        progress,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn index_chunks_with_grid(
+    chunks: &ChunkResult,
+    cube_local: &Aabb,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+    grid_config: GridConfig,
     tx: &SyncSender<WriteJob>,
     budget: u64,
     progress: ProgressFn,
@@ -428,7 +471,12 @@ fn index_chunks(
             path: path.clone(),
             detail: format!("chunk point count {points} does not fit usize"),
         })?;
-        let need = estimate_chunk_memory(points_usize, file_bytes, chunks.level);
+        let need = estimate_chunk_memory_with_grid(
+            points_usize,
+            file_bytes,
+            chunks.level,
+            grid_config.bytes(),
+        );
         let reservation = gate.acquire_reservation(need)?;
         check_cancel(cancel)?;
 
@@ -441,6 +489,7 @@ fn index_chunks(
             chunks.level,
             layout,
             quantizer,
+            grid_config,
             tx,
             &mut writer_usage,
         );
@@ -513,18 +562,20 @@ fn index_one_chunk(
     level: u32,
     layout: &RecordLayout,
     quantizer: &Quantizer,
+    grid_config: GridConfig,
     tx: &SyncSender<WriteJob>,
     writer_usage: &mut WriterUsage,
 ) -> Result<(TreeNode, ChunkNode)> {
     let records = read_chunk_exact(path, file_bytes)?;
     let bbox = node_bbox(cube_local, name)?;
-    let mut node = index_chunk(
+    let mut node = indexer::index_chunk_with_grid(
         records,
         bbox,
         level,
         layout,
         quantizer,
         IndexParams::default(),
+        grid_config,
     );
 
     let mut skeleton = skeleton_node(0);
@@ -602,6 +653,389 @@ fn emit_subtree(
         }
     }
     Ok(tree)
+}
+
+/// Hierarchy chunking depth written to `hierarchy.bin`.
+const STEP_SIZE: u32 = 5;
+
+/// Inputs and resource limits for one conversion.
+#[derive(Debug, Clone)]
+pub struct ConvertOptions {
+    pub inputs: Vec<PathBuf>,
+    pub output: PathBuf,
+    pub spacing: Option<f64>,
+    pub memory_budget: Option<u64>,
+    pub threads: Option<usize>,
+    pub force: bool,
+}
+
+/// Summary of a published octree.
+#[derive(Debug, Clone)]
+pub struct ConvertReport {
+    pub points: u64,
+    pub nodes: u64,
+    pub depth: u32,
+    pub output: PathBuf,
+}
+
+fn partial_dir_of(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(".partial");
+    PathBuf::from(path)
+}
+
+fn default_memory_budget() -> u64 {
+    let system = sysinfo::System::new_all();
+    ((system.total_memory() as f64) * 0.6) as u64
+}
+
+fn option_error(path: &Path, detail: impl Into<String>) -> Error {
+    Error::Format {
+        path: path.to_path_buf(),
+        detail: detail.into(),
+    }
+}
+
+fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
+    if path.exists() {
+        return std::fs::canonicalize(path);
+    }
+    let parent = path
+        .parent()
+        .filter(|value| !value.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let parent = std::fs::canonicalize(parent)?;
+    match path.file_name() {
+        Some(name) => Ok(parent.join(name)),
+        None => Ok(parent),
+    }
+}
+
+fn validate_options(opts: &ConvertOptions) -> Result<(PathBuf, u64)> {
+    if opts.inputs.is_empty() {
+        return Err(Error::Source {
+            file: PathBuf::new(),
+            offset: 0,
+            detail: "no input files given".to_string(),
+        });
+    }
+    if opts.output.extension().and_then(|value| value.to_str()) != Some("octree") {
+        return Err(option_error(
+            &opts.output,
+            "output path must end with .octree",
+        ));
+    }
+    if matches!(opts.threads, Some(0)) {
+        return Err(option_error(
+            &opts.output,
+            "thread count must be greater than zero",
+        ));
+    }
+    if let Some(spacing) = opts.spacing {
+        if !spacing.is_finite() || spacing <= 0.0 {
+            return Err(option_error(
+                &opts.output,
+                "spacing must be finite and greater than zero",
+            ));
+        }
+    }
+    let budget = opts.memory_budget.unwrap_or_else(default_memory_budget);
+    if budget == 0 {
+        return Err(Error::OutOfMemory { needed: 1, budget });
+    }
+
+    let output = resolved_path(&opts.output)?;
+    let partial = resolved_path(&partial_dir_of(&opts.output))?;
+    if output == partial {
+        return Err(option_error(
+            &opts.output,
+            "output and partial paths resolve to the same location",
+        ));
+    }
+    for input in &opts.inputs {
+        if !input.is_file() {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("input file not found: {}", input.display()),
+            )));
+        }
+        let input = std::fs::canonicalize(input)?;
+        if input.starts_with(&output) || input.starts_with(&partial) {
+            return Err(option_error(
+                &opts.output,
+                format!("input {} is inside converter output", input.display()),
+            ));
+        }
+    }
+    Ok((partial, budget))
+}
+
+fn chunk_limits(
+    budget: u64,
+    source_count: usize,
+    infos: &[SourceInfo],
+    layout: &RecordLayout,
+) -> ChunkLimits {
+    let mut limits = ChunkLimits::default();
+    let per_source = budget / source_count.max(1) as u64;
+    let half = per_source / 2;
+    limits.buffer_bytes = limits
+        .buffer_bytes
+        .min(usize::try_from(half).unwrap_or(usize::MAX))
+        .max(layout.record_size);
+
+    // PointBatch owns global f64 xyz plus every attribute decoded by its source;
+    // AttributeSet::apply drops non-intersection attributes only afterward.
+    // Reader decoder buffers, compression state, Rayon stacks, allocator
+    // bookkeeping, file objects, and OS buffers are outside this model.
+    let normalized_point_bytes = infos
+        .iter()
+        .map(|info| {
+            24u64
+                .saturating_add(if info.has_rgb { 6 } else { 0 })
+                .saturating_add(if info.has_intensity { 2 } else { 0 })
+                .saturating_add(if info.has_normals { 12 } else { 0 })
+                .saturating_add((info.extras.len() as u64).saturating_mul(4))
+        })
+        .max()
+        .unwrap_or(24);
+    let batch_points = half / normalized_point_bytes.max(1);
+    limits.batch_size = limits
+        .batch_size
+        .min(usize::try_from(batch_points).unwrap_or(usize::MAX))
+        .max(1);
+    limits
+}
+
+fn prepare_output(opts: &ConvertOptions, partial: &Path) -> Result<PathBuf> {
+    if partial.exists() || opts.output.exists() {
+        if !opts.force {
+            let existing = if opts.output.exists() {
+                &opts.output
+            } else {
+                partial
+            };
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} already exists (pass --force to replace it)",
+                    existing.display()
+                ),
+            )));
+        }
+        remove_existing(partial)?;
+        remove_existing(&opts.output)?;
+    }
+    let chunks_dir = partial.join("tmp").join("chunks");
+    std::fs::create_dir_all(&chunks_dir)?;
+    Ok(chunks_dir)
+}
+
+fn remove_existing(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)?;
+    } else if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+/// Converts one or more supported point files into a Potree 2.0 octree.
+///
+/// Once conversion creates `<output>.partial`, every error leaves it in place.
+/// Publication is the final rename.
+pub fn convert(
+    opts: &ConvertOptions,
+    progress: ProgressFn,
+    cancel: &CancelToken,
+) -> Result<ConvertReport> {
+    let (partial, budget) = validate_options(opts)?;
+    let mut builder = rayon::ThreadPoolBuilder::new();
+    if let Some(threads) = opts.threads {
+        builder = builder.num_threads(threads);
+    }
+    let pool = builder
+        .build()
+        .map_err(|error| Error::Io(std::io::Error::other(error)))?;
+    pool.install(|| convert_in_pool(opts, &partial, budget, progress, cancel))
+}
+
+fn convert_in_pool(
+    opts: &ConvertOptions,
+    partial: &Path,
+    budget: u64,
+    progress: ProgressFn,
+    cancel: &CancelToken,
+) -> Result<ConvertReport> {
+    let chunks_dir = prepare_output(opts, partial)?;
+    check_cancel(cancel)?;
+    let mut sources: Vec<Box<dyn PointSource>> = opts
+        .inputs
+        .iter()
+        .map(|path| open_source(path))
+        .collect::<Result<Vec<_>>>()?;
+    let infos: Vec<SourceInfo> = sources.iter().map(|source| source.info().clone()).collect();
+    let attrs = AttributeSet::intersect(&infos);
+    let mut attributes = attrs.to_attributes();
+    let layout = RecordLayout::from_attributes(&attributes)?;
+
+    let limits = chunk_limits(budget, sources.len(), &infos, &layout);
+    let bounds = compute_bounds_with_batch_size(&mut sources, limits.batch_size, progress, cancel)?;
+    check_cancel(cancel)?;
+    let edge = bounds.cube.size()[0];
+    if !edge.is_finite() || edge < 0.0 {
+        return Err(option_error(
+            &opts.output,
+            "input bounds do not form a finite cube",
+        ));
+    }
+    let quantizer = Quantizer {
+        offset: bounds.cube.min,
+        scale: choose_scale(edge),
+    };
+    for axis in 0..3 {
+        let span = (bounds.tight.max[axis] - quantizer.offset[axis]) / quantizer.scale[axis];
+        if !span.is_finite() || span.round() > i32::MAX as f64 {
+            return Err(option_error(
+                &opts.output,
+                format!("position range on axis {axis} does not fit i32 quantization"),
+            ));
+        }
+    }
+    let spacing = choose_spacing(edge, opts.spacing);
+    let grid_config = if edge == 0.0 && opts.spacing.is_none() {
+        GridConfig::default()
+    } else {
+        GridConfig::for_spacing(edge, spacing, budget)?
+    };
+    let minimum = (WRITER_BUFFER_CAPACITY as u64).saturating_add(grid_config.bytes());
+    if minimum > budget {
+        return Err(Error::OutOfMemory {
+            needed: minimum,
+            budget,
+        });
+    }
+    let fingerprints = opts
+        .inputs
+        .iter()
+        .map(|path| SourceFingerprint::of(path))
+        .collect::<Result<Vec<_>>>()?;
+
+    let cube_local = Aabb::new([0.0; 3], [edge; 3]);
+    let level = choose_chunk_level(bounds.total_points);
+    let chunks = chunk_sources(
+        sources,
+        &attrs,
+        &layout,
+        &quantizer,
+        &bounds.cube,
+        bounds.total_points,
+        level,
+        limits,
+        &chunks_dir,
+        progress,
+        cancel,
+    )?;
+    check_cancel(cancel)?;
+
+    let writer = OctreeWriter::new(partial)?;
+    let tx = writer.sender();
+    let pipeline = (|| -> Result<(TreeNode, HashMap<String, TreeNode>)> {
+        let trees = index_chunks_with_grid(
+            &chunks,
+            &cube_local,
+            &layout,
+            &quantizer,
+            grid_config,
+            &tx,
+            budget,
+            progress,
+            cancel,
+        )?;
+        check_cancel(cancel)?;
+        let merge_bytes =
+            estimate_upper_tree_memory_with_grid(&trees.roots, level, grid_config.bytes());
+        let needed = trees.retained_bytes.saturating_add(merge_bytes);
+        if needed > budget {
+            return Err(Error::OutOfMemory { needed, budget });
+        }
+        let upper = build_upper_tree_with_grid(
+            &cube_local,
+            level,
+            trees.roots,
+            &layout,
+            &quantizer,
+            grid_config,
+        );
+        let tree = write_upper_tree(upper, &layout, &tx)?;
+        check_cancel(cancel)?;
+        Ok((tree, trees.skeletons))
+    })();
+    drop(tx);
+    let writer_result = writer.finish();
+    let (mut tree, skeletons) = match pipeline {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writer_result;
+            return Err(error);
+        }
+    };
+    let ranges = writer_result?;
+    graft_chunk_trees(&mut tree, skeletons)?;
+    fill_ranges(&mut tree, &ranges)?;
+
+    chunks.stats.apply_to(&mut attributes);
+    let points = sum_points(&tree);
+    if points != chunks.observed_points {
+        return Err(option_error(
+            &opts.output,
+            format!(
+                "hierarchy contains {points} points but chunking streamed {}",
+                chunks.observed_points
+            ),
+        ));
+    }
+    let nodes = tree.count_nodes() as u64;
+    let depth = tree.depth();
+    let name = opts
+        .output
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("cloud")
+        .to_string();
+    let metadata = Metadata {
+        version: "2.0".to_string(),
+        name,
+        description: String::new(),
+        points: 0,
+        projection: String::new(),
+        hierarchy: HierarchyInfo {
+            first_chunk_size: 0,
+            step_size: STEP_SIZE,
+            depth: 0,
+        },
+        offset: quantizer.offset,
+        scale: quantizer.scale,
+        spacing,
+        bounding_box: BoundingBox {
+            min: bounds.cube.min,
+            max: bounds.cube.max,
+        },
+        encoding: "DEFAULT".to_string(),
+        attributes,
+        sources: fingerprints,
+    };
+
+    check_cancel(cancel)?;
+    ProgressTracker::new(Pass::Finalize, 1).add(1, progress);
+    check_cancel(cancel)?;
+    finalize(partial, &opts.output, metadata, &tree, STEP_SIZE)?;
+    Ok(ConvertReport {
+        points,
+        nodes,
+        depth,
+        output: opts.output.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -888,6 +1322,33 @@ mod pass3_tests {
         drop(tx);
         writer.finish().unwrap();
         assert!(matches!(err, crate::Error::OutOfMemory { .. }));
+    }
+
+    #[test]
+    fn configured_grid_bytes_are_fully_charged() {
+        let default = estimate_chunk_memory_with_grid(20_000, 240_000, 0, 262_144);
+        let configured = estimate_chunk_memory_with_grid(20_000, 240_000, 0, 2_097_152);
+
+        assert_eq!(configured - default, 2_097_152 - 262_144);
+    }
+
+    #[test]
+    fn chunk_batch_limit_uses_widest_original_source_schema() {
+        let output_attributes = RecordLayout::standard_attributes(false, false, false, &[]);
+        let layout = RecordLayout::from_attributes(&output_attributes).unwrap();
+        let infos = vec![SourceInfo {
+            path: PathBuf::from("wide.ply"),
+            num_points: Some(1),
+            bbox: None,
+            has_rgb: true,
+            has_intensity: true,
+            has_normals: true,
+            extras: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+        }];
+
+        let limits = chunk_limits(500, 1, &infos, &layout);
+
+        assert_eq!(limits.batch_size, 4);
     }
 
     #[test]

@@ -1,13 +1,10 @@
 //! Pass 4: sample retained chunk roots up to the octree root, write upper
 //! levels, then emit `hierarchy.bin` and `metadata.json` before publication.
 
-// Task 7 is the first non-test caller.
-#![allow(dead_code)]
-
 use crate::convert::indexer::{sample_children_into, ChunkNode};
-use crate::convert::sampler::OccupancyGrid;
+use crate::convert::sampler::{GridConfig, OccupancyGrid};
 use crate::convert::writer::{write_node, WriteJob};
-use crate::convert::{hash_map_bucket_bound, skeleton_node, OCCUPANCY_GRID_BYTES, UNSET};
+use crate::convert::{hash_map_bucket_bound, skeleton_node, UNSET};
 use crate::format::hierarchy::{encode_hierarchy, TreeNode};
 use crate::format::layout::RecordLayout;
 use crate::format::metadata::{HierarchyInfo, Metadata, Quantizer};
@@ -23,7 +20,16 @@ use std::sync::mpsc::SyncSender;
 /// The record-vector factor follows pass 3's sampling model. It covers `rest`
 /// and `kept` growth at each upper level without charging retained root
 /// capacities a second time. Task 7 uses this estimate for budget admission.
+#[cfg(test)]
 pub(crate) fn estimate_upper_tree_memory(roots: &HashMap<String, ChunkNode>, level: u32) -> u64 {
+    estimate_upper_tree_memory_with_grid(roots, level, GridConfig::default().bytes())
+}
+
+pub(crate) fn estimate_upper_tree_memory_with_grid(
+    roots: &HashMap<String, ChunkNode>,
+    level: u32,
+    grid_bytes: u64,
+) -> u64 {
     let root_record_capacity = roots.values().fold(0u64, |bytes, root| {
         bytes.saturating_add(root.records.capacity() as u64)
     });
@@ -44,7 +50,7 @@ pub(crate) fn estimate_upper_tree_memory(roots: &HashMap<String, ChunkNode>, lev
     let writer_names = upper_nodes.saturating_mul(level as u64 + 1);
 
     record_vectors
-        .saturating_add(OCCUPANCY_GRID_BYTES)
+        .saturating_add(grid_bytes)
         .saturating_add(structures)
         .saturating_add(writer_map)
         .saturating_add(writer_names)
@@ -52,12 +58,31 @@ pub(crate) fn estimate_upper_tree_memory(roots: &HashMap<String, ChunkNode>, lev
 
 /// Rebuilds levels `0..=level` around retained chunk roots and samples them
 /// bottom-up with the chunk indexer's occupancy rule.
+#[cfg(test)]
 pub fn build_upper_tree(
     cube_local: &Aabb,
     level: u32,
     roots: HashMap<String, ChunkNode>,
     layout: &RecordLayout,
     quantizer: &Quantizer,
+) -> ChunkNode {
+    build_upper_tree_with_grid(
+        cube_local,
+        level,
+        roots,
+        layout,
+        quantizer,
+        GridConfig::default(),
+    )
+}
+
+pub(crate) fn build_upper_tree_with_grid(
+    cube_local: &Aabb,
+    level: u32,
+    roots: HashMap<String, ChunkNode>,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+    grid_config: GridConfig,
 ) -> ChunkNode {
     let mut root = ChunkNode {
         level: 0,
@@ -100,7 +125,7 @@ pub fn build_upper_tree(
         }
     }
 
-    let mut grid = OccupancyGrid::new();
+    let mut grid = OccupancyGrid::from_config(grid_config);
     sample_up(&mut root, layout, quantizer, &mut grid);
     root
 }
@@ -352,6 +377,53 @@ mod tests {
     }
 
     #[test]
+    fn configured_spacing_samples_multiple_upper_levels() {
+        let (_attributes, layout, quantizer) = layout_and_quantizer();
+        let cube = Aabb::new([0.0; 3], [1.0; 3]);
+        let mut roots = HashMap::new();
+        roots.insert(
+            "r00".to_string(),
+            chunk_with(
+                &[[0.05, 0.05, 0.05], [0.20, 0.20, 0.20]],
+                cube.child(0).child(0),
+                2,
+                &layout,
+                &quantizer,
+            ),
+        );
+        roots.insert(
+            "r07".to_string(),
+            chunk_with(
+                &[[0.20, 0.20, 0.40]],
+                cube.child(0).child(7),
+                2,
+                &layout,
+                &quantizer,
+            ),
+        );
+        roots.insert(
+            "r70".to_string(),
+            chunk_with(
+                &[[0.60, 0.60, 0.10], [0.70, 0.70, 0.20]],
+                cube.child(7).child(0),
+                2,
+                &layout,
+                &quantizer,
+            ),
+        );
+        let config = GridConfig::for_spacing(1.0, 0.5, 8).unwrap();
+
+        let root = build_upper_tree_with_grid(&cube, 2, roots, &layout, &quantizer, config);
+
+        assert_eq!(root.num_points(&layout), 2);
+        assert_eq!(root.children[0].as_ref().unwrap().num_points(&layout), 1);
+        assert_eq!(root.children[7].as_ref().unwrap().num_points(&layout), 0);
+        let mut total = 0u32;
+        root.for_each(&mut |node| total += node.num_points(&layout));
+        assert_eq!(total, 5);
+    }
+
+    #[test]
     fn level_zero_chunk_is_the_octree_root() {
         let (_attributes, layout, quantizer) = layout_and_quantizer();
         let cube = Aabb::new([0.0, 0.0, 0.0], [128.0, 128.0, 128.0]);
@@ -397,6 +469,11 @@ mod tests {
         assert!(empty_estimate > 0);
         assert!(
             estimate_upper_tree_memory(&roots, 1) >= empty_estimate.saturating_add(record_capacity)
+        );
+        assert_eq!(
+            estimate_upper_tree_memory_with_grid(&roots, 1, 2_097_152)
+                - estimate_upper_tree_memory_with_grid(&roots, 1, 262_144),
+            2_097_152 - 262_144
         );
     }
 

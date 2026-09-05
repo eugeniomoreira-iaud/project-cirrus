@@ -4,7 +4,7 @@
 //! (relative to `metadata.offset`), which is what `Quantizer::dequantize_local`
 //! produces.
 
-use crate::convert::sampler::OccupancyGrid;
+use crate::convert::sampler::{GridConfig, OccupancyGrid};
 use crate::format::layout::RecordLayout;
 use crate::format::metadata::Quantizer;
 use crate::format::node::Aabb;
@@ -250,6 +250,27 @@ pub fn index_chunk(
     quantizer: &Quantizer,
     params: IndexParams,
 ) -> ChunkNode {
+    index_chunk_with_grid(
+        records,
+        bbox,
+        level,
+        layout,
+        quantizer,
+        params,
+        GridConfig::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn index_chunk_with_grid(
+    records: Vec<u8>,
+    bbox: Aabb,
+    level: u32,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+    params: IndexParams,
+    grid_config: GridConfig,
+) -> ChunkNode {
     let mut root = ChunkNode {
         level,
         bbox,
@@ -257,7 +278,7 @@ pub fn index_chunk(
         children: Default::default(),
     };
     split(&mut root, layout, quantizer, params);
-    let mut grid = OccupancyGrid::new();
+    let mut grid = OccupancyGrid::from_config(grid_config);
     sample_post_order(&mut root, layout, quantizer, &mut grid);
     root
 }

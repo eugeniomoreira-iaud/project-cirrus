@@ -7,6 +7,9 @@ pub mod format;
 pub mod reader;
 pub mod source;
 
+pub use convert::{
+    convert, CancelToken, ConvertOptions, ConvertReport, Pass, Progress, ProgressFn,
+};
 pub use error::{Error, Result};
 pub use format::node::{Aabb, Node, NodeId};
 pub use reader::{Descend, NodeData, Octree};

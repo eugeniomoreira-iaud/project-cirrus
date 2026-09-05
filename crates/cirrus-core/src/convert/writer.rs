@@ -1,9 +1,6 @@
 //! The single thread that owns `octree.bin`. Every node is appended once, in
 //! arrival order, and its byte range is remembered by node name.
 
-// Task 5 is the first non-test caller.
-#![allow(dead_code)]
-
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::fs::File;
@@ -23,6 +20,7 @@ pub struct WriteJob {
 
 impl WriteJob {
     /// Creates a job that does not wait for a writer acknowledgement.
+    #[cfg(test)]
     pub fn new(name: String, bytes: Vec<u8>) -> Self {
         WriteJob {
             name,

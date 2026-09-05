@@ -1,8 +1,5 @@
 //! Pass 1: bounding box, point total, and derived quantization constants.
 
-// Task 7 is the first non-test caller.
-#![allow(dead_code)]
-
 #[cfg(test)]
 use crate::convert::progress::Progress;
 use crate::convert::progress::{check_cancel, CancelToken, Pass, ProgressFn, ProgressTracker};
@@ -23,8 +20,18 @@ pub struct Bounds {
 }
 
 /// Unions source bounding boxes, streaming sources without a usable bbox/count.
+#[cfg(test)]
 pub fn compute_bounds(
     sources: &mut [Box<dyn PointSource>],
+    progress: ProgressFn,
+    cancel: &CancelToken,
+) -> Result<Bounds> {
+    compute_bounds_with_batch_size(sources, 1_000_000, progress, cancel)
+}
+
+pub(crate) fn compute_bounds_with_batch_size(
+    sources: &mut [Box<dyn PointSource>],
+    batch_size: usize,
     progress: ProgressFn,
     cancel: &CancelToken,
 ) -> Result<Bounds> {
@@ -59,7 +66,7 @@ pub fn compute_bounds(
             _ => {
                 let mut scanned: Option<Aabb> = None;
                 let mut count = 0u64;
-                source.read_batches(1_000_000, &mut |batch| {
+                source.read_batches(batch_size, &mut |batch| {
                     check_cancel(cancel)?;
                     for point in &batch.xyz {
                         let point_box = Aabb::new(*point, *point);

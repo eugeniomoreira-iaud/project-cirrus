@@ -1,8 +1,5 @@
 //! Pass 2: bin every input point into a `2^level` grid of temporary files.
 
-// Task 7 is the first non-test caller.
-#![allow(dead_code)]
-
 #[cfg(test)]
 use crate::convert::progress::Progress;
 use crate::convert::progress::{check_cancel, CancelToken, Pass, ProgressFn, ProgressTracker};
