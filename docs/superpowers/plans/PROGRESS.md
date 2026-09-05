@@ -9,15 +9,15 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-████████████░░░░░░░░  61%   19/31 tasks
+██████████████░░░░░░  71%   22/31 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
 | 01 format and reader | `████████████████████` | 9/9 |
 | 02 point sources | `████████████████████` | 7/7 |
-| 03 indexer and sampler | `████████████░░░░░░░░` | 3/5 |
-| 04 pipeline and CLI | `░░░░░░░░░░░░░░░░░░░░` | 0/10 |
+| 03 indexer and sampler | `████████████████████` | 5/5 |
+| 04 pipeline and CLI | `██░░░░░░░░░░░░░░░░░░` | 1/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
@@ -64,23 +64,40 @@ between tasks always leaves the repo in a working state.
 
 ## Plan 03 — Chunk indexer and sampler
 
-`████████████░░░░░░░░` 3/5 · File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
+`████████████████████` 5/5 · File: `2026-09-04-cirrus-core-03-indexer.md` · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
 | 1 | Occupancy grid | done | `62584c1` | 2026-09-04 14:43 |
 | 2 | `ChunkNode` and top-down split | done | `9ef6d18` | 2026-09-04 19:55 |
 | 3 | Bottom-up sampling and `index_chunk` | done | `d6abc08` | 2026-09-04 20:12 |
-| 4 | Property-based invariants | todo | | |
-| 5 | Wire-up and quality gate | todo | | |
+| 4 | Property-based invariants | done | `64ffd2c` | 2026-09-04 20:31 |
+| 5 | Wire-up and quality gate | done | `955f1bb` | 2026-09-04 20:36 |
+
+Plan 03 verification: all 98 regular tests pass, clippy is clean, the ignored
+million-point release sweep passes, and the external Potree reader fixture
+passes. The property test also detects deliberately duplicated lifted records.
+Task documents remain unchanged; this tracker is the completion record.
 
 ## Plan 04 — Converter pipeline and CLI
 
-`░░░░░░░░░░░░░░░░░░░░` 0/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+`██░░░░░░░░░░░░░░░░░░` 1/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+
+Implementation handoff from Plan 03 final review:
+
+- Memory accounting must include record stride and actual temporary buffers.
+  The planned fixed 32 bytes per point is smaller than even a split of standard
+  20-byte records (approximately 41 bytes per point, excluding tree overhead).
+- A custom spacing option must affect actual sampling consistently with
+  metadata. The current 128³ grid samples at node edge / 128 regardless of a
+  metadata-only override.
+- Source header counts are estimates for pipeline progress. In particular, E57
+  reports scan records while its reader emits valid Cartesian points; final
+  metadata must count the points actually streamed.
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
-| 1 | Progress reporting and cancellation | todo | | |
+| 1 | Progress reporting and cancellation | done | `1b091bf` | 2026-09-05 08:51 |
 | 2 | Pass 1 — bounds, scale and spacing | todo | | |
 | 3 | Pass 2 — chunking sources into a grid of temp files | todo | | |
 | 4 | Serial `octree.bin` writer thread | todo | | |
