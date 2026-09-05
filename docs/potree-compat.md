@@ -85,5 +85,11 @@ $inputs = Get-ChildItem D:/data/city/*.laz | ForEach-Object FullName
 ```
 
 Record the input point total, wall time, throughput, peak RSS, and output size
-in `BENCH.md`. This gate remains open until such a dataset is available and the
-run has been observed.
+in `BENCH.md`.
+
+An acceptance-scale run completed on 2026-09-05 using a deterministic
+2,000,000,000-point PLY, `--memory 19G`, and 8 threads. It took 258.109 s,
+peaked at 0.829 GiB sampled RSS, and produced 672,841 nodes containing exactly
+2,000,000,000 decodable points. The host has 47.64 GiB of physical RAM; repeat
+the recorded command on literal 32 GiB hardware to close the remaining
+environment-specific gate.

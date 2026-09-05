@@ -9,7 +9,8 @@ unmerged branch and are synchronized with the original checkout's tracker.
 Plan 04 tasks 1–9 are complete. Task 10 automated work is committed in
 `4831c75`: 196 tests passed, 4 ignored, clippy clean, both ignored Potree checks
 passed, and benchmarks are recorded. Final integration review and the Potree
-viewer check passed; the 2B-point gate remains.
+viewer check passed. A 2B-point run stayed under the 19 GiB process budget; the
+literal 32 GiB hardware repetition remains.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -145,8 +146,11 @@ peak RSS of 1.273 GiB, and a full reader pass decoded the same point total.
 Independent task and Plan 04 integration reviews passed. Potree 1.8 revision
 `5636cd4` rendered the 289,203,828-point output at the expected scale and loaded
 39 hierarchy nodes without errors. A 160,000-point RGB fixture rendered its
-full color gradient through the `rgba` path. The specified 2B-point run on a
-32 GiB machine remains open, so Task 10 stays `todo`.
+full color gradient through the `rgba` path. A deterministic 2,000,000,000-point
+PLY converted in 258.109 s at 7.7487 M points/s with 0.829 GiB sampled peak RSS
+under `--memory 19G`; a full reader pass decoded the same point count across
+672,841 nodes. The host has 47.64 GiB RAM, so the specified repetition on a
+literal 32 GiB machine remains open and Task 10 stays `todo`.
 
 ---
 

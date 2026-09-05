@@ -54,9 +54,25 @@ at 1,367,396,352 bytes RSS (1.273 GiB), and produced 5,786,571,353 bytes across
 110,662 nodes at depth 9. A separate release reader pass reopened the output,
 decoded every node, and counted all 289,203,828 points.
 
-This is substantial bounded-memory evidence, but it does not satisfy the
-2-billion-point-on-32-GiB acceptance gate. That gate remains open until a 2B
-dataset is run with peak RSS observation.
+This is substantial bounded-memory evidence from a real survey dataset.
+
+## 2-billion-point acceptance-scale run
+
+A deterministic binary PLY containing exactly 2,000,000,000 position-only
+points was generated as 2,000 repetitions of a uniformly distributed
+100 x 100 x 100 lattice. The input was 24,000,000,124 bytes. The release CLI
+ran with
+`--memory 19G --threads 8`; process working set was sampled every 500 ms.
+
+Conversion completed in 258.109 s at 7.7487 M points/s. Sampled peak RSS was
+0.829 GiB. The output contained 24,000,000,000 bytes of point records plus a
+15,523,398-byte hierarchy: 24,015,524,460 bytes total, 672,841 nodes, depth 7.
+A separate release reader pass traversed every node, decoded all 24 GB of point
+records, and matched 2,000,000,000 decoded points to `metadata.points`.
+
+The run proves the 2B workload stays far below the explicit 19 GiB process
+budget. The test host has 47.64 GiB of physical RAM, so a literal repetition on
+32 GiB hardware remains before claiming that environment-specific gate.
 
 ## Potree viewer acceptance
 
