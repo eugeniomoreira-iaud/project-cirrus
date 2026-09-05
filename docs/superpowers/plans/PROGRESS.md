@@ -6,9 +6,9 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–7 are complete. Task 8 fix `c307b4f` passes 191 tests with 2
-ignored and clean clippy. Re-review found that repeated proxy ranges can loop;
-a bounded/visited hierarchy traversal fix is in progress. Task 9 follows.
+Plan 04 tasks 1–7 are complete. Task 8 fix `85f4809` passes 192 tests with 3
+ignored and clean clippy. It rejects repeated hierarchy proxy ranges; final
+scoped re-review is pending. Task 9 follows after the review gate.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -127,10 +127,10 @@ End-to-end tests cover five source formats, exact record multisets, configurable
 spacing, bounded memory, local thread pools, cancellation, forced replacement,
 and canonical output/partial containment. Independent review passed.
 
-Task 8 cache validation now expands every hierarchy proxy and validates all
-node byte ranges before reuse. Focused cache tests: 9 passed. Full suite: 191
-passed, 2 ignored; clippy clean. Re-review requires repeated proxy ranges to be
-rejected so corrupt hierarchy data cannot cause unbounded traversal.
+Task 8 cache validation now expands every hierarchy proxy, rejects repeated
+proxy ranges, and validates all node byte ranges before reuse. Focused cache
+tests: 10 passed, 1 ignored worker. Full suite: 192 passed, 3 ignored; clippy
+clean. Final scoped re-review is pending.
 
 ---
 
