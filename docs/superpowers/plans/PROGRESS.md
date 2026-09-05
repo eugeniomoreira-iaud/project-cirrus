@@ -6,9 +6,9 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–9 are complete. Task 9 commit `454559c` passes 196 tests with 3
-ignored and clean clippy; independent review passed. Task 10, benchmarks and
-Potree compatibility evidence, is next.
+Plan 04 tasks 1–9 are complete. Task 10 automated work is committed in
+`4831c75`: 196 tests passed, 4 ignored, clippy clean, both ignored Potree checks
+passed, and benchmarks are recorded. Review and two manual gates remain.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -136,6 +136,13 @@ Task 9 adds the `cirrus-convert` CLI, binary size parsing, pass progress bars,
 documented Ctrl-C behavior, and process smoke tests including `--force` and
 usage-error exits. Full suite: 196 passed, 3 ignored; clippy clean. Independent
 review passed.
+
+Task 10 automated evidence is in `4831c75`. The 10M PLY benchmark measured
+3.8534 Melem/s; reader targets pass; both Potree compatibility directions pass.
+A 289,203,828-point LAS converted in 56.201 s at 5.146 M points/s with sampled
+peak RSS of 1.273 GiB, and a full reader pass decoded the same point total.
+Independent review, the manual Potree viewer check, and the specified 2B-point
+run on a 32 GiB machine remain open, so Task 10 stays `todo`.
 
 ---
 
