@@ -371,6 +371,23 @@ fn estimate_chunk_memory(points: usize, file_bytes: usize, level: u32) -> u64 {
         .saturating_add(output_maps)
 }
 
+fn chunk_metadata_bytes(chunks: &ChunkResult) -> u64 {
+    let cell_storage =
+        (chunks.cells.capacity() as u64)
+            .saturating_mul(size_of::<(usize, String, PathBuf, u64)>() as u64);
+    let names_and_paths = chunks.cells.iter().fold(0u64, |bytes, cell| {
+        bytes
+            .saturating_add(cell.1.capacity() as u64)
+            .saturating_add((cell.2.as_os_str().len() as u64).saturating_mul(2))
+    });
+    let borrowed_worklist = (chunks.cells.len() as u64)
+        .saturating_mul(size_of::<&(usize, String, PathBuf, u64)>() as u64)
+        .saturating_mul(2);
+    cell_storage
+        .saturating_add(names_and_paths)
+        .saturating_add(borrowed_worklist)
+}
+
 #[allow(dead_code, clippy::too_many_arguments)]
 fn index_chunks(
     chunks: &ChunkResult,
@@ -390,68 +407,63 @@ fn index_chunks(
         });
     }
 
-    let mut cells = chunks.cells.clone();
-    cells.sort_by_key(|cell| std::cmp::Reverse(cell.3));
-    let total = cells
+    let total = chunks
+        .cells
         .iter()
         .fold(0u64, |sum, cell| sum.saturating_add(cell.3));
-    let cells = cells
-        .into_iter()
-        .map(|(cell, name, path, points)| {
-            let file_bytes = validate_chunk_file(&path, points, layout.record_size)?;
-            let points_usize = usize::try_from(points).map_err(|_| Error::Format {
-                path: path.clone(),
-                detail: format!("chunk point count {points} does not fit usize"),
-            })?;
-            Ok((cell, name, path, points, file_bytes, points_usize))
-        })
-        .collect::<Result<Vec<_>>>()?;
     let tracker = ProgressTracker::new(Pass::Indexing, total.max(1));
     let gate = Arc::new(MemoryGate::new(budget));
     gate.retain_permanently(WRITER_BUFFER_CAPACITY as u64)?;
+    gate.retain_permanently(chunk_metadata_bytes(chunks))?;
+    let mut cells: Vec<_> = chunks.cells.iter().collect();
+    cells.sort_unstable_by_key(|cell| std::cmp::Reverse(cell.3));
     let output = Mutex::new(Pass3Output::default());
 
-    cells.par_iter().try_for_each(
-        |(_cell, name, path, points, file_bytes, points_usize)| -> Result<()> {
-            check_cancel(cancel)?;
-            let need = estimate_chunk_memory(*points_usize, *file_bytes, chunks.level);
-            let reservation = gate.acquire_reservation(need)?;
-            check_cancel(cancel)?;
+    cells.par_iter().try_for_each(|cell| -> Result<()> {
+        let (_cell, name, path, points) = *cell;
+        check_cancel(cancel)?;
+        let file_bytes = validate_chunk_file(path, *points, layout.record_size)?;
+        let points_usize = usize::try_from(*points).map_err(|_| Error::Format {
+            path: path.clone(),
+            detail: format!("chunk point count {points} does not fit usize"),
+        })?;
+        let need = estimate_chunk_memory(points_usize, file_bytes, chunks.level);
+        let reservation = gate.acquire_reservation(need)?;
+        check_cancel(cancel)?;
 
-            let mut writer_usage = WriterUsage::default();
-            let indexed = index_one_chunk(
-                name,
-                path,
-                *file_bytes,
-                cube_local,
-                chunks.level,
-                layout,
-                quantizer,
-                tx,
-                &mut writer_usage,
-            );
+        let mut writer_usage = WriterUsage::default();
+        let indexed = index_one_chunk(
+            name,
+            path,
+            file_bytes,
+            cube_local,
+            chunks.level,
+            layout,
+            quantizer,
+            tx,
+            &mut writer_usage,
+        );
 
-            match indexed {
-                Ok((skeleton, root)) => {
-                    let delta = {
-                        let mut output = output.lock().unwrap();
-                        output.insert_chunk(name, skeleton, root, writer_usage)
-                    };
-                    reservation.retain(delta)?;
-                    std::fs::remove_file(path)?;
-                }
-                Err(error) => {
-                    let delta = retain_writer_usage(&output, writer_usage);
-                    reservation.retain(delta)?;
-                    return Err(error);
-                }
+        match indexed {
+            Ok((skeleton, root)) => {
+                let delta = {
+                    let mut output = output.lock().unwrap();
+                    output.insert_chunk(name, skeleton, root, writer_usage)
+                };
+                reservation.retain(delta)?;
+                std::fs::remove_file(path)?;
             }
+            Err(error) => {
+                let delta = retain_writer_usage(&output, writer_usage);
+                reservation.retain(delta)?;
+                return Err(error);
+            }
+        }
 
-            tracker.add(*points, progress);
-            check_cancel(cancel)?;
-            Ok(())
-        },
-    )?;
+        tracker.add(*points, progress);
+        check_cancel(cancel)?;
+        Ok(())
+    })?;
 
     let output = output.into_inner().unwrap();
     Ok(ChunkTrees {
@@ -722,7 +734,18 @@ mod pass3_tests {
 
     #[test]
     fn indexes_every_chunk_and_preserves_all_points() {
-        let fixture = chunked(50_000, 1);
+        let input_points = 200_000u64;
+        let fixture = chunked(input_points as usize, 1);
+        let stride = fixture.layout.record_size;
+        let mut expected_records: Vec<Vec<u8>> = fixture
+            .chunks
+            .cells
+            .iter()
+            .flat_map(|(_, _, path, _)| std::fs::read(path).unwrap())
+            .collect::<Vec<_>>()
+            .chunks_exact(stride)
+            .map(<[u8]>::to_vec)
+            .collect();
         let cancel: CancelToken = Arc::new(AtomicBool::new(false));
         let writer = OctreeWriter::new(&fixture.out).unwrap();
         let tx = writer.sender();
@@ -740,8 +763,43 @@ mod pass3_tests {
         drop(tx);
         let map = writer.finish().unwrap();
 
+        let octree_bytes = std::fs::read(fixture.out.join("octree.bin")).unwrap();
+        let mut actual_records: Vec<Vec<u8>> = octree_bytes
+            .chunks_exact(stride)
+            .map(<[u8]>::to_vec)
+            .chain(
+                trees
+                    .roots
+                    .values()
+                    .flat_map(|root| root.records.chunks_exact(stride))
+                    .map(<[u8]>::to_vec),
+            )
+            .collect();
+        expected_records.sort_unstable();
+        actual_records.sort_unstable();
+        assert_eq!(actual_records, expected_records, "record multiset changed");
+
         assert_eq!(trees.skeletons.len(), fixture.chunks.cells.len());
         assert_eq!(trees.roots.len(), fixture.chunks.cells.len());
+        assert!(
+            trees
+                .skeletons
+                .values()
+                .any(|tree| tree.children.iter().any(Option::is_some)),
+            "fixture must produce written descendants"
+        );
+        assert!(!map.is_empty(), "descendant writer map must not be empty");
+        for (_, name, _, _) in &fixture.chunks.cells {
+            assert!(
+                !map.contains_key(name),
+                "chunk root {name} must stay unwritten"
+            );
+        }
+        for tree in trees.skeletons.values() {
+            for child in tree.children.iter().flatten() {
+                assert_ranges_unset(child);
+            }
+        }
         let root_capacity: u64 = trees
             .roots
             .values()
@@ -767,12 +825,16 @@ mod pass3_tests {
             .values()
             .map(|node| node.num_points(&fixture.layout) as u64)
             .sum();
-        assert_eq!(written + retained, 50_000);
-        let bytes_written: i64 = map.values().map(|(_, len)| *len).sum();
-        assert_eq!(
-            bytes_written as u64,
-            written * fixture.layout.record_size as u64
-        );
+        let stride = fixture.layout.record_size as i64;
+        let emitted: u64 = map
+            .values()
+            .map(|(_, len)| {
+                assert_eq!(len % stride, 0, "writer range must hold whole records");
+                (len / stride) as u64
+            })
+            .sum();
+        assert_eq!(written, emitted, "skeleton counts must match writer ranges");
+        assert_eq!(emitted + retained, input_points);
         for (_, _, path, _) in &fixture.chunks.cells {
             assert!(!path.exists(), "{} was not deleted", path.display());
         }
@@ -828,19 +890,59 @@ mod pass3_tests {
     }
 
     #[test]
-    fn malformed_chunk_size_wins_over_budget_error() {
+    fn many_small_chunks_charge_metadata_before_file_work() {
         let mut fixture = manual_chunk(1, 12);
-        fixture.chunks.cells[0].3 = 2;
+        let dir = fixture._dir.path().to_path_buf();
+        fixture.chunks.cells = (0..256)
+            .map(|index| {
+                (
+                    index,
+                    format!("r{index:08}"),
+                    dir.join(format!("missing-{index:08}.bin")),
+                    1,
+                )
+            })
+            .collect();
+        fixture.chunks.observed_points = 256;
         let cancel: CancelToken = Arc::new(AtomicBool::new(false));
         let writer = OctreeWriter::new(&fixture.out).unwrap();
         let tx = writer.sender();
+        let budget = WRITER_BUFFER_CAPACITY as u64 + 1024;
+
         let err = index_chunks(
             &fixture.chunks,
             &fixture.cube_local,
             &fixture.layout,
             &fixture.quantizer,
             &tx,
-            1,
+            budget,
+            &noop,
+            &cancel,
+        )
+        .unwrap_err();
+        drop(tx);
+        writer.finish().unwrap();
+        assert!(
+            matches!(err, crate::Error::OutOfMemory { .. }),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn malformed_chunk_size_wins_over_budget_error() {
+        let mut fixture = manual_chunk(1, 12);
+        fixture.chunks.cells[0].3 = 2;
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let writer = OctreeWriter::new(&fixture.out).unwrap();
+        let tx = writer.sender();
+        let budget = WRITER_BUFFER_CAPACITY as u64 + 128 * 1024;
+        let err = index_chunks(
+            &fixture.chunks,
+            &fixture.cube_local,
+            &fixture.layout,
+            &fixture.quantizer,
+            &tx,
+            budget,
             &noop,
             &cancel,
         )
@@ -957,5 +1059,13 @@ mod pass3_tests {
                 .flatten()
                 .map(|child| sum_tree_points(child))
                 .sum::<u64>()
+    }
+
+    fn assert_ranges_unset(tree: &TreeNode) {
+        assert_eq!(tree.byte_offset, UNSET);
+        assert_eq!(tree.byte_size, UNSET);
+        for child in tree.children.iter().flatten() {
+            assert_ranges_unset(child);
+        }
     }
 }
