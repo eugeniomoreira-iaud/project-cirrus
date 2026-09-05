@@ -62,10 +62,21 @@ test does not record a viewer result.
    zooming. Record the viewer revision and observed result when accepting a
    release.
 
+### Recorded viewer check
+
+The procedure passed on 2026-09-05 with Potree 1.8 revision `5636cd4` and
+Chrome 152.0.7977.76. The 289,203,828-point LAS output rendered at the expected
+scale and position, with 1,942,615 points from 39 nodes visible under a
+2-million-point budget. Hierarchy and octree range requests completed without
+browser errors. Because that source has zero-valued RGB, a converted
+160,000-point colored surface separately verified the `rgba` path: all points
+rendered with the expected gradient across 41 visible nodes.
+
 ## Two-billion-point acceptance run
 
-The bounded-memory acceptance test needs a real multi-file dataset and manual
-peak-RSS observation. On a 32 GiB Windows machine, run from PowerShell:
+The remaining bounded-memory acceptance test needs a real multi-file dataset
+and manual peak-RSS observation. On a 32 GiB Windows machine, run from
+PowerShell:
 
 ```powershell
 cargo build --release -p cirrus-core

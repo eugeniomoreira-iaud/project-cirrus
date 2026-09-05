@@ -57,3 +57,17 @@ decoded every node, and counted all 289,203,828 points.
 This is substantial bounded-memory evidence, but it does not satisfy the
 2-billion-point-on-32-GiB acceptance gate. That gate remains open until a 2B
 dataset is run with peak RSS observation.
+
+## Potree viewer acceptance
+
+On 2026-09-05, output was opened in Potree 1.8 at revision `5636cd4` using
+Chrome 152.0.7977.76 with WebGL enabled. The 289,203,828-point LAS output
+rendered at the expected scale and position. Potree displayed 1,942,615 points
+from 39 visible nodes at the 2-million-point budget, requested hierarchy and
+octree data with HTTP range requests, and reported no browser errors. This
+visually verifies that hierarchy proxies resolve while deeper nodes load.
+
+The LAS source stores zero in every RGB channel, so a separate 160,000-point
+colored surface was converted to check RGB metadata and decoding. Potree used
+the `rgba` attribute, displayed all 160,000 points from 41 visible nodes, and
+rendered the full red/green/blue gradient without browser errors.
