@@ -711,6 +711,10 @@ fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
+fn paths_overlap(first: &Path, second: &Path) -> bool {
+    first.starts_with(second) || second.starts_with(first)
+}
+
 fn validate_options(opts: &ConvertOptions) -> Result<(PathBuf, u64)> {
     if opts.inputs.is_empty() {
         return Err(Error::Source {
@@ -746,10 +750,10 @@ fn validate_options(opts: &ConvertOptions) -> Result<(PathBuf, u64)> {
 
     let output = resolved_path(&opts.output)?;
     let partial = resolved_path(&partial_dir_of(&opts.output))?;
-    if output == partial {
+    if paths_overlap(&output, &partial) {
         return Err(option_error(
             &opts.output,
-            "output and partial paths resolve to the same location",
+            "output and partial paths resolve to overlapping locations",
         ));
     }
     for input in &opts.inputs {
@@ -1049,6 +1053,7 @@ mod pass3_tests {
     use super::*;
     use crate::convert::chunker::{chunk_sources, AttrStats, ChunkLimits, ChunkResult};
     use crate::convert::progress::Progress;
+
     use crate::convert::test_support::{random_points, MemSource};
     use crate::convert::writer::{OctreeWriter, WRITER_BUFFER_CAPACITY};
     use crate::format::hierarchy::TreeNode;
@@ -1060,6 +1065,18 @@ mod pass3_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
     use std::time::Duration;
+
+    #[test]
+    fn output_and_partial_paths_must_not_contain_each_other() {
+        let output = Path::new("root/cloud.octree");
+        let nested = output.join("staging");
+        let sibling = Path::new("root/cloud.octree.partial");
+
+        assert!(paths_overlap(output, &nested));
+        assert!(paths_overlap(&nested, output));
+        assert!(paths_overlap(output, output));
+        assert!(!paths_overlap(output, sibling));
+    }
 
     fn noop(_progress: Progress) {}
 

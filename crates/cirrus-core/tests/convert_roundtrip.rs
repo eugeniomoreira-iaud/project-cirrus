@@ -11,6 +11,8 @@ use common::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -566,4 +568,40 @@ fn force_rejects_input_inside_partial_before_deletion() {
 
     assert!(convert(&opts, &noop, &cancel).is_err());
     assert!(input.is_file());
+}
+
+#[cfg(windows)]
+#[test]
+fn force_rejects_partial_junction_inside_output_before_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.ply");
+    write_ply_binary(&input, &cloud(10, 93));
+    let output = dir.path().join("out.octree");
+    let staging = output.join("staging");
+    let partial = dir.path().join("out.octree.partial");
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(output.join("KEEP"), b"old output").unwrap();
+    std::fs::write(staging.join("KEEP_STAGING"), b"old staging").unwrap();
+    let status = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&partial)
+        .arg(&staging)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut opts = options(&input, output.clone());
+    opts.force = true;
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+
+    let error = convert(&opts, &noop, &cancel).unwrap_err();
+    assert!(
+        matches!(error, Error::Format { path, detail } if path == output && detail.contains("overlapping"))
+    );
+    assert_eq!(std::fs::read(output.join("KEEP")).unwrap(), b"old output");
+    assert_eq!(
+        std::fs::read(staging.join("KEEP_STAGING")).unwrap(),
+        b"old staging"
+    );
+
+    std::fs::remove_dir(&partial).unwrap();
 }
