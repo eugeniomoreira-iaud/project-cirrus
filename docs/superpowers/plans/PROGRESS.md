@@ -3,6 +3,12 @@
 Tracker for the four `cirrus-core` plans. One row per task. Read the shared
 contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 
+**Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
+relative to the repository root. These rows include verified work on that
+unmerged branch and are synchronized with the original checkout's tracker.
+Plan 04 task 5 is committed as `0dbab45` (2026-09-05 10:57): 142 tests passed,
+2 ignored, clippy clean; independent review is pending. Task 6 follows review.
+
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 
@@ -108,6 +114,10 @@ Implementation handoff from Plan 03 final review:
 | 9 | `cirrus-convert` CLI | todo | | |
 | 10 | Convert benchmark, Potree compatibility docs, done criteria | todo | | |
 
+Latest verification (task 4): 132 tests passed, 2 ignored; clippy clean.
+Independent task review passed. The writer acknowledges consumed buffers so
+the indexing pass can retain memory reservations until those buffers are freed.
+
 ---
 
 ## Milestones
@@ -126,4 +136,4 @@ Implementation handoff from Plan 03 final review:
 Point the session at the plan file and the task number from the first `todo` row
 above. Each task section is self-contained: it lists its files, the code, the
 test code, the commands with expected output, and its commit. A task's
-`- [x]` checkboxes inside the plan file mirror the status here.
+checkboxes are historical; this synchronized tracker is the completion record.
