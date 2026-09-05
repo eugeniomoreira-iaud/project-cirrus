@@ -6,9 +6,9 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–7 are complete. Task 8 is implemented in `29f78e8`: 189 tests
-passed, 2 ignored, clippy clean. Review fixes are in progress: validate every
-hierarchy proxy and node byte range before accepting a cache hit. Task 9 follows.
+Plan 04 tasks 1–7 are complete. Task 8 review fixes are implemented in
+`c307b4f`: 191 tests passed, 2 ignored, clippy clean. Scoped re-review is
+pending. Task 9 follows after the review gate.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -126,6 +126,10 @@ through acknowledged writes, resolves hierarchy ranges, and publishes last.
 End-to-end tests cover five source formats, exact record multisets, configurable
 spacing, bounded memory, local thread pools, cancellation, forced replacement,
 and canonical output/partial containment. Independent review passed.
+
+Task 8 cache validation now expands every hierarchy proxy and validates all
+node byte ranges before reuse. Focused cache tests: 9 passed. Full suite: 191
+passed, 2 ignored; clippy clean. Scoped re-review is pending.
 
 ---
 
