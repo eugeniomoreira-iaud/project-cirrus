@@ -6,9 +6,9 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–8 are complete. Task 8 fix `85f4809` passes 192 tests with 3
-ignored and clean clippy; independent review passed. Task 9, the
-`cirrus-convert` CLI, is next.
+Plan 04 tasks 1–8 are complete. Task 9 is implemented in `454559c`: 196 tests
+passed, 3 ignored, clippy clean. CLI help and focused parser/process tests pass;
+independent review is pending.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -131,6 +131,11 @@ Task 8 cache validation now expands every hierarchy proxy, rejects repeated
 proxy ranges, and validates all node byte ranges before reuse. Focused cache
 tests: 10 passed, 1 ignored worker. Full suite: 192 passed, 3 ignored; clippy
 clean. Independent final review passed.
+
+Task 9 adds the `cirrus-convert` CLI, binary size parsing, pass progress bars,
+documented Ctrl-C behavior, and process smoke tests including `--force` and
+usage-error exits. Full suite: 196 passed, 3 ignored; clippy clean. Independent
+review is pending.
 
 ---
 
