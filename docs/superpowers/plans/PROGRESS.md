@@ -6,8 +6,9 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–7 are complete. Task 7 is implemented in `fd2906f`, with review
-fixes in `e67fd9f` and `b337853`. Task 8 (cache policy) is next.
+Plan 04 tasks 1–7 are complete. Task 8 is committed as `29f78e8`: 189 tests
+passed, 2 ignored, clippy clean; independent review is pending. Task 9 follows
+review.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
