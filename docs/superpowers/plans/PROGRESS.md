@@ -8,8 +8,8 @@ relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
 Plan 04 tasks 1–9 are complete. Task 10 automated work is committed in
 `4831c75`: 196 tests passed, 4 ignored, clippy clean, both ignored Potree checks
-passed, and benchmarks are recorded. Independent review passed; two manual
-gates remain.
+passed, and benchmarks are recorded. Final integration review passed; two
+manual gates remain.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -142,8 +142,9 @@ Task 10 automated evidence is in `4831c75`. The 10M PLY benchmark measured
 3.8534 Melem/s; reader targets pass; both Potree compatibility directions pass.
 A 289,203,828-point LAS converted in 56.201 s at 5.146 M points/s with sampled
 peak RSS of 1.273 GiB, and a full reader pass decoded the same point total.
-Independent review passed. The manual Potree viewer check and the specified
-2B-point run on a 32 GiB machine remain open, so Task 10 stays `todo`.
+Independent task and Plan 04 integration reviews passed. The manual Potree
+viewer check and the specified 2B-point run on a 32 GiB machine remain open, so
+Task 10 stays `todo`.
 
 ---
 
