@@ -34,3 +34,7 @@ harness = false
 [[bench]]
 name = "hierarchy"
 harness = false
+
+[[bench]]
+name = "convert"
+harness = false

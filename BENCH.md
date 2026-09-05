@@ -9,6 +9,10 @@ cargo bench -p cirrus-core
 HTML reports land in `target/criterion/`. Numbers below are the criterion mean;
 fill a new row after each run rather than overwriting history.
 
+2026-09-05 machine: Intel Core i9-13900H, 14 cores / 20 logical processors,
+51,151,126,528 bytes RAM (47.64 GiB), MSI M450 1TB and WD PC SN560 NVMe,
+Windows 11 Home 10.0.26200, rustc 1.98.1 (2026-09-01).
+
 ## Definition of done (spec §7)
 
 | Target | Value |
@@ -25,9 +29,31 @@ fill a new row after each run rather than overwriting history.
 | 2026-09-04 | TARS, Windows NT 10.0.26200.0, AMD64/x86_64, 20 logical processors | `read_node_50k` | 180.83 µs | < 2 ms | yes |
 | 2026-09-04 | TARS, Windows NT 10.0.26200.0, AMD64/x86_64, 20 logical processors | `open_single_node` | 116.32 µs | < 50 ms | yes |
 | 2026-09-04 | TARS, Windows NT 10.0.26200.0, AMD64/x86_64, 20 logical processors | `expand_8_proxy_chunks` | 69.548 µs | — (baseline) | n/a |
+| 2026-09-05 | i9-13900H, Windows 11, NVMe | `read_node_50k` | 162.26 µs | < 2 ms | yes |
+| 2026-09-05 | i9-13900H, Windows 11, NVMe | `open_single_node` | 78.527 µs | < 50 ms | yes |
+| 2026-09-05 | i9-13900H, Windows 11, NVMe | `expand_8_proxy_chunks` | 50.382 µs | — (baseline) | n/a |
+| 2026-09-05 | i9-13900H, Windows 11, NVMe | `convert/ply_10m` | 2.5951 s (3.8534 Melem/s) | — (PLY baseline) | n/a |
 
 `expand_8_proxy_chunks` has no target yet; it is recorded as the baseline for
 the hierarchy-expansion regression gate, which is added once the numbers
 stabilise (spec §6).
 
-Benches added by later plans: `convert.rs` (10M synthetic points, plan 04).
+## 289-million-point LAS run
+
+The repository-local `.pointclouds/THEATRO JOSE DE ALENCAR REV00 1.1 CROP
+DEC.las` fixture is LAS 1.2 point format 2: 289,203,828 points and 7,519,299,755
+bytes. The release CLI was run with 8 threads while process working set was
+sampled every 500 ms.
+
+At `--memory 19G`, the converter rejected the single large chunk because its
+conservative reservation was 32,235,693,458 bytes. It exited after 33.298 s,
+peaked at 924,061,696 bytes RSS, and published no output.
+
+At `--memory 32G`, conversion completed in 56.201 s (5.146 M points/s), peaked
+at 1,367,396,352 bytes RSS (1.273 GiB), and produced 5,786,571,353 bytes across
+110,662 nodes at depth 9. A separate release reader pass reopened the output,
+decoded every node, and counted all 289,203,828 points.
+
+This is substantial bounded-memory evidence, but it does not satisfy the
+2-billion-point-on-32-GiB acceptance gate. That gate remains open until a 2B
+dataset is run with peak RSS observation.
