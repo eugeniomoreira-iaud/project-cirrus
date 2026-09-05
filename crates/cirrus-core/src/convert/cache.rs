@@ -22,7 +22,13 @@ pub fn cache_is_valid(octree_dir: &Path) -> bool {
     };
     !metadata.sources.is_empty()
         && metadata.sources.iter().all(SourceFingerprint::matches_disk)
-        && Octree::open(octree_dir).is_ok()
+        && open_validated(octree_dir).is_some()
+}
+
+fn open_validated(octree_dir: &Path) -> Option<Octree> {
+    let octree = Octree::open(octree_dir).ok()?;
+    octree.validate_storage().ok()?;
+    Some(octree)
 }
 
 fn open_matching_cache(
@@ -35,7 +41,7 @@ fn open_matching_cache(
     if metadata.sources != inputs || metadata.spacing != requested_spacing {
         return None;
     }
-    Octree::open(octree_dir).ok()
+    open_validated(octree_dir)
 }
 
 /// Opens a matching cache or converts the requested source and options.
@@ -315,6 +321,79 @@ mod tests {
         let octree = open_or_convert(&src, None, &|_| {}, &cancel).unwrap();
         assert_eq!(octree.metadata().points, 64);
         assert!(output.join("octree.bin").is_file());
+    }
+
+    #[test]
+    fn truncated_octree_data_is_reconverted() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("cloud.las");
+        let bbox = crate::format::node::Aabb::new([0.0, 0.0, 0.0], [8.0, 8.0, 8.0]);
+        write_test_las(
+            &src,
+            &crate::convert::test_support::random_points(64, 45, bbox),
+        );
+        let calls = AtomicUsize::new(0);
+        let sink = |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+        };
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let octree = open_or_convert(&src, None, &sink, &cancel).unwrap();
+        let output = octree_path_for(&src);
+        drop(octree);
+        let after_first = calls.load(Ordering::Relaxed);
+
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(output.join("octree.bin"))
+            .unwrap()
+            .set_len(1)
+            .unwrap();
+        assert!(!cache_is_valid(&output));
+
+        let octree = open_or_convert(&src, None, &sink, &cancel).unwrap();
+        assert_eq!(octree.metadata().points, 64);
+        assert!(calls.load(Ordering::Relaxed) > after_first);
+    }
+
+    #[test]
+    fn corrupt_later_hierarchy_chunk_is_reconverted() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("deep.las");
+        let point = crate::convert::test_support::TestPt {
+            xyz: [1.0, 2.0, 3.0],
+            rgb: [100, 200, 300],
+            intensity: 400,
+        };
+        write_test_las(&src, &vec![point; 10_001]);
+        let calls = AtomicUsize::new(0);
+        let sink = |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+        };
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let octree = open_or_convert(&src, None, &sink, &cancel).unwrap();
+        let output = octree_path_for(&src);
+        let first_chunk_size = octree.metadata().hierarchy.first_chunk_size;
+        assert!(octree.metadata().hierarchy.depth > 5);
+        drop(octree);
+        let after_first = calls.load(Ordering::Relaxed);
+        assert!(
+            std::fs::metadata(output.join("hierarchy.bin"))
+                .unwrap()
+                .len()
+                > first_chunk_size
+        );
+
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(output.join("hierarchy.bin"))
+            .unwrap()
+            .set_len(first_chunk_size)
+            .unwrap();
+        assert!(!cache_is_valid(&output));
+
+        let octree = open_or_convert(&src, None, &sink, &cancel).unwrap();
+        assert_eq!(octree.metadata().points, 10_001);
+        assert!(calls.load(Ordering::Relaxed) > after_first);
     }
 
     fn options(source: &Path, output: &Path, spacing: Option<f64>, force: bool) -> ConvertOptions {

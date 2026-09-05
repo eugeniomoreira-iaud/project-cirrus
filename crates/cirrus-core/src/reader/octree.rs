@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
@@ -330,6 +331,108 @@ impl Octree {
         Ok(())
     }
 
+    fn node_byte_range(&self, node: Node) -> crate::Result<Range<usize>> {
+        let path = self.dir.join("octree.bin");
+        if node.byte_offset < 0 || node.byte_size < 0 {
+            return Err(crate::Error::Format {
+                path,
+                detail: format!(
+                    "node {} has a negative byte range ({}, {})",
+                    node.id.0, node.byte_offset, node.byte_size
+                ),
+            });
+        }
+        let start = usize::try_from(node.byte_offset).map_err(|_| crate::Error::Format {
+            path: path.clone(),
+            detail: format!("node {} byte offset does not fit this platform", node.id.0),
+        })?;
+        let byte_size = usize::try_from(node.byte_size).map_err(|_| crate::Error::Format {
+            path: path.clone(),
+            detail: format!("node {} byte size does not fit this platform", node.id.0),
+        })?;
+        let expected_byte_size = usize::try_from(node.num_points)
+            .map_err(|_| crate::Error::Format {
+                path: path.clone(),
+                detail: format!("node {} point count does not fit this platform", node.id.0),
+            })?
+            .checked_mul(self.layout.record_size)
+            .ok_or_else(|| crate::Error::Format {
+                path: path.clone(),
+                detail: format!("node {} point range overflows", node.id.0),
+            })?;
+        if byte_size != expected_byte_size {
+            return Err(crate::Error::Format {
+                path: path.clone(),
+                detail: format!(
+                    "node {} byte_size {} does not match {} points with record size {}",
+                    node.id.0, node.byte_size, node.num_points, self.layout.record_size
+                ),
+            });
+        }
+        if start % self.layout.record_size != 0 {
+            return Err(crate::Error::Format {
+                path: path.clone(),
+                detail: format!(
+                    "node {} byte offset {} is not aligned to record size {}",
+                    node.id.0, node.byte_offset, self.layout.record_size
+                ),
+            });
+        }
+        let end = start
+            .checked_add(byte_size)
+            .ok_or_else(|| crate::Error::Format {
+                path: path.clone(),
+                detail: format!("node {} byte range overflows", node.id.0),
+            })?;
+        if end > self.data.len() {
+            return Err(crate::Error::Format {
+                path,
+                detail: format!(
+                    "node {} range {start}..{end} exceeds the file length {}",
+                    node.id.0,
+                    self.data.len()
+                ),
+            });
+        }
+        Ok(start..end)
+    }
+
+    /// Validates every hierarchy chunk and node byte range without decoding points.
+    pub(crate) fn validate_storage(&self) -> crate::Result<()> {
+        let mut stack = vec![self.root()];
+        let mut points = 0u64;
+        while let Some(id) = stack.pop() {
+            self.ensure_expanded(id)?;
+            let (node, children) = {
+                let nodes = self.nodes.read().unwrap();
+                let slot = nodes[id.0 as usize];
+                let children = (0..slot.node.child_mask.count_ones() as usize)
+                    .map(|offset| NodeId(slot.first_child + offset as u32))
+                    .collect::<Vec<_>>();
+                (slot.node, children)
+            };
+            self.node_byte_range(node)?;
+            points =
+                points
+                    .checked_add(node.num_points as u64)
+                    .ok_or_else(|| crate::Error::Format {
+                        path: self.dir.join("metadata.json"),
+                        detail: "hierarchy point count overflows u64".to_string(),
+                    })?;
+            stack.extend(children);
+        }
+        if points != self.metadata.points {
+            return Err(crate::Error::Format {
+                path: self.dir.join("metadata.json"),
+                detail: format!(
+                    "hierarchy contains {points} points but metadata records {}",
+                    self.metadata.points
+                ),
+            });
+        }
+        Ok(())
+    }
+
     /// Children in child-index order, expanding this node's hierarchy chunk on demand.
     pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
         if let Err(e) = self.ensure_expanded(id) {
@@ -354,65 +457,13 @@ impl Octree {
     pub fn read_node(&self, id: NodeId) -> crate::Result<NodeData> {
         self.ensure_expanded(id)?;
         let node = self.node(id);
-
-        if node.byte_offset < 0 || node.byte_size < 0 {
-            return Err(crate::Error::Format {
-                path: self.dir.join("octree.bin"),
-                detail: format!(
-                    "node {} has a negative byte range ({}, {})",
-                    id.0, node.byte_offset, node.byte_size
-                ),
-            });
-        }
-        let byte_size = usize::try_from(node.byte_size).map_err(|_| crate::Error::Format {
-            path: self.dir.join("octree.bin"),
-            detail: format!("node {} byte_size does not fit this platform", id.0),
-        })?;
-        let expected_byte_size = usize::try_from(node.num_points)
-            .map_err(|_| crate::Error::Format {
-                path: self.dir.join("octree.bin"),
-                detail: format!("node {} point count does not fit this platform", id.0),
-            })?
-            .checked_mul(self.layout.record_size)
-            .ok_or_else(|| crate::Error::Format {
-                path: self.dir.join("octree.bin"),
-                detail: format!("node {} point range overflows", id.0),
-            })?;
-        if byte_size != expected_byte_size {
-            return Err(crate::Error::Format {
-                path: self.dir.join("octree.bin"),
-                detail: format!(
-                    "node {} byte_size {} does not match {} points with record size {}",
-                    id.0, node.byte_size, node.num_points, self.layout.record_size
-                ),
-            });
-        }
-        if byte_size == 0 {
+        let range = self.node_byte_range(node)?;
+        if range.is_empty() {
             return Ok(NodeData::default());
-        }
-        let start = usize::try_from(node.byte_offset).map_err(|_| crate::Error::Format {
-            path: self.dir.join("octree.bin"),
-            detail: format!("node {} byte offset does not fit this platform", id.0),
-        })?;
-        let end = start
-            .checked_add(byte_size)
-            .ok_or_else(|| crate::Error::Format {
-                path: self.dir.join("octree.bin"),
-                detail: format!("node {} byte range overflows", id.0),
-            })?;
-        if end > self.data.len() {
-            return Err(crate::Error::Format {
-                path: self.dir.join("octree.bin"),
-                detail: format!(
-                    "node {} range {start}..{end} exceeds the file length {}",
-                    id.0,
-                    self.data.len()
-                ),
-            });
         }
 
         Ok(NodeData::decode(
-            &self.data[start..end],
+            &self.data[range],
             &self.layout,
             &self.quantizer,
         ))
