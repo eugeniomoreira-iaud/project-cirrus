@@ -87,9 +87,10 @@ $inputs = Get-ChildItem D:/data/city/*.laz | ForEach-Object FullName
 Record the input point total, wall time, throughput, peak RSS, and output size
 in `BENCH.md`.
 
-An acceptance-scale run completed on 2026-09-05 using a deterministic
-2,000,000,000-point PLY, `--memory 19G`, and 8 threads. It took 258.109 s,
-peaked at 0.829 GiB sampled RSS, and produced 672,841 nodes containing exactly
-2,000,000,000 decodable points. The host has 47.64 GiB of physical RAM; repeat
-the recorded command on literal 32 GiB hardware to close the remaining
+An acceptance-scale multi-file run completed on 2026-09-05 using eight
+250,000,000-point PLY files, `--memory 19G`, and 8 threads. It took 179.760 s,
+peaked at 2.030 GiB sampled RSS, and produced 672,841 nodes containing exactly
+2,000,000,000 decodable points. A full reader pass traversed every node and
+decoded the same total. The host has 47.64 GiB of physical RAM; repeat the
+recorded command on literal 32 GiB hardware to close the remaining
 environment-specific gate.

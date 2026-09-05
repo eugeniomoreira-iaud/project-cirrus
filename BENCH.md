@@ -56,13 +56,13 @@ decoded every node, and counted all 289,203,828 points.
 
 This is substantial bounded-memory evidence from a real survey dataset.
 
-## 2-billion-point acceptance-scale run
+## 2-billion-point acceptance runs
 
 A deterministic binary PLY containing exactly 2,000,000,000 position-only
-points was generated as 2,000 repetitions of a uniformly distributed
+points was first generated as 2,000 repetitions of a uniformly distributed
 100 x 100 x 100 lattice. The input was 24,000,000,124 bytes. The release CLI
-ran with
-`--memory 19G --threads 8`; process working set was sampled every 500 ms.
+ran with `--memory 19G --threads 8`; process working set was sampled every
+500 ms.
 
 Conversion completed in 258.109 s at 7.7487 M points/s. Sampled peak RSS was
 0.829 GiB. The output contained 24,000,000,000 bytes of point records plus a
@@ -70,7 +70,14 @@ Conversion completed in 258.109 s at 7.7487 M points/s. Sampled peak RSS was
 A separate release reader pass traversed every node, decoded all 24 GB of point
 records, and matched 2,000,000,000 decoded points to `metadata.points`.
 
-The run proves the 2B workload stays far below the explicit 19 GiB process
+The exact multi-file requirement was then exercised with eight 250,000,000-point
+PLY files totaling 24,000,000,984 bytes. With the same release CLI options and
+RSS sampling, conversion completed in 179.760 s at 11.1260 M points/s and
+peaked at 2.030 GiB. The output again held 2,000,000,000 points in 672,841 nodes
+at depth 7. It occupied 24,015,525,515 bytes. A separate release reader pass
+traversed every node and decoded exactly 2,000,000,000 points.
+
+Both runs prove the 2B workload stays far below the explicit 19 GiB process
 budget. The test host has 47.64 GiB of physical RAM, so a literal repetition on
 32 GiB hardware remains before claiming that environment-specific gate.
 
