@@ -6,9 +6,9 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–7 are complete. Task 8 fix `85f4809` passes 192 tests with 3
-ignored and clean clippy. It rejects repeated hierarchy proxy ranges; final
-scoped re-review is pending. Task 9 follows after the review gate.
+Plan 04 tasks 1–8 are complete. Task 8 fix `85f4809` passes 192 tests with 3
+ignored and clean clippy; independent review passed. Task 9, the
+`cirrus-convert` CLI, is next.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -16,7 +16,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-█████████████████░░░  90%   28/31 tasks
+███████████████████░  94%   29/31 tasks
 ```
 
 | Plan | Progress | Done |
@@ -24,7 +24,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 | 01 format and reader | `████████████████████` | 9/9 |
 | 02 point sources | `████████████████████` | 7/7 |
 | 03 indexer and sampler | `████████████████████` | 5/5 |
-| 04 pipeline and CLI | `██████████████░░░░░░` | 7/10 |
+| 04 pipeline and CLI | `████████████████░░░░` | 8/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
@@ -88,7 +88,7 @@ Task documents remain unchanged; this tracker is the completion record.
 
 ## Plan 04 — Converter pipeline and CLI
 
-`██████████████░░░░░░` 7/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+`████████████████░░░░` 8/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
 
 Implementation handoff from Plan 03 final review:
 
@@ -111,7 +111,7 @@ Implementation handoff from Plan 03 final review:
 | 5 | Pass 3 — memory-gated parallel chunk indexing | done | `1c26700` | 2026-09-05 11:26 |
 | 6 | Pass 4 — upper tree, hierarchy and finalize | done | `842765a` | 2026-09-05 11:36 |
 | 7 | `convert()` orchestration and integration tests | done | `b337853` | 2026-09-05 12:25 |
-| 8 | Cache policy | todo | | |
+| 8 | Cache policy | done | `85f4809` | 2026-09-05 12:59 |
 | 9 | `cirrus-convert` CLI | todo | | |
 | 10 | Convert benchmark, Potree compatibility docs, done criteria | todo | | |
 
@@ -130,7 +130,7 @@ and canonical output/partial containment. Independent review passed.
 Task 8 cache validation now expands every hierarchy proxy, rejects repeated
 proxy ranges, and validates all node byte ranges before reuse. Focused cache
 tests: 10 passed, 1 ignored worker. Full suite: 192 passed, 3 ignored; clippy
-clean. Final scoped re-review is pending.
+clean. Independent final review passed.
 
 ---
 
