@@ -6,9 +6,8 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–6 are complete. Task 7 is implemented in `fd2906f`, with first
-review fixes in `e67fd9f` and `b337853`: 182 tests passed, 2 ignored, clippy
-clean. Final scoped re-review is pending. Task 8 follows verified fixes.
+Plan 04 tasks 1–7 are complete. Task 7 is implemented in `fd2906f`, with review
+fixes in `e67fd9f` and `b337853`. Task 8 (cache policy) is next.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -16,7 +15,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-█████████████████░░░  87%   27/31 tasks
+█████████████████░░░  90%   28/31 tasks
 ```
 
 | Plan | Progress | Done |
@@ -24,7 +23,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 | 01 format and reader | `████████████████████` | 9/9 |
 | 02 point sources | `████████████████████` | 7/7 |
 | 03 indexer and sampler | `████████████████████` | 5/5 |
-| 04 pipeline and CLI | `████████████░░░░░░░░` | 6/10 |
+| 04 pipeline and CLI | `██████████████░░░░░░` | 7/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
@@ -88,7 +87,7 @@ Task documents remain unchanged; this tracker is the completion record.
 
 ## Plan 04 — Converter pipeline and CLI
 
-`████████████░░░░░░░░` 6/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+`██████████████░░░░░░` 7/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
 
 Implementation handoff from Plan 03 final review:
 
@@ -110,12 +109,12 @@ Implementation handoff from Plan 03 final review:
 | 4 | Serial `octree.bin` writer thread | done | `5561146` | 2026-09-05 10:36 |
 | 5 | Pass 3 — memory-gated parallel chunk indexing | done | `1c26700` | 2026-09-05 11:26 |
 | 6 | Pass 4 — upper tree, hierarchy and finalize | done | `842765a` | 2026-09-05 11:36 |
-| 7 | `convert()` orchestration and integration tests | todo | | |
+| 7 | `convert()` orchestration and integration tests | done | `b337853` | 2026-09-05 12:25 |
 | 8 | Cache policy | todo | | |
 | 9 | `cirrus-convert` CLI | todo | | |
 | 10 | Convert benchmark, Potree compatibility docs, done criteria | todo | | |
 
-Latest verification (task 6): 151 tests passed, 2 ignored; clippy clean.
+Latest verification (task 7): 182 tests passed, 2 ignored; clippy clean.
 Independent task review passed. Memory accounting covers record stride,
 temporary buffers, retained capacities, writer buffers, and cell metadata.
 The 200,000-point test verifies exact record preservation across written
@@ -123,6 +122,9 @@ descendants and retained roots. Process RSS includes additional runtime and
 allocator overhead outside this conservative allocation model.
 The upper tree preserves empty chunk roots needed for grafting, moves records
 through acknowledged writes, resolves hierarchy ranges, and publishes last.
+End-to-end tests cover five source formats, exact record multisets, configurable
+spacing, bounded memory, local thread pools, cancellation, forced replacement,
+and canonical output/partial containment. Independent review passed.
 
 ---
 
