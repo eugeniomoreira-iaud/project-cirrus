@@ -6,9 +6,9 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–8 are complete. Task 9 is implemented in `454559c`: 196 tests
-passed, 3 ignored, clippy clean. CLI help and focused parser/process tests pass;
-independent review is pending.
+Plan 04 tasks 1–9 are complete. Task 9 commit `454559c` passes 196 tests with 3
+ignored and clean clippy; independent review passed. Task 10, benchmarks and
+Potree compatibility evidence, is next.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -16,7 +16,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-███████████████████░  94%   29/31 tasks
+███████████████████░  97%   30/31 tasks
 ```
 
 | Plan | Progress | Done |
@@ -24,7 +24,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 | 01 format and reader | `████████████████████` | 9/9 |
 | 02 point sources | `████████████████████` | 7/7 |
 | 03 indexer and sampler | `████████████████████` | 5/5 |
-| 04 pipeline and CLI | `████████████████░░░░` | 8/10 |
+| 04 pipeline and CLI | `██████████████████░░` | 9/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
@@ -88,7 +88,7 @@ Task documents remain unchanged; this tracker is the completion record.
 
 ## Plan 04 — Converter pipeline and CLI
 
-`████████████████░░░░` 8/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+`██████████████████░░` 9/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
 
 Implementation handoff from Plan 03 final review:
 
@@ -112,7 +112,7 @@ Implementation handoff from Plan 03 final review:
 | 6 | Pass 4 — upper tree, hierarchy and finalize | done | `842765a` | 2026-09-05 11:36 |
 | 7 | `convert()` orchestration and integration tests | done | `b337853` | 2026-09-05 12:25 |
 | 8 | Cache policy | done | `85f4809` | 2026-09-05 12:59 |
-| 9 | `cirrus-convert` CLI | todo | | |
+| 9 | `cirrus-convert` CLI | done | `454559c` | 2026-09-05 13:33 |
 | 10 | Convert benchmark, Potree compatibility docs, done criteria | todo | | |
 
 Latest verification (task 7): 182 tests passed, 2 ignored; clippy clean.
@@ -135,7 +135,7 @@ clean. Independent final review passed.
 Task 9 adds the `cirrus-convert` CLI, binary size parsing, pass progress bars,
 documented Ctrl-C behavior, and process smoke tests including `--force` and
 usage-error exits. Full suite: 196 passed, 3 ignored; clippy clean. Independent
-review is pending.
+review passed.
 
 ---
 
