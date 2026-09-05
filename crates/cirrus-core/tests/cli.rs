@@ -1,0 +1,64 @@
+//! Smoke tests of the built binary.
+
+mod common;
+
+use common::{random_cloud, write_las};
+use std::process::Command;
+
+#[test]
+fn converts_a_las_file_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let bbox = cirrus_core::format::node::Aabb::new(
+        [500_000.0, 4_000_000.0, 100.0],
+        [500_100.0, 4_000_100.0, 200.0],
+    );
+    let pts = random_cloud(20_000, 41, bbox);
+    let input = dir.path().join("fixture.las");
+    write_las(&input, &pts);
+    let output = dir.path().join("out.octree");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_cirrus-convert"))
+        .arg(&input)
+        .arg("-o")
+        .arg(&output)
+        .arg("--threads")
+        .arg("2")
+        .status()
+        .expect("failed to run cirrus-convert");
+    assert!(status.success(), "exit status {status:?}");
+
+    assert!(output.is_dir());
+    let octree = cirrus_core::Octree::open(&output).unwrap();
+    assert_eq!(octree.metadata().points, 20_000);
+    drop(octree);
+
+    let status = Command::new(env!("CARGO_BIN_EXE_cirrus-convert"))
+        .arg(&input)
+        .arg("-o")
+        .arg(&output)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "existing output must be an error");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_cirrus-convert"))
+        .arg(&input)
+        .arg("-o")
+        .arg(&output)
+        .arg("--force")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn invalid_memory_size_is_a_usage_error() {
+    let status = Command::new(env!("CARGO_BIN_EXE_cirrus-convert"))
+        .arg("input.las")
+        .arg("-o")
+        .arg("out.octree")
+        .arg("--memory")
+        .arg("18446744073709551615G")
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(2));
+}
