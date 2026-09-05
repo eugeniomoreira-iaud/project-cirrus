@@ -109,8 +109,7 @@ impl PointSource for E57Source {
                     intensity.push(unit_to_u16(value));
                 }
                 if batch.len() >= batch_size {
-                    let full = std::mem::replace(&mut batch, self.new_batch(batch_size));
-                    f(full)?;
+                    batch = deliver_then_allocate(batch, f, || self.new_batch(batch_size))?;
                 }
             }
             if !batch.is_empty() {
@@ -127,6 +126,15 @@ impl PointSource for E57Source {
         }
         Ok(())
     }
+}
+
+fn deliver_then_allocate(
+    batch: PointBatch,
+    f: &mut dyn FnMut(PointBatch) -> Result<()>,
+    allocate: impl FnOnce() -> PointBatch,
+) -> Result<PointBatch> {
+    f(batch)?;
+    Ok(allocate())
 }
 
 fn unit_to_u16(value: f32) -> u16 {
@@ -192,5 +200,40 @@ fn source_error(path: &Path, error: &e57::Error) -> Error {
         file: PathBuf::from(path),
         offset: 0,
         detail: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocates_next_batch_after_callback_returns() {
+        let events = std::cell::RefCell::new(Vec::new());
+        let batch = PointBatch {
+            xyz: Vec::with_capacity(4),
+            rgb: None,
+            intensity: None,
+            normals: None,
+            extras: Vec::new(),
+        };
+        let mut callback = |_: PointBatch| {
+            events.borrow_mut().push("callback");
+            Ok(())
+        };
+
+        let _next = deliver_then_allocate(batch, &mut callback, || {
+            events.borrow_mut().push("allocate");
+            PointBatch {
+                xyz: Vec::with_capacity(4),
+                rgb: None,
+                intensity: None,
+                normals: None,
+                extras: Vec::new(),
+            }
+        })
+        .unwrap();
+
+        assert_eq!(*events.borrow(), ["callback", "allocate"]);
     }
 }

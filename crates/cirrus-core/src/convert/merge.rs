@@ -243,6 +243,7 @@ pub fn finalize(
     mut metadata: Metadata,
     tree: &TreeNode,
     step_size: u32,
+    force: bool,
 ) -> Result<()> {
     let encoded = encode_hierarchy(tree, step_size);
     std::fs::write(partial_dir.join("hierarchy.bin"), &encoded.bytes)?;
@@ -258,7 +259,19 @@ pub fn finalize(
     if tmp.exists() {
         std::fs::remove_dir_all(tmp)?;
     }
+    if force {
+        remove_existing(out_dir)?;
+    }
     std::fs::rename(partial_dir, out_dir)?;
+    Ok(())
+}
+
+fn remove_existing(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)?;
+    } else if path.exists() {
+        std::fs::remove_file(path)?;
+    }
     Ok(())
 }
 
@@ -589,7 +602,7 @@ mod tests {
         let mut tree = crate::convert::skeleton_node(7);
         tree.byte_offset = 0;
         tree.byte_size = 2;
-        finalize(&partial, &out, metadata(attributes), &tree, 5).unwrap();
+        finalize(&partial, &out, metadata(attributes), &tree, 5, false).unwrap();
 
         assert!(!partial.exists());
         assert!(out.is_dir());
@@ -599,6 +612,29 @@ mod tests {
         assert_eq!(written.points, 7);
         assert_eq!(written.hierarchy.step_size, 5);
         assert!(written.hierarchy.first_chunk_size > 0);
+    }
+
+    #[test]
+    fn forced_finalize_replaces_existing_output_after_partial_is_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let partial = dir.path().join("cloud.octree.partial");
+        let out = dir.path().join("cloud.octree");
+        std::fs::create_dir_all(partial.join("tmp/chunks")).unwrap();
+        std::fs::write(partial.join("octree.bin"), b"new").unwrap();
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("KEEP"), b"old").unwrap();
+
+        let (attributes, _layout, _quantizer) = layout_and_quantizer();
+        let mut tree = crate::convert::skeleton_node(1);
+        tree.byte_offset = 0;
+        tree.byte_size = 3;
+        finalize(&partial, &out, metadata(attributes), &tree, 5, true).unwrap();
+
+        assert!(!partial.exists());
+        assert!(!out.join("KEEP").exists());
+        assert_eq!(std::fs::read(out.join("octree.bin")).unwrap(), b"new");
+        assert!(out.join("metadata.json").is_file());
+        assert!(out.join("hierarchy.bin").is_file());
     }
 
     fn assert_no_sentinels(node: &TreeNode) {

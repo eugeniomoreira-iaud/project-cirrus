@@ -824,7 +824,6 @@ fn prepare_output(opts: &ConvertOptions, partial: &Path) -> Result<PathBuf> {
             )));
         }
         remove_existing(partial)?;
-        remove_existing(&opts.output)?;
     }
     let chunks_dir = partial.join("tmp").join("chunks");
     std::fs::create_dir_all(&chunks_dir)?;
@@ -1029,7 +1028,14 @@ fn convert_in_pool(
     check_cancel(cancel)?;
     ProgressTracker::new(Pass::Finalize, 1).add(1, progress);
     check_cancel(cancel)?;
-    finalize(partial, &opts.output, metadata, &tree, STEP_SIZE)?;
+    finalize(
+        partial,
+        &opts.output,
+        metadata,
+        &tree,
+        STEP_SIZE,
+        opts.force,
+    )?;
     Ok(ConvertReport {
         points,
         nodes,

@@ -334,6 +334,28 @@ fn source_read_failure_leaves_partial_and_no_output() {
 }
 
 #[test]
+fn force_preserves_existing_output_when_source_read_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("truncated.ply");
+    std::fs::write(
+        &input,
+        b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty double x\nproperty double y\nproperty double z\nend_header\n",
+    )
+    .unwrap();
+    let output = dir.path().join("out.octree");
+    std::fs::create_dir(&output).unwrap();
+    std::fs::write(output.join("KEEP"), b"old output").unwrap();
+    let partial = dir.path().join("out.octree.partial");
+    let mut opts = options(&input, output.clone());
+    opts.force = true;
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+
+    assert!(convert(&opts, &noop, &cancel).is_err());
+    assert_eq!(std::fs::read(output.join("KEEP")).unwrap(), b"old output");
+    assert!(partial.is_dir());
+}
+
+#[test]
 fn cancellation_from_finalize_callback_prevents_publication() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("in.ply");
@@ -435,6 +457,62 @@ fn impossible_grid_and_quantization_ranges_are_rejected() {
         ),
         Err(Error::Format { .. })
     ));
+}
+
+#[test]
+fn force_preserves_existing_output_for_impossible_grid_and_quantization() {
+    let dir = tempfile::tempdir().unwrap();
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+
+    let grid_input = dir.path().join("grid.ply");
+    write_ply_binary(&grid_input, &cloud(10, 92));
+    let grid_output = dir.path().join("grid.octree");
+    std::fs::create_dir(&grid_output).unwrap();
+    std::fs::write(grid_output.join("KEEP"), b"old grid output").unwrap();
+    let mut grid_opts = options(&grid_input, grid_output.clone());
+    grid_opts.spacing = Some(1e-20);
+    grid_opts.memory_budget = Some(16 * 1024 * 1024);
+    grid_opts.force = true;
+
+    assert!(matches!(
+        convert(&grid_opts, &noop, &cancel),
+        Err(Error::OutOfMemory { .. })
+    ));
+    assert_eq!(
+        std::fs::read(grid_output.join("KEEP")).unwrap(),
+        b"old grid output"
+    );
+    assert!(dir.path().join("grid.octree.partial").is_dir());
+
+    let wide_input = dir.path().join("wide.ply");
+    let points = [
+        TestPoint {
+            xyz: [-2_000_000_000.0; 3],
+            rgb: [0; 3],
+            intensity: 0,
+        },
+        TestPoint {
+            xyz: [2_000_000_000.0; 3],
+            rgb: [u16::MAX; 3],
+            intensity: u16::MAX,
+        },
+    ];
+    write_ply_binary(&wide_input, &points);
+    let wide_output = dir.path().join("wide.octree");
+    std::fs::create_dir(&wide_output).unwrap();
+    std::fs::write(wide_output.join("KEEP"), b"old wide output").unwrap();
+    let mut wide_opts = options(&wide_input, wide_output.clone());
+    wide_opts.force = true;
+
+    assert!(matches!(
+        convert(&wide_opts, &noop, &cancel),
+        Err(Error::Format { .. })
+    ));
+    assert_eq!(
+        std::fs::read(wide_output.join("KEEP")).unwrap(),
+        b"old wide output"
+    );
+    assert!(dir.path().join("wide.octree.partial").is_dir());
 }
 
 #[test]
