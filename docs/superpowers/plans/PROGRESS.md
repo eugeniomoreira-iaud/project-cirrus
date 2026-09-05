@@ -9,7 +9,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-███████████████░░░░░  77%   24/31 tasks
+████████████████░░░░  81%   25/31 tasks
 ```
 
 | Plan | Progress | Done |
@@ -17,7 +17,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 | 01 format and reader | `████████████████████` | 9/9 |
 | 02 point sources | `████████████████████` | 7/7 |
 | 03 indexer and sampler | `████████████████████` | 5/5 |
-| 04 pipeline and CLI | `██████░░░░░░░░░░░░░░` | 3/10 |
+| 04 pipeline and CLI | `████████░░░░░░░░░░░░` | 4/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
@@ -81,7 +81,7 @@ Task documents remain unchanged; this tracker is the completion record.
 
 ## Plan 04 — Converter pipeline and CLI
 
-`██████░░░░░░░░░░░░░░` 3/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+`████████░░░░░░░░░░░░` 4/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
 
 Implementation handoff from Plan 03 final review:
 
@@ -100,7 +100,7 @@ Implementation handoff from Plan 03 final review:
 | 1 | Progress reporting and cancellation | done | `1b091bf` | 2026-09-05 08:51 |
 | 2 | Pass 1 — bounds, scale and spacing | done | `92a5066` | 2026-09-05 09:00 |
 | 3 | Pass 2 — chunking sources into a grid of temp files | done | `ed05502` | 2026-09-05 10:04 |
-| 4 | Serial `octree.bin` writer thread | todo | | |
+| 4 | Serial `octree.bin` writer thread | done | `5561146` | 2026-09-05 10:36 |
 | 5 | Pass 3 — memory-gated parallel chunk indexing | todo | | |
 | 6 | Pass 4 — upper tree, hierarchy and finalize | todo | | |
 | 7 | `convert()` orchestration and integration tests | todo | | |
