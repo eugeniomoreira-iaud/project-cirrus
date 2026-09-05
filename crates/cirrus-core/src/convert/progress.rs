@@ -1,8 +1,5 @@
 //! Progress reporting and cooperative cancellation for the converter.
 
-// Task 2 wires these internal helpers into converter passes.
-#![allow(dead_code)]
-
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -119,17 +116,26 @@ mod tests {
 
     #[test]
     fn eta_is_zero_when_done_reaches_total() {
-        assert_eq!(eta_of(Duration::from_secs(3), 100, 100).unwrap(), Duration::ZERO);
+        assert_eq!(
+            eta_of(Duration::from_secs(3), 100, 100).unwrap(),
+            Duration::ZERO
+        );
     }
 
     #[test]
     fn two_quick_adds_report_once() {
         let calls = AtomicUsize::new(0);
-        let sink = |_p: Progress| { calls.fetch_add(1, Ordering::Relaxed); };
+        let sink = |_p: Progress| {
+            calls.fetch_add(1, Ordering::Relaxed);
+        };
         let tracker = ProgressTracker::new(Pass::Chunking, 1_000);
         tracker.add(1, &sink);
         tracker.add(1, &sink);
-        assert_eq!(calls.load(Ordering::Relaxed), 1, "second add within 200 ms must be throttled");
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            1,
+            "second add within 200 ms must be throttled"
+        );
     }
 
     #[test]
