@@ -452,23 +452,28 @@ impl Octree {
     }
 
     /// Children in child-index order, expanding this node's hierarchy chunk on demand.
-    pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
-        if let Err(e) = self.ensure_expanded(id) {
-            log::warn!("cannot expand hierarchy chunk of node {}: {e}", id.0);
-        }
+    pub fn try_children(&self, id: NodeId) -> crate::Result<Vec<NodeId>> {
+        self.ensure_expanded(id)?;
         let (child_mask, first_child) = {
             let nodes = self.nodes.read().unwrap();
             let slot = nodes[id.0 as usize];
-            if slot.node.node_type == NodeType::Proxy {
-                (0, 0)
-            } else {
-                (slot.node.child_mask, slot.first_child)
-            }
+            (slot.node.child_mask, slot.first_child)
         };
-        (0..8u8)
+        Ok((0..8u8)
             .filter(move |i| child_mask & (1 << i) != 0)
             .enumerate()
             .map(move |(k, _)| NodeId(first_child + k as u32))
+            .collect())
+    }
+
+    /// Legacy infallible access. Expansion failures are logged and yield no children.
+    pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+        self.try_children(id)
+            .unwrap_or_else(|e| {
+                log::warn!("cannot expand hierarchy chunk of node {}: {e}", id.0);
+                Vec::new()
+            })
+            .into_iter()
     }
 
     /// Slices this node's records out of the memory map and deinterleaves them.
