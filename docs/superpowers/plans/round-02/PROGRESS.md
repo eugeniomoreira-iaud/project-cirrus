@@ -37,7 +37,7 @@ native shell; point-cloud opening/rendering remain pending. No Round 02
 large-dataset performance results exist yet.
 
 Task 1 evidence: `target/round02-task1-tests.log`, `target/round02-task1-clippy.log`,
-`target/round02-task1-build.log`, `target/round02-window.png`, and window stderr log.
+`target/round02-task1-build.log`, `target/round02-task1-window.png`, and its stderr log.
 Windows smoke opened the actual Cirrus window, resized twice and closed with
 exit code 0. The machine exposes RTX 4050 Laptop and Intel Iris Xe adapters.
 Vulkan reported an unavailable optional validation layer; no rendering error
@@ -69,6 +69,13 @@ stale view demand, priority ordering, and late selection publication after GPU
 eviction. Ordinary camera updates and completed uploads retain valid prior draws;
 per-cloud revision cutoffs suppress stale output after residency removal. These
 tests use generated small octrees; they are not large-dataset GPU acceptance.
+
+Task 4 is in progress. The implementer reports successful pipeline creation,
+64x64-to-32x48 viewport resize, and completion-based target release on the
+NVIDIA GeForce RTX 4050 Laptop GPU, Vulkan, driver 580.97. Pixel correctness,
+multi-frame uploads, tight-budget behavior, independent review, and the primary
+agent's final gates remain pending. This is preliminary adapter evidence, not
+Task 4 completion or performance acceptance.
 
 Next: Plan 01 Task 4, GPU splats, upload accounting, and texture composition. Update this tracker after
 each status change and verified task commit under AGENTS.md section 7. There is
