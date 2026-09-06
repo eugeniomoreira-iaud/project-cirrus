@@ -100,15 +100,18 @@ eviction. Ordinary camera updates and completed uploads retain valid prior draws
 per-cloud revision cutoffs suppress stale output after residency removal. These
 tests use generated small octrees; they are not large-dataset GPU acceptance.
 
-Task 4 is in progress. The implementer reports successful pipeline creation,
-64x64-to-32x48 viewport resize, completion-based target release, depth/circle and
-color pixel checks, multi-frame uploads, and a stable frame reaching idle on the
-NVIDIA GeForce RTX 4050 Laptop GPU, Vulkan, driver 580.97. Regular renderer/app
-checks and four ignored adapter tests passed in the implementer's run. A minimum
-valid GPU-budget boundary and aggregate staging quota are being checked.
-Independent review and the primary agent's final workspace/native-window gates
-remain pending. This is preliminary adapter evidence, not Task 4 completion or
-performance acceptance.
+Task 4 implementation is awaiting independent review. The primary agent's
+workspace tests, all-target clippy, app build, and four ignored adapter tests
+passed. Adapter: NVIDIA GeForce RTX 4050 Laptop GPU, Vulkan, driver 580.97.
+Coverage includes pipeline creation, 64x64-to-32x48 resize, completion-based
+target release, depth/circle and color pixels, multi-frame uploads, and a minimum
+valid GPU budget reaching idle. Point and uniform staging share the frame quota.
+Native smoke opened the actual window, resized twice, captured the composed
+viewport, and closed with exit code 0. The optional Vulkan validation layer is
+unavailable; no rendering error was observed. Evidence:
+`target/round02-task4-{tests,clippy,adapter,build}.log` and
+`target/round02-task4-window.png` with its stderr log. Independent review remains
+pending. These checks are not large-dataset performance acceptance.
 
 ## Plan 02 — Opening workflows and cloud controls
 
@@ -157,7 +160,7 @@ performance acceptance.
 ## Resuming in a fresh session
 
 Next: Plan 01 Task 4, GPU splats, upload accounting, and texture composition.
-Implementation is in progress; final gates and independent review remain pending.
+Implementation and automated/native gates pass; independent review remains pending.
 
 Point the session at the plan file and the task number from the first `todo` row
 above. Each task section is self-contained: it lists its files, the code, the
