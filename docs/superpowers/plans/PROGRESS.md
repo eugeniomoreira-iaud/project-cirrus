@@ -149,8 +149,10 @@ Independent task and Plan 04 integration reviews passed. Potree 1.8 revision
 full color gradient through the `rgba` path. Eight 250,000,000-point PLY files
 converted in 179.760 s at 11.1260 M points/s with 2.030 GiB sampled peak RSS
 under `--memory 19G`; a full reader pass decoded all 2,000,000,000 points across
-672,841 nodes. The host has 47.64 GiB RAM, so the specified repetition on a
-literal 32 GiB machine remains open and Task 10 stays `todo`.
+672,841 nodes. The actual 2B result opened in 6.029 ms on its first measured
+release run, under the 50 ms target. The host has 47.64 GiB RAM, so the
+specified repetition on a literal 32 GiB machine remains open and Task 10 stays
+`todo`.
 
 ---
 

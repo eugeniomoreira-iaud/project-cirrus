@@ -77,6 +77,10 @@ peaked at 2.030 GiB. The output again held 2,000,000,000 points in 672,841 nodes
 at depth 7. It occupied 24,015,525,515 bytes. A separate release reader pass
 traversed every node and decoded exactly 2,000,000,000 points.
 
+The release reader opened this 2B result 20 times. The first open took
+6.029 ms; the median was 2.467 ms, with a 2.104 to 6.029 ms range. This passes
+the 50 ms definition-of-done target on the actual acceptance output.
+
 Both runs prove the 2B workload stays far below the explicit 19 GiB process
 budget. The test host has 47.64 GiB of physical RAM, so a literal repetition on
 32 GiB hardware remains before claiming that environment-specific gate.
