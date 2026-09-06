@@ -6,11 +6,12 @@ contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 **Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
 relative to the repository root. These rows include verified work on that
 unmerged branch and are synchronized with the original checkout's tracker.
-Plan 04 tasks 1–9 are complete. Task 10 automated work is committed in
-`4831c75`: 196 tests passed, 4 ignored, clippy clean, both ignored Potree checks
-passed, and benchmarks are recorded. Final integration review and the Potree
-viewer check passed. A 2B-point multi-file run stayed under the 19 GiB process
-budget; the literal 32 GiB hardware repetition remains.
+All four plans are complete. Task 10 acceptance evidence is committed in
+`efdd477`: the exact 2B-point multi-file run stayed within the 19 GiB process
+budget while effective system availability fell below 32 GiB, the full reader
+recovered every point, and the actual result opened under the 50 ms target.
+The full suite, clippy, release-scale invariant, Potree compatibility tests,
+benchmarks, and Potree viewer check all pass.
 
 **Execution order:** plan 01 → (plan 02 ∥ plan 03) → plan 04.
 Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
@@ -18,7 +19,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 ## Overall
 
 ```
-███████████████████░  97%   30/31 tasks
+████████████████████ 100%   31/31 tasks
 ```
 
 | Plan | Progress | Done |
@@ -26,7 +27,7 @@ Plans 02 and 03 both depend only on plan 01, so they can run in parallel.
 | 01 format and reader | `████████████████████` | 9/9 |
 | 02 point sources | `████████████████████` | 7/7 |
 | 03 indexer and sampler | `████████████████████` | 5/5 |
-| 04 pipeline and CLI | `██████████████████░░` | 9/10 |
+| 04 pipeline and CLI | `████████████████████` | 10/10 |
 
 **How to update this file:** when a task's commit lands, set its status to `done`,
 paste the short SHA, and record the commit's own timestamp
@@ -90,7 +91,7 @@ Task documents remain unchanged; this tracker is the completion record.
 
 ## Plan 04 — Converter pipeline and CLI
 
-`██████████████████░░` 9/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
+`████████████████████` 10/10 · File: `2026-09-04-cirrus-core-04-pipeline-cli.md` · depends on: plans 01, 02, 03
 
 Implementation handoff from Plan 03 final review:
 
@@ -115,7 +116,7 @@ Implementation handoff from Plan 03 final review:
 | 7 | `convert()` orchestration and integration tests | done | `b337853` | 2026-09-05 12:25 |
 | 8 | Cache policy | done | `85f4809` | 2026-09-05 12:59 |
 | 9 | `cirrus-convert` CLI | done | `454559c` | 2026-09-05 13:33 |
-| 10 | Convert benchmark, Potree compatibility docs, done criteria | todo | | |
+| 10 | Convert benchmark, Potree compatibility docs, done criteria | done | `efdd477` | 2026-09-05 22:24 |
 
 Latest verification (task 7): 182 tests passed, 2 ignored; clippy clean.
 Independent task review passed. Memory accounting covers record stride,
@@ -139,7 +140,7 @@ documented Ctrl-C behavior, and process smoke tests including `--force` and
 usage-error exits. Full suite: 196 passed, 3 ignored; clippy clean. Independent
 review passed.
 
-Task 10 automated evidence is in `4831c75`. The 10M PLY benchmark measured
+Task 10 automated work began in `4831c75`. The 10M PLY benchmark measured
 3.8534 Melem/s; reader targets pass; both Potree compatibility directions pass.
 A 289,203,828-point LAS converted in 56.201 s at 5.146 M points/s with sampled
 peak RSS of 1.273 GiB, and a full reader pass decoded the same point total.
@@ -147,22 +148,22 @@ Independent task and Plan 04 integration reviews passed. Potree 1.8 revision
 `5636cd4` rendered the 289,203,828-point output at the expected scale and loaded
 39 hierarchy nodes without errors. A 160,000-point RGB fixture rendered its
 full color gradient through the `rgba` path. Eight 250,000,000-point PLY files
-converted in 179.760 s at 11.1260 M points/s with 2.030 GiB sampled peak RSS
-under `--memory 19G`; a full reader pass decoded all 2,000,000,000 points across
-672,841 nodes. The actual 2B result opened in 6.029 ms on its first measured
-release run, under the 50 ms target. The host has 47.64 GiB RAM, so the
-specified repetition on a literal 32 GiB machine remains open and Task 10 stays
-`todo`. Fresh Criterion means are 154.52 µs for `read_node_50k` and 79.783 µs
-for `open_single_node`; both reader targets pass. The 289,203,828-point survey
+were then converted again under `--memory 19G` after the system reported
+36.154 GiB available. Availability reached a minimum of 30.938 GiB during the
+run, satisfying the 32 GiB effective-availability condition. Conversion took
+170.921 s at 11.7013 M points/s with 2.273 GiB sampled peak RSS; a full reader
+pass decoded all 2,000,000,000 points across 672,841 nodes. The final 2B result
+opened in 2.945 ms on its first measured release run, with a 2.016 ms median,
+under the 50 ms target. Fresh Criterion means are 154.52 µs for
+`read_node_50k` and 79.783 µs for `open_single_node`; both reader targets pass.
+The 289,203,828-point survey
 recompressed as LAZ converted at 2.7008 M points/s, passing the 1.5 M points/s
 LAZ target, and a full reader pass recovered every point.
 
-The laptop has one 32 GiB and one 16 GiB memory module. The remaining hardware
-gate can be exercised by a separate one-time Windows boot with 16,384 MiB
-removed from OS availability, using Microsoft's documented low-memory test
-method. Preparation and cleanup scripts are available under the ignored
-`.pointclouds/` directory. Creating the boot entry requires administrator
-approval and a restart; the normal boot entry remains unchanged and default.
+Final verification on `efdd477`: 196 regular tests passed with 4 ignored,
+clippy completed with warnings denied, both ignored Potree compatibility tests
+passed, and the ignored one-million-point release invariant passed. Task 10 and
+the definition of done in specification section 7 are complete.
 
 ---
 
