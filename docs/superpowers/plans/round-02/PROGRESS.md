@@ -122,7 +122,11 @@ disabled. Resize to 900x600 and back to 1280x800 passed; app exited with code 0.
 Native stderr was empty. Observations: `docs/desktop-viewer.md`. Evidence:
 `target/round02-task5-{tests,clippy,build}.log` and native PNG/stdout/stderr files.
 This is a functional smoke, not Plan 04 performance/lifecycle acceptance.
-Plan 01 integration review precedes Plan 02. Only the original checkout exists.
+Plan 01 integration review found an idle-wakeup gap: hierarchy/selection output
+does not wake the UI when node read/upload counters are zero. A focused worker
+notification fix and regression are in progress before Plan 02. The unused
+`request_pick` facade is also missing; restore it with the real picking work in
+Plan 03 Task 2. Only the original checkout exists.
 ## Plan 02 — Opening workflows and cloud controls
 
 `░░░░░░░░░░░░░░░░░░░░` 0/4 · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
