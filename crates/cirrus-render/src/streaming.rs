@@ -19,6 +19,33 @@ const RESULT_CAPACITY: usize = 8;
 const READ_WORKERS: usize = 2;
 const CANDIDATES_PER_ITERATION: usize = 4096;
 
+type WakeCallback = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Default)]
+struct WakeNotifier {
+    callback: Arc<Mutex<Option<WakeCallback>>>,
+}
+
+impl WakeNotifier {
+    fn set(&self, callback: WakeCallback) {
+        *self
+            .callback
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(callback);
+    }
+
+    fn notify(&self) {
+        let callback = self
+            .callback
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamRequest {
     Read(NodeKey),
@@ -70,6 +97,9 @@ pub(crate) struct WorkerSystem {
     pub budget: Budget,
     pub pending_loads: Arc<AtomicU32>,
     pub pending_uploads: Arc<AtomicU32>,
+    wake: WakeNotifier,
+    #[cfg(test)]
+    selection_gate: Arc<Mutex<Option<Arc<SelectionPublicationGate>>>>,
     shutdown: Arc<AtomicBool>,
     handles: Vec<JoinHandle<()>>,
 }
@@ -89,6 +119,9 @@ impl WorkerSystem {
         let shutdown = Arc::new(AtomicBool::new(false));
         let pending_loads = Arc::new(AtomicU32::new(0));
         let pending_uploads = Arc::new(AtomicU32::new(0));
+        let wake = WakeNotifier::default();
+        #[cfg(test)]
+        let selection_gate = Arc::new(Mutex::new(None));
 
         let mut handles = Vec::with_capacity(READ_WORKERS + 1);
         for index in 0..READ_WORKERS {
@@ -97,10 +130,20 @@ impl WorkerSystem {
             let worker_shutdown = Arc::clone(&shutdown);
             let loads = Arc::clone(&pending_loads);
             let uploads = Arc::clone(&pending_uploads);
+            let worker_wake = wake.clone();
             handles.push(
                 thread::Builder::new()
                     .name(format!("cirrus-read-{index}"))
-                    .spawn(move || read_worker(receiver, messages, worker_shutdown, loads, uploads))
+                    .spawn(move || {
+                        read_worker(
+                            receiver,
+                            messages,
+                            worker_shutdown,
+                            loads,
+                            uploads,
+                            worker_wake,
+                        )
+                    })
                     .expect("failed to spawn point reader"),
             );
         }
@@ -113,6 +156,9 @@ impl WorkerSystem {
         let hierarchy_loads = Arc::clone(&pending_loads);
         let hierarchy_budget = budget.clone();
         let hierarchy_metadata = Arc::clone(&metadata);
+        let hierarchy_wake = wake.clone();
+        #[cfg(test)]
+        let hierarchy_selection_gate = Arc::clone(&selection_gate);
         handles.push(
             thread::Builder::new()
                 .name("cirrus-hierarchy".to_string())
@@ -130,6 +176,9 @@ impl WorkerSystem {
                         budget_limit: cpu_bytes,
                         shutdown: hierarchy_shutdown,
                         pending_loads: hierarchy_loads,
+                        wake: hierarchy_wake,
+                        #[cfg(test)]
+                        selection_gate: hierarchy_selection_gate,
                     })
                 })
                 .expect("failed to spawn hierarchy worker"),
@@ -146,9 +195,16 @@ impl WorkerSystem {
             budget,
             pending_loads,
             pending_uploads,
+            wake,
+            #[cfg(test)]
+            selection_gate,
             shutdown,
             handles,
         }
+    }
+
+    pub(crate) fn set_wake_callback(&self, callback: WakeCallback) {
+        self.wake.set(callback);
     }
 }
 
@@ -173,6 +229,12 @@ struct ReadJob {
 
 #[cfg(test)]
 struct ReadGate {
+    started: std::sync::Barrier,
+    release: std::sync::Barrier,
+}
+
+#[cfg(test)]
+struct SelectionPublicationGate {
     started: std::sync::Barrier,
     release: std::sync::Barrier,
 }
@@ -421,6 +483,9 @@ struct HierarchyWorkerInputs {
     budget_limit: u64,
     shutdown: Arc<AtomicBool>,
     pending_loads: Arc<AtomicU32>,
+    wake: WakeNotifier,
+    #[cfg(test)]
+    selection_gate: Arc<Mutex<Option<Arc<SelectionPublicationGate>>>>,
 }
 
 fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
@@ -437,6 +502,9 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
         budget_limit,
         shutdown,
         pending_loads,
+        wake,
+        #[cfg(test)]
+        selection_gate,
     } = inputs;
     let mut clouds = HashMap::<CloudKey, CloudState>::new();
     let mut residents = HashSet::<NodeKey>::new();
@@ -480,10 +548,13 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                     }
                     let cloud_metadata = CloudMetadata::from_metadata(octree.metadata());
                     clouds.insert(key, CloudState::new(key, octree));
-                    pending_metadata
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner())
-                        .insert(key.id, (key, cloud_metadata));
+                    {
+                        pending_metadata
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .insert(key.id, (key, cloud_metadata));
+                    }
+                    wake.notify();
                 }
                 Ok(Control::Detach(key)) => {
                     let mut pending = pending_metadata
@@ -680,18 +751,38 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                 &budget,
                 budget_limit,
                 &pending_loads,
+                &wake,
             );
 
             if let Some(selected) = incremental_selection
                 .as_mut()
                 .and_then(|selection| selection.take_output(&clouds))
             {
-                let mut output = selection
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                if view_revision == view.revision {
-                    output.revision = view.revision;
-                    output.nodes = selected;
+                #[cfg(test)]
+                {
+                    let gate = selection_gate
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .take();
+                    if let Some(gate) = gate {
+                        gate.started.wait();
+                        gate.release.wait();
+                    }
+                }
+                let published = {
+                    let mut output = selection
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    if view_revision == view.revision {
+                        output.revision = view.revision;
+                        output.nodes = selected;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if published {
+                    wake.notify();
                 }
             }
         }
@@ -700,8 +791,9 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
             &messages,
             &mut pending_hierarchy_errors,
             &mut delivered_hierarchy_errors,
+            &wake,
         );
-        poll_detaches(&messages, &mut detaching);
+        poll_detaches(&messages, &mut detaching, &wake);
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -737,6 +829,7 @@ fn service_load_queues(
     budget: &Budget,
     budget_limit: u64,
     pending_loads: &AtomicU32,
+    wake: &WakeNotifier,
 ) {
     let mut keys = clouds.keys().copied().collect::<Vec<_>>();
     keys.sort_by_key(|key| (key.id, key.generation));
@@ -767,6 +860,7 @@ fn service_load_queues(
                         cloud.load_queue.pop_front();
                         cloud.queued.remove(&node_key);
                         cloud.requested.insert(node_key);
+                        wake.notify();
                     }
                     Err(TrySendError::Full(_)) => break,
                     Err(TrySendError::Disconnected(_)) => return,
@@ -791,6 +885,7 @@ fn service_load_queues(
                     cloud.load_queue.pop_front();
                     cloud.queued.remove(&node_key);
                     cloud.requested.insert(node_key);
+                    wake.notify();
                 }
                 Err(TrySendError::Full(_)) => {
                     pending_loads.fetch_sub(1, Ordering::AcqRel);
@@ -809,6 +904,7 @@ fn flush_hierarchy_errors(
     messages: &SyncSender<WorkerMessage>,
     pending: &mut HashMap<CloudKey, String>,
     delivered: &mut HashSet<CloudKey>,
+    wake: &WakeNotifier,
 ) {
     let mut keys = pending.keys().copied().collect::<Vec<_>>();
     keys.sort_by_key(|key| (key.id, key.generation));
@@ -823,6 +919,7 @@ fn flush_hierarchy_errors(
             Ok(()) => {
                 pending.remove(&key);
                 delivered.insert(key);
+                wake.notify();
             }
             Err(TrySendError::Full(_)) => break,
             Err(TrySendError::Disconnected(_)) => return,
@@ -830,7 +927,11 @@ fn flush_hierarchy_errors(
     }
 }
 
-fn poll_detaches(messages: &SyncSender<WorkerMessage>, detaching: &mut Vec<(CloudKey, Weak<()>)>) {
+fn poll_detaches(
+    messages: &SyncSender<WorkerMessage>,
+    detaching: &mut Vec<(CloudKey, Weak<()>)>,
+    wake: &WakeNotifier,
+) {
     let mut index = 0;
     while index < detaching.len() {
         if detaching[index].1.upgrade().is_some() {
@@ -841,6 +942,7 @@ fn poll_detaches(messages: &SyncSender<WorkerMessage>, detaching: &mut Vec<(Clou
         match messages.try_send(WorkerMessage::Detached(key)) {
             Ok(()) => {
                 detaching.swap_remove(index);
+                wake.notify();
             }
             Err(TrySendError::Full(_)) => index += 1,
             Err(TrySendError::Disconnected(_)) => return,
@@ -871,6 +973,7 @@ fn read_worker(
     shutdown: Arc<AtomicBool>,
     pending_loads: Arc<AtomicU32>,
     pending_uploads: Arc<AtomicU32>,
+    wake: WakeNotifier,
 ) {
     while !shutdown.load(Ordering::Acquire) {
         let request = requests
@@ -882,7 +985,7 @@ fn read_worker(
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        execute_read(job, &messages, &shutdown, &pending_uploads);
+        execute_read(job, &messages, &shutdown, &pending_uploads, &wake);
         pending_loads.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -892,6 +995,7 @@ fn execute_read(
     messages: &SyncSender<WorkerMessage>,
     shutdown: &AtomicBool,
     pending_uploads: &AtomicU32,
+    wake: &WakeNotifier,
 ) {
     if job.cancelled.load(Ordering::Acquire) || shutdown.load(Ordering::Acquire) {
         return;
@@ -916,6 +1020,7 @@ fn execute_read(
                 &job.cancelled,
                 shutdown,
                 pending_uploads,
+                wake,
             );
             return;
         }
@@ -938,6 +1043,7 @@ fn execute_read(
         &cancelled,
         shutdown,
         pending_uploads,
+        wake,
     );
 }
 
@@ -947,6 +1053,7 @@ fn send_cancellable(
     cancelled: &AtomicBool,
     shutdown: &AtomicBool,
     pending_uploads: &AtomicU32,
+    wake: &WakeNotifier,
 ) -> bool {
     let counts_upload = matches!(&message, WorkerMessage::Decoded(_));
     loop {
@@ -957,7 +1064,10 @@ fn send_cancellable(
             pending_uploads.fetch_add(1, Ordering::AcqRel);
         }
         match messages.try_send(message) {
-            Ok(()) => return true,
+            Ok(()) => {
+                wake.notify();
+                return true;
+            }
             Err(TrySendError::Full(returned)) => {
                 if counts_upload {
                     pending_uploads.fetch_sub(1, Ordering::AcqRel);
@@ -994,7 +1104,7 @@ mod tests {
 
     use super::*;
 
-    fn tiny_octree() -> (tempfile::TempDir, Arc<Octree>) {
+    fn tiny_octree(points: usize) -> (tempfile::TempDir, Arc<Octree>) {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("barrier.octree");
         std::fs::create_dir_all(&path).unwrap();
@@ -1005,7 +1115,7 @@ mod tests {
             scale: [0.001; 3],
         };
         let mut bytes = Vec::new();
-        for position in [[-0.5; 3], [0.5; 3]] {
+        for position in [[-0.5; 3], [0.5; 3]].into_iter().take(points) {
             layout.write_record(
                 &mut bytes,
                 quantizer.quantize(position),
@@ -1016,7 +1126,7 @@ mod tests {
             );
         }
         let tree = TreeNode {
-            num_points: 2,
+            num_points: points as u32,
             byte_offset: 0,
             byte_size: bytes.len() as i64,
             children: Default::default(),
@@ -1029,7 +1139,7 @@ mod tests {
             version: "2.0".to_string(),
             name: "barrier".to_string(),
             description: String::new(),
-            points: 2,
+            points: points as u64,
             projection: String::new(),
             hierarchy: HierarchyInfo {
                 first_chunk_size: hierarchy.first_chunk_size,
@@ -1055,7 +1165,7 @@ mod tests {
 
     #[test]
     fn cancellation_while_reader_is_barrier_blocked_releases_reserved_bytes() {
-        let (_directory, octree) = tiny_octree();
+        let (_directory, octree) = tiny_octree(2);
         let budget = Budget::new(1 << 20);
         let reservation = budget.reserve(256).unwrap();
         let (messages, results) = mpsc::sync_channel(1);
@@ -1085,7 +1195,13 @@ mod tests {
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_pending = Arc::clone(&pending);
         let handle = thread::spawn(move || {
-            execute_read(job, &messages, &worker_shutdown, &worker_pending);
+            execute_read(
+                job,
+                &messages,
+                &worker_shutdown,
+                &worker_pending,
+                &WakeNotifier::default(),
+            );
         });
 
         gate.started.wait();
@@ -1100,5 +1216,104 @@ mod tests {
         ));
         assert_eq!(budget.used(), 0);
         assert!(weak_lease.upgrade().is_none());
+    }
+
+    #[test]
+    fn completed_zero_load_selection_wakes_once_after_publication() {
+        let (_directory, octree) = tiny_octree(0);
+        let key = CloudKey {
+            id: 9,
+            generation: 1,
+        };
+        let mut hidden = CloudView {
+            key,
+            visible: false,
+            transform: crate::Transform::identity(DVec3::ZERO),
+            clip: None,
+            color: crate::ColorMode::Elevation,
+            point_size: 2.0,
+        };
+        let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0);
+        let workers = WorkerSystem::start(1 << 20);
+        let (wake_tx, wake_rx) = mpsc::sync_channel(16);
+        workers.set_wake_callback(Arc::new(move || {
+            let _ = wake_tx.try_send(());
+        }));
+        workers
+            .control
+            .send(Control::Attach { key, octree })
+            .unwrap();
+        *workers
+            .latest_view
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(ViewUpdate {
+            revision: 1,
+            camera: camera.clone(),
+            viewport: [640, 480],
+            clouds: vec![hidden.clone()],
+            point_budget: 100,
+        });
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while workers
+            .selection
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .revision
+            != 1
+        {
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+        while wake_rx.try_recv().is_ok() {}
+        assert_eq!(workers.pending_loads.load(Ordering::Acquire), 0);
+        assert_eq!(workers.pending_uploads.load(Ordering::Acquire), 0);
+        assert!(matches!(
+            wake_rx.recv_timeout(Duration::from_millis(20)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        let gate = Arc::new(SelectionPublicationGate {
+            started: Barrier::new(2),
+            release: Barrier::new(2),
+        });
+        *workers
+            .selection_gate
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::clone(&gate));
+        hidden.visible = true;
+        *workers
+            .latest_view
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(ViewUpdate {
+            revision: 2,
+            camera,
+            viewport: [640, 480],
+            clouds: vec![hidden],
+            point_budget: 100,
+        });
+
+        gate.started.wait();
+        assert_eq!(workers.pending_loads.load(Ordering::Acquire), 0);
+        assert_eq!(workers.pending_uploads.load(Ordering::Acquire), 0);
+        assert!(matches!(wake_rx.try_recv(), Err(TryRecvError::Empty)));
+        gate.release.wait();
+
+        wake_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("selection publication must wake the consumer");
+        assert_eq!(
+            workers
+                .selection
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .revision,
+            2,
+            "selection must be visible before callback"
+        );
+        assert!(matches!(
+            wake_rx.recv_timeout(Duration::from_millis(20)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
     }
 }

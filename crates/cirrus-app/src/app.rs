@@ -135,6 +135,10 @@ impl CirrusApp {
                 RenderLimits::default(),
             )
         });
+        if let Some(engine) = &engine {
+            let repaint = cc.egui_ctx.clone();
+            engine.set_wake_callback(move || repaint.request_repaint());
+        }
         Self {
             camera: Camera::fit(cirrus_core_bounds(), 16.0 / 9.0),
             startup_error,

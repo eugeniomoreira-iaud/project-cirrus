@@ -49,3 +49,10 @@ Local evidence is in `target/round02-task5-*.png`, the UI stdout/stderr logs, an
 the build/test/Clippy logs. Native stderr was empty. These observations establish
 the first usable viewer smoke; they do not measure first-point latency, frame-time
 percentiles, precise scale accuracy, or the ten-minute lifecycle acceptance.
+
+A follow-up integration smoke verified that hiding and showing the survey,
+then panning it fully off-screen and using Fit, restores its 2,000,000 visible
+points without additional input. Workers now wake the UI when they publish
+selection or loading results. A delayed-selection regression also verifies
+notification when read/upload counters are zero and silence while idle.
+Evidence: `target/round02-task5-wake-*.png` and `target/round02-wakeup-*.log`.

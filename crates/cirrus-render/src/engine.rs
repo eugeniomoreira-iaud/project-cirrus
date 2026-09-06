@@ -82,6 +82,10 @@ impl ViewerEngine {
         }
     }
 
+    pub fn set_wake_callback(&self, callback: impl Fn() + Send + Sync + 'static) {
+        self.workers.set_wake_callback(Arc::new(callback));
+    }
+
     pub fn attach(&mut self, key: CloudKey, octree: Arc<Octree>) {
         let gpu_residents = if let Some(gpu) = &mut self.gpu {
             gpu.remove_cloud_id(key.id);
