@@ -3,9 +3,9 @@
 Tracker for the four `cirrus-core` plans. One row per task. Read the shared
 contract in `2026-09-04-cirrus-core-00-overview.md` before executing anything.
 
-**Active implementation:** branch `codex/plan04`, worktree `.worktrees/plan04/`
-relative to the repository root. These rows include verified work on that
-unmerged branch and are synchronized with the original checkout's tracker.
+**Round 01 complete:** merged and pushed to `main` at `d51ac0b`.
+The implementation is in the original checkout. The completed `codex/plan04`
+branch and its worktree registration were removed.
 All four plans are complete. Task 10 acceptance evidence is committed in
 `efdd477`: the exact 2B-point multi-file run stayed within the 19 GiB process
 budget while effective system availability fell below 32 GiB, the full reader
