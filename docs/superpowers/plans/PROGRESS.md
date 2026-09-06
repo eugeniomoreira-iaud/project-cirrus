@@ -157,6 +157,13 @@ for `open_single_node`; both reader targets pass. The 289,203,828-point survey
 recompressed as LAZ converted at 2.7008 M points/s, passing the 1.5 M points/s
 LAZ target, and a full reader pass recovered every point.
 
+The laptop has one 32 GiB and one 16 GiB memory module. The remaining hardware
+gate can be exercised by a separate one-time Windows boot with 16,384 MiB
+removed from OS availability, using Microsoft's documented low-memory test
+method. Preparation and cleanup scripts are available under the ignored
+`.pointclouds/` directory. Creating the boot entry requires administrator
+approval and a restart; the normal boot entry remains unchanged and default.
+
 ---
 
 ## Milestones
