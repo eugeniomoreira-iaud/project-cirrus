@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Shared contract:** `docs/superpowers/plans/2026-09-04-cirrus-core-00-overview.md` — authoritative for every type name, signature, format fact, and dependency version. Read it fully before starting.
+**Shared contract:** `docs/superpowers/plans/round-01/2026-09-04-cirrus-core-00-overview.md` — authoritative for every type name, signature, format fact, and dependency version. Read it fully before starting.
 
-**Spec:** `docs/superpowers/specs/2026-09-03-cirrus-core-design.md` (§2 on-disk format, §3 reader API, §5 errors, §6 testing).
+**Spec:** `docs/superpowers/specs/round-01/2026-09-03-cirrus-core-design.md` (§2 on-disk format, §3 reader API, §5 errors, §6 testing).
 
 **Goal:** Create the Cargo workspace and the `cirrus-core` crate up to a working, memory-mapped Potree 2.0 octree reader, with a PotreeConverter compatibility test in the read direction and criterion read benchmarks.
 

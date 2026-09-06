@@ -35,7 +35,7 @@ From **plan 02**: `source::{PointSource, PointBatch, SourceInfo, AttributeSet, o
 
 From **plan 03**: `convert::indexer::{ChunkNode, IndexParams, index_chunk, sample_children_into}`, `convert::sampler::{OccupancyGrid, GRID_SIZE}`.
 
-Exact signatures are in `docs/superpowers/plans/2026-09-04-cirrus-core-00-overview.md`. Read it before starting.
+Exact signatures are in `docs/superpowers/plans/round-01/2026-09-04-cirrus-core-00-overview.md`. Read it before starting.
 
 ## File Structure
 

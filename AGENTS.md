@@ -66,7 +66,7 @@ These guidelines are succeeding when diffs stay focused, implementations remain 
 
 ## 6. Plan Translation Keys
 
-The files under `docs/superpowers/plans/` were authored for Claude Code. Keep those plans unchanged and apply these translations when executing them with Codex:
+The files under `docs/superpowers/plans/round-*/` were authored for Claude Code. Keep those plans unchanged and apply these translations when executing them with Codex:
 
 | Plan wording | Codex interpretation |
 | --- | --- |
@@ -82,7 +82,7 @@ All technical requirements, task ordering, checkboxes, verification commands, ex
 
 ## 7. Mandatory Progress Synchronization
 
-`docs/superpowers/plans/PROGRESS.md` records repository-wide implementation progress, including verified work on unmerged branches.
+Each `docs/superpowers/plans/round-*/PROGRESS.md` records implementation progress for its round, including verified work on unmerged branches.
 
 - Keep the original checkout's tracker and the active implementation worktree's tracker identical. A link to another tracker does not satisfy this rule.
 - Synchronize both copies at session start, after every task commit or status change, before starting the next task, and before a handoff or final response.

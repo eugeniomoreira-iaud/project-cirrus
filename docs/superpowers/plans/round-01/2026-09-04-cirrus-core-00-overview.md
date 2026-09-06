@@ -2,7 +2,7 @@
 
 > **For agentic workers:** This file is the shared contract. Every plan 01–04 assumes it. Read it fully before executing any plan. Plans use superpowers:subagent-driven-development or superpowers:executing-plans.
 
-**Spec:** `docs/superpowers/specs/2026-09-03-cirrus-core-design.md`
+**Spec:** `docs/superpowers/specs/round-01/2026-09-03-cirrus-core-design.md`
 
 **Goal:** Implement `cirrus-core`: Potree 2.0 octree format types, memory-mapped reader, input sources (LAS/LAZ, E57, PLY), and the 4-pass out-of-core converter plus `cirrus-convert` CLI.
 

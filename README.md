@@ -33,7 +33,7 @@ Cargo workspace, one crate per sub-project, built in order:
 | `cirrus-app` | egui application: multi-cloud scene, navigation, segment, clip, measure, transform |
 | `cirrus-ops` / `cirrus-py` | Parallel processing ops and PyO3 bindings for scripting and plugins |
 
-Design documents live in `docs/superpowers/specs/`.
+Design documents are grouped by round under `docs/superpowers/specs/round-*/`.
 
 ## Why not CloudCompare
 

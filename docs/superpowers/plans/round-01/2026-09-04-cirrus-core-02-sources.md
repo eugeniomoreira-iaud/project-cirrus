@@ -10,9 +10,9 @@
 - `cirrus_core::format::layout::RecordLayout::standard_attributes(rgb, intensity, normals, extras) -> Vec<Attribute>`
 - `src/lib.rs` declaring `pub mod source;` with `src/source/mod.rs` present (possibly an empty placeholder)
 
-**Shared contract:** `docs/superpowers/plans/2026-09-04-cirrus-core-00-overview.md` is authoritative for every type name, signature, format fact, dependency version, and the verified `las`/`e57` crate API notes. Read it fully before starting.
+**Shared contract:** `docs/superpowers/plans/round-01/2026-09-04-cirrus-core-00-overview.md` is authoritative for every type name, signature, format fact, dependency version, and the verified `las`/`e57` crate API notes. Read it fully before starting.
 
-**Spec:** `docs/superpowers/specs/2026-09-03-cirrus-core-design.md` — §4.1 (source abstraction), §5 (errors), §6 (integration tests) are this plan's sections.
+**Spec:** `docs/superpowers/specs/round-01/2026-09-03-cirrus-core-design.md` — §4.1 (source abstraction), §5 (errors), §6 (integration tests) are this plan's sections.
 
 **Goal:** Implement `crates/cirrus-core/src/source/` — the `PointSource` trait, `PointBatch`, `SourceInfo`, `AttributeSet` intersection, readers for LAS/LAZ, E57 and PLY, the `open_source` extension dispatch — plus the shared synthetic fixture writers in `crates/cirrus-core/tests/common/mod.rs`.
 

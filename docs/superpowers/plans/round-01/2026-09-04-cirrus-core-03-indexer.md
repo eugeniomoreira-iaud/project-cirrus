@@ -2,8 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Spec:** `docs/superpowers/specs/2026-09-03-cirrus-core-design.md` (§2.4, §4.4 steps 1–3, §6 unit + property items)
-**Shared contract:** `docs/superpowers/plans/2026-09-04-cirrus-core-00-overview.md` — authoritative for every type name and signature used here.
+**Spec:** `docs/superpowers/specs/round-01/2026-09-03-cirrus-core-design.md` (§2.4, §4.4 steps 1–3, §6 unit + property items)
+**Shared contract:** `docs/superpowers/plans/round-01/2026-09-04-cirrus-core-00-overview.md` — authoritative for every type name and signature used here.
 **Depends on:** Plan 01 only (`Aabb`, `RecordLayout`, `Quantizer`, `Error`). Independent of Plan 02 — the two can run in parallel.
 
 **Goal:** Build the pure in-memory, single-threaded octree indexer for one chunk: split nodes top-down by counting sort, then sample bottom-up with a 128³ occupancy grid so every point ends up in exactly one node.
