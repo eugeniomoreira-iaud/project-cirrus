@@ -146,6 +146,10 @@ records and a bounded opening/conversion manager. All filesystem operations and
 path-ownership checks stay on workers. Source cache reuse/conversion requires an
 exclusive path lease even when force=false. Preserve the verified survey fallback
 and renderer wake notifications while integrating multiple clouds.
+The implementation passes 22 app tests, workspace tests, and all-target Clippy.
+Independent review found a cancellation race in failure publication; its focused
+fix and regression tests are in progress. Task 1 remains incomplete until the
+fix passes re-review and fresh gates.
 
 ## Plan 03 — Scene tools and persistence
 
