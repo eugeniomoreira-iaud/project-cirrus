@@ -16,6 +16,7 @@ Cargo.lock.orig
 *.ply
 *.octree/
 *.octree.partial/
+.pointclouds/
 
 # IDE / OS
 .vscode/

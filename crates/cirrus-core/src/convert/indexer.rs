@@ -68,9 +68,11 @@ impl ChunkNode {
 
 /// Local f64 position of one record.
 ///
-/// `dequantize_local` returns f32; local magnitudes are bounded by the cube edge,
-/// where the f32 ulp is far below the quantization step, so widening here never
-/// moves a point across a cell or child boundary.
+/// `dequantize_local` returns f32, so widening preserves the deliberately rounded
+/// f32 local coordinate rather than the exact quantized value. For example,
+/// `501 * 0.001 = 0.501`, while the widened f32 value is
+/// `0.500999987125397`; geometric tolerances, rather than exact boundary
+/// preservation, account for this rounding in grid and child classification.
 fn local_pos(layout: &RecordLayout, quantizer: &Quantizer, record: &[u8]) -> [f64; 3] {
     let p = quantizer.dequantize_local(layout.position_of(record));
     [p[0] as f64, p[1] as f64, p[2] as f64]
@@ -82,9 +84,10 @@ fn local_pos(layout: &RecordLayout, quantizer: &Quantizer, record: &[u8]) -> [f6
 /// leaves. Scattering into a fresh buffer rather than permuting in place is the
 /// simple choice: a true in-place permutation of variable-stride byte records
 /// needs cycle-following with a scratch record and a visited bitmap, and buys
-/// nothing here — peak memory is 2× the node (source plus destination, then
-/// destination plus the children's copies), and a node is at most a few hundred
-/// KiB while the chunk budget is measured in gigabytes.
+/// nothing here. A chunk root may contain millions of records, so the temporary
+/// allocation is approximately `2 * record bytes + point count` for the source,
+/// destination, and `child_of` scratch/data, excluding tree and allocator
+/// overhead; the scratch is dropped before recursion.
 fn split(node: &mut ChunkNode, layout: &RecordLayout, quantizer: &Quantizer, params: IndexParams) {
     let record_size = layout.record_size;
     let num_points = node.records.len() / record_size;
