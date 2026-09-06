@@ -36,6 +36,7 @@ Windows 11 Home 10.0.26200, rustc 1.98.1 (2026-09-01).
 
 | 2026-09-05 | i9-13900H, Windows 11, NVMe | `read_node_50k` | 154.52 µs | < 2 ms | yes |
 | 2026-09-05 | i9-13900H, Windows 11, NVMe | `open_single_node` | 79.783 µs | < 50 ms | yes |
+| 2026-09-05 | i9-13900H, Windows 11, NVMe | real LAZ, 289.2M points | 107.079 s (2.7008 M points/s) | >= 1.5 M points/s | yes |
 
 `expand_8_proxy_chunks` has no target yet; it is recorded as the baseline for
 the hierarchy-expansion regression gate, which is added once the numbers
@@ -56,6 +57,12 @@ At `--memory 32G`, conversion completed in 56.201 s (5.146 M points/s), peaked
 at 1,367,396,352 bytes RSS (1.273 GiB), and produced 5,786,571,353 bytes across
 110,662 nodes at depth 9. A separate release reader pass reopened the output,
 decoded every node, and counted all 289,203,828 points.
+
+The same survey was recompressed to a 1,155,936,670-byte LAZ fixture and
+converted with 8 threads and `--memory 32G`. Conversion completed in 107.079 s
+at 2.7008 M points/s, passing the 1.5 M points/s LAZ target. Sampled peak RSS
+was 1.377 GiB. The output held 289,203,828 points in 110,691 nodes at depth 9;
+a full reader pass decoded the exact metadata point count.
 
 This is substantial bounded-memory evidence from a real survey dataset.
 
