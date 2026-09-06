@@ -56,3 +56,15 @@ points without additional input. Workers now wake the UI when they publish
 selection or loading results. A delayed-selection regression also verifies
 notification when read/upload counters are zero and silence while idle.
 Evidence: `target/round02-task5-wake-*.png` and `target/round02-wakeup-*.log`.
+
+## Theater source color audit
+
+A direct binary scan of every point in
+`.pointclouds/THEATRO JOSE DE ALENCAR REV00 1.1 CROP DEC.las` found zero nonzero
+RGB records among 289,203,828 points. This is an uncompressed LAS 1.2 format-2
+file: its RGB fields are present but all three channels are zero. Full scans of
+both `theatro-cirrus.octree` and `theatro-laz-cirrus.octree` matched. The original
+LAS therefore already lacks usable RGB; these Cirrus conversions did not remove
+it. A positive control found nonzero RGB in all 160,000 color-grid records and
+channel ranges of 0..65535. Audit script/results: `target/theater-rgb-audit.ps1`
+and `target/theater-rgb-audit.json`. Source and cache files were opened read-only.
