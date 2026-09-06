@@ -152,7 +152,8 @@ under `--memory 19G`; a full reader pass decoded all 2,000,000,000 points across
 672,841 nodes. The actual 2B result opened in 6.029 ms on its first measured
 release run, under the 50 ms target. The host has 47.64 GiB RAM, so the
 specified repetition on a literal 32 GiB machine remains open and Task 10 stays
-`todo`.
+`todo`. Fresh Criterion means are 154.52 µs for `read_node_50k` and 79.783 µs
+for `open_single_node`; both reader targets pass.
 
 ---
 

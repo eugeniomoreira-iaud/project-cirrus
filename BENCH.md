@@ -34,6 +34,9 @@ Windows 11 Home 10.0.26200, rustc 1.98.1 (2026-09-01).
 | 2026-09-05 | i9-13900H, Windows 11, NVMe | `expand_8_proxy_chunks` | 50.382 µs | — (baseline) | n/a |
 | 2026-09-05 | i9-13900H, Windows 11, NVMe | `convert/ply_10m` | 2.5951 s (3.8534 Melem/s) | — (PLY baseline) | n/a |
 
+| 2026-09-05 | i9-13900H, Windows 11, NVMe | `read_node_50k` | 154.52 µs | < 2 ms | yes |
+| 2026-09-05 | i9-13900H, Windows 11, NVMe | `open_single_node` | 79.783 µs | < 50 ms | yes |
+
 `expand_8_proxy_chunks` has no target yet; it is recorded as the baseline for
 the hierarchy-expansion regression gate, which is added once the numbers
 stabilise (spec §6).
