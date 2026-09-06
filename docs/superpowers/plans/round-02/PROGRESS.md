@@ -3,7 +3,7 @@
 Tracker for the four Round 02 desktop viewer plans. One row per task. Read the
 shared contract in [00-overview.md](00-overview.md) before executing anything.
 
-**Round 02 in progress:** Plan 01 Tasks 1–4 verified and committed; Task 5 in progress.
+**Round 02 in progress:** Plan 01 Tasks 1–5 verified and committed; Plan 02 is next.
 The implementation is on `codex/round02` in the original checkout,
 `D:\Git\project-cirrus`. There is no second worktree or tracker copy.
 
@@ -18,12 +18,12 @@ Each plan consumes the preceding runnable application.
 ## Overall
 
 ```
-█████░░░░░░░░░░░░░░░ 25%   4/16 tasks
+██████░░░░░░░░░░░░░░ 31.25%   5/16 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
-| 01 viewer | `████████████████░░░░` | 4/5 |
+| 01 viewer | `████████████████████` | 5/5 |
 | 02 workflows | `░░░░░░░░░░░░░░░░░░░░` | 0/4 |
 | 03 scene tools | `░░░░░░░░░░░░░░░░░░░░` | 0/4 |
 | 04 acceptance and handoff | `░░░░░░░░░░░░░░░░░░░░` | 0/3 |
@@ -44,8 +44,8 @@ tracker updates under AGENTS.md section 7 before starting the next task.
 Planning review reconciled the existing core APIs, graphics dependency versions,
 cross-plan interfaces, memory ownership, cancellation, source identity, and
 acceptance measurements against the approved spec. Documentation checks cover
-task counts, local links, code fences and whitespace. Task 1 provides an empty
-native shell; point-cloud opening/rendering remain pending. No Round 02
+task counts, local links, code fences and whitespace. Task 1 provided an empty
+native shell; Task 5 now opens and renders existing octrees. No Round 02
 large-dataset performance results exist yet.
 
 Delegation: lower-tier subagents handle bounded tasks; the primary agent owns
@@ -56,7 +56,7 @@ use caveman; code and documents use precise normal prose.
 
 ## Plan 01 — Viewer, streaming, and navigation
 
-`████████████████░░░░` 4/5 · File: [01-viewer.md](01-viewer.md) · depends on: Round 01
+`████████████████████` 5/5 · File: [01-viewer.md](01-viewer.md) · depends on: Round 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -64,7 +64,7 @@ use caveman; code and documents use precise normal prose.
 | 2 | Fallible reads and budgets | done | `3e1645a` | 2026-09-06 00:01 |
 | 3 | Additive streaming | done | `187d799` | 2026-09-06 00:55 |
 | 4 | GPU splats and viewport | done | `5857918` | 2026-09-06 10:14 |
-| 5 | First usable viewer | todo | — | — |
+| 5 | First usable viewer | done | `116bc94` | 2026-09-06 10:49 |
 
 Task 1 verification: 11 camera tests, a Windows backend check, workspace tests
 and clippy, native launch/resize/close, and independent review passed.
@@ -112,8 +112,17 @@ Completion drains release at most eight resources and approximately 8 MiB per
 frame, permitting one larger indivisible resource to guarantee progress.
 These checks are not large-dataset performance acceptance.
 
-Task 5 is in progress: one-cloud background opening, navigation, display controls,
-and real-survey smoke. No second worktree exists; this is the sole tracker copy.
+Task 5 verification: 15 app tests, workspace tests, all-target Clippy, locked
+release build, and independent spec/quality review passed. Native smoke opened
+the 289,203,828-point survey through the file picker and rendered 2,000,000
+points with intensity fallback for zero RGB. Orbit, pan, zoom, Fit, point size,
+elevation/uniform colors, and Close behaved as expected without a nonresponding
+window. Folder opening rendered the 160,000-point RGB gradient with intensity
+disabled. Resize to 900x600 and back to 1280x800 passed; app exited with code 0.
+Native stderr was empty. Observations: `docs/desktop-viewer.md`. Evidence:
+`target/round02-task5-{tests,clippy,build}.log` and native PNG/stdout/stderr files.
+This is a functional smoke, not Plan 04 performance/lifecycle acceptance.
+Plan 01 integration review precedes Plan 02. Only the original checkout exists.
 ## Plan 02 — Opening workflows and cloud controls
 
 `░░░░░░░░░░░░░░░░░░░░` 0/4 · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
@@ -160,8 +169,8 @@ and real-survey smoke. No second worktree exists; this is the sole tracker copy.
 
 ## Resuming in a fresh session
 
-Next: Plan 01 Task 5, first usable octree viewer and navigation.
-Task 4 automated/native gates and scoped review passed; Task 5 implementation is next.
+Next: Plan 01 integration review, then Plan 02 Task 1, background opening and scene records.
+All five Plan 01 tasks passed their automated, review, and applicable native gates.
 
 Point the session at the plan file and the task number from the first `todo` row
 above. Each task section is self-contained: it lists its files, the code, the
