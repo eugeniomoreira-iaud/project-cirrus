@@ -3,7 +3,7 @@
 Tracker for the four Round 02 desktop viewer plans. One row per task. Read the
 shared contract in [00-overview.md](00-overview.md) before executing anything.
 
-**Round 02 in progress:** Plan 01 Tasks 1–3 verified and committed; Task 4 in progress.
+**Round 02 in progress:** Plan 01 Tasks 1–4 verified and committed; Task 5 in progress.
 The implementation is on `codex/round02` in the original checkout,
 `D:\Git\project-cirrus`. There is no second worktree or tracker copy.
 
@@ -18,12 +18,12 @@ Each plan consumes the preceding runnable application.
 ## Overall
 
 ```
-████░░░░░░░░░░░░░░░░ 18.75%   3/16 tasks
+█████░░░░░░░░░░░░░░░ 25%   4/16 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
-| 01 viewer | `████████████░░░░░░░░` | 3/5 |
+| 01 viewer | `████████████████░░░░` | 4/5 |
 | 02 workflows | `░░░░░░░░░░░░░░░░░░░░` | 0/4 |
 | 03 scene tools | `░░░░░░░░░░░░░░░░░░░░` | 0/4 |
 | 04 acceptance and handoff | `░░░░░░░░░░░░░░░░░░░░` | 0/3 |
@@ -56,14 +56,14 @@ use caveman; code and documents use precise normal prose.
 
 ## Plan 01 — Viewer, streaming, and navigation
 
-`████████████░░░░░░░░` 3/5 · File: [01-viewer.md](01-viewer.md) · depends on: Round 01
+`████████████████░░░░` 4/5 · File: [01-viewer.md](01-viewer.md) · depends on: Round 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
 | 1 | Native shell and camera | done | `bc5d549` | 2026-09-05 23:52 |
 | 2 | Fallible reads and budgets | done | `3e1645a` | 2026-09-06 00:01 |
 | 3 | Additive streaming | done | `187d799` | 2026-09-06 00:55 |
-| 4 | GPU splats and viewport | todo | — | — |
+| 4 | GPU splats and viewport | done | `5857918` | 2026-09-06 10:14 |
 | 5 | First usable viewer | todo | — | — |
 
 Task 1 verification: 11 camera tests, a Windows backend check, workspace tests
@@ -100,22 +100,20 @@ eviction. Ordinary camera updates and completed uploads retain valid prior draws
 per-cloud revision cutoffs suppress stale output after residency removal. These
 tests use generated small octrees; they are not large-dataset GPU acceptance.
 
-Task 4 is in its first review fix round. The primary agent's initial
-workspace tests, all-target clippy, app build, and four ignored adapter tests
-passed. Adapter: NVIDIA GeForce RTX 4050 Laptop GPU, Vulkan, driver 580.97.
-Coverage includes pipeline creation, 64x64-to-32x48 resize, completion-based
-target release, depth/circle and color pixels, multi-frame uploads, and a minimum
-valid GPU budget reaching idle. Point and uniform staging share the frame quota.
-Native smoke opened the actual window, resized twice, captured the composed
-viewport, and closed with exit code 0. The optional Vulkan validation layer is
-unavailable; no rendering error was observed. Evidence:
-`target/round02-task4-{tests,clippy,adapter,build}.log` and
-`target/round02-task4-window.png` with its stderr log. Independent review found
-unbounded synchronous completion cleanup and two tests that did not exercise
-production eviction/partial-render behavior. Those findings are being fixed;
-covering tests and scoped re-review remain pending. These checks are not
-large-dataset performance acceptance.
+Task 4 verification: workspace tests, all-target Clippy, and all five ignored
+adapter tests passed again on resume. Commit `5857918` includes bounded GPU
+completion cleanup, production retirement accounting, partial/full upload pixel
+checks, and the documented color convention. Scoped fix-round-2 review approved
+spec compliance and task quality. Adapter: NVIDIA GeForce RTX 4050 Laptop GPU,
+Vulkan, driver 580.97. Prior native launch/resize/close and composed viewport
+smoke passed. Evidence: `target/round02-task4-resume-{tests,clippy,adapter}.log`,
+prior `target/round02-task4-{build,adapter}.log`, and window PNG/stderr.
+Completion drains release at most eight resources and approximately 8 MiB per
+frame, permitting one larger indivisible resource to guarantee progress.
+These checks are not large-dataset performance acceptance.
 
+Task 5 is in progress: one-cloud background opening, navigation, display controls,
+and real-survey smoke. No second worktree exists; this is the sole tracker copy.
 ## Plan 02 — Opening workflows and cloud controls
 
 `░░░░░░░░░░░░░░░░░░░░` 0/4 · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
@@ -162,8 +160,8 @@ large-dataset performance acceptance.
 
 ## Resuming in a fresh session
 
-Next: Plan 01 Task 4, GPU splats, upload accounting, and texture composition.
-Initial automated/native gates passed; review fixes and scoped re-review remain pending.
+Next: Plan 01 Task 5, first usable octree viewer and navigation.
+Task 4 automated/native gates and scoped review passed; Task 5 implementation is next.
 
 Point the session at the plan file and the task number from the first `todo` row
 above. Each task section is self-contained: it lists its files, the code, the
