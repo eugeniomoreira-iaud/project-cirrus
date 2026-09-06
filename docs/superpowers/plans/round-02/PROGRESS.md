@@ -1,8 +1,8 @@
 # Round 02 progress
 
 **Location:** `codex/round02`, `D:\Git\project-cirrus`; original checkout, no second worktree.
-**Stage:** Plan 01 Tasks 1–2 verified and committed; Task 3 in progress.
-**Implementation:** 2 / 16 tasks complete (12.5%). `[##------------------]`
+**Stage:** Plan 01 Tasks 1–3 verified and committed; Task 4 in progress.
+**Implementation:** 3 / 16 tasks complete (18.75%). `[###-----------------]`
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
 Execution contract and coverage: [Overview](00-overview.md).
@@ -14,8 +14,8 @@ transforms, visual clipping, inspection, measurements, and scene persistence.
 |---|---|---|---|---|
 | [01](01-viewer.md) | 1. Native shell and camera | Complete | bc5d549 / 2026-09-05T23:52:03-03:00 | 11 camera tests, Windows backend check, workspace tests/clippy, native launch/resize/close; independent review passed |
 | 01 | 2. Fallible reads and budgets | Complete | 3e1645a / 2026-09-06T00:01:31-03:00 | 17 reader tests, 7 budget tests, workspace tests/clippy; independent review passed |
-| 01 | 3. Additive streaming | In progress | — | — |
-| 01 | 4. GPU splats and viewport | Pending | — | — |
+| 01 | 3. Additive streaming | Complete | 187d799 / 2026-09-06T00:55:54-03:00 | 24 focused tests, workspace tests/clippy; independent review and scoped race re-review passed |
+| 01 | 4. GPU splats and viewport | In progress | — | — |
 | 01 | 5. First usable viewer | Pending | — | — |
 | [02](02-workflows.md) | 1. Background opening | Pending | — | — |
 | 02 | 2. Safe close and rebuild | Pending | — | — |
@@ -55,6 +55,21 @@ Task 2 evidence: `target/round02-task2-tests.log` and
 retain charges through queued results and release them on cancellation/drop.
 Decoded estimates include all supported attributes and allocation overhead.
 
-Next: Plan 01 Task 3, additive LOD selection and bounded background streaming. Update this tracker after
+Task 3 evidence: `target/round02-task3-tests.log` and
+`target/round02-task3-clippy.log`. The focused suite contains 6 selection tests,
+14 real-octree streaming tests, and 4 worker/engine unit tests. Coverage includes
+additive ancestors, partial draws, deterministic priority, budget admission and
+eviction, generation rejection, shared-reader detach, 65 lossless close events,
+corrupt hierarchy recovery on a new lifetime, and a 4,681-node traversal across
+bounded iterations. Reads follow the point-budget demand frontier. Decoded and
+GPU residency remain distinct; GPU construction and drawing are Task 4.
+
+Review resolved unnecessary whole-cloud reads, lost or unbounded close events,
+stale view demand, priority ordering, and late selection publication after GPU
+eviction. Ordinary camera updates and completed uploads retain valid prior draws;
+per-cloud revision cutoffs suppress stale output after residency removal. These
+tests use generated small octrees; they are not large-dataset GPU acceptance.
+
+Next: Plan 01 Task 4, GPU splats, upload accounting, and texture composition. Update this tracker after
 each status change and verified task commit under AGENTS.md section 7. There is
 only one registered checkout, so no second tracker copy requires synchronization.
