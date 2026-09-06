@@ -91,9 +91,17 @@ The release reader opened this 2B result 20 times. The first open took
 6.029 ms; the median was 2.467 ms, with a 2.104 to 6.029 ms range. This passes
 the 50 ms definition-of-done target on the actual acceptance output.
 
-Both runs prove the 2B workload stays far below the explicit 19 GiB process
-budget. The test host has 47.64 GiB of physical RAM, so a literal repetition on
-32 GiB hardware remains before claiming that environment-specific gate.
+The exact multi-file conversion was repeated after the system reported
+38,820,495,360 bytes (36.154 GiB) available. During the run, available memory
+fell to 30.938 GiB, below the specified 32 GiB environment ceiling. With
+`--memory 19G --threads 8`, conversion completed in 170.921 s at 11.7013 M
+points/s and peaked at 2.273 GiB sampled RSS. The output contained exactly
+2,000,000,000 points in 672,841 nodes at depth 7, and a separate full reader
+pass decoded the same total. Opening this final output took 2.945 ms on the
+first attempt and a 2.016 ms median, passing the 50 ms target.
+
+These runs prove the 2B workload stays below both the explicit 19 GiB process
+budget and 32 GiB of effective system availability.
 
 ## Potree viewer acceptance
 

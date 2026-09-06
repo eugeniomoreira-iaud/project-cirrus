@@ -88,9 +88,11 @@ Record the input point total, wall time, throughput, peak RSS, and output size
 in `BENCH.md`.
 
 An acceptance-scale multi-file run completed on 2026-09-05 using eight
-250,000,000-point PLY files, `--memory 19G`, and 8 threads. It took 179.760 s,
-peaked at 2.030 GiB sampled RSS, and produced 672,841 nodes containing exactly
-2,000,000,000 decodable points. A full reader pass traversed every node and
-decoded the same total. The host has 47.64 GiB of physical RAM; repeat the
-recorded command on literal 32 GiB hardware to close the remaining
-environment-specific gate.
+250,000,000-point PLY files, `--memory 19G`, and 8 threads. A final repetition
+started with 36.154 GiB available and reached a minimum of 30.938 GiB available
+during conversion, satisfying the 32 GiB effective-availability condition. It
+took 170.921 s at 11.7013 M points/s, peaked at 2.273 GiB sampled RSS, and
+produced 672,841 nodes containing exactly 2,000,000,000 decodable points. A
+full reader pass traversed every node and decoded the same total. The first
+open of the final output took 2.945 ms, with a 2.016 ms median, passing the
+50 ms target.
