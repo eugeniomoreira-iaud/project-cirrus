@@ -71,11 +71,14 @@ per-cloud revision cutoffs suppress stale output after residency removal. These
 tests use generated small octrees; they are not large-dataset GPU acceptance.
 
 Task 4 is in progress. The implementer reports successful pipeline creation,
-64x64-to-32x48 viewport resize, and completion-based target release on the
-NVIDIA GeForce RTX 4050 Laptop GPU, Vulkan, driver 580.97. Pixel correctness,
-multi-frame uploads, tight-budget behavior, independent review, and the primary
-agent's final gates remain pending. This is preliminary adapter evidence, not
-Task 4 completion or performance acceptance.
+64x64-to-32x48 viewport resize, completion-based target release, depth/circle and
+color pixel checks, multi-frame uploads, and a stable frame reaching idle on the
+NVIDIA GeForce RTX 4050 Laptop GPU, Vulkan, driver 580.97. Regular renderer/app
+checks and four ignored adapter tests passed in the implementer's run. A minimum
+valid GPU-budget boundary and aggregate staging quota are being checked.
+Independent review and the primary agent's final workspace/native-window gates
+remain pending. This is preliminary adapter evidence, not Task 4 completion or
+performance acceptance.
 
 Next: Plan 01 Task 4, GPU splats, upload accounting, and texture composition. Update this tracker after
 each status change and verified task commit under AGENTS.md section 7. There is
