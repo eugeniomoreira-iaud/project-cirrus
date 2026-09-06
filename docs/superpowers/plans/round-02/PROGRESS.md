@@ -3,7 +3,7 @@
 Tracker for the four Round 02 desktop viewer plans. One row per task. Read the
 shared contract in [00-overview.md](00-overview.md) before executing anything.
 
-**Round 02 in progress:** Plan 01 Tasks 1–5 verified and committed; Plan 02 is next.
+**Round 02 in progress:** Plan 01 verified; Plan 02 Task 1 is in progress.
 The implementation is on `codex/round02` in the original checkout,
 `D:\Git\project-cirrus`. There is no second worktree or tracker copy.
 
@@ -122,11 +122,14 @@ disabled. Resize to 900x600 and back to 1280x800 passed; app exited with code 0.
 Native stderr was empty. Observations: `docs/desktop-viewer.md`. Evidence:
 `target/round02-task5-{tests,clippy,build}.log` and native PNG/stdout/stderr files.
 This is a functional smoke, not Plan 04 performance/lifecycle acceptance.
-Plan 01 integration review found an idle-wakeup gap: hierarchy/selection output
-does not wake the UI when node read/upload counters are zero. A focused worker
-notification fix and regression are in progress before Plan 02. The unused
-`request_pick` facade is also missing; restore it with the real picking work in
-Plan 03 Task 2. Only the original checkout exists.
+Plan 01 integration review is approved after fix `1152701` (2026-09-06 11:04).
+Worker notifications now wake the UI for published hierarchy/selection and load
+results. The delayed-selection/idle-silence regression, fresh workspace tests,
+Clippy, all five GPU tests, release build, and native hide/show/off-screen Fit
+smoke passed. Evidence: `target/round02-wakeup-*.log` and
+`target/round02-task5-wake-*.png`; native exit code 0. The unused `request_pick`
+facade remains deferred to the real picking work in Plan 03 Task 2, before any
+UI consumer. Only the original checkout exists.
 ## Plan 02 — Opening workflows and cloud controls
 
 `░░░░░░░░░░░░░░░░░░░░` 0/4 · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
@@ -137,6 +140,12 @@ Plan 03 Task 2. Only the original checkout exists.
 | 2 | Safe close and rebuild | todo | — | — |
 | 3 | Cloud/display controls | todo | — | — |
 | 4 | Recovery and shutdown | todo | — | — |
+
+Task 1 is in progress: replace the temporary single-cloud opener with scene
+records and a bounded opening/conversion manager. All filesystem operations and
+path-ownership checks stay on workers. Source cache reuse/conversion requires an
+exclusive path lease even when force=false. Preserve the verified survey fallback
+and renderer wake notifications while integrating multiple clouds.
 
 ## Plan 03 — Scene tools and persistence
 
@@ -173,8 +182,8 @@ Plan 03 Task 2. Only the original checkout exists.
 
 ## Resuming in a fresh session
 
-Next: Plan 01 integration review, then Plan 02 Task 1, background opening and scene records.
-All five Plan 01 tasks passed their automated, review, and applicable native gates.
+Next: Plan 02 Task 1, background opening and scene records.
+All five Plan 01 tasks and final integration review passed their required gates.
 
 Point the session at the plan file and the task number from the first `todo` row
 above. Each task section is self-contained: it lists its files, the code, the
