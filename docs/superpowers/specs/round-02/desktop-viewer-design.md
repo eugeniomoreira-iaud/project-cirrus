@@ -1,8 +1,8 @@
 # Round 02: Desktop point-cloud viewer
 
-**Status:** Draft for review. Scope and acceptance targets below are proposed,
-not implemented or approved. The meaning of point-cloud manipulation is pending
-user clarification.
+**Status:** Draft for review. The user confirmed that point deletion and edited-cloud
+export belong to Round 03. The detailed design and acceptance targets remain
+proposed; implementation has not started.
 
 ## 1. Outcome
 
@@ -137,11 +137,11 @@ replace the destination only after successful serialization. Never bundle the
 octree into the scene file. Undo history need not persist across application
 launches.
 
-This draft includes whole-cloud manipulation and visual clipping. Point-level
-selection/deletion, cropped-cloud export, registration, mesh generation, normals
-calculation, processing filters, and Python scripting require additional scope.
-If editing/export is required for the first usable release, specify the exact
-operation and full-resolution output semantics before writing its plan.
+Round 02 includes whole-cloud manipulation and visual clipping. Point deletion
+and edited-cloud export, including cropped-cloud export, are deferred to Round 03
+by user decision. Round 03 must specify selection and full-resolution output
+semantics before implementation. Registration, mesh generation, normals
+calculation, processing filters, and Python scripting remain outside this scope.
 
 ## 6. Delivery slices
 
@@ -186,8 +186,9 @@ Each slice must leave a runnable application. Detailed task files belong in
 - Existing core tests continue to pass. New camera/scene/selection math has
   focused tests; GPU rendering and interaction receive recorded visual checks.
 
-## 8. Review decision
+## 8. Scope decision
 
-Confirm whether Round 02 ends with navigation, whole-cloud transforms, clipping,
-and measurements, or must also support selecting/deleting/exporting points.
-The latter needs an editing/export specification before implementation planning.
+Confirmed by the user: Round 02 covers viewing, navigation, whole-cloud
+transforms, visual clipping, inspection, measurements, and scene persistence.
+Point deletion and edited-cloud export belong to Round 03. Saving a scene in
+Round 02 saves references and view state; it does not export modified point data.
