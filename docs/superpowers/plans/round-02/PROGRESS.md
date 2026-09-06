@@ -1,8 +1,8 @@
 # Round 02 progress
 
 **Location:** `codex/round02`, `D:\Git\project-cirrus`; original checkout, no second worktree.
-**Stage:** Plan 01 Task 1 verified and committed; Task 2 in progress.
-**Implementation:** 1 / 16 tasks complete (6.25%). `[#-------------------]`
+**Stage:** Plan 01 Tasks 1–2 verified and committed; Task 3 in progress.
+**Implementation:** 2 / 16 tasks complete (12.5%). `[##------------------]`
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
 Execution contract and coverage: [Overview](00-overview.md).
@@ -13,8 +13,8 @@ transforms, visual clipping, inspection, measurements, and scene persistence.
 | Plan | Task | Status | Implementation commit / timestamp | Evidence |
 |---|---|---|---|---|
 | [01](01-viewer.md) | 1. Native shell and camera | Complete | bc5d549 / 2026-09-05T23:52:03-03:00 | 11 camera tests, Windows backend check, workspace tests/clippy, native launch/resize/close; independent review passed |
-| 01 | 2. Fallible reads and budgets | In progress | — | — |
-| 01 | 3. Additive streaming | Pending | — | — |
+| 01 | 2. Fallible reads and budgets | Complete | 3e1645a / 2026-09-06T00:01:31-03:00 | 17 reader tests, 7 budget tests, workspace tests/clippy; independent review passed |
+| 01 | 3. Additive streaming | In progress | — | — |
 | 01 | 4. GPU splats and viewport | Pending | — | — |
 | 01 | 5. First usable viewer | Pending | — | — |
 | [02](02-workflows.md) | 1. Background opening | Pending | — | — |
@@ -49,6 +49,12 @@ Delegation: lower-tier subagents handle bounded tasks; the primary agent owns
 contracts, coordination, integration, review, and acceptance. Routine messages
 use caveman; code and documents use precise normal prose.
 
-Next: Plan 01 Task 2, fallible reader access and memory reservations. Update this tracker after
+Task 2 evidence: `target/round02-task2-tests.log` and
+`target/round02-task2-clippy.log`. Corrupt proxy errors are now observable through
+`try_children`; the existing `children` API remains available. Shared reservations
+retain charges through queued results and release them on cancellation/drop.
+Decoded estimates include all supported attributes and allocation overhead.
+
+Next: Plan 01 Task 3, additive LOD selection and bounded background streaming. Update this tracker after
 each status change and verified task commit under AGENTS.md section 7. There is
 only one registered checkout, so no second tracker copy requires synchronization.
