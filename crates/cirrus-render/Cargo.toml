@@ -7,6 +7,9 @@ rust-version = "1.88"
 [dependencies]
 cirrus-core = { path = "../cirrus-core" }
 glam.workspace = true
+bytemuck.workspace = true
+wgpu.workspace = true
 
 [dev-dependencies]
+pollster = "0.4"
 tempfile = "3"

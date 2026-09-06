@@ -42,12 +42,22 @@ impl Budget {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
     }
+
+    pub fn available(&self) -> u64 {
+        self.limit.saturating_sub(self.used())
+    }
 }
 
 #[derive(Debug)]
 pub struct Reservation {
     used: Arc<Mutex<u64>>,
     charge: u64,
+}
+
+impl Reservation {
+    pub fn bytes(&self) -> u64 {
+        self.charge
+    }
 }
 
 impl Drop for Reservation {

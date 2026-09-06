@@ -1,0 +1,1973 @@
+use std::collections::{HashMap, VecDeque};
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use bytemuck::{Pod, Zeroable};
+use cirrus_core::format::metadata::Metadata;
+use cirrus_core::NodeData;
+use glam::{DQuat, DVec3};
+
+use crate::budget::{Budget, Reservation};
+use crate::streaming::DecodedNode;
+use crate::{Camera, CloudKey, CloudView, ColorMode, DrawNode, NodeKey, RenderLimits};
+
+const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
+const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
+const FRAME_UPLOAD_MILLIS: u128 = 2;
+const COMPLETION_DRAIN_RESOURCES: usize = 8;
+const COMPLETION_DRAIN_BYTES: u64 = 8 * 1024 * 1024;
+
+pub(crate) struct FrameUploadBudget {
+    started: Instant,
+    uploaded_bytes: u64,
+}
+
+impl FrameUploadBudget {
+    pub(crate) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            uploaded_bytes: 0,
+        }
+    }
+
+    fn time_available(&self) -> bool {
+        self.started.elapsed().as_millis() < FRAME_UPLOAD_MILLIS
+    }
+
+    fn point_bytes_available(&self, reserved_uniform_bytes: u64) -> u64 {
+        FRAME_UPLOAD_BYTES
+            .saturating_sub(self.uploaded_bytes)
+            .saturating_sub(reserved_uniform_bytes)
+    }
+
+    fn charge_uniform(&mut self, bytes: u64) -> bool {
+        if !self.time_available() || bytes > FRAME_UPLOAD_BYTES.saturating_sub(self.uploaded_bytes)
+        {
+            return false;
+        }
+        self.uploaded_bytes += bytes;
+        true
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdmissionError {
+    DeviceBufferLimit,
+    GpuBudgetImpossible,
+    CpuStagingImpossible,
+}
+
+#[derive(Clone, Copy)]
+struct NodeAdmission {
+    node_bytes: u64,
+    gpu_limit: u64,
+    max_buffer_size: u64,
+    decoded_bytes: u64,
+    cpu_limit: u64,
+    uniform_resident_bytes: u64,
+    replaced_uniform_bytes: u64,
+    uniform_staging_bytes: u64,
+}
+
+fn admit_node(admission: NodeAdmission) -> Result<(), AdmissionError> {
+    if admission.node_bytes > admission.max_buffer_size {
+        return Err(AdmissionError::DeviceBufferLimit);
+    }
+    let growth_peak = admission
+        .uniform_resident_bytes
+        .checked_add(admission.replaced_uniform_bytes);
+    let render_peak = admission
+        .uniform_resident_bytes
+        .checked_add(admission.node_bytes)
+        .and_then(|bytes| bytes.checked_add(admission.uniform_staging_bytes))
+        .and_then(|bytes| bytes.checked_add(POINT_BYTES));
+    if growth_peak
+        .zip(render_peak)
+        .map(|(growth, render)| growth.max(render))
+        .is_none_or(|bytes| bytes > admission.gpu_limit)
+    {
+        return Err(AdmissionError::GpuBudgetImpossible);
+    }
+    if admission
+        .decoded_bytes
+        .checked_add(admission.uniform_staging_bytes)
+        .and_then(|bytes| bytes.checked_add(POINT_BYTES))
+        .is_none_or(|bytes| bytes > admission.cpu_limit)
+    {
+        return Err(AdmissionError::CpuStagingImpossible);
+    }
+    Ok(())
+}
+
+fn staging_records(remaining: usize, cpu_headroom: u64, gpu_headroom: u64) -> usize {
+    let bounded_bytes = FRAME_UPLOAD_BYTES.min(cpu_headroom).min(gpu_headroom);
+    remaining.min((bounded_bytes / POINT_BYTES) as usize)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CloudMetadata {
+    offset: [f64; 3],
+    bounds_min: [f64; 3],
+    bounds_max: [f64; 3],
+    intensity_range: [f32; 2],
+    has_rgb: bool,
+    has_intensity: bool,
+}
+
+impl CloudMetadata {
+    pub(crate) fn from_metadata(metadata: &Metadata) -> Self {
+        let intensity = metadata
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case("intensity"));
+        let intensity_range = intensity
+            .and_then(|attribute| Some([*attribute.min.first()?, *attribute.max.first()?]))
+            .map(|range| [range[0] as f32, range[1] as f32])
+            .unwrap_or([0.0, 65_535.0]);
+        Self {
+            offset: metadata.offset,
+            bounds_min: std::array::from_fn(|axis| {
+                metadata.bounding_box.min[axis] - metadata.offset[axis]
+            }),
+            bounds_max: std::array::from_fn(|axis| {
+                metadata.bounding_box.max[axis] - metadata.offset[axis]
+            }),
+            intensity_range,
+            has_rgb: metadata
+                .attributes
+                .iter()
+                .any(|attribute| attribute.name.eq_ignore_ascii_case("rgb")),
+            has_intensity: intensity.is_some(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
+struct Uniforms {
+    view_projection: [[f32; 4]; 4],
+    rotation_0: [f32; 4],
+    rotation_1: [f32; 4],
+    rotation_2: [f32; 4],
+    base_relative: [f32; 4],
+    pivot_point_size: [f32; 4],
+    viewport: [f32; 4],
+    uniform_color: [f32; 4],
+    intensity_range: [f32; 4],
+    elevation: [f32; 4],
+    clip_min: [f32; 4],
+    clip_max: [f32; 4],
+    flags: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 256);
+
+struct ResidentNode {
+    buffer: wgpu::Buffer,
+    count: u32,
+    bytes: u64,
+    reservation: Reservation,
+    last_used: u64,
+}
+
+struct UploadNode {
+    decoded: Arc<DecodedNode>,
+    buffer: wgpu::Buffer,
+    reservation: Reservation,
+    next_record: usize,
+    bytes: u64,
+    staging_reserve: u64,
+}
+
+struct ViewportTargets {
+    _color: wgpu::Texture,
+    render_view: wgpu::TextureView,
+    sample_view: wgpu::TextureView,
+    _depth: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    size: [u32; 2],
+    _usage: CompletionCharge,
+}
+
+struct CompletionCharge {
+    used: Arc<AtomicU64>,
+    bytes: u64,
+}
+
+impl CompletionCharge {
+    fn new(used: &Arc<AtomicU64>, bytes: u64) -> Self {
+        used.fetch_add(bytes, Ordering::AcqRel);
+        Self {
+            used: Arc::clone(used),
+            bytes,
+        }
+    }
+}
+
+impl Drop for CompletionCharge {
+    fn drop(&mut self) {
+        self.used.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+
+enum SubmissionResource {
+    Staging {
+        _buffer: wgpu::Buffer,
+        _gpu: Reservation,
+        _cpu: Reservation,
+        _decoded: Arc<DecodedNode>,
+    },
+    UniformStaging {
+        _buffer: wgpu::Buffer,
+        _gpu: Reservation,
+        _cpu: Reservation,
+    },
+    RetiredNode {
+        _buffer: wgpu::Buffer,
+        _reservation: Reservation,
+        _retired: CompletionCharge,
+    },
+    RetiredTargets {
+        _targets: Box<ViewportTargets>,
+    },
+}
+
+impl SubmissionResource {
+    fn cleanup_bytes(&self) -> u64 {
+        match self {
+            Self::Staging {
+                _gpu: gpu,
+                _cpu: cpu,
+                _decoded: decoded,
+                ..
+            } => gpu
+                .bytes()
+                .saturating_add(cpu.bytes())
+                .saturating_add(decoded.reservation.bytes()),
+            Self::UniformStaging {
+                _gpu: gpu,
+                _cpu: cpu,
+                ..
+            } => gpu.bytes().saturating_add(cpu.bytes()),
+            Self::RetiredNode {
+                _reservation: reservation,
+                ..
+            } => reservation.bytes(),
+            Self::RetiredTargets { _targets: targets } => targets._usage.bytes,
+        }
+    }
+}
+
+#[derive(Default)]
+struct CompletionQueue {
+    batches: Mutex<VecDeque<Vec<SubmissionResource>>>,
+    pending_resources: AtomicU32,
+}
+
+impl CompletionQueue {
+    fn enqueue(&self, resources: Vec<SubmissionResource>) {
+        let count = u32::try_from(resources.len()).unwrap_or(u32::MAX);
+        if count == 0 {
+            return;
+        }
+        self.pending_resources.fetch_add(count, Ordering::AcqRel);
+        self.batches
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push_back(resources);
+    }
+
+    fn drain_bounded(&self) -> usize {
+        let mut drained = Vec::with_capacity(COMPLETION_DRAIN_RESOURCES);
+        let mut drained_bytes = 0u64;
+        {
+            let mut batches = self
+                .batches
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            while drained.len() < COMPLETION_DRAIN_RESOURCES {
+                while batches.front().is_some_and(Vec::is_empty) {
+                    batches.pop_front();
+                }
+                let Some(resource) = batches.front().and_then(|batch| batch.last()) else {
+                    break;
+                };
+                let bytes = resource.cleanup_bytes();
+                if !drained.is_empty()
+                    && drained_bytes.saturating_add(bytes) > COMPLETION_DRAIN_BYTES
+                {
+                    break;
+                }
+                drained_bytes = drained_bytes.saturating_add(bytes);
+                drained.push(batches.front_mut().unwrap().pop().unwrap());
+                if drained_bytes >= COMPLETION_DRAIN_BYTES {
+                    break;
+                }
+            }
+            while batches.front().is_some_and(Vec::is_empty) {
+                batches.pop_front();
+            }
+        }
+        let count = drained.len();
+        drop(drained);
+        self.pending_resources
+            .fetch_sub(u32::try_from(count).unwrap(), Ordering::AcqRel);
+        count
+    }
+
+    fn pending(&self) -> u32 {
+        self.pending_resources.load(Ordering::Acquire)
+    }
+}
+
+pub(crate) struct FrameView<'a> {
+    pub camera: &'a Camera,
+    pub viewport: [u32; 2],
+    pub clouds: &'a [CloudView],
+    pub draws: &'a [DrawNode],
+    pub revision: u64,
+}
+
+pub(crate) struct UploadResult {
+    pub resident_changed: bool,
+    pub release_decoded: Vec<NodeKey>,
+    pub retry_decoded: Vec<NodeKey>,
+    pub errors: Vec<(NodeKey, String)>,
+}
+
+pub(crate) struct GpuState {
+    pipeline: wgpu::RenderPipeline,
+    uniform_layout: wgpu::BindGroupLayout,
+    uniform_buffer: wgpu::Buffer,
+    uniform_bind_group: wgpu::BindGroup,
+    uniform_reservation: Option<Reservation>,
+    uniform_stride: u64,
+    uniform_capacity: usize,
+    uniform_clouds: Vec<CloudKey>,
+    uniform_view_revision: u64,
+    uniform_metadata_revision: u64,
+    uniform_dirty: bool,
+    targets: Option<ViewportTargets>,
+    viewport_revision: u64,
+    gpu_budget: Budget,
+    gpu_limit: u64,
+    cpu_limit: u64,
+    max_buffer_size: u64,
+    residents: HashMap<NodeKey, ResidentNode>,
+    pending: VecDeque<Arc<DecodedNode>>,
+    upload: Option<UploadNode>,
+    metadata: HashMap<CloudKey, CloudMetadata>,
+    metadata_revision: u64,
+    submission_resources: Vec<SubmissionResource>,
+    retired_bytes: Arc<AtomicU64>,
+    viewport_bytes: Arc<AtomicU64>,
+    completion_callbacks: Arc<AtomicU32>,
+    completion_queue: Arc<CompletionQueue>,
+    use_counter: u64,
+}
+
+impl GpuState {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        _format: wgpu::TextureFormat,
+        limits: RenderLimits,
+    ) -> Result<Self, String> {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cirrus point splats"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("points.wgsl").into()),
+        });
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cirrus point uniform layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64),
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cirrus point pipeline layout"),
+            bind_group_layouts: &[&uniform_layout],
+            push_constant_ranges: &[],
+        });
+        let point_attributes = wgpu::vertex_attr_array![
+            0 => Float32x3,
+            1 => Uint32,
+            2 => Float32x4
+        ];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("cirrus point pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vertex_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GpuPoint>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &point_attributes,
+                }],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        let uniform_stride = align_up(
+            std::mem::size_of::<Uniforms>() as u64,
+            u64::from(device.limits().min_uniform_buffer_offset_alignment),
+        );
+        let gpu_budget = Budget::new(limits.gpu_bytes);
+        let uniform_reservation = gpu_budget.reserve(uniform_stride).ok_or_else(|| {
+            format!("GPU budget must fit the {uniform_stride}-byte renderer uniform buffer")
+        })?;
+        let uniform_buffer = create_uniform_buffer(device, uniform_stride);
+        let uniform_bind_group =
+            create_uniform_bind_group(device, &uniform_layout, &uniform_buffer);
+        Ok(Self {
+            pipeline,
+            uniform_layout,
+            uniform_buffer,
+            uniform_bind_group,
+            uniform_reservation: Some(uniform_reservation),
+            uniform_stride,
+            uniform_capacity: 1,
+            uniform_clouds: Vec::new(),
+            uniform_view_revision: 0,
+            uniform_metadata_revision: 0,
+            uniform_dirty: false,
+            targets: None,
+            viewport_revision: 0,
+            gpu_budget,
+            gpu_limit: limits.gpu_bytes,
+            cpu_limit: limits.cpu_bytes,
+            max_buffer_size: device.limits().max_buffer_size,
+            residents: HashMap::new(),
+            pending: VecDeque::new(),
+            upload: None,
+            metadata: HashMap::new(),
+            metadata_revision: 0,
+            submission_resources: Vec::new(),
+            retired_bytes: Arc::new(AtomicU64::new(0)),
+            viewport_bytes: Arc::new(AtomicU64::new(0)),
+            completion_callbacks: Arc::new(AtomicU32::new(0)),
+            completion_queue: Arc::new(CompletionQueue::default()),
+            use_counter: 0,
+        })
+    }
+
+    pub(crate) fn set_metadata(&mut self, key: CloudKey, metadata: CloudMetadata) {
+        self.metadata.insert(key, metadata);
+        self.metadata_revision = self.metadata_revision.wrapping_add(1).max(1);
+    }
+
+    pub(crate) fn enqueue(&mut self, decoded: Vec<Arc<DecodedNode>>) {
+        for node in decoded {
+            let key = node.key;
+            if !self.residents.contains_key(&key)
+                && self
+                    .upload
+                    .as_ref()
+                    .is_none_or(|upload| upload.decoded.key != key)
+                && !self.pending.iter().any(|pending| pending.key == key)
+            {
+                self.pending.push_back(node);
+            }
+        }
+    }
+
+    pub(crate) fn remove_cloud_id(&mut self, id: u64) {
+        let mut clouds = self
+            .metadata
+            .keys()
+            .filter(|key| key.id == id)
+            .copied()
+            .collect::<Vec<_>>();
+        clouds.extend(
+            self.residents
+                .keys()
+                .filter(|key| key.cloud.id == id)
+                .map(|key| key.cloud),
+        );
+        clouds.extend(
+            self.pending
+                .iter()
+                .filter(|node| node.key.cloud.id == id)
+                .map(|node| node.key.cloud),
+        );
+        if let Some(upload) = &self.upload {
+            if upload.decoded.key.cloud.id == id {
+                clouds.push(upload.decoded.key.cloud);
+            }
+        }
+        clouds.sort_by_key(|key| (key.id, key.generation));
+        clouds.dedup();
+        for cloud in clouds {
+            self.remove_cloud(cloud);
+        }
+    }
+
+    pub(crate) fn remove_cloud(&mut self, cloud: CloudKey) {
+        if self.metadata.remove(&cloud).is_some() {
+            self.metadata_revision = self.metadata_revision.wrapping_add(1).max(1);
+        }
+        self.pending.retain(|node| node.key.cloud != cloud);
+        if self
+            .upload
+            .as_ref()
+            .is_some_and(|upload| upload.decoded.key.cloud == cloud)
+        {
+            let upload = self.upload.take().unwrap();
+            self.retire_buffer(upload.buffer, upload.reservation, upload.bytes);
+        }
+        let keys = self
+            .residents
+            .keys()
+            .filter(|key| key.cloud == cloud)
+            .copied()
+            .collect::<Vec<_>>();
+        for key in keys {
+            self.retire_resident(key);
+        }
+    }
+
+    pub(crate) fn upload_frame(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        cpu_budget: &Budget,
+        frame_budget: &mut FrameUploadBudget,
+        reserved_staging: u64,
+    ) -> UploadResult {
+        let mut result = UploadResult {
+            resident_changed: false,
+            release_decoded: Vec::new(),
+            retry_decoded: Vec::new(),
+            errors: Vec::new(),
+        };
+
+        if self.upload.is_none() {
+            self.start_next_upload(device, cpu_budget, reserved_staging, &mut result);
+        }
+
+        while self.upload.is_some() && frame_budget.time_available() {
+            let (remaining, decoded, staging_reserve) = {
+                let upload = self.upload.as_ref().unwrap();
+                (
+                    upload.decoded.data.len() - upload.next_record,
+                    Arc::clone(&upload.decoded),
+                    upload.staging_reserve.max(reserved_staging),
+                )
+            };
+            let records = staging_records(
+                remaining,
+                cpu_budget.available().saturating_sub(staging_reserve),
+                self.gpu_budget.available().saturating_sub(staging_reserve),
+            )
+            .min((frame_budget.point_bytes_available(staging_reserve) / POINT_BYTES) as usize)
+            .min(4_096);
+            if records == 0 {
+                if cpu_budget.available() < POINT_BYTES.saturating_add(staging_reserve) {
+                    self.release_pending_for_cpu(&mut result);
+                }
+                break;
+            }
+            let bytes = u64::try_from(records).unwrap() * POINT_BYTES;
+            let Some(cpu_reservation) = cpu_budget.reserve(bytes) else {
+                break;
+            };
+            let Some(gpu_reservation) = self.gpu_budget.reserve(bytes) else {
+                drop(cpu_reservation);
+                break;
+            };
+            let upload = self.upload.as_mut().unwrap();
+            let start = upload.next_record;
+            let end = start + records;
+            let packed = pack_node_range(&upload.decoded.data, start, end);
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cirrus point staging"),
+                size: bytes,
+                usage: wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            });
+            {
+                let mut mapped = staging.slice(..).get_mapped_range_mut();
+                mapped.copy_from_slice(bytemuck::cast_slice(&packed));
+            }
+            staging.unmap();
+            encoder.copy_buffer_to_buffer(
+                &staging,
+                0,
+                &upload.buffer,
+                u64::try_from(start).unwrap() * POINT_BYTES,
+                bytes,
+            );
+            upload.next_record = end;
+            frame_budget.uploaded_bytes += bytes;
+            self.submission_resources.push(SubmissionResource::Staging {
+                _buffer: staging,
+                _gpu: gpu_reservation,
+                _cpu: cpu_reservation,
+                _decoded: decoded,
+            });
+
+            if end == upload.decoded.data.len() {
+                let upload = self.upload.take().unwrap();
+                let key = upload.decoded.key;
+                let count = u32::try_from(upload.decoded.data.len()).unwrap_or(u32::MAX);
+                self.residents.insert(
+                    key,
+                    ResidentNode {
+                        buffer: upload.buffer,
+                        count,
+                        bytes: upload.bytes,
+                        reservation: upload.reservation,
+                        last_used: self.use_counter,
+                    },
+                );
+                result.resident_changed = true;
+                result.release_decoded.push(key);
+                if frame_budget.time_available() {
+                    self.start_next_upload(device, cpu_budget, reserved_staging, &mut result);
+                }
+            }
+        }
+        result
+    }
+
+    fn start_next_upload(
+        &mut self,
+        device: &wgpu::Device,
+        cpu_budget: &Budget,
+        reserved_staging: u64,
+        result: &mut UploadResult,
+    ) {
+        loop {
+            let Some(decoded) = self.pending.pop_front() else {
+                return;
+            };
+            let key = decoded.key;
+            let Some(bytes) = u64::try_from(decoded.data.len())
+                .ok()
+                .and_then(|count| count.checked_mul(POINT_BYTES))
+            else {
+                result
+                    .errors
+                    .push((key, format!("GPU size overflows for node {}", key.node.0)));
+                continue;
+            };
+            if bytes == 0 {
+                result.release_decoded.push(key);
+                continue;
+            }
+            let cloud_count = self
+                .residents
+                .keys()
+                .map(|resident| resident.cloud)
+                .chain(std::iter::once(key.cloud))
+                .collect::<std::collections::HashSet<_>>()
+                .len();
+            let uniform_capacity = cloud_count.max(1).next_power_of_two();
+            let uniform_resident_bytes = self.uniform_stride * uniform_capacity as u64;
+            let replaced_uniform_bytes = if uniform_capacity > self.uniform_capacity {
+                self.uniform_stride * self.uniform_capacity as u64
+            } else {
+                0
+            };
+            let uniform_staging_bytes = self.uniform_stride * cloud_count as u64;
+            if let Err(error) = admit_node(NodeAdmission {
+                node_bytes: bytes,
+                gpu_limit: self.gpu_limit,
+                max_buffer_size: self.max_buffer_size,
+                decoded_bytes: decoded.reservation.bytes(),
+                cpu_limit: self.cpu_limit,
+                uniform_resident_bytes,
+                replaced_uniform_bytes,
+                uniform_staging_bytes,
+            }) {
+                let reason = match error {
+                    AdmissionError::DeviceBufferLimit => "exceeds device max_buffer_size",
+                    AdmissionError::GpuBudgetImpossible => {
+                        "leaves no staging record within the GPU budget"
+                    }
+                    AdmissionError::CpuStagingImpossible => {
+                        "leaves no staging record within the CPU budget"
+                    }
+                };
+                result.errors.push((
+                    key,
+                    format!(
+                        "GPU upload for node {} requires {bytes} bytes and {reason}",
+                        key.node.0
+                    ),
+                ));
+                continue;
+            }
+            if uniform_capacity > self.uniform_capacity
+                && !self.ensure_uniform_capacity(device, cloud_count)
+            {
+                self.pending.push_front(decoded);
+                if let Some(key) = self.least_recent_resident() {
+                    self.retire_resident(key);
+                    result.resident_changed = true;
+                }
+                return;
+            }
+            let staging_reserve = reserved_staging.max(uniform_staging_bytes);
+            if cpu_budget.available() < POINT_BYTES.saturating_add(staging_reserve) {
+                self.pending.push_front(decoded);
+                self.release_pending_for_cpu(result);
+                return;
+            }
+            if self.gpu_budget.available()
+                < bytes
+                    .saturating_add(POINT_BYTES)
+                    .saturating_add(staging_reserve)
+            {
+                self.pending.push_front(decoded);
+                if let Some(key) = self.least_recent_resident() {
+                    self.retire_resident(key);
+                    result.resident_changed = true;
+                }
+                return;
+            }
+            let Some(reservation) = self.gpu_budget.reserve(bytes) else {
+                self.pending.push_front(decoded);
+                return;
+            };
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cirrus resident points"),
+                size: bytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.upload = Some(UploadNode {
+                decoded,
+                buffer,
+                reservation,
+                next_record: 0,
+                bytes,
+                staging_reserve,
+            });
+            return;
+        }
+    }
+
+    fn release_pending_for_cpu(&mut self, result: &mut UploadResult) {
+        if let Some(node) = self.pending.pop_back() {
+            result.retry_decoded.push(node.key);
+        }
+    }
+
+    fn least_recent_resident(&self) -> Option<NodeKey> {
+        self.residents
+            .iter()
+            .min_by_key(|(key, node)| (node.last_used, key.cloud.id, key.node.0))
+            .map(|(key, _)| *key)
+    }
+
+    fn retire_resident(&mut self, key: NodeKey) {
+        if let Some(node) = self.residents.remove(&key) {
+            self.retire_buffer(node.buffer, node.reservation, node.bytes);
+        }
+    }
+
+    fn retire_buffer(&mut self, buffer: wgpu::Buffer, reservation: Reservation, bytes: u64) {
+        self.submission_resources
+            .push(SubmissionResource::RetiredNode {
+                _buffer: buffer,
+                _reservation: reservation,
+                _retired: CompletionCharge::new(&self.retired_bytes, bytes),
+            });
+    }
+
+    pub(crate) fn ensure_targets(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+        if size[0] == 0 || size[1] == 0 {
+            return;
+        }
+        if self
+            .targets
+            .as_ref()
+            .is_some_and(|targets| targets.size == size)
+        {
+            return;
+        }
+        if let Some(targets) = self.targets.take() {
+            self.submission_resources
+                .push(SubmissionResource::RetiredTargets {
+                    _targets: Box::new(targets),
+                });
+        }
+        let bytes = u64::from(size[0]) * u64::from(size[1]) * 8;
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cirrus viewport color"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
+        });
+        let render_view = color.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("cirrus viewport sRGB render view"),
+            format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+            ..Default::default()
+        });
+        let sample_view = color.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("cirrus viewport non-sRGB sample view"),
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            ..Default::default()
+        });
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cirrus viewport depth"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        self.targets = Some(ViewportTargets {
+            _color: color,
+            render_view,
+            sample_view,
+            _depth: depth,
+            depth_view,
+            size,
+            _usage: CompletionCharge::new(&self.viewport_bytes, bytes),
+        });
+        self.viewport_revision = self.viewport_revision.wrapping_add(1).max(1);
+    }
+
+    pub(crate) fn render(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        cpu_budget: &Budget,
+        frame_budget: &mut FrameUploadBudget,
+        frame: FrameView<'_>,
+    ) {
+        let views = frame
+            .clouds
+            .iter()
+            .map(|view| (view.key, view))
+            .collect::<HashMap<_, _>>();
+        let mut commands = Vec::new();
+        let mut frame_clouds = Vec::new();
+        let mut cloud_slots = HashMap::new();
+        let mut uniforms_incomplete = false;
+        for draw in frame.draws {
+            if !views.contains_key(&draw.key.cloud) {
+                continue;
+            }
+            if !self.metadata.contains_key(&draw.key.cloud) {
+                continue;
+            }
+            let Some(resident) = self.residents.get_mut(&draw.key) else {
+                continue;
+            };
+            self.use_counter = self.use_counter.wrapping_add(1);
+            resident.last_used = self.use_counter;
+            let slot = *cloud_slots.entry(draw.key.cloud).or_insert_with(|| {
+                let slot = frame_clouds.len();
+                frame_clouds.push(draw.key.cloud);
+                slot
+            });
+            commands.push((draw.key, draw.count.min(resident.count), slot));
+        }
+        let cached_revisions_current = self.uniform_view_revision == frame.revision
+            && self.uniform_metadata_revision == self.metadata_revision;
+        if !self.ensure_uniform_capacity(device, frame_clouds.len()) {
+            commands.retain(|(_, _, slot)| {
+                cached_revisions_current
+                    && self.uniform_clouds.get(*slot) == frame_clouds.get(*slot)
+            });
+            frame_clouds.truncate(self.uniform_capacity);
+            uniforms_incomplete = true;
+        }
+        if !frame_clouds.is_empty() {
+            let total = self.uniform_stride as usize * frame_clouds.len();
+            let changed = self.uniform_dirty
+                || self.uniform_view_revision != frame.revision
+                || self.uniform_metadata_revision != self.metadata_revision
+                || self.uniform_clouds != frame_clouds;
+            if changed {
+                let total = total as u64;
+                if !frame_budget.charge_uniform(total) {
+                    commands.retain(|(_, _, slot)| {
+                        cached_revisions_current
+                            && self.uniform_clouds.get(*slot) == frame_clouds.get(*slot)
+                    });
+                    self.uniform_dirty = true;
+                    return self.draw_targets(encoder, &commands);
+                }
+                let Some(cpu_reservation) = cpu_budget.reserve(total) else {
+                    commands.retain(|(_, _, slot)| {
+                        cached_revisions_current
+                            && self.uniform_clouds.get(*slot) == frame_clouds.get(*slot)
+                    });
+                    self.uniform_dirty = true;
+                    return self.draw_targets(encoder, &commands);
+                };
+                let Some(gpu_reservation) = self.gpu_budget.reserve(total) else {
+                    drop(cpu_reservation);
+                    commands.retain(|(_, _, slot)| {
+                        cached_revisions_current
+                            && self.uniform_clouds.get(*slot) == frame_clouds.get(*slot)
+                    });
+                    self.uniform_dirty = true;
+                    return self.draw_targets(encoder, &commands);
+                };
+                let mut bytes = vec![0u8; total as usize];
+                for (index, cloud) in frame_clouds.iter().enumerate() {
+                    let uniform = Uniforms::new(
+                        frame.camera,
+                        frame.viewport,
+                        views[cloud],
+                        &self.metadata[cloud],
+                    );
+                    let start = index * self.uniform_stride as usize;
+                    bytes[start..start + std::mem::size_of::<Uniforms>()]
+                        .copy_from_slice(bytemuck::bytes_of(&uniform));
+                }
+                let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("cirrus uniform staging"),
+                    size: total,
+                    usage: wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: true,
+                });
+                {
+                    let mut mapped = staging.slice(..).get_mapped_range_mut();
+                    mapped.copy_from_slice(&bytes);
+                }
+                staging.unmap();
+                encoder.copy_buffer_to_buffer(&staging, 0, &self.uniform_buffer, 0, total);
+                self.submission_resources
+                    .push(SubmissionResource::UniformStaging {
+                        _buffer: staging,
+                        _gpu: gpu_reservation,
+                        _cpu: cpu_reservation,
+                    });
+                self.uniform_clouds = frame_clouds;
+                self.uniform_view_revision = frame.revision;
+                self.uniform_metadata_revision = self.metadata_revision;
+            }
+            self.uniform_dirty = uniforms_incomplete;
+        } else {
+            self.uniform_dirty = false;
+        }
+
+        self.draw_targets(encoder, &commands);
+    }
+
+    fn draw_targets(&self, encoder: &mut wgpu::CommandEncoder, commands: &[(NodeKey, u32, usize)]) {
+        let Some(targets) = &self.targets else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cirrus viewport pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &targets.render_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.015,
+                        g: 0.02,
+                        b: 0.03,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        for (key, count, slot) in commands {
+            let Some(resident) = self.residents.get(key) else {
+                continue;
+            };
+            pass.set_bind_group(
+                0,
+                &self.uniform_bind_group,
+                &[u32::try_from(*slot as u64 * self.uniform_stride).unwrap()],
+            );
+            pass.set_vertex_buffer(0, resident.buffer.slice(..));
+            pass.draw(0..6, 0..*count);
+        }
+    }
+
+    fn ensure_uniform_capacity(&mut self, device: &wgpu::Device, required: usize) -> bool {
+        if required <= self.uniform_capacity {
+            return true;
+        }
+        let capacity = required.next_power_of_two();
+        let bytes = self.uniform_stride * capacity as u64;
+        let Some(reservation) = self.gpu_budget.reserve(bytes) else {
+            return false;
+        };
+        let new_buffer = create_uniform_buffer(device, bytes);
+        let old_buffer = std::mem::replace(&mut self.uniform_buffer, new_buffer);
+        let old_reservation = self.uniform_reservation.replace(reservation).unwrap();
+        let old_bytes = self.uniform_stride * self.uniform_capacity as u64;
+        self.uniform_capacity = capacity;
+        self.uniform_clouds.clear();
+        self.uniform_view_revision = 0;
+        self.uniform_metadata_revision = 0;
+        self.uniform_bind_group =
+            create_uniform_bind_group(device, &self.uniform_layout, &self.uniform_buffer);
+        self.retire_buffer(old_buffer, old_reservation, old_bytes);
+        true
+    }
+
+    pub(crate) fn resident_keys(&self) -> Vec<NodeKey> {
+        let mut keys = self.residents.keys().copied().collect::<Vec<_>>();
+        keys.sort_by_key(|key| (key.cloud.id, key.cloud.generation, key.node.0));
+        keys
+    }
+
+    pub(crate) fn uniform_staging_requirement(&self, draws: &[DrawNode]) -> u64 {
+        let clouds = draws
+            .iter()
+            .filter(|draw| self.residents.contains_key(&draw.key))
+            .map(|draw| draw.key.cloud)
+            .collect::<std::collections::HashSet<_>>();
+        self.uniform_stride.saturating_mul(clouds.len() as u64)
+    }
+
+    pub(crate) fn pending_uploads(&self) -> u32 {
+        u32::try_from(self.pending.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(u32::from(self.upload.is_some()))
+            .saturating_add(u32::from(self.uniform_dirty))
+            .saturating_add(self.completion_callbacks.load(Ordering::Acquire))
+            .saturating_add(self.completion_queue.pending())
+            .saturating_add(u32::from(!self.submission_resources.is_empty()))
+    }
+
+    pub(crate) fn gpu_bytes(&self) -> u64 {
+        self.gpu_budget.used()
+    }
+
+    pub(crate) fn retired_gpu_bytes(&self) -> u64 {
+        self.retired_bytes.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn viewport_bytes(&self) -> u64 {
+        self.viewport_bytes.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn color_view(&self) -> Option<&wgpu::TextureView> {
+        self.targets.as_ref().map(|targets| &targets.sample_view)
+    }
+
+    pub(crate) fn viewport_revision(&self) -> u64 {
+        self.viewport_revision
+    }
+
+    pub(crate) fn drain_completions(&self) -> usize {
+        self.completion_queue.drain_bounded()
+    }
+
+    pub(crate) fn after_submit(&mut self, queue: &wgpu::Queue) {
+        if self.submission_resources.is_empty() {
+            return;
+        }
+        let resources = std::mem::take(&mut self.submission_resources);
+        self.completion_callbacks.fetch_add(1, Ordering::AcqRel);
+        let callbacks = Arc::clone(&self.completion_callbacks);
+        let completions = Arc::clone(&self.completion_queue);
+        queue.on_submitted_work_done(move || {
+            completions.enqueue(resources);
+            callbacks.fetch_sub(1, Ordering::AcqRel);
+        });
+    }
+}
+
+impl Uniforms {
+    fn new(
+        camera: &Camera,
+        viewport: [u32; 2],
+        view: &CloudView,
+        metadata: &CloudMetadata,
+    ) -> Self {
+        let matrix = camera.view_projection(viewport).to_cols_array();
+        let view_projection = std::array::from_fn(|column| {
+            std::array::from_fn(|row| matrix[column * 4 + row] as f32)
+        });
+        let x = view.transform.rotation * DVec3::X;
+        let y = view.transform.rotation * DVec3::Y;
+        let z = view.transform.rotation * DVec3::Z;
+        let base =
+            DVec3::from_array(metadata.offset) + view.transform.pivot + view.transform.translation;
+        let base_relative = base - camera.origin();
+        let (elevation_min, elevation_span) = elevation_range_relative(
+            metadata.offset,
+            metadata.bounds_min,
+            metadata.bounds_max,
+            view.transform.pivot,
+            view.transform.rotation,
+            view.transform.translation,
+        );
+        let (mode, uniform_color) = match view.color {
+            ColorMode::Rgb => (0, [1.0, 1.0, 1.0]),
+            ColorMode::Intensity => (1, [1.0, 1.0, 1.0]),
+            ColorMode::Elevation => (2, [1.0, 1.0, 1.0]),
+            ColorMode::Uniform(color) => (3, color),
+        };
+        let (clip_min, clip_max, clip_mode) = match view.clip {
+            Some(clip) => (
+                clip.bounds.min,
+                clip.bounds.max,
+                if clip.keep_inside { 1 } else { 2 },
+            ),
+            None => ([-f64::MAX; 3], [f64::MAX; 3], 0),
+        };
+        let point_size = if view.point_size.is_finite() {
+            view.point_size.clamp(1.0, 256.0)
+        } else {
+            1.0
+        };
+        Self {
+            view_projection,
+            rotation_0: [x.x as f32, y.x as f32, z.x as f32, 0.0],
+            rotation_1: [x.y as f32, y.y as f32, z.y as f32, 0.0],
+            rotation_2: [x.z as f32, y.z as f32, z.z as f32, 0.0],
+            base_relative: [
+                base_relative.x as f32,
+                base_relative.y as f32,
+                base_relative.z as f32,
+                0.0,
+            ],
+            pivot_point_size: [
+                view.transform.pivot.x as f32,
+                view.transform.pivot.y as f32,
+                view.transform.pivot.z as f32,
+                point_size,
+            ],
+            viewport: [
+                viewport[0].max(1) as f32,
+                viewport[1].max(1) as f32,
+                0.0,
+                0.0,
+            ],
+            uniform_color: [
+                uniform_color[0].clamp(0.0, 1.0),
+                uniform_color[1].clamp(0.0, 1.0),
+                uniform_color[2].clamp(0.0, 1.0),
+                1.0,
+            ],
+            intensity_range: [
+                metadata.intensity_range[0],
+                metadata.intensity_range[1],
+                0.0,
+                0.0,
+            ],
+            elevation: [
+                (elevation_min - camera.origin().z) as f32,
+                elevation_span as f32,
+                0.0,
+                0.0,
+            ],
+            clip_min: [
+                clip_min[0] as f32,
+                clip_min[1] as f32,
+                clip_min[2] as f32,
+                0.0,
+            ],
+            clip_max: [
+                clip_max[0] as f32,
+                clip_max[1] as f32,
+                clip_max[2] as f32,
+                0.0,
+            ],
+            flags: [
+                mode,
+                u32::from(metadata.has_rgb),
+                u32::from(metadata.has_intensity),
+                clip_mode,
+            ],
+        }
+    }
+}
+
+fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cirrus point uniforms"),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_uniform_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("cirrus point uniforms"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64),
+            }),
+        }],
+    })
+}
+
+fn align_up(value: u64, alignment: u64) -> u64 {
+    value.div_ceil(alignment) * alignment
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GpuPoint {
+    /// Cloud-local position relative to `Metadata::offset`.
+    pub position: [f32; 3],
+    pub record_index: u32,
+    /// Gamma-encoded normalized RGB plus raw intensity. The shader converts
+    /// display colors to linear before writing the sRGB render target.
+    pub rgb_intensity: [f32; 4],
+}
+
+pub fn pack_node(data: &NodeData) -> Vec<GpuPoint> {
+    pack_node_range(data, 0, data.len())
+}
+
+pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<GpuPoint> {
+    data.positions[start..end]
+        .iter()
+        .enumerate()
+        .map(|(relative_index, position)| {
+            let index = start + relative_index;
+            let rgb = data
+                .rgb
+                .as_ref()
+                .and_then(|values| values.get(index))
+                .copied()
+                .unwrap_or([0; 3]);
+            let intensity = data
+                .intensity
+                .as_ref()
+                .and_then(|values| values.get(index))
+                .copied()
+                .unwrap_or(0);
+            GpuPoint {
+                position: *position,
+                record_index: u32::try_from(index).expect("node record index exceeds u32"),
+                rgb_intensity: [
+                    f32::from(rgb[0]) / 65_535.0,
+                    f32::from(rgb[1]) / 65_535.0,
+                    f32::from(rgb[2]) / 65_535.0,
+                    f32::from(intensity),
+                ],
+            }
+        })
+        .collect()
+}
+
+pub fn normalize_intensity(value: f32, range: [f32; 2]) -> f32 {
+    let span = range[1] - range[0];
+    if !span.is_finite() || span <= 0.0 {
+        0.5
+    } else {
+        ((value - range[0]) / span).clamp(0.0, 1.0)
+    }
+}
+
+pub(crate) fn elevation_range_relative(
+    offset: [f64; 3],
+    bounds_min: [f64; 3],
+    bounds_max: [f64; 3],
+    pivot: DVec3,
+    rotation: DQuat,
+    translation: DVec3,
+) -> (f64, f64) {
+    let offset = DVec3::from_array(offset);
+    let base = offset + pivot + translation;
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    for x in [bounds_min[0], bounds_max[0]] {
+        for y in [bounds_min[1], bounds_max[1]] {
+            for z in [bounds_min[2], bounds_max[2]] {
+                let relative = rotation * (DVec3::new(x, y, z) - pivot);
+                min = min.min(relative.z);
+                max = max.max(relative.z);
+            }
+        }
+    }
+    (base.z + min, (max - min).max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        admit_node, elevation_range_relative, staging_records, AdmissionError, CloudMetadata,
+        GpuState, NodeAdmission,
+    };
+    use crate::budget::Budget;
+    use crate::streaming::DecodedNode;
+    use crate::{
+        Camera, CloudKey, CloudView, ColorMode, DrawNode, NodeKey, Projection, RenderLimits,
+        Transform,
+    };
+    use cirrus_core::{NodeData, NodeId};
+    use glam::{DQuat, DVec3};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::sync::Arc;
+
+    #[test]
+    fn elevation_range_keeps_local_gradient_at_large_global_offset() {
+        let rotation = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        let (origin, span) = elevation_range_relative(
+            [1.0e12, 2.0e12, 3.0e12],
+            [-2.0, -1.0, -3.0],
+            [2.0, 1.0, 3.0],
+            DVec3::ZERO,
+            rotation,
+            DVec3::ZERO,
+        );
+
+        assert!(origin.is_finite());
+        assert!(
+            (span - 2.0).abs() < 1.0e-9,
+            "rotation maps local Y extent to world Z"
+        );
+    }
+
+    #[test]
+    fn elevation_uniform_subtracts_large_origin_before_narrowing() {
+        let offset = DVec3::new(1.0e12, 2.0e12, 3.0e12);
+        let metadata = CloudMetadata {
+            offset: offset.to_array(),
+            bounds_min: [-1.0, -1.0, 0.0],
+            bounds_max: [1.0, 1.0, 2.0],
+            intensity_range: [0.0, 1.0],
+            has_rgb: false,
+            has_intensity: false,
+        };
+        let camera = Camera {
+            target: offset,
+            yaw: -FRAC_PI_2,
+            pitch: FRAC_PI_2,
+            distance: 5.0,
+            vertical_fov: FRAC_PI_4,
+            ortho_height: 2.0,
+            projection: Projection::Orthographic,
+        };
+        let mut view = test_view(ColorMode::Elevation, 4.0);
+        view.transform = Transform::identity(DVec3::ZERO);
+
+        let uniforms = super::Uniforms::new(&camera, [64, 64], &view, &metadata);
+
+        assert!((uniforms.elevation[0] + 5.0).abs() < 0.001);
+        assert_eq!(uniforms.elevation[1], 2.0);
+    }
+
+    #[test]
+    fn admission_rejects_device_max_buffer_size() {
+        assert_eq!(
+            admit_node(NodeAdmission {
+                node_bytes: 2_048,
+                gpu_limit: 8_192,
+                max_buffer_size: 1_024,
+                decoded_bytes: 0,
+                cpu_limit: 8_192,
+                uniform_resident_bytes: 256,
+                replaced_uniform_bytes: 0,
+                uniform_staging_bytes: 256,
+            }),
+            Err(AdmissionError::DeviceBufferLimit)
+        );
+    }
+
+    #[test]
+    fn admission_rejects_decoded_owner_that_leaves_no_staging_record() {
+        assert_eq!(
+            admit_node(NodeAdmission {
+                node_bytes: 32,
+                gpu_limit: 1_024,
+                max_buffer_size: 1_024,
+                decoded_bytes: 1_024,
+                cpu_limit: 1_024,
+                uniform_resident_bytes: 256,
+                replaced_uniform_bytes: 0,
+                uniform_staging_bytes: 256,
+            }),
+            Err(AdmissionError::CpuStagingImpossible)
+        );
+    }
+
+    #[test]
+    fn admission_accounts_for_uniform_growth_and_copy_overlap() {
+        assert_eq!(
+            admit_node(NodeAdmission {
+                node_bytes: 128,
+                gpu_limit: 1_183,
+                max_buffer_size: 1_024,
+                decoded_bytes: 128,
+                cpu_limit: 1_024,
+                uniform_resident_bytes: 512,
+                replaced_uniform_bytes: 256,
+                uniform_staging_bytes: 512,
+            }),
+            Err(AdmissionError::GpuBudgetImpossible)
+        );
+        assert_eq!(
+            admit_node(NodeAdmission {
+                node_bytes: 128,
+                gpu_limit: 1_184,
+                max_buffer_size: 1_024,
+                decoded_bytes: 128,
+                cpu_limit: 1_024,
+                uniform_resident_bytes: 512,
+                replaced_uniform_bytes: 256,
+                uniform_staging_bytes: 512,
+            }),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn staging_chunk_adapts_to_cpu_and_gpu_headroom() {
+        assert_eq!(staging_records(1_000_000, 96, 160), 3);
+        assert_eq!(staging_records(1_000_000, 16, 160), 0);
+    }
+
+    #[test]
+    fn frame_upload_budget_reserves_uniforms_inside_the_aggregate_byte_cap() {
+        let mut budget = super::FrameUploadBudget::new();
+        budget.uploaded_bytes = super::FRAME_UPLOAD_BYTES - 288;
+
+        assert_eq!(budget.point_bytes_available(256), 32);
+        budget.uploaded_bytes += 32;
+        assert!(budget.charge_uniform(256));
+        assert_eq!(budget.uploaded_bytes, super::FRAME_UPLOAD_BYTES);
+        assert_eq!(budget.point_bytes_available(0), 0);
+    }
+
+    fn device() -> Result<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue), String> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .map_err(|error| format!("no compatible wgpu adapter: {error}"))?;
+        let info = adapter.get_info();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("cirrus private GPU test device"),
+            ..Default::default()
+        }))
+        .map_err(|error| format!("cannot request wgpu device: {error}"))?;
+        Ok((info, device, queue))
+    }
+
+    fn test_camera(projection: Projection) -> Camera {
+        Camera {
+            target: DVec3::ZERO,
+            yaw: -FRAC_PI_2,
+            pitch: FRAC_PI_2,
+            distance: 5.0,
+            vertical_fov: FRAC_PI_4,
+            ortho_height: 2.0,
+            projection,
+        }
+    }
+
+    fn test_metadata(intensity_range: [f32; 2]) -> CloudMetadata {
+        CloudMetadata {
+            offset: [0.0; 3],
+            bounds_min: [-1.0; 3],
+            bounds_max: [1.0; 3],
+            intensity_range,
+            has_rgb: true,
+            has_intensity: true,
+        }
+    }
+
+    fn test_view(color: ColorMode, point_size: f32) -> CloudView {
+        CloudView {
+            key: CloudKey {
+                id: 1,
+                generation: 1,
+            },
+            visible: true,
+            transform: Transform::identity(DVec3::ZERO),
+            clip: None,
+            color,
+            point_size,
+        }
+    }
+
+    fn submit_and_read_pixels(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        state: &mut GpuState,
+        mut encoder: wgpu::CommandEncoder,
+    ) -> Result<Vec<u8>, String> {
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cirrus visual test readback"),
+            size: 64 * 64 * 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &state.targets.as_ref().unwrap()._color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(64 * 4),
+                    rows_per_image: Some(64),
+                },
+            },
+            wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        state.after_submit(queue);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        receiver
+            .recv()
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        let bytes = readback.slice(..).get_mapped_range().to_vec();
+        readback.unmap();
+        Ok(bytes)
+    }
+
+    fn render_pixels(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        data: NodeData,
+        metadata: CloudMetadata,
+        view: CloudView,
+        camera: Camera,
+    ) -> Result<Vec<u8>, String> {
+        let limits = RenderLimits {
+            point_budget: 1_000_000,
+            cpu_bytes: 64 * 1024 * 1024,
+            gpu_bytes: 64 * 1024 * 1024,
+        };
+        let cpu = Budget::new(limits.cpu_bytes);
+        let decoded_bytes = (data.len() as u64 * 24).max(32);
+        let key = NodeKey {
+            cloud: view.key,
+            node: NodeId(0),
+        };
+        let decoded = Arc::new(DecodedNode {
+            key,
+            data,
+            reservation: cpu.reserve(decoded_bytes).unwrap(),
+        });
+        let mut state = GpuState::new(device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
+        state.set_metadata(view.key, metadata);
+        state.enqueue(vec![decoded]);
+        state.ensure_targets(device, [64, 64]);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("cirrus visual test encoder"),
+        });
+        let mut frame_budget = super::FrameUploadBudget::new();
+        let upload = state.upload_frame(device, &mut encoder, &cpu, &mut frame_budget, 0);
+        if !upload.errors.is_empty() || state.resident_keys() != vec![key] {
+            return Err(format!(
+                "fixture upload did not complete: {:?}",
+                upload.errors
+            ));
+        }
+        state.render(
+            device,
+            &mut encoder,
+            &cpu,
+            &mut frame_budget,
+            super::FrameView {
+                camera: &camera,
+                viewport: [64, 64],
+                clouds: std::slice::from_ref(&view),
+                draws: &[DrawNode {
+                    key,
+                    count: u32::MAX,
+                }],
+                revision: 1,
+            },
+        );
+        submit_and_read_pixels(device, queue, &mut state, encoder)
+    }
+
+    fn pixel(bytes: &[u8], x: usize, y: usize) -> [u8; 4] {
+        bytes[(y * 64 + x) * 4..(y * 64 + x + 1) * 4]
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires a real graphics adapter"]
+    fn real_adapter_validates_depth_circle_gradient_and_constant_intensity() -> Result<(), String> {
+        let (info, device, queue) = device()?;
+        eprintln!("adapter: {info:?}");
+
+        let depth_circle = render_pixels(
+            &device,
+            &queue,
+            NodeData {
+                positions: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                rgb: Some(vec![[65_535, 0, 0], [0, 65_535, 0]]),
+                intensity: Some(vec![0, 0]),
+                normals: None,
+                extras: Vec::new(),
+            },
+            test_metadata([0.0, 1.0]),
+            test_view(ColorMode::Rgb, 24.0),
+            test_camera(Projection::Perspective),
+        )?;
+        let center = pixel(&depth_circle, 32, 32);
+        assert!(
+            center[1] > 240 && center[0] < 10,
+            "near green splat wins: {center:?}"
+        );
+        assert_eq!(
+            pixel(&depth_circle, 42, 42),
+            pixel(&depth_circle, 0, 0),
+            "quad corner is discarded outside the circle"
+        );
+
+        let gradient = render_pixels(
+            &device,
+            &queue,
+            NodeData {
+                positions: vec![[-0.5, 0.0, 0.0], [0.0, 0.0, 0.0], [0.5, 0.0, 0.0]],
+                rgb: Some(vec![[0; 3], [32_768; 3], [65_535; 3]]),
+                intensity: Some(vec![0; 3]),
+                normals: None,
+                extras: Vec::new(),
+            },
+            test_metadata([0.0, 1.0]),
+            test_view(ColorMode::Rgb, 6.0),
+            test_camera(Projection::Orthographic),
+        )?;
+        assert!(pixel(&gradient, 16, 32)[0] < 5);
+        assert!((pixel(&gradient, 32, 32)[0] as i16 - 128).abs() <= 2);
+        assert!(pixel(&gradient, 48, 32)[0] > 250);
+
+        let intensity = render_pixels(
+            &device,
+            &queue,
+            NodeData {
+                positions: vec![[0.0; 3]],
+                rgb: None,
+                intensity: Some(vec![42]),
+                normals: None,
+                extras: Vec::new(),
+            },
+            CloudMetadata {
+                has_rgb: false,
+                ..test_metadata([42.0, 42.0])
+            },
+            test_view(ColorMode::Intensity, 8.0),
+            test_camera(Projection::Orthographic),
+        )?;
+        let gray = pixel(&intensity, 32, 32);
+        assert!((gray[0] as i16 - 128).abs() <= 2 && gray[0] == gray[1] && gray[1] == gray[2]);
+
+        let missing_rgb = render_pixels(
+            &device,
+            &queue,
+            NodeData {
+                positions: vec![[0.0; 3]],
+                ..NodeData::default()
+            },
+            CloudMetadata {
+                has_rgb: false,
+                has_intensity: false,
+                ..test_metadata([0.0, 1.0])
+            },
+            test_view(ColorMode::Rgb, 8.0),
+            test_camera(Projection::Orthographic),
+        )?;
+        let fallback = pixel(&missing_rgb, 32, 32);
+        assert!(fallback[0] > 250 && fallback[1] > 250 && fallback[2] > 250);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a real graphics adapter"]
+    fn real_adapter_retains_evicted_resident_until_completion_drain() -> Result<(), String> {
+        let (info, device, queue) = device()?;
+        eprintln!("adapter: {info:?}");
+        let limits = RenderLimits {
+            point_budget: 1,
+            cpu_bytes: 1 << 20,
+            gpu_bytes: 1 << 20,
+        };
+        let cpu = Budget::new(limits.cpu_bytes);
+        let view = test_view(ColorMode::Uniform([1.0, 0.0, 0.0]), 8.0);
+        let key = NodeKey {
+            cloud: view.key,
+            node: NodeId(0),
+        };
+        let decoded = Arc::new(DecodedNode {
+            key,
+            data: NodeData {
+                positions: vec![[0.0; 3]],
+                ..NodeData::default()
+            },
+            reservation: cpu.reserve(32).unwrap(),
+        });
+        let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
+        state.set_metadata(view.key, test_metadata([0.0, 1.0]));
+        state.ensure_targets(&device, [64, 64]);
+        state.enqueue(vec![decoded]);
+
+        let camera = test_camera(Projection::Orthographic);
+        let draws = [DrawNode { key, count: 1 }];
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("cirrus resident setup"),
+        });
+        let mut frame_budget = super::FrameUploadBudget::new();
+        state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);
+        state.render(
+            &device,
+            &mut encoder,
+            &cpu,
+            &mut frame_budget,
+            super::FrameView {
+                camera: &camera,
+                viewport: [64, 64],
+                clouds: std::slice::from_ref(&view),
+                draws: &draws,
+                revision: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        state.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        state.drain_completions();
+        let resident_bytes = state.gpu_bytes();
+        assert_eq!(resident_bytes, state.uniform_stride + 32);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("cirrus resident last draw"),
+        });
+        let mut frame_budget = super::FrameUploadBudget::new();
+        state.render(
+            &device,
+            &mut encoder,
+            &cpu,
+            &mut frame_budget,
+            super::FrameView {
+                camera: &camera,
+                viewport: [64, 64],
+                clouds: std::slice::from_ref(&view),
+                draws: &draws,
+                revision: 1,
+            },
+        );
+        state.remove_cloud(view.key);
+        assert!(state.resident_keys().is_empty());
+        assert_eq!(state.gpu_bytes(), resident_bytes);
+        assert_eq!(state.retired_gpu_bytes(), 32);
+
+        queue.submit([encoder.finish()]);
+        state.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        assert_eq!(state.gpu_bytes(), resident_bytes);
+        assert_eq!(state.retired_gpu_bytes(), 32);
+        assert!(state.pending_uploads() > 0);
+
+        assert!(state.drain_completions() > 0);
+        assert_eq!(state.gpu_bytes(), state.uniform_stride);
+        assert_eq!(state.retired_gpu_bytes(), 0);
+        assert_eq!(state.pending_uploads(), 0);
+
+        for width in 65..74 {
+            state.ensure_targets(&device, [width, 64]);
+            let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cirrus deterministic completion batch"),
+            });
+            queue.submit([encoder.finish()]);
+            state.after_submit(&queue);
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        assert_eq!(state.completion_queue.pending(), 9);
+        assert_eq!(state.drain_completions(), super::COMPLETION_DRAIN_RESOURCES);
+        assert_eq!(state.completion_queue.pending(), 1);
+        assert!(state.pending_uploads() > 0);
+        assert_eq!(state.drain_completions(), 1);
+        assert_eq!(state.pending_uploads(), 0);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a real graphics adapter"]
+    fn real_adapter_withholds_multi_frame_upload_until_fully_initialized() -> Result<(), String> {
+        let (info, device, queue) = device()?;
+        eprintln!("adapter: {info:?}");
+        let limits = RenderLimits::default();
+        let cpu = Budget::new(limits.cpu_bytes);
+        let key = NodeKey {
+            cloud: CloudKey {
+                id: 2,
+                generation: 1,
+            },
+            node: NodeId(0),
+        };
+        let count = super::FRAME_UPLOAD_BYTES as usize / std::mem::size_of::<super::GpuPoint>() + 1;
+        let mut positions = vec![[1_000.0; 3]; count];
+        positions[0] = [0.0; 3];
+        let decoded = Arc::new(DecodedNode {
+            key,
+            data: NodeData {
+                positions,
+                ..NodeData::default()
+            },
+            reservation: cpu.reserve(count as u64 * 24).unwrap(),
+        });
+        let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
+        let view = CloudView {
+            key: key.cloud,
+            ..test_view(ColorMode::Uniform([1.0, 0.0, 0.0]), 8.0)
+        };
+        let camera = test_camera(Projection::Orthographic);
+        let draws = [DrawNode {
+            key,
+            count: u32::MAX,
+        }];
+        state.set_metadata(key.cloud, test_metadata([0.0, 1.0]));
+        state.ensure_targets(&device, [64, 64]);
+        state.enqueue(vec![decoded]);
+
+        let mut frames = 0;
+        let final_pixels;
+        loop {
+            frames += 1;
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cirrus multi-frame upload"),
+            });
+            let mut frame_budget = super::FrameUploadBudget::new();
+            state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);
+            state.render(
+                &device,
+                &mut encoder,
+                &cpu,
+                &mut frame_budget,
+                super::FrameView {
+                    camera: &camera,
+                    viewport: [64, 64],
+                    clouds: std::slice::from_ref(&view),
+                    draws: &draws,
+                    revision: 1,
+                },
+            );
+            if frames == 1 {
+                assert!(
+                    state.resident_keys().is_empty(),
+                    "partial node became drawable"
+                );
+                let pixels = submit_and_read_pixels(&device, &queue, &mut state, encoder)?;
+                assert_eq!(
+                    pixel(&pixels, 32, 32),
+                    pixel(&pixels, 0, 0),
+                    "partial upload must leave the viewport at its clear color"
+                );
+                state.drain_completions();
+                continue;
+            }
+            if state.resident_keys() == vec![key] {
+                final_pixels = submit_and_read_pixels(&device, &queue, &mut state, encoder)?;
+                break;
+            }
+            queue.submit([encoder.finish()]);
+            state.after_submit(&queue);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|error| error.to_string())?;
+            state.drain_completions();
+            if frames == 256 {
+                return Err("multi-frame upload did not complete in 256 frames".to_string());
+            }
+        }
+        assert!(frames > 1);
+        let center = pixel(&final_pixels, 32, 32);
+        assert!(
+            center[0] > 240 && center[1] < 10 && center[2] < 10,
+            "fully uploaded node must render after residency publication: {center:?}"
+        );
+        Ok(())
+    }
+}

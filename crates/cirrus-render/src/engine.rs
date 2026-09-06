@@ -4,12 +4,14 @@ use std::sync::Arc;
 
 use cirrus_core::Octree;
 
+use crate::gpu::{FrameUploadBudget, FrameView, GpuState};
 use crate::streaming::{
     decrement_pending, next_revision, Control, DecodedNode, ViewUpdate, WorkerMessage, WorkerSystem,
 };
 use crate::{Camera, CloudKey, CloudView, DrawNode, NodeKey, PickHit, RenderLimits};
 
 const EVENT_CAPACITY: usize = 64;
+const METADATA_PER_POLL: usize = 16;
 
 #[derive(Clone, Debug)]
 pub enum RenderEvent {
@@ -26,6 +28,7 @@ pub struct RenderStats {
     pub pending_loads: u32,
     pub pending_uploads: u32,
     pub retired_gpu_bytes: u64,
+    pub viewport_bytes: u64,
 }
 
 pub struct ViewerEngine {
@@ -41,9 +44,25 @@ pub struct ViewerEngine {
     completed: VecDeque<NodeKey>,
     events: VecDeque<RenderEvent>,
     reported_errors: HashSet<(CloudKey, String)>,
+    gpu: Option<GpuState>,
+    gpu_init_error: Option<String>,
 }
 
 impl ViewerEngine {
+    pub fn new(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        limits: RenderLimits,
+    ) -> Self {
+        let mut engine = Self::streaming(limits);
+        match GpuState::new(device, format, limits) {
+            Ok(gpu) => engine.gpu = Some(gpu),
+            Err(error) => engine.gpu_init_error = Some(error),
+        }
+        engine
+    }
+
     pub fn streaming(limits: RenderLimits) -> Self {
         Self {
             workers: WorkerSystem::start(limits.cpu_bytes),
@@ -58,21 +77,42 @@ impl ViewerEngine {
             completed: VecDeque::new(),
             events: VecDeque::new(),
             reported_errors: HashSet::new(),
+            gpu: None,
+            gpu_init_error: None,
         }
     }
 
     pub fn attach(&mut self, key: CloudKey, octree: Arc<Octree>) {
+        let gpu_residents = if let Some(gpu) = &mut self.gpu {
+            gpu.remove_cloud_id(key.id);
+            Some(gpu.resident_keys())
+        } else {
+            None
+        };
+        if let Some(residents) = gpu_residents {
+            self.set_resident_nodes(residents);
+        }
         self.current_generations.insert(key.id, key.generation);
         self.decoded.retain(|node, _| node.cloud.id != key.id);
         self.completed.retain(|node| node.cloud.id != key.id);
         self.reported_errors.retain(|(cloud, _)| cloud.id != key.id);
         self.minimum_output_revisions
             .retain(|cloud, _| cloud.id != key.id);
+        if let Some(message) = self.gpu_init_error.clone() {
+            self.reported_errors.insert((key, message.clone()));
+            self.push_event(RenderEvent::Error {
+                cloud: key,
+                message,
+            });
+        }
         let _ = self.workers.control.send(Control::Attach { key, octree });
         let _ = self.publish_view();
     }
 
     pub fn detach(&mut self, key: CloudKey) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.remove_cloud(key);
+        }
         if self.current_generations.get(&key.id) == Some(&key.generation) {
             self.current_generations.remove(&key.id);
         }
@@ -200,9 +240,13 @@ impl ViewerEngine {
 
     pub fn evict_decoded(&mut self, key: NodeKey) -> bool {
         self.poll();
+        self.drop_decoded(key, true)
+    }
+
+    fn drop_decoded(&mut self, key: NodeKey, notify_worker: bool) -> bool {
         self.completed.retain(|queued| *queued != key);
         let removed = self.decoded.remove(&key).is_some();
-        if removed {
+        if removed && notify_worker {
             let resident = self
                 .workers
                 .latest_residents
@@ -217,6 +261,102 @@ impl ViewerEngine {
         removed
     }
 
+    pub fn prepare_frame(
+        &mut self,
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let _ = device.poll(wgpu::PollType::Poll);
+        if let Some(gpu) = &self.gpu {
+            gpu.drain_completions();
+        }
+        self.poll();
+        let current_draws = self.selected_nodes();
+        let decoded = self
+            .completed
+            .drain(..)
+            .filter_map(|key| self.decoded.get(&key).cloned())
+            .collect::<Vec<_>>();
+        let Some(mut gpu) = self.gpu.take() else {
+            return;
+        };
+        gpu.enqueue(decoded);
+        let reserved_staging = gpu.uniform_staging_requirement(&current_draws);
+        let mut frame_budget = FrameUploadBudget::new();
+        if let Some((_, viewport, _)) = &self.last_view {
+            gpu.ensure_targets(device, *viewport);
+        }
+        let upload = gpu.upload_frame(
+            device,
+            encoder,
+            &self.workers.budget,
+            &mut frame_budget,
+            reserved_staging,
+        );
+        let resident_keys = gpu.resident_keys();
+        self.gpu = Some(gpu);
+
+        let residents_match = self.resident_nodes.len() == resident_keys.len()
+            && resident_keys
+                .iter()
+                .all(|key| self.resident_nodes.contains(key));
+        if upload.resident_changed || !residents_match {
+            self.set_resident_nodes(resident_keys);
+        }
+        for key in upload.release_decoded {
+            self.drop_decoded(key, false);
+        }
+        for key in upload.retry_decoded {
+            self.drop_decoded(key, true);
+        }
+        for (key, message) in upload.errors {
+            self.drop_decoded(key, false);
+            if self.current_generations.get(&key.cloud.id) == Some(&key.cloud.generation)
+                && self.reported_errors.insert((key.cloud, message.clone()))
+            {
+                self.push_event(RenderEvent::Error {
+                    cloud: key.cloud,
+                    message,
+                });
+            }
+        }
+
+        let Some((camera, viewport, clouds)) = self.last_view.clone() else {
+            return;
+        };
+        let draws = self.selected_nodes();
+        if let Some(gpu) = &mut self.gpu {
+            gpu.render(
+                device,
+                encoder,
+                &self.workers.budget,
+                &mut frame_budget,
+                FrameView {
+                    camera: &camera,
+                    viewport,
+                    clouds: &clouds,
+                    draws: &draws,
+                    revision: self.view_revision.load(Ordering::Acquire),
+                },
+            );
+        }
+    }
+
+    pub fn color_view(&self) -> Option<&wgpu::TextureView> {
+        self.gpu.as_ref().and_then(GpuState::color_view)
+    }
+
+    pub fn viewport_revision(&self) -> u64 {
+        self.gpu.as_ref().map_or(0, GpuState::viewport_revision)
+    }
+
+    pub fn after_submit(&mut self, queue: &wgpu::Queue) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.after_submit(queue);
+        }
+    }
+
     pub fn drain_events(&mut self) -> Vec<RenderEvent> {
         self.poll();
         self.events.drain(..).collect()
@@ -228,6 +368,10 @@ impl ViewerEngine {
             .selection
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let gpu_bytes = self.gpu.as_ref().map_or(0, GpuState::gpu_bytes);
+        let gpu_uploads = self.gpu.as_ref().map_or(0, GpuState::pending_uploads);
+        let retired_gpu_bytes = self.gpu.as_ref().map_or(0, GpuState::retired_gpu_bytes);
+        let viewport_bytes = self.gpu.as_ref().map_or(0, GpuState::viewport_bytes);
         RenderStats {
             visible_points: output
                 .nodes
@@ -245,10 +389,15 @@ impl ViewerEngine {
                 .map(|node| u64::from(node.count))
                 .sum(),
             cpu_bytes: self.workers.budget.used(),
-            gpu_bytes: 0,
+            gpu_bytes,
             pending_loads: self.workers.pending_loads.load(Ordering::Acquire),
-            pending_uploads: self.workers.pending_uploads.load(Ordering::Acquire),
-            retired_gpu_bytes: 0,
+            pending_uploads: self
+                .workers
+                .pending_uploads
+                .load(Ordering::Acquire)
+                .saturating_add(gpu_uploads),
+            retired_gpu_bytes,
+            viewport_bytes,
         }
     }
 
@@ -271,6 +420,28 @@ impl ViewerEngine {
     }
 
     fn poll(&mut self) {
+        let metadata = {
+            let mut pending = self
+                .workers
+                .metadata
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let ids = pending
+                .keys()
+                .copied()
+                .take(METADATA_PER_POLL)
+                .collect::<Vec<_>>();
+            ids.into_iter()
+                .filter_map(|id| pending.remove(&id))
+                .collect::<Vec<_>>()
+        };
+        for (cloud, metadata) in metadata {
+            if self.current_generations.get(&cloud.id) == Some(&cloud.generation) {
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.set_metadata(cloud, metadata);
+                }
+            }
+        }
         loop {
             if self.events.len() == EVENT_CAPACITY
                 && self

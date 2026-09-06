@@ -10,6 +10,7 @@ use cirrus_core::{NodeData, NodeId, Octree};
 use glam::DVec3;
 
 use crate::budget::{decoded_charge, Budget, Reservation};
+use crate::gpu::CloudMetadata;
 use crate::selection::node_priority;
 use crate::{select_nodes, Camera, CloudKey, CloudView, DrawNode, NodeKey, NodeSnapshot};
 
@@ -65,6 +66,7 @@ pub(crate) struct WorkerSystem {
     pub resident_revision: Arc<AtomicU64>,
     pub selection: Arc<Mutex<SelectionOutput>>,
     pub messages: Receiver<WorkerMessage>,
+    pub metadata: Arc<Mutex<HashMap<u64, (CloudKey, CloudMetadata)>>>,
     pub budget: Budget,
     pub pending_loads: Arc<AtomicU32>,
     pub pending_uploads: Arc<AtomicU32>,
@@ -79,6 +81,7 @@ impl WorkerSystem {
         let (request_tx, request_rx) = mpsc::sync_channel(REQUEST_CAPACITY);
         let request_rx = Arc::new(Mutex::new(request_rx));
         let (message_tx, message_rx) = mpsc::sync_channel(RESULT_CAPACITY);
+        let metadata = Arc::new(Mutex::new(HashMap::new()));
         let latest_view = Arc::new(Mutex::new(None));
         let latest_residents = Arc::new(Mutex::new(HashSet::new()));
         let resident_revision = Arc::new(AtomicU64::new(0));
@@ -109,6 +112,7 @@ impl WorkerSystem {
         let hierarchy_shutdown = Arc::clone(&shutdown);
         let hierarchy_loads = Arc::clone(&pending_loads);
         let hierarchy_budget = budget.clone();
+        let hierarchy_metadata = Arc::clone(&metadata);
         handles.push(
             thread::Builder::new()
                 .name("cirrus-hierarchy".to_string())
@@ -117,6 +121,7 @@ impl WorkerSystem {
                         control_rx,
                         requests: request_tx,
                         message_tx,
+                        metadata: hierarchy_metadata,
                         latest_view: hierarchy_view,
                         latest_residents: hierarchy_residents,
                         resident_revision_source: hierarchy_resident_revision,
@@ -137,6 +142,7 @@ impl WorkerSystem {
             resident_revision,
             selection,
             messages: message_rx,
+            metadata,
             budget,
             pending_loads,
             pending_uploads,
@@ -406,6 +412,7 @@ struct HierarchyWorkerInputs {
     control_rx: Receiver<Control>,
     requests: SyncSender<ReadJob>,
     message_tx: SyncSender<WorkerMessage>,
+    metadata: Arc<Mutex<HashMap<u64, (CloudKey, CloudMetadata)>>>,
     latest_view: Arc<Mutex<Option<ViewUpdate>>>,
     latest_residents: Arc<Mutex<HashSet<NodeKey>>>,
     resident_revision_source: Arc<AtomicU64>,
@@ -421,6 +428,7 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
         control_rx: controls,
         requests,
         message_tx: messages,
+        metadata: pending_metadata,
         latest_view,
         latest_residents,
         resident_revision_source,
@@ -451,6 +459,16 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                         .filter(|other| other.id == key.id && *other != key)
                         .collect::<Vec<_>>();
                     for old in obsolete {
+                        let mut pending = pending_metadata
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner());
+                        if pending
+                            .get(&old.id)
+                            .is_some_and(|(queued, _)| *queued == old)
+                        {
+                            pending.remove(&old.id);
+                        }
+                        drop(pending);
                         detach_cloud(
                             &mut clouds,
                             &mut residents,
@@ -460,16 +478,33 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                             old,
                         );
                     }
+                    let cloud_metadata = CloudMetadata::from_metadata(octree.metadata());
                     clouds.insert(key, CloudState::new(key, octree));
+                    pending_metadata
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .insert(key.id, (key, cloud_metadata));
                 }
-                Ok(Control::Detach(key)) => detach_cloud(
-                    &mut clouds,
-                    &mut residents,
-                    &mut detaching,
-                    &mut delivered_hierarchy_errors,
-                    &mut pending_hierarchy_errors,
-                    key,
-                ),
+                Ok(Control::Detach(key)) => {
+                    let mut pending = pending_metadata
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    if pending
+                        .get(&key.id)
+                        .is_some_and(|(queued, _)| *queued == key)
+                    {
+                        pending.remove(&key.id);
+                    }
+                    drop(pending);
+                    detach_cloud(
+                        &mut clouds,
+                        &mut residents,
+                        &mut detaching,
+                        &mut delivered_hierarchy_errors,
+                        &mut pending_hierarchy_errors,
+                        key,
+                    );
+                }
                 Ok(Control::Evicted(key)) => {
                     if let Some(cloud) = clouds.get_mut(&key.cloud) {
                         cloud.requested.remove(&key);

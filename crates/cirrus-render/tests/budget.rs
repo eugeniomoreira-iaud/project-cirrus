@@ -15,6 +15,15 @@ fn layout(rgb: bool, intensity: bool, normals: bool, extras: &[&str]) -> RecordL
 }
 
 #[test]
+fn reservation_reports_its_charge_and_budget_headroom() {
+    let budget = Budget::new(100);
+    let reservation = budget.reserve(40).unwrap();
+
+    assert_eq!(reservation.bytes(), 40);
+    assert_eq!(budget.available(), 60);
+}
+
+#[test]
 fn in_flight_results_keep_their_charge_until_dropped() {
     let budget = Budget::new(100);
     let first = budget.reserve(60).unwrap();

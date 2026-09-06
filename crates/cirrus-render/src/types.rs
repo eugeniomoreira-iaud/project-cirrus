@@ -46,10 +46,14 @@ pub struct ClipBox {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Point colors are gamma-encoded display/sRGB controls. RGB value 32768,
+/// normalized intensity 0.5, and `Uniform([0.5; 3])` intentionally produce the
+/// same encoded midpoint before the renderer converts them to linear output.
 pub enum ColorMode {
     Rgb,
     Intensity,
     Elevation,
+    /// Gamma-encoded display/sRGB components in the inclusive range 0 to 1.
     Uniform([f32; 3]),
 }
 
