@@ -6,11 +6,13 @@ Run the viewer from the repository root:
 cargo run --release -p cirrus-app
 ```
 
-Use **Open metadata...** to select an octree's `metadata.json`, or **Open
-.octree folder...** to select the directory. Opening and reader initialization
-run in the background. This first viewer slice opens one existing octree at a
-time; LAS, LAZ, E57, and PLY conversion arrives with the opening workflow in
-Round 02 Plan 02.
+Use **Open cloud...** to select LAS, LAZ, E57, PLY, or an octree's
+`metadata.json`; **Open .octree folder...** selects a cache directory. Each
+input opens as a separate cloud. Opening, conversion, and reader initialization
+run in the background. **Cancel opening** cancels the latest opening job.
+The **Conversion** controls default to 8 GiB of memory and four threads.
+If the destination is not writable, **Choose destination...** retries the
+source with a selected output directory.
 
 The mouse controls apply while the pointer is over the viewport. Left drag
 orbits, middle drag pans, and the wheel zooms. A drag that starts in the

@@ -612,6 +612,8 @@ dependencies = [
  "env_logger",
  "glam",
  "rfd",
+ "serde",
+ "tempfile",
  "wgpu",
 ]
 

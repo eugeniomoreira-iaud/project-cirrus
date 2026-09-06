@@ -1,3 +1,8 @@
 pub mod app;
 pub mod input;
+pub mod open_jobs;
+pub mod scene;
 pub mod viewport;
+
+#[cfg(test)]
+mod test_support;

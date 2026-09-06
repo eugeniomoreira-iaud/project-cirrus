@@ -22,7 +22,7 @@ pub fn show(
     ctx: &egui::Context,
     startup_error: Option<&str>,
     camera: &mut Camera,
-    cloud: Option<&CloudView>,
+    clouds: &[CloudView],
     engine: Option<&mut ViewerEngine>,
     render_state: Option<&eframe::egui_wgpu::RenderState>,
     texture: &mut ViewportTexture,
@@ -87,11 +87,7 @@ pub fn show(
         });
         frame.interacting = response.dragged() || wheel != 0.0;
 
-        engine.set_view(
-            camera.clone(),
-            viewport,
-            cloud.into_iter().cloned().collect(),
-        );
+        engine.set_view(camera.clone(), viewport, clouds.to_vec());
         let mut encoder =
             render_state
                 .device
