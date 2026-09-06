@@ -3,7 +3,8 @@
 Tracker for the four Round 02 desktop viewer plans. One row per task. Read the
 shared contract in [00-overview.md](00-overview.md) before executing anything.
 
-**Round 02 in progress:** Plan 01 and Plan 02 Task 1 verified; Plan 02 Task 2 is next.
+**Round 02 paused at user request:** Plan 01 and Plan 02 Task 1 verified;
+Plan 02 Task 2 is next. See [HANDOFF.md](HANDOFF.md) to resume.
 The implementation is on `codex/round02` in the original checkout,
 `D:\Git\project-cirrus`. There is no second worktree or tracker copy.
 
@@ -152,6 +153,8 @@ Evidence: `target/round02-workflows-task1-fix-{tests,clippy}.log` and the local
 Task 1 reports. Native shared-cache lifecycle checks belong to Task 2.
 
 Next: Task 2, shared-cache close/rebuild orchestration and mapped-reader safety.
+Its implementer was interrupted at the user's credit-limit stop request before
+any tracked edits. Task 2 is not implemented or verified.
 
 ## Plan 03 — Scene tools and persistence
 
