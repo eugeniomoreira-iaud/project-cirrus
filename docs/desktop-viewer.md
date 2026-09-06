@@ -1,0 +1,51 @@
+# Cirrus desktop viewer
+
+Run the viewer from the repository root:
+
+```powershell
+cargo run --release -p cirrus-app
+```
+
+Use **Open metadata...** to select an octree's `metadata.json`, or **Open
+.octree folder...** to select the directory. Opening and reader initialization
+run in the background. This first viewer slice opens one existing octree at a
+time; LAS, LAZ, E57, and PLY conversion arrives with the opening workflow in
+Round 02 Plan 02.
+
+The mouse controls apply while the pointer is over the viewport. Left drag
+orbits, middle drag pans, and the wheel zooms. A drag that starts in the
+viewport remains active if the pointer leaves it. **Fit** restores a view of the
+whole cloud.
+
+The properties panel controls point size from 1 to 20 physical pixels and
+offers uniform, RGB, intensity, and elevation coloring. RGB and intensity are
+disabled when the loaded metadata cannot supply useful values. In particular,
+an RGB attribute whose recorded minimum and maximum are all zero is explained
+and disabled; the viewer falls back to intensity when available, then elevation.
+
+The status bar distinguishes opening, detail loading, ready, closing, and
+cloud-specific errors. **Close** waits for renderer workers to release the
+octree before removing it from the cloud list.
+
+## Native survey smoke
+
+Verified on Windows on 2026-09-06 with the locked release build, using the
+NVIDIA GeForce RTX 4050 Laptop GPU (Vulkan, driver 580.97).
+
+Opening `.pointclouds/theatro-cirrus.octree/metadata.json` through the native
+file picker displayed the 289,203,828-point survey with 2,000,000 points visible.
+The fitted survey appeared centered at a usable scale. Its all-zero RGB range
+disabled RGB with an explanation and selected intensity. Left orbit, middle pan,
+wheel zoom, Fit, elevation/uniform coloring, and changing point size from 2 to 3
+pixels all changed the view as expected. Detail loading returned to Ready while
+the window remained responsive. Close cleared the cloud and viewport.
+
+Opening `.pointclouds/color-grid.octree` through the native folder picker
+displayed all 160,000 points with a continuous RGB gradient. Intensity was
+disabled with the missing-attribute explanation. The window remained responsive
+through resizing to 900x600 and back to 1280x800, then exited with code 0.
+
+Local evidence is in `target/round02-task5-*.png`, the UI stdout/stderr logs, and
+the build/test/Clippy logs. Native stderr was empty. These observations establish
+the first usable viewer smoke; they do not measure first-point latency, frame-time
+percentiles, precise scale accuracy, or the ten-minute lifecycle acceptance.

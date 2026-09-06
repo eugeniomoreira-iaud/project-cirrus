@@ -9,4 +9,6 @@ cirrus-core = { path = "../cirrus-core" }
 cirrus-render = { path = "../cirrus-render" }
 eframe.workspace = true
 env_logger = "0.11"
+glam.workspace = true
+rfd.workspace = true
 wgpu.workspace = true

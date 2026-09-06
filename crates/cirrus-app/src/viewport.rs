@@ -1,20 +1,38 @@
-use cirrus_render::{Camera, ViewerEngine};
+use cirrus_render::{Camera, CloudView, ViewerEngine};
+use eframe::egui;
+
+use crate::input::{
+    apply_navigation, logical_delta_to_physical, logical_position_to_physical, ViewportInput,
+};
 
 #[derive(Default)]
 pub struct ViewportTexture {
-    id: Option<eframe::egui::TextureId>,
+    id: Option<egui::TextureId>,
     revision: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ViewportFrame {
+    pub viewport: [u32; 2],
+    pub pointer_pixel: Option<[u32; 2]>,
+    pub interacting: bool,
+}
+
 pub fn show(
-    ctx: &eframe::egui::Context,
+    ctx: &egui::Context,
     startup_error: Option<&str>,
-    camera: &Camera,
+    camera: &mut Camera,
+    cloud: Option<&CloudView>,
     engine: Option<&mut ViewerEngine>,
     render_state: Option<&eframe::egui_wgpu::RenderState>,
     texture: &mut ViewportTexture,
-) {
-    eframe::egui::CentralPanel::default().show(ctx, |ui| {
+) -> ViewportFrame {
+    let mut frame = ViewportFrame {
+        viewport: [1, 1],
+        pointer_pixel: None,
+        interacting: false,
+    };
+    egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(message) = startup_error {
             ui.colored_label(ui.visuals().error_fg_color, message);
             return;
@@ -22,14 +40,58 @@ pub fn show(
         let (Some(engine), Some(render_state)) = (engine, render_state) else {
             return;
         };
-        let logical_size = ui.available_size().max(eframe::egui::Vec2::splat(1.0));
+        let logical_size = ui.available_size().max(egui::Vec2::splat(1.0));
         let pixels_per_point = ctx.pixels_per_point();
         let viewport = [
             (logical_size.x * pixels_per_point).round().max(1.0) as u32,
             (logical_size.y * pixels_per_point).round().max(1.0) as u32,
         ];
-        engine.set_view(camera.clone(), viewport, Vec::new());
+        frame.viewport = viewport;
 
+        let (rect, response) = ui.allocate_exact_size(logical_size, egui::Sense::drag());
+        let pointer_delta = response.drag_delta();
+        let wheel = if response.hovered() {
+            ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
+        } else {
+            0.0
+        };
+        let (left_down, middle_down) = ctx.input(|input| {
+            (
+                input.pointer.button_down(egui::PointerButton::Primary),
+                input.pointer.button_down(egui::PointerButton::Middle),
+            )
+        });
+        apply_navigation(
+            camera,
+            ViewportInput {
+                hovered: response.hovered(),
+                dragging: response.dragged(),
+                keyboard_owned: ctx.wants_keyboard_input(),
+                pointer_delta: logical_delta_to_physical(
+                    [pointer_delta.x, pointer_delta.y],
+                    pixels_per_point,
+                ),
+                wheel: f64::from(wheel),
+                middle_down,
+                left_down,
+            },
+            viewport,
+        );
+        frame.pointer_pixel = response.interact_pointer_pos().map(|position| {
+            logical_position_to_physical(
+                [position.x, position.y],
+                [rect.min.x, rect.min.y],
+                pixels_per_point,
+                viewport,
+            )
+        });
+        frame.interacting = response.dragged() || wheel != 0.0;
+
+        engine.set_view(
+            camera.clone(),
+            viewport,
+            cloud.into_iter().cloned().collect(),
+        );
         let mut encoder =
             render_state
                 .device
@@ -56,12 +118,15 @@ pub fn show(
             texture.revision = revision;
         }
 
+        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
         if let Some(id) = texture.id {
-            ui.add(eframe::egui::Image::new((id, logical_size)));
-        }
-        let stats = engine.stats();
-        if stats.pending_loads != 0 || stats.pending_uploads != 0 {
-            ctx.request_repaint();
+            ui.painter().image(
+                id,
+                rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
         }
     });
+    frame
 }
