@@ -1,8 +1,8 @@
 # Round 02 progress
 
 **Location:** `codex/round02`, `D:\Git\project-cirrus`; original checkout, no second worktree.
-**Stage:** Plan 01 Task 1 in progress; baseline workspace tests pass.
-**Implementation:** 0 / 16 tasks complete (0%). `[--------------------]`
+**Stage:** Plan 01 Task 1 verified and committed; Task 2 in progress.
+**Implementation:** 1 / 16 tasks complete (6.25%). `[#-------------------]`
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
 Execution contract and coverage: [Overview](00-overview.md).
@@ -12,8 +12,8 @@ transforms, visual clipping, inspection, measurements, and scene persistence.
 
 | Plan | Task | Status | Implementation commit / timestamp | Evidence |
 |---|---|---|---|---|
-| [01](01-viewer.md) | 1. Native shell and camera | In progress | — | Baseline: cargo test --workspace --locked; target/round02-baseline.log |
-| 01 | 2. Fallible reads and budgets | Pending | — | — |
+| [01](01-viewer.md) | 1. Native shell and camera | Complete | bc5d549 / 2026-09-05T23:52:03-03:00 | 11 camera tests, Windows backend check, workspace tests/clippy, native launch/resize/close; independent review passed |
+| 01 | 2. Fallible reads and budgets | In progress | — | — |
 | 01 | 3. Additive streaming | Pending | — | — |
 | 01 | 4. GPU splats and viewport | Pending | — | — |
 | 01 | 5. First usable viewer | Pending | — | — |
@@ -32,13 +32,23 @@ transforms, visual clipping, inspection, measurements, and scene persistence.
 Planning review reconciled the existing core APIs, graphics dependency versions,
 cross-plan interfaces, memory ownership, cancellation, source identity, and
 acceptance measurements against the approved spec. Documentation checks cover
-task counts, local links, code fences and whitespace. No new application code,
-GPU tests, or Round 02 performance results exist yet.
+task counts, local links, code fences and whitespace. Task 1 provides an empty
+native shell; point-cloud opening/rendering remain pending. No Round 02
+large-dataset performance results exist yet.
+
+Task 1 evidence: `target/round02-task1-tests.log`, `target/round02-task1-clippy.log`,
+`target/round02-task1-build.log`, `target/round02-window.png`, and window stderr log.
+Windows smoke opened the actual Cirrus window, resized twice and closed with
+exit code 0. The machine exposes RTX 4050 Laptop and Intel Iris Xe adapters.
+Vulkan reported an unavailable optional validation layer; no rendering error
+was observed. A shipping-backend regression now prevents the original startup
+panic. Numerical regressions cover large-offset pole navigation and finite
+extreme fitting. Scratch evidence is local and ignored by Git.
 
 Delegation: lower-tier subagents handle bounded tasks; the primary agent owns
 contracts, coordination, integration, review, and acceptance. Routine messages
 use caveman; code and documents use precise normal prose.
 
-Next: Plan 01 Task 1, native window and camera math. Update this tracker after
+Next: Plan 01 Task 2, fallible reader access and memory reservations. Update this tracker after
 each status change and verified task commit under AGENTS.md section 7. There is
 only one registered checkout, so no second tracker copy requires synchronization.
