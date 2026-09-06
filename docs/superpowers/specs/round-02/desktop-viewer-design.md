@@ -1,8 +1,8 @@
 # Round 02: Desktop point-cloud viewer
 
-**Status:** Draft for review. The user confirmed that point deletion and edited-cloud
-export belong to Round 03. The detailed design and acceptance targets remain
-proposed; implementation has not started.
+**Status:** Approved by the user. Point deletion and edited-cloud export belong
+to Round 03. Implementation plans are in `docs/superpowers/plans/round-02/`;
+application implementation has not started.
 
 ## 1. Outcome
 
@@ -158,7 +158,7 @@ calculation, processing filters, and Python scripting remain outside this scope.
 Each slice must leave a runnable application. Detailed task files belong in
 `docs/superpowers/plans/round-02/` after design review.
 
-## 7. Proposed acceptance criteria
+## 7. Acceptance criteria
 
 - Build and launch a release executable on the user's Windows laptop without
   requiring a terminal for ordinary file opening.
