@@ -1,0 +1,9 @@
+[package]
+name = "cirrus-render"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+
+[dependencies]
+cirrus-core = { path = "../cirrus-core" }
+glam.workspace = true

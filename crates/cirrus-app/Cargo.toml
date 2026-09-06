@@ -1,0 +1,12 @@
+[package]
+name = "cirrus-app"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+
+[dependencies]
+cirrus-core = { path = "../cirrus-core" }
+cirrus-render = { path = "../cirrus-render" }
+eframe.workspace = true
+env_logger = "0.11"
+wgpu.workspace = true
