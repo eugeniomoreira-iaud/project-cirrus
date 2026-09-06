@@ -100,7 +100,7 @@ eviction. Ordinary camera updates and completed uploads retain valid prior draws
 per-cloud revision cutoffs suppress stale output after residency removal. These
 tests use generated small octrees; they are not large-dataset GPU acceptance.
 
-Task 4 implementation is awaiting independent review. The primary agent's
+Task 4 is in its first review fix round. The primary agent's initial
 workspace tests, all-target clippy, app build, and four ignored adapter tests
 passed. Adapter: NVIDIA GeForce RTX 4050 Laptop GPU, Vulkan, driver 580.97.
 Coverage includes pipeline creation, 64x64-to-32x48 resize, completion-based
@@ -110,8 +110,11 @@ Native smoke opened the actual window, resized twice, captured the composed
 viewport, and closed with exit code 0. The optional Vulkan validation layer is
 unavailable; no rendering error was observed. Evidence:
 `target/round02-task4-{tests,clippy,adapter,build}.log` and
-`target/round02-task4-window.png` with its stderr log. Independent review remains
-pending. These checks are not large-dataset performance acceptance.
+`target/round02-task4-window.png` with its stderr log. Independent review found
+unbounded synchronous completion cleanup and two tests that did not exercise
+production eviction/partial-render behavior. Those findings are being fixed;
+covering tests and scoped re-review remain pending. These checks are not
+large-dataset performance acceptance.
 
 ## Plan 02 — Opening workflows and cloud controls
 
@@ -160,7 +163,7 @@ pending. These checks are not large-dataset performance acceptance.
 ## Resuming in a fresh session
 
 Next: Plan 01 Task 4, GPU splats, upload accounting, and texture composition.
-Implementation and automated/native gates pass; independent review remains pending.
+Initial automated/native gates passed; review fixes and scoped re-review remain pending.
 
 Point the session at the plan file and the task number from the first `todo` row
 above. Each task section is self-contained: it lists its files, the code, the
