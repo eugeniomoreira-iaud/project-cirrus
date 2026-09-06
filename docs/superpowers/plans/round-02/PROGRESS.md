@@ -3,7 +3,7 @@
 Tracker for the four Round 02 desktop viewer plans. One row per task. Read the
 shared contract in [00-overview.md](00-overview.md) before executing anything.
 
-**Round 02 in progress:** Plan 01 verified; Plan 02 Task 1 is in progress.
+**Round 02 in progress:** Plan 01 and Plan 02 Task 1 verified; Plan 02 Task 2 is next.
 The implementation is on `codex/round02` in the original checkout,
 `D:\Git\project-cirrus`. There is no second worktree or tracker copy.
 
@@ -18,13 +18,13 @@ Each plan consumes the preceding runnable application.
 ## Overall
 
 ```
-██████░░░░░░░░░░░░░░ 31.25%   5/16 tasks
+████████░░░░░░░░░░░░ 37.5%   6/16 tasks
 ```
 
 | Plan | Progress | Done |
 |---|---|---|
 | 01 viewer | `████████████████████` | 5/5 |
-| 02 workflows | `░░░░░░░░░░░░░░░░░░░░` | 0/4 |
+| 02 workflows | `█████░░░░░░░░░░░░░░░` | 1/4 |
 | 03 scene tools | `░░░░░░░░░░░░░░░░░░░░` | 0/4 |
 | 04 acceptance and handoff | `░░░░░░░░░░░░░░░░░░░░` | 0/3 |
 
@@ -132,24 +132,26 @@ facade remains deferred to the real picking work in Plan 03 Task 2, before any
 UI consumer. Only the original checkout exists.
 ## Plan 02 — Opening workflows and cloud controls
 
-`░░░░░░░░░░░░░░░░░░░░` 0/4 · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
+`█████░░░░░░░░░░░░░░░` 1/4 · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
-| 1 | Background opening | todo | — | — |
+| 1 | Background opening | done | `2f672a0` | 2026-09-06 11:45 |
 | 2 | Safe close and rebuild | todo | — | — |
 | 3 | Cloud/display controls | todo | — | — |
 | 4 | Recovery and shutdown | todo | — | — |
 
-Task 1 is in progress: replace the temporary single-cloud opener with scene
-records and a bounded opening/conversion manager. All filesystem operations and
-path-ownership checks stay on workers. Source cache reuse/conversion requires an
-exclusive path lease even when force=false. Preserve the verified survey fallback
-and renderer wake notifications while integrating multiple clouds.
-The implementation passes 22 app tests, workspace tests, and all-target Clippy.
-Independent review found a cancellation race in failure publication; its focused
-fix and regression tests are in progress. Task 1 remains incomplete until the
-fix passes re-review and fresh gates.
+Task 1 verification: 24 app tests, fresh workspace tests, all-target Clippy,
+formatting, and independent spec/quality review passed. Scene records now support
+multiple clouds through a bounded opening/conversion manager. Filesystem and
+canonical path checks run on workers; every source cache reuse/conversion takes
+an exclusive path lease. Survey intensity fallback and renderer wake callbacks
+remain intact. Deterministic regressions cover cancellation before error terminal
+creation and after a failure is buffered; scoped re-review approved both fixes.
+Evidence: `target/round02-workflows-task1-fix-{tests,clippy}.log` and the local
+Task 1 reports. Native shared-cache lifecycle checks belong to Task 2.
+
+Next: Task 2, shared-cache close/rebuild orchestration and mapped-reader safety.
 
 ## Plan 03 — Scene tools and persistence
 
@@ -186,7 +188,7 @@ fix passes re-review and fresh gates.
 
 ## Resuming in a fresh session
 
-Next: Plan 02 Task 1, background opening and scene records.
+Next: Plan 02 Task 2, safe close and cache rebuild.
 All five Plan 01 tasks and final integration review passed their required gates.
 
 Point the session at the plan file and the task number from the first `todo` row
