@@ -1,7 +1,7 @@
 # Round 02 progress
 
-**Location:** `main`, `D:\Git\project-cirrus`; no active implementation worktree.
-**Stage:** Specification approved; implementation plans written and reviewed.
+**Location:** `codex/round02`, `D:\Git\project-cirrus`; original checkout, no second worktree.
+**Stage:** Plan 01 Task 1 in progress; baseline workspace tests pass.
 **Implementation:** 0 / 16 tasks complete (0%). `[--------------------]`
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
@@ -12,7 +12,7 @@ transforms, visual clipping, inspection, measurements, and scene persistence.
 
 | Plan | Task | Status | Implementation commit / timestamp | Evidence |
 |---|---|---|---|---|
-| [01](01-viewer.md) | 1. Native shell and camera | Pending | — | — |
+| [01](01-viewer.md) | 1. Native shell and camera | In progress | — | Baseline: cargo test --workspace --locked; target/round02-baseline.log |
 | 01 | 2. Fallible reads and budgets | Pending | — | — |
 | 01 | 3. Additive streaming | Pending | — | — |
 | 01 | 4. GPU splats and viewport | Pending | — | — |
