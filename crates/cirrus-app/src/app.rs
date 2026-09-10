@@ -9,7 +9,7 @@ use cirrus_render::{Camera, CloudKey, ColorMode, RenderEvent, RenderLimits, View
 use eframe::egui;
 
 use crate::open_jobs::{OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest};
-use crate::scene::{color_availability, into_cloud_state, Scene};
+use crate::scene::{color_availability, into_cloud_state, rebuild_source, Scene};
 
 pub struct CirrusApp {
     scene: Scene,
@@ -268,8 +268,6 @@ impl CirrusApp {
                     } else {
                         drop(octree);
                         self.open_manager.close_cloud(key);
-                        self.open_manager
-                            .accept_render_event(&RenderEvent::Detached(key));
                     }
                     self.last_open_error = None;
                 }
@@ -298,12 +296,62 @@ impl CirrusApp {
             return;
         };
         self.open_manager.close_cloud(key);
-        self.scene.clouds.retain(|cloud| cloud.key != key);
-        self.cloud_errors.remove(&key);
-        self.awaiting_first_draw.remove(&key);
-        self.scene.selected_cloud = self.scene.clouds.first().map(|cloud| cloud.key);
-        if let Some(engine) = &mut self.engine {
-            engine.detach(key);
+    }
+
+    fn rebuild_selected_cloud(&mut self) {
+        let Some(cloud) = self
+            .scene
+            .clouds
+            .iter()
+            .find(|cloud| Some(cloud.key) == self.scene.selected_cloud)
+        else {
+            return;
+        };
+        let source = match rebuild_source(&cloud.metadata.sources) {
+            Ok(source) => source,
+            Err(reason) => {
+                self.transient_error = Some(reason);
+                return;
+            }
+        };
+        match self
+            .open_manager
+            .request_rebuild(cloud.key, source, cloud.output_path.clone())
+        {
+            Ok(job) => {
+                self.jobs.insert(
+                    job,
+                    JobStatus {
+                        fraction: None,
+                        message: format!("Waiting for {} to close before rebuilding", cloud.name),
+                    },
+                );
+                self.latest_job = Some(job);
+                self.last_open_error = None;
+                self.transient_error = None;
+            }
+            Err(error) => self.last_open_error = Some(error),
+        }
+    }
+
+    /// Removes every cloud the manager closed and hands its key to the renderer.
+    ///
+    /// Without a renderer nothing maps the reader, so the detach is
+    /// acknowledged immediately.
+    fn drain_detach_requests(&mut self) {
+        for key in self.open_manager.take_detach_requests() {
+            self.scene.clouds.retain(|cloud| cloud.key != key);
+            self.cloud_errors.remove(&key);
+            self.awaiting_first_draw.remove(&key);
+            if self.scene.selected_cloud == Some(key) {
+                self.scene.selected_cloud = self.scene.clouds.first().map(|cloud| cloud.key);
+            }
+            match &mut self.engine {
+                Some(engine) => engine.detach(key),
+                None => self
+                    .open_manager
+                    .accept_render_event(&RenderEvent::Detached(key)),
+            }
         }
     }
 
@@ -406,8 +454,15 @@ impl eframe::App for CirrusApp {
         let mut open_directory = false;
         let mut cancel_open = false;
         let mut close_cloud = false;
+        let mut rebuild_cloud = false;
         let mut fit = false;
         let mut choose_destination = false;
+        let rebuild = self
+            .scene
+            .clouds
+            .iter()
+            .find(|cloud| Some(cloud.key) == self.scene.selected_cloud)
+            .map(|cloud| rebuild_source(&cloud.metadata.sources));
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -446,6 +501,19 @@ impl eframe::App for CirrusApp {
                         self.scene.selected_cloud.is_some(),
                         egui::Button::new("Close"),
                     )
+                    .clicked();
+                let rebuild_hint = match &rebuild {
+                    Some(Ok(_)) => "Close every cloud using this cache and convert it again",
+                    Some(Err(reason)) => reason.as_str(),
+                    None => "Select a cloud to rebuild its cache",
+                };
+                rebuild_cloud = ui
+                    .add_enabled(
+                        matches!(rebuild, Some(Ok(_))),
+                        egui::Button::new("Rebuild cache"),
+                    )
+                    .on_hover_text(rebuild_hint)
+                    .on_disabled_hover_text(rebuild_hint)
                     .clicked();
                 ui.separator();
                 ui.heading("Cirrus");
@@ -553,6 +621,12 @@ impl eframe::App for CirrusApp {
                 if !availability.intensity {
                     ui.small("Intensity disabled: this cloud has no intensity attribute.");
                 }
+
+                ui.separator();
+                match rebuild_source(&cloud.metadata.sources) {
+                    Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
+                    Err(reason) => ui.small(reason),
+                };
             });
 
         if open_file {
@@ -572,6 +646,10 @@ impl eframe::App for CirrusApp {
         if close_cloud {
             self.close_selected_cloud();
         }
+        if rebuild_cloud {
+            self.rebuild_selected_cloud();
+        }
+        self.drain_detach_requests();
         if fit {
             self.fit_selected();
             ctx.request_repaint();

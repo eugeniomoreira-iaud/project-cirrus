@@ -57,6 +57,21 @@ impl SourceIdentity {
     }
 }
 
+/// Resolves the one recorded source a cache can be rebuilt from.
+///
+/// The viewer converts a single source per cache, so a merged multi-source
+/// cache is reported instead of being silently rebuilt from one of its inputs.
+pub fn rebuild_source(sources: &[SourceFingerprint]) -> Result<PathBuf, String> {
+    match sources {
+        [single] => Ok(PathBuf::from(&single.path)),
+        [] => Err("Rebuild disabled: this cache records no source file.".to_owned()),
+        merged => Err(format!(
+            "Rebuild disabled: this cache was merged from {} sources and the viewer rebuilds one source at a time.",
+            merged.len()
+        )),
+    }
+}
+
 pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
     let bounds = Aabb::new(
         result.metadata.bounding_box.min,
@@ -147,7 +162,32 @@ pub(crate) fn color_availability(
 
 #[cfg(test)]
 mod tests {
-    use super::SourceIdentity;
+    use std::path::PathBuf;
+
+    use cirrus_core::format::metadata::SourceFingerprint;
+
+    use super::{rebuild_source, SourceIdentity};
+
+    fn recorded(path: &str) -> SourceFingerprint {
+        SourceFingerprint {
+            path: path.to_owned(),
+            size: 0,
+            mtime: 0,
+        }
+    }
+
+    #[test]
+    fn rebuild_source_requires_exactly_one_recorded_source() {
+        assert_eq!(
+            rebuild_source(&[recorded("C:/data/a.ply")]),
+            Ok(PathBuf::from("C:/data/a.ply"))
+        );
+        let merged =
+            rebuild_source(&[recorded("C:/data/a.ply"), recorded("C:/data/b.ply")]).unwrap_err();
+        assert!(merged.contains("2 sources"), "{merged}");
+        let none = rebuild_source(&[]).unwrap_err();
+        assert!(none.contains("no source"), "{none}");
+    }
 
     #[test]
     fn identity_detects_changed_file_length() {
