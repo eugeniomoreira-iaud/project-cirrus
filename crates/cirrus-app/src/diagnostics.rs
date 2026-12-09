@@ -17,9 +17,19 @@ pub const REQUIRED_ORBIT_SECS: u64 = 60;
 pub const TARGET_VIEWPORT: [u32; 2] = [1920, 1080];
 /// Required warm first coarse draw latency.
 pub const FIRST_COARSE_BUDGET_MS: f64 = 2000.0;
+/// Spec point budget and CPU/GPU cache budgets; configured limits must match.
+pub const SPEC_POINT_BUDGET: u64 = 2_000_000;
+pub const SPEC_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+/// Minimum samples: 10 frames per second over the required orbit.
+pub const MIN_SAMPLES: usize = REQUIRED_ORBIT_SECS as usize * 10;
+/// Longest frame interval tolerated anywhere in the orbit.
+pub const MAX_STALL_MS: f64 = 250.0;
+/// Allowed gap between summed frame intervals and recorded time.
+const COVERAGE_TOLERANCE: f64 = 0.05;
 /// How long acceptance mode waits for the first draw, stable loading and the
 /// target viewport before recording anyway and noting the timeout.
 const WAIT_TIMEOUT: Duration = Duration::from_secs(120);
+const STABLE_FOR: Duration = Duration::from_secs(1);
 
 const TIMING_NOTE: &str = "frame_interval_ms is begin-to-begin event-loop cadence, \
 including scheduler and presentation waits; it is not a hardware scanout measurement. \
@@ -37,7 +47,7 @@ pub struct LaunchOptions {
     /// Record the acceptance orbit after opening and write a JSON report here.
     #[arg(long, requires = "open")]
     pub acceptance_report: Option<PathBuf>,
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, default_value_t = 60, requires = "acceptance_report")]
     pub orbit_seconds: u64,
 }
 
@@ -182,12 +192,52 @@ impl AcceptanceReport {
             )),
             Some(_) => {}
         }
+        if (
+            self.point_budget,
+            self.cpu_cache_limit_bytes,
+            self.gpu_cache_limit_bytes,
+        ) != (SPEC_POINT_BUDGET, SPEC_CACHE_BYTES, SPEC_CACHE_BYTES)
+        {
+            failures.push(
+                "configured limits differ from spec (2,000,000 points, 512 MiB CPU, 512 MiB GPU)"
+                    .to_owned(),
+            );
+        }
         if self.samples.iter().any(|sample| {
-            sample.visible_points > self.point_budget
-                || sample.cpu_cache_bytes > self.cpu_cache_limit_bytes
-                || sample.gpu_cache_bytes > self.gpu_cache_limit_bytes
+            sample.visible_points > SPEC_POINT_BUDGET
+                || sample.cpu_cache_bytes > SPEC_CACHE_BYTES
+                || sample
+                    .gpu_cache_bytes
+                    .saturating_add(sample.retired_gpu_bytes)
+                    > SPEC_CACHE_BYTES
         }) {
-            failures.push("point, CPU cache or GPU cache budget exceeded".to_owned());
+            failures
+                .push("point, CPU cache or GPU cache (with retired) budget exceeded".to_owned());
+        }
+        if self.samples.iter().any(|sample| sample.visible_points == 0) {
+            failures.push("a recorded frame had no visible points".to_owned());
+        }
+        if self.wait_timed_out {
+            failures.push("wait for first draw, stable loading and viewport timed out".to_owned());
+        }
+        if self.octree_file_bytes_logical == 0 {
+            failures.push("octree size unknown (0 logical bytes)".to_owned());
+        }
+        let covered = intervals.iter().sum::<f64>() / 1000.0;
+        if (covered - self.recorded_secs).abs() > self.recorded_secs * COVERAGE_TOLERANCE {
+            failures.push(format!(
+                "frame intervals cover {covered:.1} s of {:.1} s recorded",
+                self.recorded_secs
+            ));
+        }
+        if self.samples.len() < MIN_SAMPLES {
+            failures.push(format!(
+                "{} samples, at least {MIN_SAMPLES} required",
+                self.samples.len()
+            ));
+        }
+        if let Some(max) = self.max_frame_interval_ms.filter(|max| *max > MAX_STALL_MS) {
+            failures.push(format!("stall of {max:.0} ms exceeds {MAX_STALL_MS} ms"));
         }
         self.passed = failures.is_empty();
         self.failures = failures;
@@ -214,6 +264,8 @@ pub struct Acceptance {
     job: Option<u64>,
     cloud: Option<CloudKey>,
     accepted: Instant,
+    /// Upload backlog and visible points, and since when they are unchanged.
+    settled: Option<((u32, u64), Instant)>,
     first_draw_done: Option<Receiver<Instant>>,
     phase: Phase,
     report: AcceptanceReport,
@@ -228,12 +280,15 @@ impl Acceptance {
         render_state: Option<&eframe::egui_wgpu::RenderState>,
         limits: RenderLimits,
     ) -> Self {
+        // A stale report must never pass for this run.
+        let _ = std::fs::remove_file(&path);
         let info = render_state.map(|state| state.adapter.get_info());
         Self {
             path,
             job,
             cloud: None,
             accepted,
+            settled: None,
             first_draw_done: None,
             phase: Phase::Waiting,
             report: AcceptanceReport {
@@ -250,8 +305,7 @@ impl Acceptance {
                         )
                     },
                 ),
-                hardware_adapter: info
-                    .is_some_and(|info| info.device_type != wgpu::DeviceType::Cpu),
+                hardware_adapter: info.is_some_and(|info| hardware_adapter(info.device_type)),
                 point_budget: limits.point_budget,
                 cpu_cache_limit_bytes: limits.cpu_bytes,
                 gpu_cache_limit_bytes: limits.gpu_bytes,
@@ -302,17 +356,12 @@ impl Acceptance {
             let (stop, handle) = rss;
             drop(stop);
             report.rss = handle.join().unwrap_or_default();
-            report.octree_file_bytes_logical = file_bytes(&report.octree);
+            report.octree_file_bytes_logical = octree_file_bytes(&report.octree);
             let mut system = sysinfo::System::new();
             system.refresh_memory();
             report.total_memory_bytes = system.total_memory();
             report.finalize();
-            let written = std::fs::File::create(&path)
-                .map_err(|error| error.to_string())
-                .and_then(|file| {
-                    serde_json::to_writer_pretty(std::io::BufWriter::new(file), &report)
-                        .map_err(|error| error.to_string())
-                });
+            let written = write_report(&path, &report);
             let _ = sender.send(written);
         });
         self.phase = Phase::Writing(receiver);
@@ -331,16 +380,27 @@ impl Acceptance {
         let now = Instant::now();
         match &mut self.phase {
             Phase::Waiting => {
+                // irst_drawn needs nonzero visible points, which count only
+                // GPU-resident nodes drawn by this frame's submission.
                 if let (Some(key), None, Some(state)) =
                     (self.cloud, &self.first_draw_done, render_state)
                 {
-                    if first_drawn.contains(&key) {
+                    if first_drawn.contains(&key) && stats.visible_points != 0 {
                         let (sender, receiver) = mpsc::channel();
                         state.queue.on_submitted_work_done(move || {
                             let _ = sender.send(Instant::now());
                         });
                         self.first_draw_done = Some(receiver);
                     }
+                }
+                // Uploads can stay pending once a budget is full, so loading is
+                // stable when nothing loads and the upload backlog and visible
+                // points stay unchanged for STABLE_FOR.
+                let counters = (stats.pending_uploads, stats.visible_points);
+                if stats.pending_loads != 0 {
+                    self.settled = None;
+                } else if self.settled.is_none_or(|(seen, _)| seen != counters) {
+                    self.settled = Some((counters, now));
                 }
                 if let (None, Some(done)) = (self.report.first_coarse_ms, &self.first_draw_done) {
                     if let Ok(done) = done.try_recv() {
@@ -352,8 +412,9 @@ impl Acceptance {
                     request_viewport(ctx, viewport);
                 }
                 let ready = self.report.first_coarse_ms.is_some()
-                    && stats.pending_loads == 0
-                    && stats.pending_uploads == 0
+                    && self
+                        .settled
+                        .is_some_and(|(_, since)| now - since >= STABLE_FOR)
                     && viewport == TARGET_VIEWPORT;
                 let timed_out = now - self.accepted >= WAIT_TIMEOUT;
                 if ready || timed_out {
@@ -458,15 +519,43 @@ fn spawn_rss_sampler() -> (Sender<()>, JoinHandle<Vec<RssSample>>) {
     (stop, handle)
 }
 
-/// Sum of the octree directory's file sizes (logical, not resident).
-fn file_bytes(directory: &Path) -> u64 {
-    std::fs::read_dir(directory)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok()?.metadata().ok())
-                .filter(|metadata| metadata.is_file())
-                .map(|metadata| metadata.len())
-                .sum()
+/// Only real GPUs count; WARP and other software adapters report Cpu.
+pub fn hardware_adapter(device_type: wgpu::DeviceType) -> bool {
+    matches!(
+        device_type,
+        wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
+    )
+}
+
+/// Recursive sum of the octree's file sizes (logical, not resident); 0 when
+/// unreadable.
+pub fn octree_file_bytes(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| match entry.metadata() {
+            Ok(metadata) if metadata.is_dir() => octree_file_bytes(&entry.path()),
+            Ok(metadata) => metadata.len(),
+            Err(_) => 0,
         })
-        .unwrap_or(0)
+        .sum()
+}
+
+/// Writes the report to a temporary file beside path, then renames it over
+/// path, so a reader never sees a partial report.
+pub fn write_report(path: &Path, report: &AcceptanceReport) -> Result<(), String> {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    let file = std::fs::File::create(&temp).map_err(|error| error.to_string())?;
+    let mut writer = std::io::BufWriter::new(file);
+    serde_json::to_writer_pretty(&mut writer, report).map_err(|error| error.to_string())?;
+    writer
+        .into_inner()
+        .map_err(|error| error.to_string())?
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    std::fs::rename(&temp, path).map_err(|error| error.to_string())
 }

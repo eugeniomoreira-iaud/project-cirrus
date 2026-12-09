@@ -9,9 +9,10 @@ fields are filled from an actual report.
 `cirrus-app --open <octree> --acceptance-report <file.json>` opens an existing
 octree, resizes the window until the central viewport is 1920 x 1080 physical
 pixels, waits for the first nonempty draw of that cloud and for loading to
-settle (or a 120 s timeout, recorded as `wait_timed_out`), then orbits the
-scene camera one full turn per 60 s for `--orbit-seconds` (default 60) of
-monotonic wall time. Navigating the viewport while recording cancels it
+settle (no pending loads; upload backlog and visible points unchanged for
+1 s), or for a 120 s timeout recorded as `wait_timed_out`. It then orbits the
+scene camera one full turn per 60 s for `--orbit-seconds` of monotonic wall
+time (default 60; needs `--acceptance-report`, which needs `--open`). Navigating the viewport while recording cancels it
 without writing a report. The report is written by a background thread; the
 status bar shows `Recording acceptance orbit` and then
 `Acceptance report saved: <path>`.
@@ -35,11 +36,29 @@ Report fields:
 - `adapter`, `hardware_adapter`, `total_memory_bytes`, `viewport`,
   `viewport_constant`: the environment the run actually used.
 
-The report passes only if all of these hold: at least one valid frame sample,
-p95 frame interval <= 33.3 ms, `--orbit-seconds` >= 60 and at least 60 s
-recorded, a hardware (non-CPU) adapter, a 1920 x 1080 viewport for the whole
-orbit, a first coarse draw <= 2000 ms, and no sample above the point, CPU-cache
-or GPU-cache budget. `failures` lists every unmet condition.
+The report passes only if all of these hold (`failures` lists every unmet one):
+
+- Valid frame samples (finite, non-negative) with p95 frame interval <= 33.3 ms.
+- `--orbit-seconds` >= 60 and at least 60 s recorded.
+- A discrete or integrated GPU adapter; CPU (WARP), virtual and other adapters
+  fail.
+- A 1920 x 1080 central viewport for the whole orbit.
+- First coarse draw recorded and <= 2000 ms.
+- The wait for first draw, stable loading and viewport did not time out.
+- Configured limits equal the spec: 2,000,000 points, 512 MiB CPU cache,
+  512 MiB GPU cache.
+- No sample above the spec budgets; the GPU charge is `gpu_cache_bytes +
+  retired_gpu_bytes`.
+- Every recorded frame has `visible_points > 0`.
+- Octree logical size is known and nonzero (recursive file-size sum).
+
+Thresholds chosen by Claude, not taken from the spec: summed frame intervals
+within 5% of recorded seconds; at least 600 samples (10 fps over 60 s); no
+frame interval above 250 ms (stall cap).
+
+The report path is deleted when acceptance mode starts and the new report is
+written to `<path>.tmp` and renamed into place, so a stale or partial report
+never reads as this run's result.
 
 ## Running it
 
