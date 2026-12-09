@@ -19,6 +19,8 @@ pub struct ViewportFrame {
     pub pointer_pixel: Option<[u32; 2]>,
     /// A left click (not a drag) inside a non-empty viewport at `pointer_pixel`.
     pub clicked: bool,
+    /// Screen area of the viewport, for overlays drawn above it.
+    pub rect: egui::Rect,
     pub interacting: bool,
 }
 
@@ -26,7 +28,6 @@ pub struct ViewportFrame {
 /// without a click drops whatever answer is still pending.
 #[derive(Default)]
 pub struct Inspector {
-    pub active: bool,
     request: u64,
     result: Option<Option<PickHit>>,
 }
@@ -48,59 +49,65 @@ impl Inspector {
     }
 }
 
-pub fn show_inspector(
+/// The inspect result as a card in the viewport's bottom-left corner.
+pub fn show_inspect_card(
     ctx: &egui::Context,
+    viewport: egui::Rect,
     inspector: &Inspector,
     clouds: &[crate::scene::CloudState],
 ) {
-    if !inspector.active {
-        return;
-    }
-    egui::Window::new("Inspect").show(ctx, |ui| {
-        ui.small(
-            "Picks use the currently loaded detail, not a full-resolution nearest-point search.",
-        );
-        let hit = match &inspector.result {
-            None => {
-                ui.label("Click a displayed point.");
-                return;
-            }
-            Some(None) => {
-                ui.label("No displayed point there.");
-                return;
-            }
-            Some(Some(hit)) => hit,
-        };
-        let Some(cloud) = clouds.iter().find(|cloud| cloud.key == hit.point.cloud) else {
-            ui.label("That cloud is no longer open.");
+    egui::Area::new(egui::Id::new("inspect_card"))
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(viewport.left_bottom() + egui::vec2(12.0, -12.0))
+        .movable(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| inspect_card(ui, inspector, clouds));
+        });
+}
+
+fn inspect_card(ui: &mut egui::Ui, inspector: &Inspector, clouds: &[crate::scene::CloudState]) {
+    ui.set_max_width(320.0);
+    ui.small("Picks use the currently loaded detail, not a full-resolution nearest-point search.");
+    let hit = match &inspector.result {
+        None => {
+            ui.label("Click a displayed point.");
             return;
-        };
-        let world = cloud.view.transform.local_to_world(
-            hit.point.local_position,
-            DVec3::from_array(cloud.metadata.offset),
-        );
-        ui.label(&cloud.name);
-        ui.label(format!(
-            "World X {:.3}  Y {:.3}  Z {:.3} (source units)",
-            world.x, world.y, world.z
-        ));
-        ui.small(format!(
-            "Node {} record {}",
-            hit.point.node_name, hit.point.record_index
-        ));
-        if let Some([r, g, b]) = hit.rgb {
-            ui.label(format!("RGB {r} {g} {b}"));
         }
-        if let Some(intensity) = hit.intensity {
-            ui.label(format!("Intensity {intensity}"));
+        Some(None) => {
+            ui.label("No displayed point there.");
+            return;
         }
-        if let Some([x, y, z]) = hit.normal {
-            ui.label(format!("Normal {x:.3} {y:.3} {z:.3}"));
-        }
-        for (name, value) in &hit.extras {
-            ui.label(format!("{name} {value}"));
-        }
-    });
+        Some(Some(hit)) => hit,
+    };
+    let Some(cloud) = clouds.iter().find(|cloud| cloud.key == hit.point.cloud) else {
+        ui.label("That cloud is no longer open.");
+        return;
+    };
+    let world = cloud.view.transform.local_to_world(
+        hit.point.local_position,
+        DVec3::from_array(cloud.metadata.offset),
+    );
+    ui.label(&cloud.name);
+    ui.label(format!(
+        "World X {:.3}  Y {:.3}  Z {:.3} (source units)",
+        world.x, world.y, world.z
+    ));
+    ui.small(format!(
+        "Node {} record {}",
+        hit.point.node_name, hit.point.record_index
+    ));
+    if let Some([r, g, b]) = hit.rgb {
+        ui.label(format!("RGB {r} {g} {b}"));
+    }
+    if let Some(intensity) = hit.intensity {
+        ui.label(format!("Intensity {intensity}"));
+    }
+    if let Some([x, y, z]) = hit.normal {
+        ui.label(format!("Normal {x:.3} {y:.3} {z:.3}"));
+    }
+    for (name, value) in &hit.extras {
+        ui.label(format!("{name} {value}"));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -119,6 +126,7 @@ pub fn show(
         pointer_pixel: None,
         clicked: false,
         interacting: false,
+        rect: egui::Rect::NOTHING,
     };
     egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(message) = startup_error {
@@ -138,6 +146,7 @@ pub fn show(
         frame.viewport = viewport;
 
         let (rect, response) = ui.allocate_exact_size(logical_size, egui::Sense::click_and_drag());
+        frame.rect = rect;
         let pointer_delta = response.drag_delta();
         let wheel = if response.hovered() {
             ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
@@ -208,7 +217,8 @@ pub fn show(
             texture.revision = revision;
         }
 
-        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+        ui.painter()
+            .rect_filled(rect, 0.0, crate::theme::VIEWPORT_BACKGROUND);
         if let Some(id) = texture.id {
             ui.painter().image(
                 id,
@@ -236,7 +246,7 @@ fn paint_overlay(
     let scale = rect.size() / egui::vec2(viewport[0] as f32, viewport[1] as f32);
     let to_screen =
         |pixel: glam::DVec2| rect.min + egui::vec2(pixel.x as f32, pixel.y as f32) * scale;
-    let clip_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 200, 0));
+    let clip_stroke = egui::Stroke::new(1.0_f32, crate::theme::CLIP_BOX);
     for [start, end] in edges {
         if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
             painter.line_segment([to_screen(start), to_screen(end)], clip_stroke);
@@ -244,7 +254,7 @@ fn paint_overlay(
     }
     if let Some([center, _]) = project_segment(camera, viewport, pivot, pivot) {
         let center = to_screen(center);
-        let stroke = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0, 220, 255));
+        let stroke = egui::Stroke::new(2.0_f32, crate::theme::PIVOT);
         for arm in [egui::vec2(8.0, 0.0), egui::vec2(0.0, 8.0)] {
             painter.line_segment([center - arm, center + arm], stroke);
         }

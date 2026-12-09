@@ -5,22 +5,47 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
-use cirrus_render::{
-    Camera, CloudKey, ColorMode, Projection, RenderEvent, RenderLimits, RenderStats, ViewerEngine,
-};
+use cirrus_render::{Camera, CloudKey, RenderEvent, RenderLimits, RenderStats, ViewerEngine};
 use eframe::egui;
-use glam::DVec3;
 
 use crate::open_jobs::{
     supported_source, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
     ShutdownReport,
 };
-use crate::scene::{
-    clip_edges, color_availability, default_clip, into_cloud_state, move_pivot, pivot_world,
-    rebuild_source, rotation_degrees, rotation_from_degrees, Scene,
-};
+use crate::scene::{clip_edges, into_cloud_state, pivot_world, rebuild_source, Scene};
+
+mod panels;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
+
+/// What a left click in the viewport does and which property section opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tool {
+    Select,
+    Transform,
+    Clip,
+    Inspect,
+}
+
+/// App-side stand-in for the renderer's eye-dome lighting settings.
+// TODO(edl): wire to engine: replace with `cirrus_render::EdlSettings` and hand
+// it to `ViewerEngine` next to `set_view` in `viewport::show`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct EdlSettings {
+    enabled: bool,
+    strength: f32,
+    radius: f32,
+}
+
+impl Default for EdlSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            strength: 1.0,
+            radius: 1.4,
+        }
+    }
+}
 
 pub struct CirrusApp {
     scene: Scene,
@@ -33,7 +58,6 @@ pub struct CirrusApp {
     picker: Option<PickerJob>,
     jobs: BTreeMap<u64, JobStatus>,
     submitted_requests: HashMap<u64, OpenRequest>,
-    latest_job: Option<u64>,
     last_open_error: Option<OpenError>,
     failed_destination: Option<(u64, OpenRequest)>,
     cloud_errors: HashMap<CloudKey, String>,
@@ -44,6 +68,10 @@ pub struct CirrusApp {
     shutdown: Option<(ShutdownReport, Instant)>,
     /// Escape cancelled a drag that is still held; ignore it until release.
     edit_cancelled: bool,
+    tool: Tool,
+    /// The tool changed this frame, so its property section opens.
+    tool_changed: bool,
+    edl: EdlSettings,
 }
 
 struct PickerJob {
@@ -66,6 +94,7 @@ enum DialogKind {
 }
 
 struct JobStatus {
+    name: String,
     fraction: Option<f32>,
     message: String,
 }
@@ -103,6 +132,7 @@ impl CirrusApp {
             "Cirrus could not initialize the wgpu renderer. Check graphics drivers and restart."
                 .to_owned()
         });
+        crate::theme::install(&cc.egui_ctx);
         let render_state = cc.wgpu_render_state.clone();
         let engine = render_state.as_ref().map(|state| {
             ViewerEngine::new(&state.device, &state.queue, state.target_format, limits)
@@ -131,7 +161,6 @@ impl CirrusApp {
             picker: None,
             jobs: BTreeMap::new(),
             submitted_requests: HashMap::new(),
-            latest_job: None,
             last_open_error: None,
             failed_destination: None,
             cloud_errors: HashMap::new(),
@@ -140,6 +169,9 @@ impl CirrusApp {
             viewport: [1, 1],
             shutdown: None,
             edit_cancelled: false,
+            tool: Tool::Select,
+            tool_changed: false,
+            edl: EdlSettings::default(),
         }
     }
 
@@ -237,15 +269,22 @@ impl CirrusApp {
     fn track(&mut self, submitted: Result<u64, OpenError>, request: OpenRequest) {
         match submitted {
             Ok(job) => {
+                let path = match &request {
+                    OpenRequest::Source { input, .. } => input,
+                    OpenRequest::Existing(path) => path,
+                };
                 self.jobs.insert(
                     job,
                     JobStatus {
+                        name: path.file_name().map_or_else(
+                            || path.display().to_string(),
+                            |name| name.to_string_lossy().into_owned(),
+                        ),
                         fraction: None,
                         message: "Queued for opening".to_owned(),
                     },
                 );
                 self.submitted_requests.insert(job, request);
-                self.latest_job = Some(job);
                 self.last_open_error = None;
                 self.failed_destination = None;
                 self.transient_error = None;
@@ -254,10 +293,7 @@ impl CirrusApp {
         }
     }
 
-    fn cancel_latest_job(&mut self) {
-        let Some(job) = self.latest_job else {
-            return;
-        };
+    fn cancel_job(&mut self, job: u64) {
         self.open_manager.cancel(job);
         if let Some(status) = self.jobs.get_mut(&job) {
             status.message = "Cancelling opening".to_owned();
@@ -272,13 +308,13 @@ impl CirrusApp {
                     fraction,
                     message,
                 } => {
-                    self.jobs.insert(
-                        job,
-                        JobStatus {
-                            fraction: Some(fraction),
-                            message,
-                        },
-                    );
+                    let status = self.jobs.entry(job).or_insert_with(|| JobStatus {
+                        name: "Cloud".to_owned(),
+                        fraction: None,
+                        message: String::new(),
+                    });
+                    status.fraction = Some(fraction);
+                    status.message = message;
                 }
                 OpenJobEvent::Ready { job, result } => {
                     self.jobs.remove(&job);
@@ -322,7 +358,6 @@ impl CirrusApp {
                 }
             }
         }
-        self.latest_job = self.jobs.keys().next_back().copied();
     }
 
     fn rebuild_selected_cloud(&mut self) {
@@ -349,11 +384,11 @@ impl CirrusApp {
                 self.jobs.insert(
                     job,
                     JobStatus {
+                        name: cloud.name.clone(),
                         fraction: None,
                         message: format!("Waiting for {} to close before rebuilding", cloud.name),
                     },
                 );
-                self.latest_job = Some(job);
                 self.last_open_error = None;
                 self.transient_error = None;
             }
@@ -495,353 +530,33 @@ impl eframe::App for CirrusApp {
         self.poll_open_jobs();
         self.poll_engine_events();
         let camera_before = self.scene.camera.clone();
+        self.tool_changed = false;
+        // Shortcuts never fire while a text field has focus.
+        let keyboard_free = !ctx.wants_keyboard_input();
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        if keyboard_free {
+            self.handle_shortcuts(ctx);
+        }
 
-        let mut open_file = false;
-        let mut open_directory = false;
-        let mut cancel_open = false;
-        let mut rebuild_cloud = false;
-        let mut choose_destination = false;
-        let rebuild = self
-            .scene
-            .clouds
-            .iter()
-            .find(|cloud| Some(cloud.key) == self.scene.selected_cloud)
-            .map(|cloud| rebuild_source(&cloud.metadata.sources));
-
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let can_pick = self.engine.is_some() && self.picker.is_none();
-                open_file = ui
-                    .add_enabled(can_pick, egui::Button::new("Open cloud..."))
-                    .on_hover_text("Open LAS, LAZ, E57, PLY, or metadata.json")
-                    .clicked();
-                open_directory = ui
-                    .add_enabled(can_pick, egui::Button::new("Open .octree folder..."))
-                    .clicked();
-                cancel_open = ui
-                    .add_enabled(
-                        self.latest_job.is_some(),
-                        egui::Button::new("Cancel opening"),
-                    )
-                    .clicked();
-                choose_destination = ui
-                    .add_enabled(
-                        self.picker.is_none() && self.failed_destination.is_some(),
-                        egui::Button::new("Choose destination..."),
-                    )
-                    .clicked();
-                ui.separator();
-                if ui
-                    .add_enabled(
-                        self.scene.clouds.iter().any(|cloud| cloud.view.visible),
-                        egui::Button::new("Fit all"),
-                    )
-                    .clicked()
-                {
-                    self.scene.fit_all(self.viewport);
-                }
-                if ui
-                    .add_enabled(
-                        self.scene
-                            .selected()
-                            .is_some_and(|cloud| cloud.view.visible),
-                        egui::Button::new("Fit selected"),
-                    )
-                    .clicked()
-                {
-                    self.scene.fit_selected(self.viewport);
-                }
-                if ui.button("Top").clicked() {
-                    self.scene.top();
-                }
-                if ui.button("Front").clicked() {
-                    self.scene.front();
-                }
-                if ui.button("Side").clicked() {
-                    self.scene.side();
-                }
-                let projection = &mut self.scene.camera.projection;
-                ui.selectable_value(projection, Projection::Perspective, "Perspective");
-                ui.selectable_value(projection, Projection::Orthographic, "Orthographic");
-                if ui
-                    .toggle_value(&mut self.inspector.active, "Inspect")
-                    .changed()
-                {
-                    self.inspector.invalidate();
-                }
-                ui.separator();
-                let keyboard_free = !ui.ctx().wants_keyboard_input();
-                let (undo_key, redo_key) = ui.input_mut(|input| {
-                    if !keyboard_free {
-                        return (false, false);
-                    }
-                    // Ctrl+Shift+Z first: logical matching would also take it as Ctrl+Z.
-                    let shift_redo = input.consume_key(
-                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                        egui::Key::Z,
-                    );
-                    let undo = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z);
-                    let redo = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y);
-                    (undo, shift_redo || redo)
-                });
-                if ui.button("Undo").clicked() || undo_key {
-                    self.scene.undo();
-                }
-                if ui.button("Redo").clicked() || redo_key {
-                    self.scene.redo();
-                }
-                ui.separator();
-                let rebuild_hint = match &rebuild {
-                    Some(Ok(_)) => "Close every cloud using this cache and convert it again",
-                    Some(Err(reason)) => reason.as_str(),
-                    None => "Select a cloud to rebuild its cache",
-                };
-                rebuild_cloud = ui
-                    .add_enabled(
-                        matches!(rebuild, Some(Ok(_))),
-                        egui::Button::new("Rebuild cache"),
-                    )
-                    .on_hover_text(rebuild_hint)
-                    .on_disabled_hover_text(rebuild_hint)
-                    .clicked();
-                ui.separator();
-                ui.heading("Cirrus");
-            });
-        });
-
-        egui::SidePanel::left("clouds").show(ctx, |ui| {
-            ui.heading("Clouds");
-            if self.scene.clouds.is_empty() {
-                ui.label(if self.open_manager.has_pending_jobs() {
-                    "Opening..."
-                } else {
-                    "No clouds open"
-                });
-            }
-            let mut visibility = None;
-            let mut select = None;
-            let mut close = None;
-            for cloud in &self.scene.clouds {
-                ui.horizontal(|ui| {
-                    let mut visible = cloud.view.visible;
-                    if ui.checkbox(&mut visible, "").changed() {
-                        visibility = Some((cloud.key, visible));
-                    }
-                    if ui
-                        .selectable_label(self.scene.selected_cloud == Some(cloud.key), &cloud.name)
-                        .clicked()
-                    {
-                        select = Some(cloud.key);
-                    }
-                    if ui.small_button("Close").clicked() {
-                        close = Some(cloud.key);
-                    }
-                });
-                ui.small(format!("{} points", cloud.metadata.points));
-                ui.small(cloud.output_path.display().to_string());
-            }
-            if let Some((key, visible)) = visibility {
-                if let Err(error) = self.scene.set_visible(key, visible) {
-                    self.transient_error = Some(error);
-                }
-            }
-            if select.is_some() {
-                self.scene.commit_preview();
-                self.scene.selected_cloud = select;
-            }
-            if let Some(key) = close {
-                self.open_manager.close_cloud(key);
-            }
-        });
-
+        egui::TopBottomPanel::top("title_bar").show(ctx, |ui| self.title_bar(ui));
+        let status = self.status_text();
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui, &status));
+        egui::SidePanel::left("tool_rail")
+            .resizable(false)
+            .exact_width(40.0)
+            .show(ctx, |ui| self.tool_rail(ui));
+        egui::SidePanel::left("scene")
+            .default_width(200.0)
+            .show(ctx, |ui| self.scene_panel(ui));
         egui::SidePanel::right("properties")
-            .default_width(220.0)
+            .default_width(260.0)
             .show(ctx, |ui| {
-                ui.heading("Properties");
-                ui.collapsing("Conversion", |ui| {
-                    let gib = 1024_u64 * 1024 * 1024;
-                    let mut memory_gib = self.open_manager.conversion_memory_budget / gib;
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut memory_gib)
-                                .range(1..=1024)
-                                .suffix(" GiB"),
-                        )
-                        .changed()
-                    {
-                        self.open_manager.conversion_memory_budget = memory_gib * gib;
-                    }
-                    ui.add(
-                        egui::DragValue::new(&mut self.open_manager.conversion_threads)
-                            .range(1..=256)
-                            .prefix("Threads "),
-                    );
-                });
-                let Some(cloud) = self.scene.selected() else {
-                    ui.label("Open a cloud to view its properties");
-                    return;
-                };
-                let key = cloud.key;
-                let availability = color_availability(&cloud.metadata.attributes);
-                ui.separator();
-                ui.label(format!("{} points", cloud.metadata.points));
-                let bounds = &cloud.metadata.bounding_box;
-                ui.small(format!("Min {:.3?}", bounds.min));
-                ui.small(format!("Max {:.3?}", bounds.max));
-                ui.small(format!("Spacing {:.3}", cloud.metadata.spacing));
-                let attributes = cloud
-                    .metadata
-                    .attributes
-                    .iter()
-                    .map(|attribute| attribute.name.as_str())
-                    .collect::<Vec<_>>();
-                ui.small(format!("Attributes: {}", attributes.join(", ")));
-
-                ui.separator();
-                ui.label("Point size (physical pixels)");
-                let mut point_size = cloud.view.point_size;
-                let size_changed = ui
-                    .add(
-                        egui::DragValue::new(&mut point_size)
-                            .range(1.0..=20.0)
-                            .speed(0.25),
-                    )
-                    .changed();
-
-                ui.separator();
-                ui.label("Color");
-                let mut color = cloud.view.color;
-                ui.add_enabled_ui(availability.rgb, |ui| {
-                    ui.radio_value(&mut color, ColorMode::Rgb, "RGB");
-                });
-                ui.add_enabled_ui(availability.intensity, |ui| {
-                    ui.radio_value(&mut color, ColorMode::Intensity, "Intensity");
-                });
-                ui.radio_value(&mut color, ColorMode::Elevation, "Elevation");
-                let mut uniform = match color {
-                    ColorMode::Uniform(color) => color,
-                    _ => [0.82, 0.82, 0.82],
-                };
-                if ui
-                    .radio(matches!(color, ColorMode::Uniform(_)), "Uniform")
-                    .clicked()
-                {
-                    color = ColorMode::Uniform(uniform);
-                }
-                if matches!(color, ColorMode::Uniform(_))
-                    && ui.color_edit_button_rgb(&mut uniform).changed()
-                {
-                    color = ColorMode::Uniform(uniform);
-                }
-                if availability.rgb_all_zero {
-                    ui.small("RGB disabled: this cloud's recorded RGB range is all zero.");
-                } else if !availability.rgb {
-                    ui.small("RGB disabled: this cloud has no RGB attribute.");
-                }
-                if !availability.intensity {
-                    ui.small("Intensity disabled: this cloud has no intensity attribute.");
-                }
-
-                ui.separator();
-                ui.label("Transform (source units, degrees XYZ)");
-                let speed = cloud.metadata.spacing.max(1e-3);
-                let mut transform = cloud.view.transform;
-                // ponytail: Euler angles are re-derived from the quaternion each
-                // frame, so editing one axis near Y = ±90° can jump orientation;
-                // keep the Euler triple in UI state while a field is focused if
-                // that matters.
-                let mut degrees = rotation_degrees(transform.rotation);
-                let mut pivot = transform.pivot;
-                let moved = edit_vec3(ui, "Move", &mut transform.translation, speed);
-                let turned = edit_vec3(ui, "Rotate", &mut degrees, 0.5);
-                let pivoted = edit_vec3(ui, "Pivot", &mut pivot, speed);
-                if turned.0 {
-                    transform.rotation = rotation_from_degrees(degrees);
-                }
-                if pivoted.0 {
-                    transform = move_pivot(transform, pivot);
-                }
-                let reset_transform = ui.button("Reset transform").clicked();
-
-                ui.separator();
-                let mut clip = cloud.view.clip;
-                let mut clipping = clip.is_some();
-                let toggled = ui
-                    .checkbox(&mut clipping, "Clip box (cloud-local source units)")
-                    .changed();
-                if toggled {
-                    clip = clipping.then(|| default_clip(&cloud.metadata));
-                }
-                let mut clipped = (toggled, toggled);
-                if let Some(clip) = &mut clip {
-                    let mut min = DVec3::from_array(clip.bounds.min);
-                    let mut max = DVec3::from_array(clip.bounds.max);
-                    let low = edit_vec3(ui, "Min", &mut min, speed);
-                    let high = edit_vec3(ui, "Max", &mut max, speed);
-                    if low.0 {
-                        min = min.min(max);
-                    }
-                    if high.0 {
-                        max = max.max(min);
-                    }
-                    clipped = (clipped.0 || low.0 || high.0, clipped.1 || low.1 || high.1);
-                    clip.bounds = Aabb::new(min.to_array(), max.to_array());
-                    ui.horizontal(|ui| {
-                        let inside = ui.radio_value(&mut clip.keep_inside, true, "Inside");
-                        let outside = ui.radio_value(&mut clip.keep_inside, false, "Outside");
-                        if inside.changed() || outside.changed() {
-                            clipped = (true, true);
-                        }
-                    });
-                }
-                let reset_clip = ui
-                    .add_enabled(clip.is_some(), egui::Button::new("Reset clip"))
-                    .clicked();
-
-                ui.separator();
-                match rebuild_source(&cloud.metadata.sources) {
-                    Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
-                    Err(reason) => ui.small(reason),
-                };
-                let color_changed = color != cloud.view.color;
-                let size_edit = if size_changed {
-                    self.scene.set_point_size(key, point_size)
-                } else {
-                    Ok(())
-                };
-                let color_edit = if color_changed {
-                    self.scene.set_color_mode(color)
-                } else {
-                    Ok(())
-                };
-                let mut edits = size_edit.and(color_edit);
-                let finished = moved.1 || turned.1 || pivoted.1 || clipped.1;
-                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                    self.edit_cancelled = self.scene.preview.is_some() && !finished;
-                    self.scene.cancel_preview();
-                } else if self.edit_cancelled {
-                    self.edit_cancelled = !finished;
-                } else {
-                    if moved.0 || turned.0 || pivoted.0 {
-                        edits = edits.and(self.scene.preview_transform(key, transform));
-                    }
-                    if clipped.0 {
-                        edits = edits.and(self.scene.preview_clip(key, clip));
-                    }
-                    if finished {
-                        self.scene.commit_preview();
-                    }
-                }
-                if reset_transform {
-                    edits = edits.and(self.scene.reset_transform(key));
-                }
-                if reset_clip {
-                    edits = edits.and(self.scene.reset_clip(key));
-                }
-                if let Err(error) = edits {
-                    self.transient_error = Some(error);
-                }
+                egui::ScrollArea::vertical().show(ui, |ui| self.properties_panel(ui));
             });
+        // After the properties panel, which cancels a pending edit on Escape.
+        if escape && keyboard_free {
+            self.set_tool(Tool::Select);
+        }
 
         let dropped = ctx.input(|input| {
             input
@@ -859,47 +574,8 @@ impl eframe::App for CirrusApp {
                 self.submit(request_for_path(path));
             }
         }
-
-        if open_file {
-            self.start_picker(ctx, DialogKind::File);
-        }
-        if open_directory {
-            self.start_picker(ctx, DialogKind::Directory);
-        }
-        if cancel_open {
-            self.cancel_latest_job();
-        }
-        if choose_destination {
-            if let Some((job, request)) = self.failed_destination.clone() {
-                self.start_picker(ctx, DialogKind::Destination { job, request });
-            }
-        }
-        if rebuild_cloud {
-            self.rebuild_selected_cloud();
-        }
         self.continue_close(ctx);
         self.drain_detach_requests();
-
-        let status = self.status_text();
-        let progress = self.jobs.values().next().and_then(|job| job.fraction);
-        let counters = render_counters(
-            self.engine
-                .as_ref()
-                .map(ViewerEngine::stats)
-                .unwrap_or_default(),
-            self.scene.limits,
-        );
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(status);
-                if let Some(fraction) = progress {
-                    ui.add(egui::ProgressBar::new(fraction).desired_width(160.0));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(counters);
-                });
-            });
-        });
 
         let cloud_views = self
             .scene
@@ -929,14 +605,28 @@ impl eframe::App for CirrusApp {
             self.inspector.invalidate();
         }
         if let (true, true, Some(pixel), Some(engine)) = (
-            self.inspector.active,
+            self.tool == Tool::Inspect,
             viewport_frame.clicked,
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),
         ) {
             self.inspector.request(engine, pixel);
         }
-        crate::viewport::show_inspector(ctx, &self.inspector, &self.scene.clouds);
+        if viewport_frame.rect.is_positive() {
+            if let Some(face) = crate::view_cube::show(ctx, viewport_frame.rect, &self.scene.camera)
+            {
+                face.apply(&mut self.scene);
+            }
+            self.viewport_pill(ctx, viewport_frame.rect);
+            if self.tool == Tool::Inspect {
+                crate::viewport::show_inspect_card(
+                    ctx,
+                    viewport_frame.rect,
+                    &self.inspector,
+                    &self.scene.clouds,
+                );
+            }
+        }
         self.viewport = viewport_frame.viewport;
         let view = |camera: &Camera| {
             (
@@ -948,6 +638,8 @@ impl eframe::App for CirrusApp {
         };
         if view(&camera_before) != view(&self.scene.camera) {
             self.scene.mark_dirty();
+            // Overlays change the camera after this frame's render.
+            ctx.request_repaint();
         }
 
         let stats = self
@@ -983,26 +675,11 @@ impl eframe::App for CirrusApp {
         {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
-        if !completed_first_draw.is_empty() {
+        // The status bar is drawn before the panels that act on it.
+        if !completed_first_draw.is_empty() || self.status_text() != status {
             ctx.request_repaint();
         }
     }
-}
-
-/// Three numeric fields on one row. Returns whether a value changed and
-/// whether an edit finished (drag release, Enter or focus loss).
-fn edit_vec3(ui: &mut egui::Ui, label: &str, value: &mut DVec3, speed: f64) -> (bool, bool) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        let mut edit = (false, false);
-        for axis in 0..3 {
-            let response = ui.add(egui::DragValue::new(&mut value[axis]).speed(speed));
-            edit.0 |= response.changed();
-            edit.1 |= response.drag_stopped() || response.lost_focus();
-        }
-        edit
-    })
-    .inner
 }
 
 /// Classifies a picked or dropped path by name only, so the UI thread never
@@ -1022,16 +699,23 @@ fn request_for_path(path: PathBuf) -> OpenRequest {
 fn render_counters(stats: RenderStats, limits: RenderLimits) -> String {
     const MIB: u64 = 1024 * 1024;
     format!(
-        "{} / {} points | CPU {} / {} MiB | GPU {} / {} MiB | {} loads, {} uploads pending",
-        stats.visible_points,
-        limits.point_budget,
+        "{} / {} pts | CPU {} / {} MiB | GPU {} / {} MiB",
+        format_points(stats.visible_points),
+        format_points(limits.point_budget),
         stats.cpu_bytes / MIB,
         limits.cpu_bytes / MIB,
         stats.gpu_bytes / MIB,
         limits.gpu_bytes / MIB,
-        stats.pending_loads,
-        stats.pending_uploads,
     )
+}
+
+/// Compact point count: `999`, `512 k`, `30.7 M`.
+fn format_points(count: u64) -> String {
+    match count {
+        0..=9_999 => count.to_string(),
+        10_000..=999_999 => format!("{:.0} k", count as f64 / 1e3),
+        _ => format!("{:.1} M", count as f64 / 1e6),
+    }
 }
 
 fn still_awaiting_first_draw(
@@ -1055,7 +739,7 @@ mod tests {
     use cirrus_core::format::metadata::{Attribute, AttributeType};
     use cirrus_render::ColorMode;
 
-    use super::{request_for_path, still_awaiting_first_draw};
+    use super::{format_points, request_for_path, still_awaiting_first_draw};
     use crate::open_jobs::OpenRequest;
     use crate::scene::color_availability;
 
@@ -1073,6 +757,13 @@ mod tests {
                 OpenRequest::Source { output: None, .. }
             ));
         }
+    }
+
+    #[test]
+    fn point_counts_are_compact() {
+        assert_eq!(format_points(999), "999");
+        assert_eq!(format_points(512_000), "512 k");
+        assert_eq!(format_points(30_700_000), "30.7 M");
     }
 
     #[test]

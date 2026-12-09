@@ -1,4 +1,4 @@
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -480,6 +480,24 @@ impl Scene {
         self.camera.yaw = 0.0;
         self.camera.pitch = 0.0;
     }
+
+    /// Looks up +Z, the opposite of [`Scene::top`].
+    pub fn bottom(&mut self) {
+        self.camera.yaw = -FRAC_PI_2;
+        self.camera.pitch = -FRAC_PI_2;
+    }
+
+    /// Eye on +Y looking toward -Y with Z up, the opposite of [`Scene::front`].
+    pub fn back(&mut self) {
+        self.camera.yaw = FRAC_PI_2;
+        self.camera.pitch = 0.0;
+    }
+
+    /// Eye on -X looking toward +X with Z up, the opposite of [`Scene::side`].
+    pub fn left(&mut self) {
+        self.camera.yaw = PI;
+        self.camera.pitch = 0.0;
+    }
 }
 
 /// File identity based on canonical path, byte length, and whole-second mtime.
@@ -798,6 +816,9 @@ mod tests {
             (Scene::front as fn(&mut Scene), [0.0, -1.0, 0.0], DVec3::Z),
             (Scene::side, [1.0, 0.0, 0.0], DVec3::Z),
             (Scene::top, [0.0, 0.0, 1.0], DVec3::Y),
+            (Scene::back, [0.0, 1.0, 0.0], DVec3::Z),
+            (Scene::left, [-1.0, 0.0, 0.0], DVec3::Z),
+            (Scene::bottom, [0.0, 0.0, -1.0], DVec3::NEG_Y),
         ];
         for (preset, eye, screen_up) in presets {
             let mut scene = two_cloud_scene();

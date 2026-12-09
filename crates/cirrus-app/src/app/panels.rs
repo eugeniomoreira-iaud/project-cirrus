@@ -1,0 +1,637 @@
+//! Title bar, tool rail, scene and properties panels, status bar and the
+//! viewport pill.
+
+use cirrus_core::Aabb;
+use cirrus_render::{ColorMode, Projection, ViewerEngine};
+use eframe::egui::{self, Key, Modifiers};
+use egui_phosphor::regular as icons;
+use glam::DVec3;
+
+use super::{format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Tool};
+use crate::scene::{
+    color_availability, default_clip, move_pivot, rebuild_source, rotation_degrees,
+    rotation_from_degrees, ColorAvailability,
+};
+
+const TOOLS: [(Tool, &str, &str); 4] = [
+    (
+        Tool::Select,
+        icons::CURSOR,
+        "Select: navigate the view (Esc)",
+    ),
+    (
+        Tool::Transform,
+        icons::ARROWS_OUT_CARDINAL,
+        "Transform: move, rotate and re-pivot the selected cloud",
+    ),
+    (
+        Tool::Clip,
+        icons::BOUNDING_BOX,
+        "Clip box: edit the selected cloud's clip box",
+    ),
+    (
+        Tool::Inspect,
+        icons::CROSSHAIR,
+        "Inspect: click a displayed point to read its attributes",
+    ),
+];
+
+enum RowAction {
+    Select,
+    Fit,
+    Close,
+    Rebuild,
+}
+
+impl CirrusApp {
+    pub(super) fn set_tool(&mut self, tool: Tool) {
+        if tool == self.tool {
+            return;
+        }
+        // Editing needs its tool, so a pending edit ends with it.
+        self.scene.commit_preview();
+        self.edit_cancelled = false;
+        self.inspector.invalidate();
+        self.tool = tool;
+        self.tool_changed = true;
+    }
+
+    /// Keyboard shortcuts other than Escape; the caller skips this while a
+    /// text field has focus.
+    pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let pressed = |modifiers, key| ctx.input_mut(|input| input.consume_key(modifiers, key));
+        if pressed(Modifiers::COMMAND, Key::O) {
+            self.start_picker(ctx, DialogKind::File);
+        }
+        // Shifted shortcuts first: logical matching would also take them unshifted.
+        let shift_redo = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        if pressed(Modifiers::COMMAND, Key::Z) {
+            self.scene.undo();
+        }
+        if shift_redo || pressed(Modifiers::COMMAND, Key::Y) {
+            self.scene.redo();
+        }
+        if pressed(Modifiers::SHIFT, Key::F) {
+            self.scene.fit_all(self.viewport);
+        } else if pressed(Modifiers::NONE, Key::F) {
+            self.scene.fit_selected(self.viewport);
+        }
+        if pressed(Modifiers::NONE, Key::Num1) {
+            self.scene.front();
+        }
+        if pressed(Modifiers::NONE, Key::Num3) {
+            self.scene.side();
+        }
+        if pressed(Modifiers::NONE, Key::Num7) {
+            self.scene.top();
+        }
+        if pressed(Modifiers::NONE, Key::Num5) {
+            toggle_projection(&mut self.scene.camera.projection);
+        }
+        if pressed(Modifiers::NONE, Key::E) {
+            self.edl.enabled = !self.edl.enabled;
+        }
+    }
+
+    pub(super) fn title_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.strong("Cirrus");
+            ui.separator();
+            let ctx = ui.ctx().clone();
+            let can_pick = self.engine.is_some() && self.picker.is_none();
+            ui.add_enabled_ui(can_pick, |ui| {
+                ui.menu_button(icon_text(icons::FOLDER_OPEN), |ui| {
+                    if ui
+                        .button(format!("{} Open cloud...", icons::FILE))
+                        .on_hover_text("LAS, LAZ, E57, PLY, or metadata.json (Ctrl+O)")
+                        .clicked()
+                    {
+                        self.start_picker(&ctx, DialogKind::File);
+                    }
+                    if ui
+                        .button(format!("{} Open .octree folder...", icons::FOLDER))
+                        .clicked()
+                    {
+                        self.start_picker(&ctx, DialogKind::Directory);
+                    }
+                })
+                .response
+                .on_hover_text("Open a cloud or .octree folder (Ctrl+O)")
+                .on_disabled_hover_text("Open is unavailable while a file picker is open");
+            });
+            if icon_button(ui, true, icons::ARROW_COUNTER_CLOCKWISE, "Undo (Ctrl+Z)").clicked() {
+                self.scene.undo();
+            }
+            if icon_button(
+                ui,
+                true,
+                icons::ARROW_CLOCKWISE,
+                "Redo (Ctrl+Y or Ctrl+Shift+Z)",
+            )
+            .clicked()
+            {
+                self.scene.redo();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(cloud) = self.scene.selected() {
+                    ui.label(format!(
+                        "{} - {} pts",
+                        cloud.name,
+                        format_points(cloud.metadata.points)
+                    ));
+                }
+            });
+        });
+    }
+
+    pub(super) fn tool_rail(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            for (tool, icon, hint) in TOOLS {
+                if ui
+                    .selectable_label(self.tool == tool, icon_text(icon))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    self.set_tool(tool);
+                }
+            }
+        });
+    }
+
+    pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Scene");
+        let mut cancel = None;
+        for (job, status) in &self.jobs {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new());
+                ui.label(&status.name).on_hover_text(&status.message);
+                ui.small(match status.fraction {
+                    Some(fraction) => format!("Converting {:.0}%", fraction * 100.0),
+                    None => "Opening".to_owned(),
+                })
+                .on_hover_text(&status.message);
+                if icon_button(ui, true, icons::X, "Cancel opening").clicked() {
+                    cancel = Some(*job);
+                }
+            });
+        }
+        if let Some(job) = cancel {
+            self.cancel_job(job);
+        }
+        if self.scene.clouds.is_empty() && self.jobs.is_empty() {
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(icons::DOWNLOAD_SIMPLE).size(32.0));
+                ui.label("Drop LAS, LAZ, E57 or PLY files or .octree folders here");
+                ui.small("or open one with Ctrl+O");
+            });
+        }
+        let mut visibility = None;
+        let mut action = None;
+        for cloud in &self.scene.clouds {
+            let key = cloud.key;
+            ui.horizontal(|ui| {
+                let (icon, hint) = if cloud.view.visible {
+                    (icons::EYE, "Hide")
+                } else {
+                    (icons::EYE_SLASH, "Show")
+                };
+                if icon_button(ui, true, icon, hint).clicked() {
+                    visibility = Some((key, !cloud.view.visible));
+                }
+                let row = ui
+                    .selectable_label(self.scene.selected_cloud == Some(key), &cloud.name)
+                    .on_hover_text(format!(
+                        "{} points\n{}\nDouble-click to fit, right-click for more",
+                        cloud.metadata.points,
+                        cloud.output_path.display()
+                    ));
+                if row.double_clicked() {
+                    action = Some((key, RowAction::Fit));
+                } else if row.clicked() {
+                    action = Some((key, RowAction::Select));
+                }
+                row.context_menu(|ui| {
+                    if ui.button(format!("{} Fit", icons::CORNERS_OUT)).clicked() {
+                        action = Some((key, RowAction::Fit));
+                    }
+                    if ui.button(format!("{} Close", icons::X)).clicked() {
+                        action = Some((key, RowAction::Close));
+                    }
+                    let rebuild = rebuild_source(&cloud.metadata.sources);
+                    let hint = match &rebuild {
+                        Ok(_) => "Close every cloud using this cache and convert it again",
+                        Err(reason) => reason.as_str(),
+                    };
+                    if ui
+                        .add_enabled(
+                            rebuild.is_ok(),
+                            egui::Button::new(format!("{} Rebuild cache", icons::ARROWS_CLOCKWISE)),
+                        )
+                        .on_hover_text(hint)
+                        .on_disabled_hover_text(hint)
+                        .clicked()
+                    {
+                        action = Some((key, RowAction::Rebuild));
+                    }
+                });
+                if let Some(error) = self.cloud_errors.get(&key) {
+                    ui.colored_label(ui.visuals().error_fg_color, icons::WARNING)
+                        .on_hover_text(error);
+                } else if self.awaiting_first_draw.contains(&key) {
+                    ui.small("Loading");
+                }
+            });
+        }
+        if let Some((key, visible)) = visibility {
+            if let Err(error) = self.scene.set_visible(key, visible) {
+                self.transient_error = Some(error);
+            }
+        }
+        let Some((key, action)) = action else {
+            return;
+        };
+        if matches!(action, RowAction::Close) {
+            self.open_manager.close_cloud(key);
+            return;
+        }
+        if self.scene.selected_cloud != Some(key) {
+            self.scene.commit_preview();
+            self.scene.selected_cloud = Some(key);
+        }
+        match action {
+            RowAction::Fit => self.scene.fit_selected(self.viewport),
+            RowAction::Rebuild => self.rebuild_selected_cloud(),
+            RowAction::Select | RowAction::Close => {}
+        }
+    }
+
+    pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
+        let tool = self.tool;
+        let open_with = |section| (self.tool_changed && tool == section).then_some(true);
+        let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
+        let Some(cloud) = self.scene.selected() else {
+            egui::CollapsingHeader::new("Display")
+                .default_open(true)
+                .show(ui, |ui| edl_controls(ui, &mut self.edl));
+            self.conversion_section(ui);
+            ui.label("Open a cloud to view its properties");
+            return;
+        };
+        let key = cloud.key;
+        let availability = color_availability(&cloud.metadata.attributes);
+
+        let mut color = cloud.view.color;
+        let mut point_size = cloud.view.point_size;
+        let mut size_changed = false;
+        egui::CollapsingHeader::new("Display")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label("Color");
+                color_choices(ui, &mut color, availability);
+                ui.label("Point size (physical pixels)");
+                size_changed = ui
+                    .add(
+                        egui::DragValue::new(&mut point_size)
+                            .range(1.0..=20.0)
+                            .speed(0.25),
+                    )
+                    .changed();
+                ui.separator();
+                edl_controls(ui, &mut self.edl);
+            });
+
+        let speed = cloud.metadata.spacing.max(1e-3);
+        let mut transform = cloud.view.transform;
+        let (mut moved, mut turned, mut pivoted) = ((false, false), (false, false), (false, false));
+        let mut reset_transform = false;
+        egui::CollapsingHeader::new("Transform")
+            .open(open_transform)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(tool == Tool::Transform, |ui| {
+                    ui.small("Source units, degrees XYZ");
+                    // ponytail: Euler angles are re-derived from the quaternion each
+                    // frame, so editing one axis near Y = ±90° can jump orientation;
+                    // keep the Euler triple in UI state while a field is focused if
+                    // that matters.
+                    let mut degrees = rotation_degrees(transform.rotation);
+                    let mut pivot = transform.pivot;
+                    moved = edit_vec3(ui, "Move", &mut transform.translation, speed);
+                    turned = edit_vec3(ui, "Rotate", &mut degrees, 0.5);
+                    pivoted = edit_vec3(ui, "Pivot", &mut pivot, speed);
+                    if turned.0 {
+                        transform.rotation = rotation_from_degrees(degrees);
+                    }
+                    if pivoted.0 {
+                        transform = move_pivot(transform, pivot);
+                    }
+                    reset_transform = ui.button("Reset transform").clicked();
+                });
+                if tool != Tool::Transform {
+                    ui.small("Select the Transform tool to edit.");
+                }
+            });
+
+        let mut clip = cloud.view.clip;
+        let mut clipped = (false, false);
+        let mut reset_clip = false;
+        egui::CollapsingHeader::new("Clip box")
+            .open(open_clip)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(tool == Tool::Clip, |ui| {
+                    let mut clipping = clip.is_some();
+                    let toggled = ui
+                        .checkbox(&mut clipping, "Clip (cloud-local source units)")
+                        .changed();
+                    if toggled {
+                        clip = clipping.then(|| default_clip(&cloud.metadata));
+                    }
+                    clipped = (toggled, toggled);
+                    if let Some(clip) = &mut clip {
+                        let mut min = DVec3::from_array(clip.bounds.min);
+                        let mut max = DVec3::from_array(clip.bounds.max);
+                        let low = edit_vec3(ui, "Min", &mut min, speed);
+                        let high = edit_vec3(ui, "Max", &mut max, speed);
+                        if low.0 {
+                            min = min.min(max);
+                        }
+                        if high.0 {
+                            max = max.max(min);
+                        }
+                        clipped = (clipped.0 || low.0 || high.0, clipped.1 || low.1 || high.1);
+                        clip.bounds = Aabb::new(min.to_array(), max.to_array());
+                        ui.horizontal(|ui| {
+                            let inside = ui.radio_value(&mut clip.keep_inside, true, "Inside");
+                            let outside = ui.radio_value(&mut clip.keep_inside, false, "Outside");
+                            if inside.changed() || outside.changed() {
+                                clipped = (true, true);
+                            }
+                        });
+                    }
+                    reset_clip = ui
+                        .add_enabled(clip.is_some(), egui::Button::new("Reset clip"))
+                        .clicked();
+                });
+                if tool != Tool::Clip {
+                    ui.small("Select the Clip box tool to edit.");
+                }
+            });
+
+        egui::CollapsingHeader::new("Info").show(ui, |ui| {
+            ui.label(format!("{} points", cloud.metadata.points));
+            let bounds = &cloud.metadata.bounding_box;
+            ui.small(format!("Min {:.3?}", bounds.min));
+            ui.small(format!("Max {:.3?}", bounds.max));
+            ui.small(format!("Spacing {:.3}", cloud.metadata.spacing));
+            let attributes = cloud
+                .metadata
+                .attributes
+                .iter()
+                .map(|attribute| attribute.name.as_str())
+                .collect::<Vec<_>>();
+            ui.small(format!("Attributes: {}", attributes.join(", ")));
+            ui.small(format!("Cache: {}", cloud.output_path.display()));
+            match rebuild_source(&cloud.metadata.sources) {
+                Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
+                Err(reason) => ui.small(reason),
+            };
+        });
+        let color_changed = color != cloud.view.color;
+        self.conversion_section(ui);
+
+        let size_edit = if size_changed {
+            self.scene.set_point_size(key, point_size)
+        } else {
+            Ok(())
+        };
+        let color_edit = if color_changed {
+            self.scene.set_color_mode(color)
+        } else {
+            Ok(())
+        };
+        let mut edits = size_edit.and(color_edit);
+        let finished = moved.1 || turned.1 || pivoted.1 || clipped.1;
+        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.edit_cancelled = self.scene.preview.is_some() && !finished;
+            self.scene.cancel_preview();
+        } else if self.edit_cancelled {
+            self.edit_cancelled = !finished;
+        } else {
+            if moved.0 || turned.0 || pivoted.0 {
+                edits = edits.and(self.scene.preview_transform(key, transform));
+            }
+            if clipped.0 {
+                edits = edits.and(self.scene.preview_clip(key, clip));
+            }
+            if finished {
+                self.scene.commit_preview();
+            }
+        }
+        if reset_transform {
+            edits = edits.and(self.scene.reset_transform(key));
+        }
+        if reset_clip {
+            edits = edits.and(self.scene.reset_clip(key));
+        }
+        if let Err(error) = edits {
+            self.transient_error = Some(error);
+        }
+    }
+
+    fn conversion_section(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Conversion").show(ui, |ui| {
+            let gib = 1024_u64 * 1024 * 1024;
+            let mut memory_gib = self.open_manager.conversion_memory_budget / gib;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut memory_gib)
+                        .range(1..=1024)
+                        .suffix(" GiB"),
+                )
+                .changed()
+            {
+                self.open_manager.conversion_memory_budget = memory_gib * gib;
+            }
+            ui.add(
+                egui::DragValue::new(&mut self.open_manager.conversion_threads)
+                    .range(1..=256)
+                    .prefix("Threads "),
+            );
+        });
+    }
+
+    pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, status: &str) {
+        ui.horizontal(|ui| {
+            ui.label(status);
+            if let Some(fraction) = self.jobs.values().next().and_then(|job| job.fraction) {
+                ui.add(egui::ProgressBar::new(fraction).desired_width(160.0));
+            }
+            if let Some((job, request)) = self.failed_destination.clone() {
+                if ui
+                    .add_enabled(
+                        self.picker.is_none(),
+                        egui::Button::new("Choose destination..."),
+                    )
+                    .clicked()
+                {
+                    let ctx = ui.ctx().clone();
+                    self.start_picker(&ctx, DialogKind::Destination { job, request });
+                }
+            }
+            if (self.transient_error.is_some() || self.last_open_error.is_some())
+                && icon_button(ui, true, icons::X, "Dismiss").clicked()
+            {
+                self.transient_error = None;
+                self.last_open_error = None;
+                self.failed_destination = None;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let stats = self
+                    .engine
+                    .as_ref()
+                    .map(ViewerEngine::stats)
+                    .unwrap_or_default();
+                ui.small(render_counters(stats, self.scene.limits));
+            });
+        });
+    }
+
+    /// Floating view controls at the bottom center of the viewport.
+    pub(super) fn viewport_pill(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
+        let mut color = self.scene.selected().map(|cloud| {
+            (
+                cloud.view.color,
+                color_availability(&cloud.metadata.attributes),
+            )
+        });
+        let before = color.map(|(mode, _)| mode);
+        egui::Area::new(egui::Id::new("viewport_pill"))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, 12.0))
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .corner_radius(12_u8)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let any_visible =
+                                self.scene.clouds.iter().any(|cloud| cloud.view.visible);
+                            if icon_button(ui, any_visible, icons::CORNERS_OUT, "Fit all (Shift+F)")
+                                .clicked()
+                            {
+                                self.scene.fit_all(self.viewport);
+                            }
+                            let projection = &mut self.scene.camera.projection;
+                            let (icon, hint) = match projection {
+                                Projection::Perspective => (
+                                    icons::PERSPECTIVE,
+                                    "Perspective: switch to orthographic (5)",
+                                ),
+                                Projection::Orthographic => {
+                                    (icons::SQUARE, "Orthographic: switch to perspective (5)")
+                                }
+                            };
+                            if icon_button(ui, true, icon, hint).clicked() {
+                                toggle_projection(projection);
+                            }
+                            if ui
+                                .selectable_label(self.edl.enabled, icon_text(icons::SUN))
+                                .on_hover_text("Eye-dome lighting (E)")
+                                .clicked()
+                            {
+                                self.edl.enabled = !self.edl.enabled;
+                            }
+                            ui.add_enabled_ui(color.is_some(), |ui| {
+                                ui.menu_button(icon_text(icons::PALETTE), |ui| {
+                                    if let Some((mode, availability)) = &mut color {
+                                        color_choices(ui, mode, *availability);
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Color mode")
+                                .on_disabled_hover_text("Color mode: select a cloud first");
+                            });
+                        });
+                    });
+            });
+        if let Some((mode, _)) = color.filter(|(mode, _)| Some(*mode) != before) {
+            if let Err(error) = self.scene.set_color_mode(mode) {
+                self.transient_error = Some(error);
+            }
+        }
+    }
+}
+
+fn icon_text(icon: &str) -> egui::RichText {
+    egui::RichText::new(icon).size(18.0)
+}
+
+/// Icon-only button; the tooltip names it and its shortcut.
+fn icon_button(ui: &mut egui::Ui, enabled: bool, icon: &str, hint: &str) -> egui::Response {
+    ui.add_enabled(enabled, egui::Button::new(icon_text(icon)))
+        .on_hover_text(hint)
+        .on_disabled_hover_text(hint)
+}
+
+fn toggle_projection(projection: &mut Projection) {
+    *projection = match projection {
+        Projection::Perspective => Projection::Orthographic,
+        Projection::Orthographic => Projection::Perspective,
+    };
+}
+
+fn edl_controls(ui: &mut egui::Ui, edl: &mut EdlSettings) {
+    ui.checkbox(&mut edl.enabled, "Eye-dome lighting (E)");
+    ui.add_enabled_ui(edl.enabled, |ui| {
+        ui.add(egui::Slider::new(&mut edl.strength, 0.0..=5.0).text("Strength"));
+        ui.add(egui::Slider::new(&mut edl.radius, 1.0..=3.0).text("Radius (px)"));
+    });
+}
+
+/// Color mode choices; modes the cloud has no data for stay disabled.
+fn color_choices(ui: &mut egui::Ui, color: &mut ColorMode, availability: ColorAvailability) {
+    ui.add_enabled_ui(availability.rgb, |ui| {
+        ui.radio_value(color, ColorMode::Rgb, "RGB");
+    });
+    ui.add_enabled_ui(availability.intensity, |ui| {
+        ui.radio_value(color, ColorMode::Intensity, "Intensity");
+    });
+    ui.radio_value(color, ColorMode::Elevation, "Elevation");
+    let mut uniform = match *color {
+        ColorMode::Uniform(color) => color,
+        _ => [0.82, 0.82, 0.82],
+    };
+    if ui
+        .radio(matches!(color, ColorMode::Uniform(_)), "Uniform")
+        .clicked()
+    {
+        *color = ColorMode::Uniform(uniform);
+    }
+    if matches!(color, ColorMode::Uniform(_)) && ui.color_edit_button_rgb(&mut uniform).changed() {
+        *color = ColorMode::Uniform(uniform);
+    }
+    if availability.rgb_all_zero {
+        ui.small("RGB disabled: this cloud's recorded RGB range is all zero.");
+    } else if !availability.rgb {
+        ui.small("RGB disabled: this cloud has no RGB attribute.");
+    }
+    if !availability.intensity {
+        ui.small("Intensity disabled: this cloud has no intensity attribute.");
+    }
+}
+
+/// Three numeric fields on one row. Returns whether a value changed and
+/// whether an edit finished (drag release, Enter or focus loss).
+fn edit_vec3(ui: &mut egui::Ui, label: &str, value: &mut DVec3, speed: f64) -> (bool, bool) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let mut edit = (false, false);
+        for axis in 0..3 {
+            let response = ui.add(egui::DragValue::new(&mut value[axis]).speed(speed));
+            edit.0 |= response.changed();
+            edit.1 |= response.drag_stopped() || response.lost_focus();
+        }
+        edit
+    })
+    .inner
+}
