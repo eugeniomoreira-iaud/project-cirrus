@@ -9,7 +9,7 @@ use crate::picking::{PickId, PickSnapshot};
 use crate::streaming::{
     decrement_pending, next_revision, Control, DecodedNode, ViewUpdate, WorkerMessage, WorkerSystem,
 };
-use crate::{Camera, CloudKey, CloudView, DrawNode, NodeKey, PickHit, RenderLimits};
+use crate::{Camera, CloudKey, CloudView, DrawNode, EdlSettings, NodeKey, PickHit, RenderLimits};
 
 const EVENT_CAPACITY: usize = 64;
 const METADATA_PER_POLL: usize = 16;
@@ -166,6 +166,17 @@ impl ViewerEngine {
         }
         self.last_view = Some((camera, viewport, clouds));
         let _ = self.publish_view();
+    }
+
+    /// Sets viewport-wide eye-dome lighting from the next frame on. Invalid
+    /// settings are rejected and the previous ones stay in effect. Picking
+    /// never uses EDL.
+    pub fn set_edl(&mut self, settings: EdlSettings) -> Result<(), String> {
+        settings.validate()?;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.set_edl(settings);
+        }
+        Ok(())
     }
 
     /// Picks the point drawn at physical `pixel` of the last rendered frame.
@@ -341,7 +352,7 @@ impl ViewerEngine {
     pub fn prepare_frame(
         &mut self,
         device: &wgpu::Device,
-        _queue: &wgpu::Queue,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let _ = device.poll(wgpu::PollType::Poll);
@@ -425,6 +436,7 @@ impl ViewerEngine {
                     revision: self.view_revision.load(Ordering::Acquire),
                 },
             );
+            gpu.encode_edl(queue, encoder, &camera);
             gpu.encode_pick(device, encoder, &self.workers.budget);
         }
         self.last_draws = draws;

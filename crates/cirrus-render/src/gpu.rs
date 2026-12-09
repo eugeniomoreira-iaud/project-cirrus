@@ -12,7 +12,10 @@ use glam::{DQuat, DVec3};
 use crate::budget::{Budget, Reservation};
 use crate::picking::{crop_to_pixel, decode_id, row_pitch, PickId, PickSnapshot};
 use crate::streaming::DecodedNode;
-use crate::{Camera, CloudKey, CloudView, ColorMode, DrawNode, NodeKey, RenderLimits};
+use crate::{
+    Camera, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
+    RenderLimits,
+};
 
 const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
 const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
@@ -24,6 +27,8 @@ const PICKS_IN_FLIGHT: usize = 2;
 const PICK_READBACK_BYTES: u64 = 512;
 /// One pixel each of Rg32Uint, R32Float and Depth32Float.
 const PICK_TARGET_BYTES: u64 = 16;
+/// Strength, radius, near/far ratio and projection flag as four f32s.
+const EDL_UNIFORM_BYTES: u64 = 16;
 
 pub(crate) struct FrameUploadBudget {
     started: Instant,
@@ -194,8 +199,18 @@ struct ViewportTargets {
     sample_view: wgpu::TextureView,
     _depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
+    edl: Option<EdlTarget>,
     size: [u32; 2],
     _usage: CompletionCharge,
+}
+
+/// Point colors render here first when EDL is on; the EDL pass writes the
+/// shaded result into the viewport color target.
+struct EdlTarget {
+    _color: wgpu::Texture,
+    view: wgpu::TextureView,
+    uniforms: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
 }
 
 struct CompletionCharge {
@@ -364,6 +379,9 @@ pub(crate) struct UploadResult {
 pub(crate) struct GpuState {
     pipeline: wgpu::RenderPipeline,
     pick_pipeline: wgpu::RenderPipeline,
+    edl_pipeline: wgpu::RenderPipeline,
+    edl_layout: wgpu::BindGroupLayout,
+    edl: EdlSettings,
     uniform_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -489,6 +507,64 @@ impl GpuState {
                 target(wgpu::TextureFormat::R32Float),
             ],
         );
+        let edl_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cirrus eye-dome lighting"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("edl.wgsl").into()),
+        });
+        let edl_texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let edl_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cirrus EDL layout"),
+            entries: &[
+                edl_texture(0, wgpu::TextureSampleType::Float { filterable: false }),
+                edl_texture(1, wgpu::TextureSampleType::Depth),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(EDL_UNIFORM_BYTES),
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let edl_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("cirrus EDL pipeline"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("cirrus EDL pipeline layout"),
+                    bind_group_layouts: &[&edl_layout],
+                    push_constant_ranges: &[],
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: &edl_shader,
+                entry_point: Some("vertex_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &edl_shader,
+                entry_point: Some("fragment_main"),
+                compilation_options: Default::default(),
+                targets: &[target(wgpu::TextureFormat::Rgba8UnormSrgb)],
+            }),
+            multiview: None,
+            cache: None,
+        });
         let uniform_stride = align_up(
             std::mem::size_of::<Uniforms>() as u64,
             u64::from(device.limits().min_uniform_buffer_offset_alignment),
@@ -504,6 +580,9 @@ impl GpuState {
         Ok(Self {
             pipeline,
             pick_pipeline,
+            edl_pipeline,
+            edl_layout,
+            edl: EdlSettings::default(),
             uniform_layout,
             uniform_buffer,
             uniform_bind_group,
@@ -869,11 +948,9 @@ impl GpuState {
         if size[0] == 0 || size[1] == 0 {
             return;
         }
-        if self
-            .targets
-            .as_ref()
-            .is_some_and(|targets| targets.size == size)
-        {
+        if self.targets.as_ref().is_some_and(|targets| {
+            targets.size == size && targets.edl.is_some() == self.edl.enabled
+        }) {
             return;
         }
         if let Some(targets) = self.targets.take() {
@@ -882,14 +959,16 @@ impl GpuState {
                     _targets: Box::new(targets),
                 });
         }
-        let bytes = u64::from(size[0]) * u64::from(size[1]) * 8;
+        let pixels = u64::from(size[0]) * u64::from(size[1]);
+        let bytes = pixels * 8 + u64::from(self.edl.enabled) * (pixels * 4 + EDL_UNIFORM_BYTES);
+        let extent = wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        };
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("cirrus viewport color"),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
+            size: extent,
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -911,25 +990,66 @@ impl GpuState {
         });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("cirrus viewport depth"),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
+            size: extent,
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let edl = self.edl.enabled.then(|| {
+            let color = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("cirrus EDL input color"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = color.create_view(&wgpu::TextureViewDescriptor::default());
+            let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cirrus EDL uniforms"),
+                size: EDL_UNIFORM_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cirrus EDL bind group"),
+                layout: &self.edl_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: uniforms.as_entire_binding(),
+                    },
+                ],
+            });
+            EdlTarget {
+                _color: color,
+                view,
+                uniforms,
+                bind_group,
+            }
+        });
         self.targets = Some(ViewportTargets {
             _color: color,
             render_view,
             sample_view,
             _depth: depth,
             depth_view,
+            edl,
             size,
             _usage: CompletionCharge::new(&self.viewport_bytes, bytes),
         });
@@ -1064,7 +1184,10 @@ impl GpuState {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("cirrus viewport pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.render_view,
+                view: targets
+                    .edl
+                    .as_ref()
+                    .map_or(&targets.render_view, |edl| &edl.view),
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -1101,6 +1224,54 @@ impl GpuState {
             pass.set_vertex_buffer(0, resident.buffer.slice(..));
             pass.draw(0..6, 0..*count);
         }
+    }
+
+    /// Takes effect on the next `ensure_targets`, which adds or drops the EDL target.
+    pub(crate) fn set_edl(&mut self, settings: EdlSettings) {
+        self.edl = settings;
+    }
+
+    /// Shades the point pass into the viewport color target. Skipped when EDL
+    /// is off, because the point pass then drew there directly.
+    pub(crate) fn encode_edl(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &Camera,
+    ) {
+        let Some((targets, edl)) = self
+            .targets
+            .as_ref()
+            .and_then(|targets| Some((targets, targets.edl.as_ref()?)))
+        else {
+            return;
+        };
+        let (near, far) = camera.depth_range();
+        let uniforms = [
+            self.edl.strength,
+            self.edl.radius,
+            (near / far) as f32,
+            f32::from(u8::from(camera.projection == Projection::Orthographic)),
+        ];
+        queue.write_buffer(&edl.uniforms, 0, bytemuck::cast_slice(&uniforms));
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cirrus EDL pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &targets.render_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.edl_pipeline);
+        pass.set_bind_group(0, &edl.bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     fn ensure_uniform_capacity(&mut self, device: &wgpu::Device, required: usize) -> bool {
@@ -1673,8 +1844,8 @@ mod tests {
     use crate::budget::Budget;
     use crate::streaming::DecodedNode;
     use crate::{
-        Camera, CloudKey, CloudView, ColorMode, DrawNode, NodeKey, Projection, RenderLimits,
-        Transform,
+        Camera, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
+        RenderLimits, Transform,
     };
     use cirrus_core::{NodeData, NodeId};
     use glam::{DQuat, DVec3};
@@ -1943,6 +2114,11 @@ mod tests {
             reservation: cpu.reserve(decoded_bytes).unwrap(),
         });
         let mut state = GpuState::new(device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
+        // These check the point pass itself; EDL has its own tests.
+        state.set_edl(EdlSettings {
+            enabled: false,
+            ..EdlSettings::default()
+        });
         state.set_metadata(view.key, metadata);
         state.enqueue(vec![decoded]);
         state.ensure_targets(device, [64, 64]);
@@ -2211,6 +2387,11 @@ mod tests {
             reservation: cpu.reserve(count as u64 * 24).unwrap(),
         });
         let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
+        // These check the point pass itself; EDL has its own tests.
+        state.set_edl(EdlSettings {
+            enabled: false,
+            ..EdlSettings::default()
+        });
         let view = CloudView {
             key: key.cloud,
             ..test_view(ColorMode::Uniform([1.0, 0.0, 0.0]), 8.0)
