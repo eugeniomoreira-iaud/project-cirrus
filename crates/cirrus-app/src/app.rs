@@ -41,7 +41,7 @@ pub struct CirrusApp {
     /// The last measure click hit no displayed point.
     measure_missed: bool,
     /// Measurement highlighted in the viewport; UI state, not scene state.
-    selected_measurement: Option<usize>,
+    selected_measurement: Option<u64>,
     open_manager: OpenManager,
     picker: Option<PickerJob>,
     jobs: BTreeMap<u64, JobStatus>,
@@ -49,6 +49,8 @@ pub struct CirrusApp {
     last_open_error: Option<OpenError>,
     failed_destination: Option<(u64, OpenRequest)>,
     cloud_errors: HashMap<CloudKey, String>,
+    /// Render errors the user dismissed; a different message shows again.
+    dismissed_cloud_errors: HashMap<CloudKey, String>,
     awaiting_first_draw: HashSet<CloudKey>,
     transient_error: Option<String>,
     viewport: [u32; 2],
@@ -156,6 +158,7 @@ impl CirrusApp {
             last_open_error: None,
             failed_destination: None,
             cloud_errors: HashMap::new(),
+            dismissed_cloud_errors: HashMap::new(),
             awaiting_first_draw: HashSet::new(),
             transient_error: None,
             viewport: [1, 1],
@@ -479,6 +482,14 @@ impl CirrusApp {
         }
     }
 
+    /// The selected cloud's render error unless the user dismissed it.
+    fn selected_cloud_error(&self) -> Option<&String> {
+        let key = self.scene.selected_cloud?;
+        self.cloud_errors
+            .get(&key)
+            .filter(|error| self.dismissed_cloud_errors.get(&key) != Some(*error))
+    }
+
     fn status_text(&self) -> String {
         if let Some(error) = &self.startup_error {
             return error.clone();
@@ -500,6 +511,9 @@ impl CirrusApp {
         if let Some(error) = &self.last_open_error {
             return format!("Open error: {}", error.message);
         }
+        if let Some(error) = self.selected_cloud_error() {
+            return error.clone();
+        }
         if let Some((_, status)) = self.jobs.iter().next() {
             return match status.fraction {
                 Some(fraction) => {
@@ -507,11 +521,6 @@ impl CirrusApp {
                 }
                 None => status.message.clone(),
             };
-        }
-        if let Some(key) = self.scene.selected_cloud {
-            if let Some(error) = self.cloud_errors.get(&key) {
-                return error.clone();
-            }
         }
         if self.tool == Tool::Measure {
             return match (self.measure_missed, self.measure.pending.is_some()) {
@@ -549,6 +558,10 @@ impl eframe::App for CirrusApp {
         // Shortcuts never fire while a text field has focus.
         let keyboard_free = !ctx.wants_keyboard_input();
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        // Escape first closes a popup, cancels an edit or drops a pending
+        // measure endpoint; only an otherwise idle Escape leaves the tool.
+        let escape_idle = !egui::Popup::is_any_open(ctx) && self.scene.preview.is_none();
+        let measuring = self.measure.pending.is_some();
         if keyboard_free {
             self.handle_shortcuts(ctx);
         }
@@ -562,15 +575,22 @@ impl eframe::App for CirrusApp {
             .show(ctx, |ui| self.tool_rail(ui));
         egui::SidePanel::left("scene")
             .default_width(200.0)
-            .show(ctx, |ui| self.scene_panel(ui));
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.scene_panel(ui));
+            });
         egui::SidePanel::right("properties")
             .default_width(260.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.properties_panel(ui));
             });
         // After the properties panel, which cancels a pending edit on Escape.
-        if escape && keyboard_free {
-            self.set_tool(Tool::Select);
+        if escape && keyboard_free && escape_idle {
+            if measuring {
+                self.measure.cancel();
+                self.measure_missed = false;
+            } else {
+                self.set_tool(Tool::Select);
+            }
         }
 
         let dropped = ctx.input(|input| {
@@ -612,17 +632,26 @@ impl eframe::App for CirrusApp {
         if pending == Some(None) {
             self.measure.cancel();
         }
+        // Closing or rebuilding a cloud drops its measurements; so does the highlight.
+        let highlighted = self.selected_measurement;
+        if !self
+            .scene
+            .measurements
+            .iter()
+            .any(|measurement| Some(measurement.id) == highlighted)
+        {
+            self.selected_measurement = None;
+        }
         let mut marks = self
             .scene
             .measurements
             .iter()
-            .enumerate()
-            .filter_map(|(index, measurement)| {
+            .filter_map(|measurement| {
                 let ends = measurement.world_ends(&self.scene)?;
                 Some(crate::viewport::MeasureMark {
                     ends,
                     label: format!("{:.3}", ends[0].distance(ends[1])),
-                    selected: self.selected_measurement == Some(index),
+                    selected: self.selected_measurement == Some(measurement.id),
                 })
             })
             .collect::<Vec<_>>();
@@ -656,19 +685,30 @@ impl eframe::App for CirrusApp {
         {
             self.inspector.invalidate();
         }
+        // The cube paints over the viewport and takes clicks on its faces only.
+        let cube_face = viewport_frame
+            .rect
+            .is_positive()
+            .then(|| {
+                let click = viewport_frame
+                    .clicked
+                    .then(|| ctx.input(|input| input.pointer.interact_pos()))
+                    .flatten();
+                crate::view_cube::show(ctx, viewport_frame.rect, &self.scene.camera, click)
+            })
+            .flatten();
+        if let Some(face) = cube_face {
+            face.apply(&mut self.scene);
+        }
         if let (true, true, Some(pixel), Some(engine)) = (
             matches!(self.tool, Tool::Inspect | Tool::Measure),
-            viewport_frame.clicked,
+            viewport_frame.clicked && cube_face.is_none(),
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),
         ) {
             self.inspector.request(engine, pixel);
         }
         if viewport_frame.rect.is_positive() {
-            if let Some(face) = crate::view_cube::show(ctx, viewport_frame.rect, &self.scene.camera)
-            {
-                face.apply(&mut self.scene);
-            }
             self.viewport_pill(ctx, viewport_frame.rect);
             if self.tool == Tool::Inspect {
                 crate::viewport::show_inspect_card(

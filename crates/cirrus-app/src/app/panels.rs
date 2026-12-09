@@ -66,11 +66,15 @@ impl CirrusApp {
     /// Keyboard shortcuts other than Escape; the caller skips this while a
     /// text field has focus.
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let pressed = |modifiers, key| ctx.input_mut(|input| input.consume_key(modifiers, key));
+        // Exact modifiers: Shift+E, Alt+F or Shift+1 never fire E, F or 1.
+        let pressed = |modifiers: Modifiers, key| {
+            ctx.input_mut(|input| {
+                input.modifiers.matches_exact(modifiers) && input.consume_key(modifiers, key)
+            })
+        };
         if pressed(Modifiers::COMMAND, Key::O) {
             self.start_picker(ctx, DialogKind::File);
         }
-        // Shifted shortcuts first: logical matching would also take them unshifted.
         let shift_redo = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         if pressed(Modifiers::COMMAND, Key::Z) {
             self.scene.undo();
@@ -212,17 +216,24 @@ impl CirrusApp {
                 let row = ui
                     .selectable_label(self.scene.selected_cloud == Some(key), &cloud.name)
                     .on_hover_text(format!(
-                        "{} points\n{}\nDouble-click to fit, right-click for more",
+                        "{} points\n{}\nDouble-click to fit (shown clouds), right-click for more",
                         cloud.metadata.points,
                         cloud.output_path.display()
                     ));
-                if row.double_clicked() {
+                if row.double_clicked() && cloud.view.visible {
                     action = Some((key, RowAction::Fit));
                 } else if row.clicked() {
                     action = Some((key, RowAction::Select));
                 }
                 row.context_menu(|ui| {
-                    if ui.button(format!("{} Fit", icons::CORNERS_OUT)).clicked() {
+                    if ui
+                        .add_enabled(
+                            cloud.view.visible,
+                            egui::Button::new(format!("{} Fit", icons::CORNERS_OUT)),
+                        )
+                        .on_disabled_hover_text("Show the cloud to fit it")
+                        .clicked()
+                    {
                         action = Some((key, RowAction::Fit));
                     }
                     if ui.button(format!("{} Close", icons::X)).clicked() {
@@ -288,6 +299,7 @@ impl CirrusApp {
             egui::CollapsingHeader::new("Display")
                 .default_open(true)
                 .show(ui, |ui| edl_controls(ui, &mut self.edl));
+            self.measurements_section(ui, open_measure);
             self.conversion_section(ui);
             ui.label("Open a cloud to view its properties");
             return;
@@ -391,44 +403,6 @@ impl CirrusApp {
                 }
             });
 
-        let mut measure_action = None;
-        egui::CollapsingHeader::new("Measurements")
-            .open(open_measure)
-            .show(ui, |ui| {
-                ui.small(
-                    "Distances in source units. Measure tool (M): click two displayed points.",
-                );
-                for (index, measurement) in self.scene.measurements.iter().enumerate() {
-                    let ends = measurement.world_ends(&self.scene);
-                    ui.horizontal(|ui| {
-                        let label = match ends {
-                            Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),
-                            None => format!("#{} unavailable", index + 1),
-                        };
-                        if ui
-                            .selectable_label(self.selected_measurement == Some(index), label)
-                            .on_hover_text("Highlight in the viewport")
-                            .clicked()
-                        {
-                            measure_action = Some((index, false));
-                        }
-                        if icon_button(ui, true, icons::TRASH, "Delete measurement").clicked() {
-                            measure_action = Some((index, true));
-                        }
-                    });
-                    match ends {
-                        Some([a, b]) => {
-                            let delta = b - a;
-                            ui.small(format!(
-                                "ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}",
-                                delta.x, delta.y, delta.z
-                            ))
-                        }
-                        None => ui.small("A measured cloud is missing or its source changed."),
-                    };
-                }
-            });
-
         egui::CollapsingHeader::new("Info").show(ui, |ui| {
             ui.label(format!("{} points", cloud.metadata.points));
             let bounds = &cloud.metadata.bounding_box;
@@ -449,6 +423,7 @@ impl CirrusApp {
             };
         });
         let color_changed = color != cloud.view.color;
+        self.measurements_section(ui, open_measure);
         self.conversion_section(ui);
 
         let size_edit = if size_changed {
@@ -488,14 +463,58 @@ impl CirrusApp {
         if let Err(error) = edits {
             self.transient_error = Some(error);
         }
+    }
+
+    /// Measurements may span clouds, so this shows with or without a selection.
+    fn measurements_section(&mut self, ui: &mut egui::Ui, open: Option<bool>) {
+        let mut measure_action = None;
+        egui::CollapsingHeader::new("Measurements")
+            .open(open)
+            .show(ui, |ui| {
+                ui.small(
+                    "Distances in source units. Measure tool (M): click two displayed points.",
+                );
+                for (index, measurement) in self.scene.measurements.iter().enumerate() {
+                    let ends = measurement.world_ends(&self.scene);
+                    ui.horizontal(|ui| {
+                        let label = match ends {
+                            Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),
+                            None => format!("#{} unavailable", index + 1),
+                        };
+                        if ui
+                            .selectable_label(
+                                self.selected_measurement == Some(measurement.id),
+                                label,
+                            )
+                            .on_hover_text("Highlight in the viewport")
+                            .clicked()
+                        {
+                            measure_action = Some((index, measurement.id, false));
+                        }
+                        if icon_button(ui, true, icons::TRASH, "Delete measurement").clicked() {
+                            measure_action = Some((index, measurement.id, true));
+                        }
+                    });
+                    match ends {
+                        Some([a, b]) => {
+                            let delta = b - a;
+                            ui.small(format!(
+                                "ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}",
+                                delta.x, delta.y, delta.z
+                            ))
+                        }
+                        None => ui.small("A measured cloud is missing or its source changed."),
+                    };
+                }
+            });
+
         match measure_action {
-            Some((index, true)) => {
+            Some((index, _, true)) => {
                 self.scene.delete_measurement(index);
                 self.selected_measurement = None;
             }
-            Some((index, false)) => {
-                self.selected_measurement =
-                    (self.selected_measurement != Some(index)).then_some(index);
+            Some((_, id, false)) => {
+                self.selected_measurement = (self.selected_measurement != Some(id)).then_some(id);
             }
             None => {}
         }
@@ -541,12 +560,18 @@ impl CirrusApp {
                     self.start_picker(&ctx, DialogKind::Destination { job, request });
                 }
             }
-            if (self.transient_error.is_some() || self.last_open_error.is_some())
+            let cloud_error = self.selected_cloud_error().cloned();
+            if (self.transient_error.is_some()
+                || self.last_open_error.is_some()
+                || cloud_error.is_some())
                 && icon_button(ui, true, icons::X, "Dismiss").clicked()
             {
                 self.transient_error = None;
                 self.last_open_error = None;
                 self.failed_destination = None;
+                if let (Some(key), Some(error)) = (self.scene.selected_cloud, cloud_error) {
+                    self.dismissed_cloud_errors.insert(key, error);
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let stats = self

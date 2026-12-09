@@ -17,6 +17,8 @@ pub struct MeasurementEndpoint {
 
 #[derive(Clone, Debug)]
 pub struct Measurement {
+    /// Scene-unique; assigned by [`Scene::add_measurement`].
+    pub id: u64,
     pub first: MeasurementEndpoint,
     pub second: MeasurementEndpoint,
 }
@@ -33,6 +35,7 @@ impl MeasurementTool {
     pub fn click(&mut self, endpoint: MeasurementEndpoint) -> Option<Measurement> {
         match self.pending.take() {
             Some(first) => Some(Measurement {
+                id: 0,
                 first,
                 second: endpoint,
             }),
@@ -157,6 +160,7 @@ mod tests {
     fn endpoints_follow_their_clouds_independently() {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {
+            id: 0,
             first: endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
             second: endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
         };
@@ -176,6 +180,7 @@ mod tests {
     fn rigid_transform_preserves_same_cloud_distance() {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {
+            id: 0,
             first: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 0.0))).unwrap(),
             second: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 3.0))).unwrap(),
         };
@@ -191,6 +196,7 @@ mod tests {
     fn changed_missing_or_closed_clouds_never_resolve() {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {
+            id: 0,
             first: endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
             second: endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
         };
@@ -220,6 +226,24 @@ mod tests {
         scene.remove_cloud(scene.clouds[0].key);
         assert!(scene.measurements.is_empty());
         assert!(scene.revision > revision);
+    }
+
+    #[test]
+    fn added_measurements_keep_unique_ids_across_removals() {
+        let mut scene = two_cloud_scene();
+        let measurement = |scene: &crate::scene::Scene, cloud| Measurement {
+            id: 0,
+            first: endpoint(scene, &point(scene, cloud, DVec3::ZERO)).unwrap(),
+            second: endpoint(scene, &point(scene, cloud, DVec3::X)).unwrap(),
+        };
+        scene.add_measurement(measurement(&scene, 0));
+        scene.add_measurement(measurement(&scene, 1));
+        let ids = scene.measurements.iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_ne!(ids[0], ids[1]);
+        scene.delete_measurement(0);
+        scene.add_measurement(measurement(&scene, 1));
+        assert_eq!(scene.measurements[0].id, ids[1]);
+        assert!(!ids.contains(&scene.measurements[1].id));
     }
 
     #[test]

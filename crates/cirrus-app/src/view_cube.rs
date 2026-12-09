@@ -106,51 +106,53 @@ pub fn hit(faces: &[FaceOutline], point: egui::Pos2) -> Option<Face> {
         .map(|(face, _, _)| *face)
 }
 
-/// Paints the cube in the viewport's top-right corner and returns the face
-/// clicked this frame. Drags outside its rectangle never reach it.
-pub fn show(ctx: &egui::Context, viewport: egui::Rect, camera: &Camera) -> Option<Face> {
-    let origin = egui::pos2(viewport.right() - SIZE - MARGIN, viewport.top() + MARGIN);
-    egui::Area::new(egui::Id::new("view_cube"))
-        .fixed_pos(origin)
-        .movable(false)
-        .show(ctx, |ui| {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::Vec2::splat(SIZE), egui::Sense::click());
-            let faces = visible_faces(camera, rect.center(), SIZE / (2.0 * 3_f32.sqrt()));
-            let hovered = response.hover_pos().and_then(|point| hit(&faces, point));
-            let visuals = ui.visuals();
-            for (face, quad, facing) in &faces {
-                let fill = if hovered == Some(*face) {
-                    visuals.selection.bg_fill
-                } else {
-                    visuals.widgets.inactive.weak_bg_fill
-                };
-                ui.painter().add(egui::Shape::convex_polygon(
-                    quad.to_vec(),
-                    fill,
-                    visuals.widgets.noninteractive.bg_stroke,
-                ));
-                if *facing > 0.35 {
-                    let center = quad.iter().fold(egui::Vec2::ZERO, |sum, corner| {
-                        sum + corner.to_vec2() * 0.25
-                    });
-                    ui.painter().text(
-                        center.to_pos2(),
-                        egui::Align2::CENTER_CENTER,
-                        face.label(),
-                        egui::FontId::proportional(9.0),
-                        visuals.strong_text_color(),
-                    );
-                }
-            }
-            let clicked = response.clicked();
-            let point = response.interact_pointer_pos();
-            response.on_hover_text("View cube: click a face to view it (1 front, 3 side, 7 top)");
-            clicked
-                .then(|| point.and_then(|point| hit(&faces, point)))
-                .flatten()
-        })
-        .inner
+/// Paints the cube over the viewport's top-right corner and returns the face
+/// under `click`, a viewport click position. The cube owns no input: drags
+/// and clicks on its empty corners stay with the viewport.
+pub fn show(
+    ctx: &egui::Context,
+    viewport: egui::Rect,
+    camera: &Camera,
+    click: Option<egui::Pos2>,
+) -> Option<Face> {
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(viewport.right() - SIZE - MARGIN, viewport.top() + MARGIN),
+        egui::Vec2::splat(SIZE),
+    );
+    let faces = visible_faces(camera, rect.center(), SIZE / (2.0 * 3_f32.sqrt()));
+    let hovered = ctx.pointer_hover_pos().and_then(|point| hit(&faces, point));
+    if hovered.is_some() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ctx
+        .layer_painter(egui::LayerId::background())
+        .with_clip_rect(viewport);
+    let visuals = ctx.style().visuals.clone();
+    for (face, quad, facing) in &faces {
+        let fill = if hovered == Some(*face) {
+            visuals.selection.bg_fill
+        } else {
+            visuals.widgets.inactive.weak_bg_fill
+        };
+        painter.add(egui::Shape::convex_polygon(
+            quad.to_vec(),
+            fill,
+            visuals.widgets.noninteractive.bg_stroke,
+        ));
+        if *facing > 0.35 {
+            let center = quad.iter().fold(egui::Vec2::ZERO, |sum, corner| {
+                sum + corner.to_vec2() * 0.25
+            });
+            painter.text(
+                center.to_pos2(),
+                egui::Align2::CENTER_CENTER,
+                face.label(),
+                egui::FontId::proportional(9.0),
+                visuals.strong_text_color(),
+            );
+        }
+    }
+    click.and_then(|point| hit(&faces, point))
 }
 
 #[cfg(test)]
@@ -190,6 +192,8 @@ mod tests {
         assert_eq!(hit(&faces, pos2(0.0, -8.0)), Some(Face::Top));
         assert_eq!(hit(&faces, pos2(0.0, 8.0)), Some(Face::Front));
         assert_eq!(hit(&faces, pos2(0.0, 20.0)), None);
+        // Empty corners of the cube's square fall through to the viewport.
+        assert_eq!(hit(&faces, pos2(17.0, -17.0)), None);
     }
 
     #[test]

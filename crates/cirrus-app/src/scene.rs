@@ -272,7 +272,14 @@ impl Scene {
         }
     }
 
-    pub fn add_measurement(&mut self, measurement: Measurement) {
+    /// Adds a measurement under an ID above every current one.
+    pub fn add_measurement(&mut self, mut measurement: Measurement) {
+        measurement.id = self
+            .measurements
+            .iter()
+            .map(|m| m.id + 1)
+            .max()
+            .unwrap_or(1);
         self.measurements.push(measurement);
         self.mark_dirty();
     }
