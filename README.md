@@ -19,9 +19,14 @@ documentation (HBIM), but nothing in the core is heritage-specific.
 ## Status
 
 Round 01 (`cirrus-core`: format, reader, converter, `cirrus-convert` CLI) is
-complete. Round 02 (desktop viewer: `cirrus-render`, `cirrus-app`) is in
-progress; the viewer opens and renders converted clouds. See
-[`docs/plans/round-02/PROGRESS.md`](docs/plans/round-02/PROGRESS.md).
+complete. Round 02 (desktop viewer: `cirrus-render`, `cirrus-app`) is near
+complete: the viewer opens, converts and renders clouds with navigation, a view
+cube, eye-dome lighting, transform, clip, inspect and measure tools, undo/redo,
+and scene save/open. Acceptance evidence on real GPU hardware is pending; see
+[`docs/round-02-acceptance.md`](docs/round-02-acceptance.md). Point deletion and
+export are Round 03. Progress:
+[`docs/plans/round-02/PROGRESS.md`](docs/plans/round-02/PROGRESS.md). Usage:
+[`docs/desktop-viewer.md`](docs/desktop-viewer.md).
 
 ## Architecture
 
@@ -59,10 +64,11 @@ Rust 1.100.1, pinned in `rust-toolchain.toml`; this does not establish a
 workspace-wide minimum supported version.
 
 ```
-cargo build --release
+cargo build --locked --release
 ```
 
-Launch the desktop viewer with:
+The viewer executable is `target/release/cirrus-app.exe` (Windows release builds
+open no console window). Run it by double-clicking it, or with:
 
 ```
 cargo run --release -p cirrus-app

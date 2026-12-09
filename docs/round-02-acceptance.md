@@ -108,6 +108,25 @@ Get-Content target\acceptance\2b-orbit.json -Raw | ConvertFrom-Json |
 While the orbit runs, confirm by eye that the cloud's pixels are visible in the
 viewport; the report cannot prove that.
 
+## Release build record
+
+Status: **build recorded, launch evidence pending**. The executable was built
+but nobody has launched it or run the manual checks (Open, drag and drop,
+conversion, view controls, measurements, Save scene and reopen).
+
+| Item | Value |
+| --- | --- |
+| Command | `cargo build --locked --release -p cirrus-app` |
+| Executable | `target\release\cirrus-app.exe` (not committed) |
+| SHA256 | `1237640E35A5F800E266222BC6C0C61F5C425025B6DF10A1025B577E92A80C3E` |
+| Size | 16,178,176 bytes |
+| Base commit | `dbb76a80ed4765a1c2fe8c54040fe4a4a1df967a` plus the uncommitted `windows_subsystem` change in `crates/cirrus-app/src/main.rs`, which the handoff commit adds |
+| rustc | `rustc 1.100.1 (20ddd0171 2026-11-25)` |
+| Subsystem | Windows GUI (PE header value 2); no console window |
+
+Startup errors in the release build show a native error dialog because there
+is no console. Instructions for users are in [desktop-viewer.md](desktop-viewer.md).
+
 ## Evidence
 
 | Item | Drone octree | 2B octree |

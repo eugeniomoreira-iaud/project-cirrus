@@ -1,15 +1,36 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use clap::Parser;
 
-fn main() -> eframe::Result {
+/// A release build on Windows has no console, so startup errors would vanish.
+fn report_startup_error(message: &str) {
+    eprintln!("{message}");
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Cirrus")
+        .set_description(message)
+        .show();
+}
+
+fn main() {
     env_logger::init();
-    let launch = cirrus_app::diagnostics::LaunchOptions::parse();
+    let launch = match cirrus_app::diagnostics::LaunchOptions::try_parse() {
+        Ok(launch) => launch,
+        Err(error) => {
+            report_startup_error(&error.to_string());
+            std::process::exit(error.exit_code());
+        }
+    };
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    eframe::run_native(
+    if let Err(error) = eframe::run_native(
         "Cirrus",
         options,
         Box::new(|cc| Ok(Box::new(cirrus_app::app::CirrusApp::launch(cc, launch)))),
-    )
+    ) {
+        report_startup_error(&format!("Cirrus could not start: {error}"));
+        std::process::exit(1);
+    }
 }
