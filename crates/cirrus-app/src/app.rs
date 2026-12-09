@@ -5,7 +5,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
-use cirrus_render::{Camera, CloudKey, RenderEvent, RenderLimits, RenderStats, ViewerEngine};
+use cirrus_render::{
+    Camera, CloudKey, EdlSettings, RenderEvent, RenderLimits, RenderStats, ViewerEngine,
+};
 use eframe::egui;
 
 use crate::open_jobs::{
@@ -25,26 +27,6 @@ enum Tool {
     Transform,
     Clip,
     Inspect,
-}
-
-/// App-side stand-in for the renderer's eye-dome lighting settings.
-// TODO(edl): wire to engine: replace with `cirrus_render::EdlSettings` and hand
-// it to `ViewerEngine` next to `set_view` in `viewport::show`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct EdlSettings {
-    enabled: bool,
-    strength: f32,
-    radius: f32,
-}
-
-impl Default for EdlSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            strength: 1.0,
-            radius: 1.4,
-        }
-    }
 }
 
 pub struct CirrusApp {
@@ -588,6 +570,13 @@ impl eframe::App for CirrusApp {
             .selected()
             .filter(|cloud| cloud.view.visible)
             .map(|cloud| (pivot_world(cloud), clip_edges(cloud)));
+        if let Some(engine) = self.engine.as_mut() {
+            // The engine keeps its previous settings when these are rejected;
+            // the sliders already clamp to the valid ranges.
+            if let Err(error) = engine.set_edl(self.edl) {
+                self.transient_error = Some(error);
+            }
+        }
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
