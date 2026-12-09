@@ -52,10 +52,18 @@ Native storage: Potree 2.0 octree directory (`metadata.json`, `hierarchy.bin`,
 
 ## Building
 
-Requires stable Rust (1.85+).
+The core library declares Rust 1.85. The desktop crates and their direct graphics
+dependencies declare Rust 1.88. The current workspace lockfile is tested with
+Rust 1.98.1; this does not establish a workspace-wide minimum supported version.
 
 ```
 cargo build --release
+```
+
+Launch the desktop viewer with:
+
+```
+cargo run --release -p cirrus-app
 ```
 
 ## License

@@ -1,0 +1,113 @@
+struct Uniforms {
+    view_projection: mat4x4<f32>,
+    rotation_0: vec4<f32>,
+    rotation_1: vec4<f32>,
+    rotation_2: vec4<f32>,
+    base_relative: vec4<f32>,
+    pivot_point_size: vec4<f32>,
+    viewport: vec4<f32>,
+    uniform_color: vec4<f32>,
+    intensity_range: vec4<f32>,
+    elevation: vec4<f32>,
+    clip_min: vec4<f32>,
+    clip_max: vec4<f32>,
+    flags: vec4<u32>,
+};
+
+@group(0) @binding(0)
+var<uniform> uniforms: Uniforms;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) circle: vec2<f32>,
+    @location(1) encoded_color: vec3<f32>,
+    @location(2) local_position: vec3<f32>,
+};
+
+fn srgb_channel_to_linear(value: f32) -> f32 {
+    if value <= 0.04045 {
+        return value / 12.92;
+    }
+    return pow((value + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_to_linear(value: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_channel_to_linear(value.x),
+        srgb_channel_to_linear(value.y),
+        srgb_channel_to_linear(value.z),
+    );
+}
+
+fn elevation_gradient(value: f32) -> vec3<f32> {
+    let t = clamp(value, 0.0, 1.0);
+    return vec3<f32>(t, t * t, 1.0 - t);
+}
+
+@vertex
+fn vertex_main(
+    @builtin(vertex_index) vertex_index: u32,
+    @location(0) local_position: vec3<f32>,
+    @location(1) record_index: u32,
+    @location(2) rgb_intensity: vec4<f32>,
+) -> VertexOutput {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
+    );
+    let corner = corners[vertex_index];
+    let local_from_pivot = local_position - uniforms.pivot_point_size.xyz;
+    let rotated = vec3<f32>(
+        dot(uniforms.rotation_0.xyz, local_from_pivot),
+        dot(uniforms.rotation_1.xyz, local_from_pivot),
+        dot(uniforms.rotation_2.xyz, local_from_pivot),
+    );
+    let center_relative = uniforms.base_relative.xyz + rotated;
+    let center_clip = uniforms.view_projection * vec4<f32>(center_relative, 1.0);
+    let pixel_ndc = vec2<f32>(2.0 / uniforms.viewport.x, 2.0 / uniforms.viewport.y);
+
+    var encoded_color = uniforms.uniform_color.xyz;
+    if uniforms.flags.x == 0u && uniforms.flags.y != 0u {
+        encoded_color = rgb_intensity.xyz;
+    } else if uniforms.flags.x == 1u && uniforms.flags.z != 0u {
+        let span = uniforms.intensity_range.y - uniforms.intensity_range.x;
+        var intensity = 0.5;
+        if span > 0.0 {
+            intensity = clamp((rgb_intensity.w - uniforms.intensity_range.x) / span, 0.0, 1.0);
+        }
+        encoded_color = vec3<f32>(intensity);
+    } else if uniforms.flags.x == 2u {
+        let span = uniforms.elevation.y;
+        var elevation = 0.5;
+        if span > 0.0 {
+            elevation = clamp((center_relative.z - uniforms.elevation.x) / span, 0.0, 1.0);
+        }
+        encoded_color = elevation_gradient(elevation);
+    }
+
+    var output: VertexOutput;
+    let clip_offset = corner * (uniforms.pivot_point_size.w * 0.5) * pixel_ndc * center_clip.w;
+    output.position = vec4<f32>(center_clip.xy + clip_offset, center_clip.zw);
+    output.circle = corner;
+    output.encoded_color = encoded_color;
+    output.local_position = local_position;
+    _ = record_index;
+    return output;
+}
+
+@fragment
+fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    if dot(input.circle, input.circle) > 1.0 {
+        discard;
+    }
+    let inside = all(input.local_position >= uniforms.clip_min.xyz)
+        && all(input.local_position <= uniforms.clip_max.xyz);
+    if (uniforms.flags.w == 1u && !inside) || (uniforms.flags.w == 2u && inside) {
+        discard;
+    }
+    return vec4<f32>(srgb_to_linear(clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+}

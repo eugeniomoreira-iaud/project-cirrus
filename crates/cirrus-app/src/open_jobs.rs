@@ -1,0 +1,1709 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use cirrus_core::convert::{CancelToken, Progress};
+use cirrus_core::format::metadata::Metadata;
+use cirrus_core::{ConvertOptions, Octree};
+use cirrus_render::{CloudKey, RenderEvent};
+
+use crate::scene::SourceIdentity;
+
+const REQUEST_QUEUE_CAPACITY: usize = 32;
+const TERMINAL_QUEUE_CAPACITY: usize = 1;
+const MAX_EVENTS_PER_POLL: usize = 16;
+pub const DEFAULT_CONVERSION_MEMORY_BUDGET: u64 = 8 * 1024 * 1024 * 1024;
+pub const DEFAULT_CONVERSION_THREADS: usize = 4;
+
+#[derive(Clone, Debug)]
+pub enum OpenRequest {
+    Existing(PathBuf),
+    Source {
+        input: PathBuf,
+        output: Option<PathBuf>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenErrorKind {
+    UnsupportedInput,
+    MissingPath,
+    DestinationDenied,
+    CorruptCache,
+    MemoryAdmission,
+    BusyPath,
+    Worker,
+    Render,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpenError {
+    pub cloud: Option<CloudKey>,
+    pub kind: OpenErrorKind,
+    pub message: String,
+    pub retryable: bool,
+}
+
+pub struct OpenResult {
+    pub key: CloudKey,
+    pub metadata: Metadata,
+    pub original_input: PathBuf,
+    pub output_path: PathBuf,
+    pub source_identity: SourceIdentity,
+    pub octree: Arc<Octree>,
+}
+
+#[allow(clippy::large_enum_variant)]
+pub enum OpenJobEvent {
+    Progress {
+        job: u64,
+        fraction: f32,
+        message: String,
+    },
+    Ready {
+        job: u64,
+        result: OpenResult,
+    },
+    Failed {
+        job: u64,
+        error: OpenError,
+    },
+    Cancelled {
+        job: u64,
+    },
+}
+
+struct JobState {
+    key: CloudKey,
+    cancel: CancelToken,
+}
+
+struct WorkerRequest {
+    job: u64,
+    key: CloudKey,
+    request: OpenRequest,
+    memory_budget: u64,
+    threads: usize,
+    force: bool,
+    cancel: CancelToken,
+}
+
+enum WorkerTerminal {
+    Ready { job: u64, result: Box<OpenResult> },
+    Failed { job: u64, error: OpenError },
+    Cancelled { job: u64, key: CloudKey },
+}
+
+struct ProgressUpdate {
+    job: u64,
+    key: CloudKey,
+    fraction: f32,
+    message: String,
+}
+
+/// A rebuild that waits until every closed reader of its output is gone.
+///
+/// `awaiting` holds the keys still owed a worker terminal or a renderer
+/// `Detached` event. The forced conversion is sent to the worker only once
+/// that set is empty and the rebuild itself was not cancelled meanwhile.
+struct PendingRebuild {
+    key: CloudKey,
+    source: PathBuf,
+    output: PathBuf,
+    cancel: CancelToken,
+    awaiting: HashSet<CloudKey>,
+}
+
+#[derive(Default)]
+struct PathLeases {
+    entries: Vec<PathLease>,
+}
+
+struct PathLease {
+    path: PathBuf,
+    readers: HashSet<CloudKey>,
+    opening_readers: HashSet<u64>,
+    writer: Option<u64>,
+}
+
+impl PathLeases {
+    fn acquire_read(&mut self, path: PathBuf, job: u64, key: CloudKey) -> Result<(), OpenError> {
+        let conflict = self.entries.iter().any(|lease| {
+            paths_overlap(&lease.path, &path) && (lease.path != path || lease.writer.is_some())
+        });
+        if conflict {
+            return Err(busy_path_error(key, &path));
+        }
+        if let Some(lease) = self.entries.iter_mut().find(|lease| lease.path == path) {
+            lease.opening_readers.insert(job);
+        } else {
+            self.entries.push(PathLease {
+                path,
+                readers: HashSet::new(),
+                opening_readers: HashSet::from([job]),
+                writer: None,
+            });
+        }
+        Ok(())
+    }
+
+    fn acquire_write(&mut self, path: PathBuf, job: u64, key: CloudKey) -> Result<(), OpenError> {
+        if self.entries.iter().any(|lease| {
+            paths_overlap(&lease.path, &path)
+                && (!lease.readers.is_empty()
+                    || !lease.opening_readers.is_empty()
+                    || lease.writer.is_some())
+        }) {
+            return Err(busy_path_error(key, &path));
+        }
+        self.entries.push(PathLease {
+            path,
+            readers: HashSet::new(),
+            opening_readers: HashSet::new(),
+            writer: Some(job),
+        });
+        Ok(())
+    }
+
+    fn transfer_to_reader(&mut self, job: u64, key: CloudKey) {
+        let lease = self
+            .entries
+            .iter_mut()
+            .find(|lease| lease.writer == Some(job) || lease.opening_readers.contains(&job))
+            .expect("open job owns a path lease");
+        lease.opening_readers.remove(&job);
+        if lease.writer == Some(job) {
+            lease.writer = None;
+        }
+        lease.readers.insert(key);
+    }
+
+    fn release_job(&mut self, job: u64) {
+        for lease in &mut self.entries {
+            lease.opening_readers.remove(&job);
+            if lease.writer == Some(job) {
+                lease.writer = None;
+            }
+        }
+        self.remove_empty();
+    }
+
+    fn release_reader(&mut self, key: CloudKey) {
+        for lease in &mut self.entries {
+            lease.readers.remove(&key);
+        }
+        self.remove_empty();
+    }
+
+    fn remove_empty(&mut self) {
+        self.entries.retain(|lease| {
+            !lease.readers.is_empty() || !lease.opening_readers.is_empty() || lease.writer.is_some()
+        });
+    }
+}
+
+/// Reports whether two normalized lease keys name the same path or nest.
+///
+/// Callers pass keys built by `platform_path_key` from canonicalized paths,
+/// never raw user strings, so a prefix match is a genuine ancestor relation.
+pub fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+#[cfg(test)]
+struct CompletionGate {
+    reached: SyncSender<u64>,
+    release: Receiver<()>,
+}
+
+#[derive(Default)]
+struct WorkerHooks {
+    #[cfg(test)]
+    completion_gate: Option<CompletionGate>,
+    #[cfg(test)]
+    error_gate: Option<CompletionGate>,
+    #[cfg(test)]
+    conversion_gate: Option<CompletionGate>,
+    #[cfg(test)]
+    terminal_sent: Option<SyncSender<u64>>,
+}
+
+impl WorkerHooks {
+    fn before_error_terminal(&mut self, _job: u64) {
+        #[cfg(test)]
+        if let Some(gate) = self.error_gate.take() {
+            let _ = gate.reached.send(_job);
+            let _ = gate.release.recv();
+        }
+    }
+
+    fn before_conversion(&mut self, _job: u64) {
+        #[cfg(test)]
+        if let Some(gate) = self.conversion_gate.take() {
+            let _ = gate.reached.send(_job);
+            let _ = gate.release.recv();
+        }
+    }
+
+    fn before_terminal_send(&mut self, _job: u64) {
+        #[cfg(test)]
+        if let Some(gate) = self.completion_gate.take() {
+            let _ = gate.reached.send(_job);
+            let _ = gate.release.recv();
+        }
+    }
+
+    fn after_terminal_send(&mut self, _job: u64) {
+        #[cfg(test)]
+        if let Some(sent) = self.terminal_sent.take() {
+            let _ = sent.send(_job);
+        }
+    }
+}
+
+pub struct OpenManager {
+    request_sender: Option<SyncSender<WorkerRequest>>,
+    terminal_receiver: Receiver<WorkerTerminal>,
+    progress: Arc<Mutex<Option<ProgressUpdate>>>,
+    live_keys: Arc<Mutex<HashSet<CloudKey>>>,
+    leases: Arc<Mutex<PathLeases>>,
+    jobs: HashMap<u64, JobState>,
+    rebuilds: HashMap<u64, PendingRebuild>,
+    detach_requests: Vec<CloudKey>,
+    next_job: u64,
+    next_cloud: u64,
+    worker_error: Option<String>,
+    _worker: Option<JoinHandle<()>>,
+    pub conversion_memory_budget: u64,
+    pub conversion_threads: usize,
+}
+
+impl Default for OpenManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OpenManager {
+    pub fn new() -> Self {
+        Self::new_with_hooks(WorkerHooks::default())
+    }
+
+    #[cfg(test)]
+    fn with_completion_gate(reached: SyncSender<u64>, release: Receiver<()>) -> Self {
+        Self::new_with_hooks(WorkerHooks {
+            completion_gate: Some(CompletionGate { reached, release }),
+            ..WorkerHooks::default()
+        })
+    }
+
+    #[cfg(test)]
+    fn with_error_gate(reached: SyncSender<u64>, release: Receiver<()>) -> Self {
+        Self::new_with_hooks(WorkerHooks {
+            error_gate: Some(CompletionGate { reached, release }),
+            ..WorkerHooks::default()
+        })
+    }
+
+    #[cfg(test)]
+    fn with_conversion_gate(reached: SyncSender<u64>, release: Receiver<()>) -> Self {
+        Self::new_with_hooks(WorkerHooks {
+            conversion_gate: Some(CompletionGate { reached, release }),
+            ..WorkerHooks::default()
+        })
+    }
+
+    #[cfg(test)]
+    fn with_buffered_terminal_gate(
+        reached: SyncSender<u64>,
+        release: Receiver<()>,
+        terminal_sent: SyncSender<u64>,
+    ) -> Self {
+        Self::new_with_hooks(WorkerHooks {
+            completion_gate: Some(CompletionGate { reached, release }),
+            terminal_sent: Some(terminal_sent),
+            ..WorkerHooks::default()
+        })
+    }
+
+    fn new_with_hooks(hooks: WorkerHooks) -> Self {
+        let (request_sender, request_receiver) = mpsc::sync_channel(REQUEST_QUEUE_CAPACITY);
+        let (terminal_sender, terminal_receiver) = mpsc::sync_channel(TERMINAL_QUEUE_CAPACITY);
+        let progress = Arc::new(Mutex::new(None));
+        let live_keys = Arc::new(Mutex::new(HashSet::new()));
+        let leases = Arc::new(Mutex::new(PathLeases::default()));
+        let worker_progress = Arc::clone(&progress);
+        let worker_live_keys = Arc::clone(&live_keys);
+        let worker_leases = Arc::clone(&leases);
+        let spawn = std::thread::Builder::new()
+            .name("cirrus-open-worker".to_owned())
+            .spawn(move || {
+                worker_loop(
+                    request_receiver,
+                    terminal_sender,
+                    worker_progress,
+                    worker_live_keys,
+                    worker_leases,
+                    hooks,
+                );
+            });
+        let (worker, worker_error, sender) = match spawn {
+            Ok(handle) => (Some(handle), None, Some(request_sender)),
+            Err(error) => (
+                None,
+                Some(format!("Could not start opening worker: {error}")),
+                None,
+            ),
+        };
+        Self {
+            request_sender: sender,
+            terminal_receiver,
+            progress,
+            live_keys,
+            leases,
+            jobs: HashMap::new(),
+            rebuilds: HashMap::new(),
+            detach_requests: Vec::new(),
+            next_job: 0,
+            next_cloud: 0,
+            worker_error,
+            _worker: worker,
+            conversion_memory_budget: DEFAULT_CONVERSION_MEMORY_BUDGET,
+            conversion_threads: DEFAULT_CONVERSION_THREADS,
+        }
+    }
+
+    pub fn submit(&mut self, request: OpenRequest) -> Result<u64, OpenError> {
+        let job = self.next_job.checked_add(1).ok_or_else(|| OpenError {
+            cloud: None,
+            kind: OpenErrorKind::Worker,
+            message: "Open job identifiers are exhausted".to_owned(),
+            retryable: false,
+        })?;
+        let cloud_id = self.next_cloud.checked_add(1).ok_or_else(|| OpenError {
+            cloud: None,
+            kind: OpenErrorKind::Worker,
+            message: "Cloud identifiers are exhausted".to_owned(),
+            retryable: false,
+        })?;
+        self.next_job = job;
+        self.next_cloud = cloud_id;
+        let key = CloudKey {
+            id: cloud_id,
+            generation: 1,
+        };
+        if let Some(message) = &self.worker_error {
+            return Err(OpenError {
+                cloud: Some(key),
+                kind: OpenErrorKind::Worker,
+                message: message.clone(),
+                retryable: true,
+            });
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.live_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(key);
+        self.jobs.insert(
+            job,
+            JobState {
+                key,
+                cancel: Arc::clone(&cancel),
+            },
+        );
+        self.send_request(WorkerRequest {
+            job,
+            key,
+            request,
+            memory_budget: self.conversion_memory_budget,
+            threads: self.conversion_threads.max(1),
+            force: false,
+            cancel,
+        })?;
+        Ok(job)
+    }
+
+    fn send_request(&mut self, request: WorkerRequest) -> Result<(), OpenError> {
+        let job = request.job;
+        let key = request.key;
+        let send = self
+            .request_sender
+            .as_ref()
+            .expect("worker error checked above")
+            .try_send(request);
+        if let Err(error) = send {
+            self.jobs.remove(&job);
+            self.live_keys
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .remove(&key);
+            return Err(match error {
+                TrySendError::Full(_) => OpenError {
+                    cloud: Some(key),
+                    kind: OpenErrorKind::BusyPath,
+                    message: format!(
+                        "Opening queue is full (one active job and {REQUEST_QUEUE_CAPACITY} queued)"
+                    ),
+                    retryable: true,
+                },
+                TrySendError::Disconnected(_) => OpenError {
+                    cloud: Some(key),
+                    kind: OpenErrorKind::Worker,
+                    message: "Opening worker stopped unexpectedly".to_owned(),
+                    retryable: true,
+                },
+            });
+        }
+        Ok(())
+    }
+
+    /// Closes every cloud mapping `key`'s cache, then rebuilds that cache from
+    /// `source` into `output` once all of them are gone.
+    ///
+    /// The rebuilt cloud reuses `key.id` with the next generation. The forced
+    /// conversion starts only after each closed reader has been acknowledged
+    /// by a worker terminal or a renderer `Detached` event, and a rebuild that
+    /// is cancelled while waiting is reported as `Cancelled` without running.
+    pub fn request_rebuild(
+        &mut self,
+        key: CloudKey,
+        source: PathBuf,
+        output: PathBuf,
+    ) -> Result<u64, OpenError> {
+        let job = self.next_job.checked_add(1).ok_or_else(|| OpenError {
+            cloud: Some(key),
+            kind: OpenErrorKind::Worker,
+            message: "Open job identifiers are exhausted".to_owned(),
+            retryable: false,
+        })?;
+        let generation = key.generation.checked_add(1).ok_or_else(|| OpenError {
+            cloud: Some(key),
+            kind: OpenErrorKind::Worker,
+            message: "Cloud generations are exhausted".to_owned(),
+            retryable: false,
+        })?;
+        if let Some(message) = &self.worker_error {
+            return Err(OpenError {
+                cloud: Some(key),
+                kind: OpenErrorKind::Worker,
+                message: message.clone(),
+                retryable: true,
+            });
+        }
+        let (sharing, opening) = {
+            let leases = self
+                .leases
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let Some(mapped) = leases
+                .entries
+                .iter()
+                .find(|lease| lease.readers.contains(&key))
+            else {
+                return Err(OpenError {
+                    cloud: Some(key),
+                    kind: OpenErrorKind::BusyPath,
+                    message: format!(
+                        "{} is not mapped by the selected cloud; wait for it to finish opening",
+                        output.display()
+                    ),
+                    retryable: true,
+                });
+            };
+            let overlapping = leases
+                .entries
+                .iter()
+                .filter(|lease| paths_overlap(&lease.path, &mapped.path));
+            let sharing = overlapping
+                .clone()
+                .flat_map(|lease| lease.readers.iter().copied())
+                .collect::<Vec<_>>();
+            let opening = overlapping
+                .flat_map(|lease| lease.opening_readers.iter().copied())
+                .collect::<Vec<_>>();
+            (sharing, opening)
+        };
+        self.next_job = job;
+        let mut awaiting = self.close_keys(&sharing);
+        for opening_job in opening {
+            if let Some(state) = self.jobs.get(&opening_job) {
+                awaiting.insert(state.key);
+                self.cancel(opening_job);
+            }
+        }
+        let rebuilt = CloudKey {
+            id: key.id,
+            generation,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.live_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(rebuilt);
+        self.jobs.insert(
+            job,
+            JobState {
+                key: rebuilt,
+                cancel: Arc::clone(&cancel),
+            },
+        );
+        self.rebuilds.insert(
+            job,
+            PendingRebuild {
+                key: rebuilt,
+                source,
+                output,
+                cancel,
+                awaiting,
+            },
+        );
+        Ok(job)
+    }
+
+    /// Invalidates `keys` and returns the ones whose release is still owed.
+    ///
+    /// A key with an unfinished job is cancelled and settles through its
+    /// worker terminal. A key without one was handed to the renderer, so a
+    /// detach request is queued and its `Detached` event settles it.
+    fn close_keys(&mut self, keys: &[CloudKey]) -> HashSet<CloudKey> {
+        let mut live_keys = self
+            .live_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut awaiting = HashSet::new();
+        for &key in keys {
+            live_keys.remove(&key);
+            let mut opening = false;
+            for state in self.jobs.values().filter(|state| state.key == key) {
+                state.cancel.store(true, Ordering::Release);
+                opening = true;
+            }
+            if !opening {
+                self.detach_requests.push(key);
+            }
+            awaiting.insert(key);
+        }
+        awaiting
+    }
+
+    fn acknowledge(&mut self, key: CloudKey) {
+        for rebuild in self.rebuilds.values_mut() {
+            rebuild.awaiting.remove(&key);
+        }
+    }
+
+    fn dispatch_rebuilds(&mut self, events: &mut Vec<OpenJobEvent>) {
+        let mut ready = self
+            .rebuilds
+            .iter()
+            .filter(|(_, rebuild)| rebuild.awaiting.is_empty())
+            .map(|(job, _)| *job)
+            .collect::<Vec<_>>();
+        ready.sort_unstable();
+        for job in ready {
+            let rebuild = self.rebuilds.remove(&job).expect("listed above");
+            let mut live_keys = self
+                .live_keys
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if !live_keys.contains(&rebuild.key) || rebuild.cancel.load(Ordering::Acquire) {
+                live_keys.remove(&rebuild.key);
+                drop(live_keys);
+                self.jobs.remove(&job);
+                events.push(OpenJobEvent::Cancelled { job });
+                continue;
+            }
+            drop(live_keys);
+            let request = WorkerRequest {
+                job,
+                key: rebuild.key,
+                request: OpenRequest::Source {
+                    input: rebuild.source,
+                    output: Some(rebuild.output),
+                },
+                memory_budget: self.conversion_memory_budget,
+                threads: self.conversion_threads.max(1),
+                force: true,
+                cancel: rebuild.cancel,
+            };
+            if let Err(error) = self.send_request(request) {
+                events.push(OpenJobEvent::Failed { job, error });
+            }
+        }
+    }
+
+    pub fn take_detach_requests(&mut self) -> Vec<CloudKey> {
+        std::mem::take(&mut self.detach_requests)
+    }
+
+    pub fn poll(&mut self) -> Vec<OpenJobEvent> {
+        let mut events = Vec::with_capacity(MAX_EVENTS_PER_POLL);
+        if let Some(progress) = self
+            .progress
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+        {
+            if self
+                .live_keys
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .contains(&progress.key)
+            {
+                events.push(OpenJobEvent::Progress {
+                    job: progress.job,
+                    fraction: progress.fraction,
+                    message: progress.message,
+                });
+            }
+        }
+        while events.len() < MAX_EVENTS_PER_POLL {
+            let terminal = match self.terminal_receiver.try_recv() {
+                Ok(terminal) => terminal,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            };
+            match terminal {
+                WorkerTerminal::Ready { job, result } => {
+                    self.jobs.remove(&job);
+                    let live = self
+                        .live_keys
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .contains(&result.key);
+                    if live {
+                        events.push(OpenJobEvent::Ready {
+                            job,
+                            result: *result,
+                        });
+                    } else {
+                        let key = result.key;
+                        drop(result);
+                        self.leases
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .release_reader(key);
+                        self.acknowledge(key);
+                        events.push(OpenJobEvent::Cancelled { job });
+                    }
+                }
+                WorkerTerminal::Failed { job, error } => {
+                    let state = self.jobs.remove(&job);
+                    let live = state.as_ref().is_some_and(|state| {
+                        self.live_keys
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .remove(&state.key)
+                    });
+                    self.leases
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .release_job(job);
+                    if let Some(state) = state {
+                        self.acknowledge(state.key);
+                    }
+                    if live {
+                        events.push(OpenJobEvent::Failed { job, error });
+                    } else {
+                        events.push(OpenJobEvent::Cancelled { job });
+                    }
+                }
+                WorkerTerminal::Cancelled { job, key } => {
+                    self.jobs.remove(&job);
+                    self.live_keys
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .remove(&key);
+                    let mut leases = self
+                        .leases
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    leases.release_job(job);
+                    leases.release_reader(key);
+                    drop(leases);
+                    self.acknowledge(key);
+                    events.push(OpenJobEvent::Cancelled { job });
+                }
+            }
+        }
+        self.dispatch_rebuilds(&mut events);
+        events
+    }
+
+    pub fn cancel(&mut self, job: u64) {
+        let Some(state) = self.jobs.get(&job) else {
+            return;
+        };
+        self.live_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&state.key);
+        state.cancel.store(true, Ordering::Release);
+    }
+
+    pub fn close_cloud(&mut self, key: CloudKey) {
+        self.close_keys(&[key]);
+    }
+
+    pub fn accept_render_event(&mut self, event: &RenderEvent) {
+        if let RenderEvent::Detached(key) = event {
+            self.leases
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .release_reader(*key);
+            self.acknowledge(*key);
+        }
+    }
+
+    pub fn has_pending_jobs(&self) -> bool {
+        !self.jobs.is_empty()
+    }
+}
+
+impl Drop for OpenManager {
+    fn drop(&mut self) {
+        self.request_sender.take();
+        let mut live_keys = self
+            .live_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for state in self.jobs.values() {
+            live_keys.remove(&state.key);
+        }
+        drop(live_keys);
+        for state in self.jobs.values() {
+            state.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
+fn worker_loop(
+    requests: Receiver<WorkerRequest>,
+    terminals: SyncSender<WorkerTerminal>,
+    progress: Arc<Mutex<Option<ProgressUpdate>>>,
+    live_keys: Arc<Mutex<HashSet<CloudKey>>>,
+    leases: Arc<Mutex<PathLeases>>,
+    mut hooks: WorkerHooks,
+) {
+    while let Ok(request) = requests.recv() {
+        let terminal = run_request(&request, &progress, &live_keys, &leases, &mut hooks);
+        hooks.before_terminal_send(request.job);
+        if terminals.send(terminal).is_err() {
+            break;
+        }
+        hooks.after_terminal_send(request.job);
+    }
+}
+
+fn run_request(
+    request: &WorkerRequest,
+    progress: &Arc<Mutex<Option<ProgressUpdate>>>,
+    live_keys: &Arc<Mutex<HashSet<CloudKey>>>,
+    leases: &Arc<Mutex<PathLeases>>,
+    hooks: &mut WorkerHooks,
+) -> WorkerTerminal {
+    if cancelled_or_dead(request, live_keys) {
+        return WorkerTerminal::Cancelled {
+            job: request.job,
+            key: request.key,
+        };
+    }
+    let opened = match &request.request {
+        OpenRequest::Existing(input) => open_existing(request, input, leases),
+        OpenRequest::Source { input, output } => {
+            open_source(request, input, output.as_deref(), progress, leases, hooks)
+        }
+    };
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            hooks.before_error_terminal(request.job);
+            leases
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .release_job(request.job);
+            if cancelled_or_dead(request, live_keys) {
+                return WorkerTerminal::Cancelled {
+                    job: request.job,
+                    key: request.key,
+                };
+            }
+            return WorkerTerminal::Failed {
+                job: request.job,
+                error,
+            };
+        }
+    };
+    if cancelled_or_dead(request, live_keys) {
+        drop(opened.octree);
+        leases
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .release_job(request.job);
+        return WorkerTerminal::Cancelled {
+            job: request.job,
+            key: request.key,
+        };
+    }
+    leases
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .transfer_to_reader(request.job, request.key);
+    WorkerTerminal::Ready {
+        job: request.job,
+        result: Box::new(opened),
+    }
+}
+
+fn cancelled_or_dead(request: &WorkerRequest, live_keys: &Arc<Mutex<HashSet<CloudKey>>>) -> bool {
+    request.cancel.load(Ordering::Acquire)
+        || !live_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .contains(&request.key)
+}
+
+fn open_existing(
+    request: &WorkerRequest,
+    input: &Path,
+    leases: &Arc<Mutex<PathLeases>>,
+) -> Result<OpenResult, OpenError> {
+    let output = octree_directory(input).map_err(|message| OpenError {
+        cloud: Some(request.key),
+        kind: OpenErrorKind::UnsupportedInput,
+        message,
+        retryable: false,
+    })?;
+    let output = std::fs::canonicalize(&output)
+        .map_err(|error| classify_io(error, request.key, input, false))?;
+    let lease_path = platform_path_key(lexically_normalize(output.clone()));
+    leases
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .acquire_read(lease_path, request.job, request.key)?;
+    let octree = Octree::open(&output)
+        .map_err(|error| classify_core(error, request.key, input, &output, false))?;
+    let metadata = octree.metadata().clone();
+    let source_identity = SourceIdentity::from_cache(&output)
+        .map_err(|error| classify_core(error, request.key, input, &output, false))?;
+    Ok(OpenResult {
+        key: request.key,
+        metadata,
+        original_input: input.to_path_buf(),
+        output_path: output,
+        source_identity,
+        octree: Arc::new(octree),
+    })
+}
+
+fn open_source(
+    request: &WorkerRequest,
+    input: &Path,
+    explicit_output: Option<&Path>,
+    progress_slot: &Arc<Mutex<Option<ProgressUpdate>>>,
+    leases: &Arc<Mutex<PathLeases>>,
+    hooks: &mut WorkerHooks,
+) -> Result<OpenResult, OpenError> {
+    if !supported_source(input) {
+        return Err(OpenError {
+            cloud: Some(request.key),
+            kind: OpenErrorKind::UnsupportedInput,
+            message: format!(
+                "Unsupported input {}. Choose a LAS, LAZ, E57, or PLY file",
+                input.display()
+            ),
+            retryable: false,
+        });
+    }
+    let output = explicit_output
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| cirrus_core::convert::cache::octree_path_for(input));
+    let lease_path = canonical_path_for_lease(&output)
+        .map_err(|error| classify_io(error, request.key, &output, true))?;
+    leases
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .acquire_write(lease_path, request.job, request.key)?;
+    let options = ConvertOptions {
+        inputs: vec![input.to_path_buf()],
+        output: output.clone(),
+        spacing: None,
+        memory_budget: Some(request.memory_budget),
+        threads: Some(request.threads),
+        force: request.force,
+    };
+    let update_progress = |update: Progress| {
+        let fraction = if update.total == 0 {
+            0.0
+        } else {
+            (update.done as f64 / update.total as f64).clamp(0.0, 1.0) as f32
+        };
+        *progress_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(ProgressUpdate {
+            job: request.job,
+            key: request.key,
+            fraction,
+            message: format!("{:?}: {} of {}", update.pass, update.done, update.total),
+        });
+    };
+    hooks.before_conversion(request.job);
+    let octree = cirrus_core::convert::cache::open_or_convert(
+        input,
+        Some(options),
+        &update_progress,
+        &request.cancel,
+    )
+    .map_err(|error| classify_core(error, request.key, input, &output, true))?;
+    let metadata = octree.metadata().clone();
+    let source_identity = SourceIdentity::from_cache(&output)
+        .map_err(|error| classify_core(error, request.key, input, &output, true))?;
+    let output_path = std::fs::canonicalize(&output)
+        .map_err(|error| classify_io(error, request.key, &output, true))?;
+    Ok(OpenResult {
+        key: request.key,
+        metadata,
+        original_input: input.to_path_buf(),
+        output_path,
+        source_identity,
+        octree: Arc::new(octree),
+    })
+}
+
+fn octree_directory(path: &Path) -> Result<PathBuf, String> {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("metadata.json"))
+    {
+        return path
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "metadata.json has no parent directory".to_owned());
+    }
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("octree"))
+    {
+        return Ok(path.to_path_buf());
+    }
+    Err(format!(
+        "{} is not an .octree directory or metadata.json",
+        path.display()
+    ))
+}
+
+fn supported_source(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "las" | "laz" | "e57" | "ply"
+            )
+        })
+}
+
+fn canonical_path_for_lease(path: &Path) -> std::io::Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    for ancestor in absolute.ancestors() {
+        match std::fs::canonicalize(ancestor) {
+            Ok(existing) => {
+                let suffix = absolute
+                    .strip_prefix(ancestor)
+                    .expect("ancestor comes from this path");
+                return Ok(platform_path_key(lexically_normalize(
+                    existing.join(suffix),
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!("no existing parent for {}", path.display()),
+    ))
+}
+
+fn lexically_normalize(path: PathBuf) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    normalized
+}
+
+#[cfg(windows)]
+fn platform_path_key(path: PathBuf) -> PathBuf {
+    let mut normalized = path.to_string_lossy().replace('/', "\\");
+    if let Some(rest) = normalized.strip_prefix("\\\\?\\UNC\\") {
+        normalized = format!("\\\\{rest}");
+    } else if let Some(rest) = normalized.strip_prefix("\\\\?\\") {
+        normalized = rest.to_owned();
+    }
+    PathBuf::from(normalized.to_lowercase())
+}
+
+#[cfg(not(windows))]
+fn platform_path_key(path: PathBuf) -> PathBuf {
+    path
+}
+
+fn busy_path_error(key: CloudKey, path: &Path) -> OpenError {
+    OpenError {
+        cloud: Some(key),
+        kind: OpenErrorKind::BusyPath,
+        message: format!(
+            "{} overlaps a cache currently being opened or displayed",
+            path.display()
+        ),
+        retryable: true,
+    }
+}
+
+fn classify_io(error: std::io::Error, key: CloudKey, path: &Path, destination: bool) -> OpenError {
+    let (kind, retryable, action) = match error.kind() {
+        std::io::ErrorKind::NotFound => (OpenErrorKind::MissingPath, true, "Check the path"),
+        std::io::ErrorKind::PermissionDenied if destination => {
+            (OpenErrorKind::DestinationDenied, true, "Choose destination")
+        }
+        _ => (OpenErrorKind::Worker, true, "Try again"),
+    };
+    OpenError {
+        cloud: Some(key),
+        kind,
+        message: format!("{}: {error}. {action}", path.display()),
+        retryable,
+    }
+}
+
+fn classify_core(
+    error: cirrus_core::Error,
+    key: CloudKey,
+    input: &Path,
+    output: &Path,
+    converting: bool,
+) -> OpenError {
+    let (kind, retryable, message) = match &error {
+        cirrus_core::Error::Cancelled => (
+            OpenErrorKind::Worker,
+            false,
+            format!("Opening {} was cancelled", input.display()),
+        ),
+        cirrus_core::Error::OutOfMemory { .. } => (
+            OpenErrorKind::MemoryAdmission,
+            true,
+            format!("Could not convert {}: {error}", input.display()),
+        ),
+        cirrus_core::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound => (
+            OpenErrorKind::MissingPath,
+            true,
+            format!("Could not open {}: {error}", input.display()),
+        ),
+        cirrus_core::Error::Io(io)
+            if converting && io.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            (
+                OpenErrorKind::DestinationDenied,
+                true,
+                format!(
+                    "Could not write {}: {error}. Choose destination",
+                    output.display()
+                ),
+            )
+        }
+        cirrus_core::Error::Source { detail, .. } if detail.contains("unsupported extension") => (
+            OpenErrorKind::UnsupportedInput,
+            false,
+            format!("Unsupported input {}: {error}", input.display()),
+        ),
+        cirrus_core::Error::Format { .. } if !converting => (
+            OpenErrorKind::CorruptCache,
+            false,
+            format!("Could not open cache {}: {error}", output.display()),
+        ),
+        _ => (
+            OpenErrorKind::Worker,
+            true,
+            format!("Could not open {}: {error}", input.display()),
+        ),
+    };
+    OpenError {
+        cloud: Some(key),
+        kind,
+        message,
+        retryable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use cirrus_core::Aabb;
+    use cirrus_render::{Camera, CloudKey, ColorMode, RenderEvent, RenderLimits, ViewerEngine};
+
+    use super::{paths_overlap, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest, OpenResult};
+    use crate::test_support::{write_test_octree, write_test_ply};
+
+    #[test]
+    fn ownership_conflicts_in_both_ancestor_directions() {
+        let a = Path::new("cache/a.octree");
+        assert!(paths_overlap(a, a));
+        assert!(paths_overlap(a, Path::new("cache")));
+        assert!(paths_overlap(a, Path::new("cache/a.octree/nested")));
+        assert!(!paths_overlap(a, Path::new("cache/ab.octree")));
+    }
+
+    fn wait_for_terminal(manager: &mut OpenManager, job: u64) -> OpenJobEvent {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(event) = manager.poll().into_iter().find(|event| match event {
+                OpenJobEvent::Progress { .. } => false,
+                OpenJobEvent::Ready { job: found, .. }
+                | OpenJobEvent::Failed { job: found, .. }
+                | OpenJobEvent::Cancelled { job: found } => *found == job,
+            }) {
+                return event;
+            }
+            assert!(Instant::now() < deadline, "open job timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn existing_cache_opens_after_original_input_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("removed.ply");
+        std::fs::write(&source, b"source").unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, Some(&source));
+        std::fs::remove_file(source).unwrap();
+        let mut manager = OpenManager::new();
+
+        let metadata_path = output.join("metadata.json");
+        let job = manager
+            .submit(OpenRequest::Existing(metadata_path.clone()))
+            .unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("existing cache did not open");
+        };
+
+        assert_eq!(result.output_path, output.canonicalize().unwrap());
+        assert_eq!(result.original_input, metadata_path);
+        assert_eq!(result.metadata.points, 1);
+        assert!(result.source_identity.matches_disk());
+    }
+
+    #[test]
+    fn source_conversion_uses_the_default_cache_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.ply");
+        write_test_ply(&source);
+        let expected_output = dir.path().join("source.octree");
+        let mut manager = OpenManager::new();
+
+        let job = manager
+            .submit(OpenRequest::Source {
+                input: source.clone(),
+                output: None,
+            })
+            .unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("source did not convert");
+        };
+
+        assert_eq!(result.original_input, source);
+        assert_eq!(result.output_path, expected_output.canonicalize().unwrap());
+        assert_eq!(result.metadata.points, 1);
+    }
+
+    #[test]
+    fn cancelled_late_ready_is_dropped_before_its_path_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, None);
+        let source = dir.path().join("replacement.ply");
+        write_test_ply(&source);
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_completion_gate(reached_sender, release_receiver);
+
+        let cancelled = manager
+            .submit(OpenRequest::Existing(output.clone()))
+            .unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        manager.cancel(cancelled);
+        release_sender.send(()).unwrap();
+        assert!(matches!(
+            wait_for_terminal(&mut manager, cancelled),
+            OpenJobEvent::Cancelled { .. }
+        ));
+
+        let replacement = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(output),
+            })
+            .unwrap();
+        assert!(matches!(
+            wait_for_terminal(&mut manager, replacement),
+            OpenJobEvent::Ready { .. }
+        ));
+    }
+
+    #[test]
+    fn non_worker_failure_after_cancellation_is_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.octree");
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_error_gate(reached_sender, release_receiver);
+
+        let job = manager.submit(OpenRequest::Existing(missing)).unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        manager.cancel(job);
+        release_sender.send(()).unwrap();
+
+        assert!(matches!(
+            wait_for_terminal(&mut manager, job),
+            OpenJobEvent::Cancelled { .. }
+        ));
+    }
+
+    #[test]
+    fn buffered_failure_is_suppressed_after_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.octree");
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let (sent_sender, sent_receiver) = mpsc::sync_channel(0);
+        let mut manager =
+            OpenManager::with_buffered_terminal_gate(reached_sender, release_receiver, sent_sender);
+
+        let job = manager.submit(OpenRequest::Existing(missing)).unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        release_sender.send(()).unwrap();
+        sent_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        manager.cancel(job);
+
+        assert!(matches!(
+            wait_for_terminal(&mut manager, job),
+            OpenJobEvent::Cancelled { .. }
+        ));
+    }
+
+    #[test]
+    fn ready_result_transfers_one_octree_owner_to_attachment() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, None);
+        let mut manager = OpenManager::new();
+        let job = manager.submit(OpenRequest::Existing(output)).unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("existing cache did not open");
+        };
+
+        let key = result.key;
+        let (cloud, octree) = crate::scene::into_cloud_state(result);
+        assert_eq!(cloud.key, key);
+        assert!(cloud.view.visible);
+        assert_eq!(cloud.view.clip, None);
+        assert_eq!(cloud.view.point_size, 2.0);
+        assert_eq!(cloud.view.color, ColorMode::Rgb);
+        assert_eq!(cloud.view.transform.translation, glam::DVec3::ZERO);
+        assert_eq!(cloud.view.transform.rotation, glam::DQuat::IDENTITY);
+        assert_eq!(cloud.view.transform.pivot, glam::DVec3::splat(0.5));
+        assert_eq!(Arc::strong_count(&octree), 1);
+
+        manager.close_cloud(key);
+        drop(octree);
+        manager.accept_render_event(&RenderEvent::Detached(key));
+    }
+
+    #[test]
+    fn mapped_cache_blocks_overlapping_source_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, None);
+        let source = dir.path().join("replacement.ply");
+        write_test_ply(&source);
+        let mut manager = OpenManager::new();
+        let open = manager
+            .submit(OpenRequest::Existing(output.clone()))
+            .unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, open) else {
+            panic!("existing cache did not open");
+        };
+
+        let outputs = [
+            output.join("nested.octree"),
+            dir.path().to_path_buf(),
+            dir.path()
+                .join("missing-parent")
+                .join("..")
+                .join("cached.octree"),
+        ];
+        for conflicting_output in outputs {
+            let conflicting = manager
+                .submit(OpenRequest::Source {
+                    input: source.clone(),
+                    output: Some(conflicting_output),
+                })
+                .unwrap();
+            let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, conflicting)
+            else {
+                panic!("overlapping output was not rejected");
+            };
+            assert_eq!(error.kind, OpenErrorKind::BusyPath);
+        }
+
+        manager.close_cloud(result.key);
+        manager.accept_render_event(&RenderEvent::Detached(result.key));
+    }
+
+    #[test]
+    fn manager_holds_one_active_job_and_thirty_two_queued_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, None);
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_completion_gate(reached_sender, release_receiver);
+        let active = manager
+            .submit(OpenRequest::Existing(output.clone()))
+            .unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        let queued = (0..32)
+            .map(|index| {
+                manager.submit(OpenRequest::Existing(PathBuf::from(format!(
+                    "missing-{index}.octree"
+                ))))
+            })
+            .collect::<Vec<_>>();
+        assert!(queued.iter().all(Result::is_ok));
+        assert_eq!(
+            manager
+                .submit(OpenRequest::Existing(PathBuf::from("overflow.octree")))
+                .unwrap_err()
+                .kind,
+            OpenErrorKind::BusyPath
+        );
+
+        manager.cancel(active);
+        for job in queued.into_iter().flatten() {
+            manager.cancel(job);
+        }
+        release_sender.send(()).unwrap();
+    }
+
+    fn open_existing(manager: &mut OpenManager, output: &Path) -> OpenResult {
+        let job = manager
+            .submit(OpenRequest::Existing(output.to_path_buf()))
+            .unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(manager, job) else {
+            panic!("existing cache did not open");
+        };
+        result
+    }
+
+    fn wait_until(mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "condition timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn rebuild_fixture(dir: &Path) -> (PathBuf, PathBuf) {
+        let source = dir.join("source.ply");
+        write_test_ply(&source);
+        let output = dir.join("cached.octree");
+        write_test_octree(&output, Some(&source));
+        (source, output)
+    }
+
+    #[test]
+    fn rebuild_waits_for_every_cloud_sharing_the_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_conversion_gate(reached_sender, release_receiver);
+        let first = open_existing(&mut manager, &output);
+        let second = open_existing(&mut manager, &output);
+        let first_octree = first.octree;
+        let second_octree = second.octree;
+
+        let job = manager
+            .request_rebuild(first.key, source, output.clone())
+            .unwrap();
+        let mut detach = manager.take_detach_requests();
+        detach.sort_by_key(|key| key.id);
+        assert_eq!(detach, vec![first.key, second.key]);
+        assert!(manager.take_detach_requests().is_empty());
+
+        drop(first_octree);
+        manager.accept_render_event(&RenderEvent::Detached(first.key));
+        manager.poll();
+        assert!(
+            manager.rebuilds.contains_key(&job),
+            "one acknowledgment must not start the rebuild"
+        );
+        assert!(reached_receiver.try_recv().is_err());
+
+        drop(second_octree);
+        manager.accept_render_event(&RenderEvent::Detached(second.key));
+        manager.poll();
+        assert!(!manager.rebuilds.contains_key(&job));
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        release_sender.send(()).unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("rebuild did not complete");
+        };
+        assert_eq!(
+            result.key,
+            CloudKey {
+                id: first.key.id,
+                generation: 2
+            }
+        );
+        assert_eq!(result.metadata.name, "cached");
+        assert_eq!(result.output_path, output.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn stale_ready_is_dropped_after_rebuild_cancels_its_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        let attached = open_existing(&mut manager, &output);
+        let attached_octree = attached.octree;
+        let stale = manager
+            .submit(OpenRequest::Existing(output.clone()))
+            .unwrap();
+        let stale_key = manager.jobs[&stale].key;
+        wait_until(|| {
+            manager
+                .leases
+                .lock()
+                .unwrap()
+                .entries
+                .iter()
+                .any(|lease| lease.readers.contains(&stale_key))
+        });
+
+        let job = manager
+            .request_rebuild(attached.key, source, output.clone())
+            .unwrap();
+        assert_eq!(manager.take_detach_requests(), vec![attached.key]);
+        assert!(matches!(
+            wait_for_terminal(&mut manager, stale),
+            OpenJobEvent::Cancelled { .. }
+        ));
+        assert!(manager.rebuilds.contains_key(&job));
+
+        drop(attached_octree);
+        manager.accept_render_event(&RenderEvent::Detached(attached.key));
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("rebuild did not complete");
+        };
+        assert_eq!(result.key.generation, 2);
+        assert_eq!(result.metadata.name, "cached");
+    }
+
+    #[test]
+    fn live_node_worker_delays_detach_until_reader_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        let opened = open_existing(&mut manager, &output);
+        let key = opened.key;
+        let (cloud, octree) = crate::scene::into_cloud_state(opened);
+        let weak = Arc::downgrade(&octree);
+        let mut engine = ViewerEngine::streaming(RenderLimits::default());
+        engine.attach(key, octree);
+        engine.set_view(
+            Camera::fit(Aabb::new([0.0; 3], [1.0; 3]), 16.0 / 9.0),
+            [1920, 1080],
+            vec![cloud.view],
+        );
+
+        let job = manager
+            .request_rebuild(key, source, output.clone())
+            .unwrap();
+        for detach in manager.take_detach_requests() {
+            engine.detach(detach);
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let events = engine.drain_events();
+            let detached = events
+                .iter()
+                .any(|event| matches!(event, RenderEvent::Detached(detached) if *detached == key));
+            if detached {
+                assert!(
+                    weak.upgrade().is_none(),
+                    "renderer acknowledged detach while a node worker still mapped the reader"
+                );
+            }
+            for event in &events {
+                manager.accept_render_event(event);
+            }
+            manager.poll();
+            if detached {
+                break;
+            }
+            assert!(
+                manager.rebuilds.contains_key(&job),
+                "rebuild started before the renderer acknowledged detach"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "renderer never acknowledged detach"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!manager.rebuilds.contains_key(&job));
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("rebuild did not complete");
+        };
+        assert_eq!(result.key.generation, 2);
+        assert_eq!(result.metadata.name, "cached");
+    }
+
+    #[test]
+    fn cancelled_rebuild_never_calls_the_converter() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (_release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_conversion_gate(reached_sender, release_receiver);
+        let opened = open_existing(&mut manager, &output);
+        let octree = opened.octree;
+
+        let job = manager
+            .request_rebuild(opened.key, source, output.clone())
+            .unwrap();
+        assert_eq!(manager.take_detach_requests(), vec![opened.key]);
+        manager.cancel(job);
+        drop(octree);
+        manager.accept_render_event(&RenderEvent::Detached(opened.key));
+        assert!(matches!(
+            wait_for_terminal(&mut manager, job),
+            OpenJobEvent::Cancelled { .. }
+        ));
+        assert!(!manager.rebuilds.contains_key(&job));
+        assert!(!manager.has_pending_jobs());
+        assert!(reached_receiver.try_recv().is_err());
+
+        // The worker is FIFO and the conversion gate is never released, so a
+        // later open of the same cache completes only if no conversion ran.
+        let reopened = open_existing(&mut manager, &output);
+        assert_eq!(reopened.metadata.name, "app-test");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_case_alias_of_mapped_cache_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, None);
+        let source = dir.path().join("replacement.ply");
+        write_test_ply(&source);
+        let mut manager = OpenManager::new();
+        let mapped = open_existing(&mut manager, &output);
+
+        let conflicting = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(dir.path().join("CACHED.OCTREE")),
+            })
+            .unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, conflicting)
+        else {
+            panic!("case alias of a mapped cache was not rejected");
+        };
+        assert_eq!(error.kind, OpenErrorKind::BusyPath);
+
+        manager.close_cloud(mapped.key);
+        manager.accept_render_event(&RenderEvent::Detached(mapped.key));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_junction_alias_of_mapped_cache_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let output = real.join("cached.octree");
+        write_test_octree(&output, None);
+        let source = dir.path().join("replacement.ply");
+        write_test_ply(&source);
+        let link = dir.path().join("link");
+        let junction = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&real)
+            .output();
+        match junction {
+            Ok(created) if created.status.success() && link.join("cached.octree").is_dir() => {}
+            outcome => {
+                eprintln!(
+                    "JUNCTION CAPABILITY UNAVAILABLE: {outcome:?}. \
+                     The junction alias gate was not verified in this environment."
+                );
+                return;
+            }
+        }
+        let mut manager = OpenManager::new();
+        let mapped = open_existing(&mut manager, &output);
+
+        let conflicting = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(link.join("cached.octree")),
+            })
+            .unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, conflicting)
+        else {
+            panic!("junction alias of a mapped cache was not rejected");
+        };
+        assert_eq!(error.kind, OpenErrorKind::BusyPath);
+        eprintln!("junction alias gate verified through {}", link.display());
+
+        manager.close_cloud(mapped.key);
+        manager.accept_render_event(&RenderEvent::Detached(mapped.key));
+    }
+}

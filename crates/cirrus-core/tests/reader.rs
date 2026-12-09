@@ -396,6 +396,10 @@ fn proxy_chunk_past_the_file_is_a_format_error() {
 
     let octree = Octree::open(&dir).unwrap();
     let proxy = octree.children(octree.root()).next().unwrap();
+    assert!(octree.try_children(proxy).is_err());
+
+    // Legacy traversal logs the expansion failure and exposes no children.
+    assert_eq!(octree.children(proxy).count(), 0);
     let err = octree.read_node(proxy).unwrap_err();
     assert!(
         matches!(err, cirrus_core::Error::Format { .. }),
@@ -490,6 +494,8 @@ fn proxy_chunk_root_must_not_be_a_proxy_record() {
     let leaf_proxy = octree.children(octree.root()).nth(1).unwrap();
     let before = octree.node(leaf_proxy);
     let count_before = octree.node_count_loaded();
+    assert!(octree.try_children(leaf_proxy).is_err());
+    assert_eq!(octree.children(leaf_proxy).count(), 0);
     let err = octree.read_node(leaf_proxy).unwrap_err();
     assert!(
         matches!(err, cirrus_core::Error::Format { .. }),
@@ -519,6 +525,8 @@ fn proxy_chunk_root_point_count_must_match_without_mutation() {
     let proxy = octree.children(octree.root()).next().unwrap();
     let before = octree.node(proxy);
     let count_before = octree.node_count_loaded();
+    assert!(octree.try_children(proxy).is_err());
+    assert_eq!(octree.children(proxy).count(), 0);
     let err = octree.read_node(proxy).unwrap_err();
     assert!(
         matches!(err, cirrus_core::Error::Format { .. }),
