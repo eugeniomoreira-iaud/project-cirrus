@@ -171,7 +171,15 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     for cloud in &file.clouds {
         let state = open_cloud(&mut manager, existing(&cloud.output_path)).unwrap();
         assert!(state.key != a && state.key != b);
-        assert!(restore_cloud(&mut reopened, state, cloud));
+        // Path case (Windows) and recorded identity paths never make it dirty.
+        let mut record = cloud.clone();
+        if cfg!(windows) {
+            record.output_path = record.output_path.to_uppercase();
+        }
+        for file in &mut record.source_identity.files {
+            file.path = file.path.replace("/clouds/", "/elsewhere/");
+        }
+        assert!(restore_cloud(&mut reopened, state, &record));
     }
     assert!(!reopened.is_dirty());
     assert_eq!(snapshot(&reopened, &[], edl), before);

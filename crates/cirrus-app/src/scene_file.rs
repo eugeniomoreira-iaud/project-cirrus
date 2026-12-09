@@ -3,7 +3,7 @@
 //! history and point records never enter the file.
 
 use std::collections::HashSet;
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Component, Path, PathBuf};
 
 use cirrus_core::Aabb;
@@ -119,7 +119,13 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     }
     let camera = &file.camera;
     finite("camera.target", &camera.target)?;
-    finite("camera.yaw and camera.pitch", &[camera.yaw, camera.pitch])?;
+    finite("camera.yaw", &[camera.yaw])?;
+    if !(-FRAC_PI_2..=FRAC_PI_2).contains(&camera.pitch) {
+        return Err(format!(
+            "camera.pitch: must be within -pi/2 to pi/2 radians, not {}",
+            camera.pitch
+        ));
+    }
     for (field, value) in [
         ("camera.distance", camera.distance),
         ("camera.ortho_height", camera.ortho_height),
@@ -508,11 +514,17 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
 /// Adds a reopened saved cloud under its saved ID and settings. Returns
 /// whether its source still matches the saved identity; measurements on a
 /// changed source stay unavailable instead of rebinding. The scene turns
-/// dirty only when the cloud's location or identity differs from the record.
+/// dirty only when the cloud's location or content differs from the record.
 pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto) -> bool {
     let matches = saved.source_identity.same_content(&cloud.source_identity);
-    let changed = portable(&cloud.output_path) != saved.output_path
-        || cloud.source_identity != saved.source_identity;
+    let location = portable(&cloud.output_path);
+    // Windows paths compare case-insensitively.
+    let moved = if cfg!(windows) {
+        !location.eq_ignore_ascii_case(&saved.output_path)
+    } else {
+        location != saved.output_path
+    };
+    let changed = moved || !matches;
     cloud.persistent_cloud_id = saved.id;
     cloud.name = saved.name.clone();
     cloud.original_input = PathBuf::from(&saved.original_input);
@@ -675,12 +687,13 @@ mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 12] = [
+        let cases: [(&str, Corrupt); 13] = [
             ("version", |file| file.version = 2),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
             ("camera.distance", |file| file.camera.distance = 0.0),
             ("camera.vertical_fov", |file| file.camera.vertical_fov = PI),
+            ("camera.pitch", |file| file.camera.pitch = 1.6),
             ("limits", |file| file.limits.gpu_bytes = 0),
             ("clouds[0].point_size", |file| {
                 file.clouds[0].point_size = 21.0

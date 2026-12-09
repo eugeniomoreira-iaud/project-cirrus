@@ -215,7 +215,9 @@ impl CirrusApp {
             ui.heading("Unsaved changes");
             ui.label(match action {
                 Proceed::Close => "Save changes to this scene before closing?",
-                Proceed::OpenScene => "Save changes to this scene before opening another?",
+                Proceed::OpenScene | Proceed::ReplaceScene => {
+                    "Save changes to this scene before opening another?"
+                }
             });
             ui.horizontal(|ui| {
                 if ui.button("Save").clicked() {
@@ -364,6 +366,15 @@ impl CirrusApp {
         for saved in &self.unresolved_clouds {
             // Still opening: its job row above shows progress.
             if self.scene_opens.values().any(|id| *id == saved.id) {
+                continue;
+            }
+            // Waiting for its turn to open: not missing yet.
+            if self.scene_queue.contains(&saved.id) {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new());
+                    ui.label(&saved.name).on_hover_text(&saved.output_path);
+                    ui.small("Queued");
+                });
                 continue;
             }
             ui.horizontal(|ui| {

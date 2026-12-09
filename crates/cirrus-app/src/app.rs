@@ -31,6 +31,8 @@ const SCENE_OPENS_IN_FLIGHT: usize = 8;
 enum Proceed {
     Close,
     OpenScene,
+    /// Replace the scene with the loaded `pending_scene`.
+    ReplaceScene,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +60,21 @@ fn unsaved_step(dirty: bool, choice: Option<UnsavedChoice>) -> UnsavedStep {
         None if dirty => UnsavedStep::Ask,
         _ => UnsavedStep::Proceed,
     }
+}
+
+/// A loaded scene replaces the current one without asking again only when
+/// nothing changed since the user approved opening it.
+fn loaded_scene_choice(approved: Option<u64>, revision: u64) -> Option<UnsavedChoice> {
+    (approved == Some(revision)).then_some(UnsavedChoice::Discard)
+}
+
+struct SceneSave {
+    job: FileJob<()>,
+    path: PathBuf,
+    /// The revision it captured and the scene it belongs to.
+    revision: u64,
+    epoch: u64,
+    started: Instant,
 }
 
 /// What a left click in the viewport does and which property section opens.
@@ -104,11 +121,16 @@ pub struct CirrusApp {
     edl: EdlSettings,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
-    /// A running save, its destination and the revision it captured.
-    scene_save: Option<(FileJob<()>, PathBuf, u64)>,
+    scene_save: Option<SceneSave>,
     scene_load: Option<(FileJob<SceneFileV1>, PathBuf)>,
+    /// A loaded scene waiting for the unsaved-changes decision.
+    pending_scene: Option<(SceneFileV1, PathBuf)>,
+    /// The revision the user approved replacing, before picking the file.
+    open_approved: Option<u64>,
     /// A loaded scene waiting for the previous scene's clouds to detach.
-    replacing: Option<(SceneFileV1, PathBuf)>,
+    replacing: Option<(SceneFileV1, PathBuf, Instant)>,
+    /// Bumped whenever the scene is replaced; stale saves and pickers are dropped.
+    scene_epoch: u64,
     /// Saved clouds not open yet (still opening or missing); they stay in
     /// later saves until reopened, relinked or removed.
     unresolved_clouds: Vec<CloudDto>,
@@ -126,6 +148,7 @@ struct PickerJob {
     result: Option<Result<Option<PathBuf>, String>>,
     handle: Option<JoinHandle<()>>,
     kind: DialogKind,
+    epoch: u64,
 }
 
 enum PickerPoll {
@@ -237,7 +260,10 @@ impl CirrusApp {
             scene_path: None,
             scene_save: None,
             scene_load: None,
+            pending_scene: None,
+            open_approved: None,
             replacing: None,
+            scene_epoch: 0,
             unresolved_clouds: Vec::new(),
             scene_queue: VecDeque::new(),
             scene_opens: HashMap::new(),
@@ -299,6 +325,7 @@ impl CirrusApp {
                     result: None,
                     handle: Some(handle),
                     kind: stored,
+                    epoch: self.scene_epoch,
                 });
                 self.transient_error = None;
             }
@@ -315,9 +342,16 @@ impl CirrusApp {
         let PickerPoll::Finished(result) = picker.poll() else {
             return;
         };
-        let kind = self.picker.take().expect("polled above").kind;
-        if matches!(kind, DialogKind::SaveScene) && !matches!(result, Ok(Some(_))) {
+        let picker = self.picker.take().expect("polled above");
+        let kind = picker.kind;
+        // A save or relink picked for a scene that was replaced meanwhile is stale.
+        let stale = picker.epoch != self.scene_epoch
+            && matches!(kind, DialogKind::SaveScene | DialogKind::Relink { .. });
+        if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
+        }
+        if stale {
+            return;
         }
         match result {
             Ok(Some(path)) => match kind {
@@ -338,7 +372,9 @@ impl CirrusApp {
                 DialogKind::File | DialogKind::Directory => self.submit(request_for_path(path)),
                 DialogKind::OpenScene => self.start_scene_load(ctx, path),
                 DialogKind::SaveScene => self.start_scene_save(ctx, path),
-                DialogKind::Relink { id } => self.submit_saved(id, OpenRequest::Existing(path)),
+                DialogKind::Relink { id } => {
+                    self.submit_saved(id, OpenRequest::Existing(path));
+                }
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -563,8 +599,18 @@ impl CirrusApp {
         if close_requested && self.shutdown.is_none() {
             // Unsaved changes decide first; Cancel leaves every job untouched.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            match self.after_save.as_mut() {
-                Some(pending) => *pending = Proceed::Close,
+            let hung = self
+                .scene_save
+                .as_ref()
+                .is_some_and(|save| save.started.elapsed() >= FORCE_CLOSE_AFTER);
+            match self.after_save {
+                // Closing again while a save hangs closes anyway; the atomic
+                // save leaves the previous file intact if it never finishes.
+                Some(Proceed::Close) if hung => {
+                    self.after_save = None;
+                    self.shutdown = Some((self.open_manager.shutdown(), Instant::now()));
+                }
+                Some(_) => self.after_save = Some(Proceed::Close),
                 None => self.proceed(ctx, Proceed::Close, None),
             }
             ctx.request_repaint();
@@ -618,11 +664,21 @@ impl CirrusApp {
                     self.shutdown = Some((self.open_manager.shutdown(), Instant::now()));
                 }
                 Proceed::OpenScene if !self.scene_busy() => {
+                    self.open_approved = Some(self.scene.revision);
                     self.start_picker(ctx, DialogKind::OpenScene);
                 }
                 Proceed::OpenScene => {}
+                Proceed::ReplaceScene => {
+                    if let Some((file, path)) = self.pending_scene.take() {
+                        self.replace_scene(file, path);
+                    }
+                }
             },
-            UnsavedStep::Stay => {}
+            UnsavedStep::Stay => {
+                if action == Proceed::ReplaceScene {
+                    self.pending_scene = None;
+                }
+            }
         }
     }
 
@@ -645,6 +701,11 @@ impl CirrusApp {
     }
 
     fn start_scene_save(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.scene_busy() {
+            self.transient_error = Some("Wait for the current scene save or open.".to_owned());
+            self.after_save = None;
+            return;
+        }
         self.scene.commit_preview();
         let file = snapshot(&self.scene, &self.unresolved_clouds, self.edl);
         let revision = self.scene.revision;
@@ -654,7 +715,15 @@ impl CirrusApp {
             move || repaint.request_repaint(),
             move || save_to(&target, file),
         ) {
-            Ok(job) => self.scene_save = Some((job, path, revision)),
+            Ok(job) => {
+                self.scene_save = Some(SceneSave {
+                    job,
+                    path,
+                    revision,
+                    epoch: self.scene_epoch,
+                    started: Instant::now(),
+                })
+            }
             Err(error) => {
                 self.transient_error = Some(error);
                 self.after_save = None;
@@ -663,6 +732,10 @@ impl CirrusApp {
     }
 
     fn start_scene_load(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.scene_busy() {
+            self.transient_error = Some("Wait for the current scene save or open.".to_owned());
+            return;
+        }
         let target = path.clone();
         let repaint = ctx.clone();
         match FileJob::spawn(
@@ -675,13 +748,15 @@ impl CirrusApp {
     }
 
     fn poll_scene_files(&mut self, ctx: &egui::Context) {
-        if let Some(result) = self.scene_save.as_mut().and_then(|(job, ..)| job.poll()) {
-            let (_, path, revision) = self.scene_save.take().expect("polled above");
+        if let Some(result) = self.scene_save.as_mut().and_then(|save| save.job.poll()) {
+            let save = self.scene_save.take().expect("polled above");
             match result {
+                // A save of a scene since replaced says nothing about this one.
+                Ok(()) if save.epoch != self.scene_epoch => {}
                 Ok(()) => {
                     // Edits made while saving keep the scene dirty.
-                    self.scene.saved_revision = revision;
-                    self.scene_path = Some(path);
+                    self.scene.saved_revision = save.revision;
+                    self.scene_path = Some(save.path);
                     if let Some(action) = self.after_save.take() {
                         if self.shutdown.is_none() {
                             self.proceed(ctx, action, None);
@@ -697,7 +772,13 @@ impl CirrusApp {
         if let Some(result) = self.scene_load.as_mut().and_then(|(job, _)| job.poll()) {
             let (_, path) = self.scene_load.take().expect("polled above");
             match result {
-                Ok(file) if self.shutdown.is_none() => self.replace_scene(file, path),
+                Ok(file) if self.shutdown.is_none() => {
+                    // Edits made while picking or loading are asked about again.
+                    self.scene.commit_preview();
+                    let choice = loaded_scene_choice(self.open_approved, self.scene.revision);
+                    self.pending_scene = Some((file, path));
+                    self.proceed(ctx, Proceed::ReplaceScene, choice);
+                }
                 Ok(_) => {}
                 Err(error) => self.transient_error = Some(format!("Scene not opened: {error}")),
             }
@@ -722,7 +803,8 @@ impl CirrusApp {
         self.unresolved_clouds.clear();
         self.scene_queue.clear();
         self.scene_opens.clear();
-        self.replacing = Some((file, path));
+        self.open_approved = None;
+        self.replacing = Some((file, path, Instant::now()));
     }
 
     fn finish_scene_replace(&mut self, ctx: &egui::Context) {
@@ -733,26 +815,40 @@ impl CirrusApp {
             .engine
             .as_ref()
             .is_some_and(|engine| engine.stats().retired_gpu_bytes != 0);
-        if !self.scene.clouds.is_empty() || !self.open_manager.is_idle() || retiring {
+        let settled = self.scene.clouds.is_empty() && self.open_manager.is_idle() && !retiring;
+        let (file, path, started) = self.replacing.take().expect("checked above");
+        // A renderer or worker that never settles must not block the new scene.
+        let overdue = started.elapsed() >= FORCE_CLOSE_AFTER;
+        if self.scene_save.is_some() || !(settled || overdue) {
+            self.replacing = Some((file, path, started));
             ctx.request_repaint_after(Duration::from_millis(16));
             return;
         }
-        let (file, path) = self.replacing.take().expect("checked above");
-        let scene = scene_from_file(&file);
+        let mut scene = scene_from_file(&file);
         let (old, new) = (self.scene.limits, scene.limits);
         if (old.point_budget, old.cpu_bytes, old.gpu_bytes)
             != (new.point_budget, new.cpu_bytes, new.gpu_bytes)
         {
-            if let Some(state) = &self.render_state {
-                // Every cloud is detached, so the old engine's workers are idle.
-                self.viewport_texture.release(state);
-                let engine =
-                    ViewerEngine::new(&state.device, &state.queue, state.target_format, new);
-                let repaint = ctx.clone();
-                engine.set_wake_callback(move || repaint.request_repaint());
-                self.engine = Some(engine);
+            match self.render_state.as_ref().filter(|_| settled) {
+                Some(state) => {
+                    // Every cloud is detached, so the old engine's workers are idle.
+                    self.viewport_texture.release(state);
+                    let engine =
+                        ViewerEngine::new(&state.device, &state.queue, state.target_format, new);
+                    let repaint = ctx.clone();
+                    engine.set_wake_callback(move || repaint.request_repaint());
+                    self.engine = Some(engine);
+                }
+                None => {
+                    scene.limits = old;
+                    self.transient_error = Some(
+                        "The scene's saved render limits could not be applied; current limits stay."
+                            .to_owned(),
+                    );
+                }
             }
         }
+        self.scene_epoch += 1;
         self.scene = scene;
         self.edl = edl_settings(&file.edl);
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
@@ -774,20 +870,35 @@ impl CirrusApp {
             let Some(id) = self.scene_queue.pop_front() else {
                 break;
             };
-            if let Some(cloud) = self.unresolved_clouds.iter().find(|cloud| cloud.id == id) {
-                let path = PathBuf::from(&cloud.output_path);
-                self.submit_saved(id, OpenRequest::Existing(path));
+            let Some(cloud) = self.unresolved_clouds.iter().find(|cloud| cloud.id == id) else {
+                continue;
+            };
+            let path = PathBuf::from(&cloud.output_path);
+            if self
+                .submit_saved(id, OpenRequest::Existing(path))
+                .is_some_and(|error| error.retryable)
+            {
+                // A full queue or a restarting worker: try again next frame.
+                self.scene_queue.push_front(id);
+                break;
             }
         }
     }
 
-    /// Opens a saved cloud, or its relinked folder, through the usual gate.
-    fn submit_saved(&mut self, id: u64, request: OpenRequest) {
+    /// Opens a saved cloud, or its relinked folder, through the usual gate;
+    /// returns the error when it could not be submitted.
+    fn submit_saved(&mut self, id: u64, request: OpenRequest) -> Option<OpenError> {
+        let unresolved = self.unresolved_clouds.iter().any(|cloud| cloud.id == id);
+        if !unresolved || self.scene_opens.values().any(|open| *open == id) {
+            return None;
+        }
         let submitted = self.open_manager.submit(request.clone());
+        let error = submitted.as_ref().err().cloned();
         if let Ok(job) = submitted {
             self.scene_opens.insert(job, id);
         }
         self.track(submitted, request);
+        error
     }
 
     /// The selected cloud's render error unless the user dismissed it.
@@ -801,6 +912,11 @@ impl CirrusApp {
     fn status_text(&self) -> String {
         if let Some(error) = &self.startup_error {
             return error.clone();
+        }
+        if let (Some(_), Some(save)) = (self.shutdown, &self.scene_save) {
+            if save.started.elapsed() >= FORCE_CLOSE_AFTER {
+                return "Closing — the scene save has not finished; if it never does, the previous file stays intact".to_owned();
+            }
         }
         if let Some((report, _)) = self.shutdown {
             return format!(
@@ -878,7 +994,9 @@ impl eframe::App for CirrusApp {
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         // Escape first closes a popup, cancels an edit or drops a pending
         // measure endpoint; only an otherwise idle Escape leaves the tool.
-        let escape_idle = !egui::Popup::is_any_open(ctx) && self.scene.preview.is_none();
+        let escape_idle = !egui::Popup::is_any_open(ctx)
+            && self.scene.preview.is_none()
+            && self.unsaved_prompt.is_none();
         let measuring = self.measure.pending.is_some();
         if keyboard_free {
             self.handle_shortcuts(ctx);
@@ -1153,8 +1271,8 @@ mod tests {
     use cirrus_render::ColorMode;
 
     use super::{
-        format_points, request_for_path, still_awaiting_first_draw, unsaved_step, UnsavedChoice,
-        UnsavedStep,
+        format_points, loaded_scene_choice, request_for_path, still_awaiting_first_draw,
+        unsaved_step, UnsavedChoice, UnsavedStep,
     };
     use crate::open_jobs::OpenRequest;
     use crate::scene::color_availability;
@@ -1173,6 +1291,18 @@ mod tests {
                 OpenRequest::Source { output: None, .. }
             ));
         }
+    }
+
+    #[test]
+    fn edits_after_approving_an_open_are_asked_about_again() {
+        // Unchanged since the user approved: no second question.
+        assert_eq!(
+            loaded_scene_choice(Some(4), 4),
+            Some(UnsavedChoice::Discard)
+        );
+        // Edited while the picker or load ran: ask again.
+        assert_eq!(loaded_scene_choice(Some(4), 5), None);
+        assert_eq!(loaded_scene_choice(None, 4), None);
     }
 
     #[test]
