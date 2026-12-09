@@ -1,4 +1,5 @@
 pub mod app;
+pub mod diagnostics;
 pub mod input;
 pub mod measurements;
 pub mod open_jobs;
