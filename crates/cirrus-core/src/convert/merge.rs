@@ -214,8 +214,8 @@ fn fill_rec(
     node.byte_size = size;
     debug_assert_ne!(node.byte_offset, UNSET);
 
-    for index in 0..8 {
-        if let Some(child) = node.children[index].as_mut() {
+    for (index, slot) in node.children.iter_mut().enumerate() {
+        if let Some(child) = slot.as_mut() {
             name.push((b'0' + index as u8) as char);
             fill_rec(child, name, map)?;
             name.pop();

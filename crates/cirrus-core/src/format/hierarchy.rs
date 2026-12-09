@@ -165,9 +165,15 @@ pub fn encode_hierarchy(root: &TreeNode, step_size: u32) -> EncodedHierarchy {
                     entries: Vec::new(),
                     byte_offset: 0,
                 });
-                entries.push(HEntry { node, proxy_chunk: Some(chunk_index) });
+                entries.push(HEntry {
+                    node,
+                    proxy_chunk: Some(chunk_index),
+                });
             } else {
-                entries.push(HEntry { node, proxy_chunk: None });
+                entries.push(HEntry {
+                    node,
+                    proxy_chunk: None,
+                });
                 for child in node.children.iter().flatten() {
                     queue.push_back((child, level + 1));
                 }
@@ -296,7 +302,10 @@ mod tests {
         assert_eq!(tree.depth(), 2);
         assert_eq!(tree.count_nodes(), 4);
 
-        let leaf = TreeNode { num_points: 1, ..Default::default() };
+        let leaf = TreeNode {
+            num_points: 1,
+            ..Default::default()
+        };
         assert!(leaf.is_leaf());
         assert_eq!(leaf.depth(), 0);
         assert_eq!(leaf.count_nodes(), 1);
@@ -354,7 +363,10 @@ mod tests {
         assert_eq!((first[0].byte_offset, first[0].byte_size), (0, 2000));
 
         assert_eq!(first[1].node_type, NodeType::Proxy);
-        assert_eq!(first[1].child_mask, 0b0010_0000, "proxy keeps its real child mask");
+        assert_eq!(
+            first[1].child_mask, 0b0010_0000,
+            "proxy keeps its real child mask"
+        );
         assert_eq!(first[1].num_points, 50);
         assert_eq!((first[1].byte_offset, first[1].byte_size), (66, 44));
 
@@ -388,9 +400,19 @@ mod tests {
 
     /// A chain of `levels + 1` nodes, each holding one child at index 0.
     fn chain(levels: u32) -> TreeNode {
-        let mut node = TreeNode { num_points: 1, byte_offset: 0, byte_size: 20, ..Default::default() };
+        let mut node = TreeNode {
+            num_points: 1,
+            byte_offset: 0,
+            byte_size: 20,
+            ..Default::default()
+        };
         for _ in 0..levels {
-            let mut parent = TreeNode { num_points: 1, byte_offset: 0, byte_size: 20, ..Default::default() };
+            let mut parent = TreeNode {
+                num_points: 1,
+                byte_offset: 0,
+                byte_size: 20,
+                ..Default::default()
+            };
             parent.children[0] = Some(Box::new(node));
             node = parent;
         }

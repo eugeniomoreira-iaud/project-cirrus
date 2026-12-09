@@ -30,12 +30,13 @@ impl RecordLayout {
 
         for a in attrs {
             let element_size = a.attr_type.element_size();
-            let expected_size = a.num_elements.checked_mul(element_size).ok_or_else(|| {
-                crate::Error::Attr {
-                    name: a.name.clone(),
-                    detail: "attribute size overflows".to_string(),
-                }
-            })?;
+            let expected_size =
+                a.num_elements
+                    .checked_mul(element_size)
+                    .ok_or_else(|| crate::Error::Attr {
+                        name: a.name.clone(),
+                        detail: "attribute size overflows".to_string(),
+                    })?;
             if a.element_size != element_size || a.size != expected_size {
                 return Err(crate::Error::Attr {
                     name: a.name.clone(),
@@ -73,10 +74,12 @@ impl RecordLayout {
                     }
                 }
             }
-            offset = offset.checked_add(a.size as usize).ok_or_else(|| crate::Error::Attr {
-                name: a.name.clone(),
-                detail: "record stride overflows".to_string(),
-            })?;
+            offset = offset
+                .checked_add(a.size as usize)
+                .ok_or_else(|| crate::Error::Attr {
+                    name: a.name.clone(),
+                    detail: "record stride overflows".to_string(),
+                })?;
         }
 
         let position = position.ok_or_else(|| crate::Error::Attr {
@@ -267,7 +270,10 @@ mod tests {
         layout.write_record(&mut out, [1, 2, 3], None, None, None, &[0.0]);
 
         assert_eq!(out.len(), 2 * layout.record_size);
-        assert_eq!(layout.position_of(&out[..layout.record_size]), [-5, 7, 123_456]);
+        assert_eq!(
+            layout.position_of(&out[..layout.record_size]),
+            [-5, 7, 123_456]
+        );
         assert_eq!(layout.position_of(&out[layout.record_size..]), [1, 2, 3]);
 
         let rgb_at = layout.rgb.unwrap();

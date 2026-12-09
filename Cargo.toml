@@ -2,10 +2,16 @@
 members = ["crates/cirrus-core", "crates/cirrus-render", "crates/cirrus-app"]
 resolver = "2"
 
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
 [workspace.dependencies]
 eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"] }
-egui-wgpu = "=0.33.3"
 wgpu = "=27.0.1"
 glam = "=0.30.7"
 bytemuck = { version = "=1.24.0", features = ["derive"] }
 rfd = "=0.15.4"
+serde = { version = "1", features = ["derive"] }
+env_logger = "0.11"
+tempfile = "3"

@@ -10,7 +10,7 @@ Expose the nonblocking `ViewerEngine` facade defined in `00-overview.md`.
 
 **Tech Stack:** Rust, eframe 0.33.3, egui-wgpu 0.33.3, wgpu 27.0.1, glam 0.30.7.
 
-**Spec:** `docs/superpowers/specs/round-02/desktop-viewer-design.md`
+**Spec:** `docs/specs/round-02/desktop-viewer-design.md`
 
 ## Global Constraints
 

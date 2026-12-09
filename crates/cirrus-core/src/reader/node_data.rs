@@ -148,7 +148,14 @@ mod tests {
         let layout = RecordLayout::from_attributes(&attrs).unwrap();
         let q = quantizer();
         let mut bytes = Vec::new();
-        layout.write_record(&mut bytes, [1, 2, 3], None, None, Some([0.0, 1.0, -1.0]), &[]);
+        layout.write_record(
+            &mut bytes,
+            [1, 2, 3],
+            None,
+            None,
+            Some([0.0, 1.0, -1.0]),
+            &[],
+        );
 
         let data = NodeData::decode(&bytes, &layout, &q);
         assert_eq!(data.len(), 1);

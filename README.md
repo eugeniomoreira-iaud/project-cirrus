@@ -5,8 +5,7 @@ scans on a laptop.
 
 Cirrus is a CloudCompare alternative with a different foundation: clouds live on
 disk as a multi-resolution octree and stream to the GPU on demand, so the
-dataset never has to fit in RAM or VRAM. Rust core, egui + wgpu interface,
-Python bindings for extension.
+dataset never has to fit in RAM or VRAM. Rust core, egui + wgpu interface.
 
 ## Goals
 
@@ -19,21 +18,23 @@ documentation (HBIM), but nothing in the core is heritage-specific.
 
 ## Status
 
-Design phase. First sub-project (`cirrus-core`) specified, implementation
-starting. Nothing runnable yet.
+Round 01 (`cirrus-core`: format, reader, converter, `cirrus-convert` CLI) is
+complete. Round 02 (desktop viewer: `cirrus-render`, `cirrus-app`) is in
+progress; the viewer opens and renders converted clouds. See
+[`docs/plans/round-02/PROGRESS.md`](docs/plans/round-02/PROGRESS.md).
 
 ## Architecture
 
-Cargo workspace, one crate per sub-project, built in order:
+Cargo workspace:
 
 | Crate | Purpose |
 |---|---|
 | `cirrus-core` | On-disk octree format (Potree 2.0 compatible), memory-mapped reader, converter from LAS/LAZ, E57, PLY |
 | `cirrus-render` | wgpu renderer: LOD traversal, node streaming cache, eye-dome lighting, color modes |
 | `cirrus-app` | egui application: multi-cloud scene, navigation, segment, clip, measure, transform |
-| `cirrus-ops` / `cirrus-py` | Parallel processing ops and PyO3 bindings for scripting and plugins |
 
-Design documents are grouped by round under `docs/superpowers/specs/round-*/`.
+Specs live in `docs/specs/round-*/`, implementation plans in `docs/plans/round-*/`.
+Agent rules: [`AGENTS.md`](AGENTS.md).
 
 ## Why not CloudCompare
 
@@ -54,7 +55,8 @@ Native storage: Potree 2.0 octree directory (`metadata.json`, `hierarchy.bin`,
 
 The core library declares Rust 1.85. The desktop crates and their direct graphics
 dependencies declare Rust 1.88. The current workspace lockfile is tested with
-Rust 1.98.1; this does not establish a workspace-wide minimum supported version.
+Rust 1.100.1, pinned in `rust-toolchain.toml`; this does not establish a
+workspace-wide minimum supported version.
 
 ```
 cargo build --release

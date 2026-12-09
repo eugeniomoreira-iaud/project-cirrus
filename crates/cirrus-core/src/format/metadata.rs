@@ -202,7 +202,10 @@ pub struct Quantizer {
 
 impl Quantizer {
     pub fn from_metadata(m: &Metadata) -> Self {
-        Quantizer { offset: m.offset, scale: m.scale }
+        Quantizer {
+            offset: m.offset,
+            scale: m.scale,
+        }
     }
 
     pub fn quantize(&self, p: [f64; 3]) -> [i32; 3] {
@@ -280,7 +283,12 @@ mod tests {
         assert_eq!(qi, [123457, 987654, 87500]);
         let g = q.dequantize_global(qi);
         for a in 0..3 {
-            assert!((g[a] - p[a]).abs() <= 0.0005, "axis {a}: {} vs {}", g[a], p[a]);
+            assert!(
+                (g[a] - p[a]).abs() <= 0.0005,
+                "axis {a}: {} vs {}",
+                g[a],
+                p[a]
+            );
         }
     }
 
@@ -317,11 +325,18 @@ mod tests {
 
         let fp = SourceFingerprint::of(&path).unwrap();
         assert_eq!(fp.size, 5);
-        assert!(!fp.path.contains('\\'), "path must use forward slashes: {}", fp.path);
+        assert!(
+            !fp.path.contains('\\'),
+            "path must use forward slashes: {}",
+            fp.path
+        );
         assert!(fp.path.ends_with("cloud.laz"));
         assert!(fp.matches_disk());
 
-        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
         f.write_all(b"!").unwrap();
         f.sync_all().unwrap();
         drop(f);
@@ -368,11 +383,18 @@ mod tests {
             description: String::new(),
             points: 0,
             projection: String::new(),
-            hierarchy: HierarchyInfo { first_chunk_size: 22, step_size: 5, depth: 0 },
+            hierarchy: HierarchyInfo {
+                first_chunk_size: 22,
+                step_size: 5,
+                depth: 0,
+            },
             offset: [0.0, 0.0, 0.0],
             scale: [0.001, 0.001, 0.001],
             spacing: 1.0,
-            bounding_box: BoundingBox { min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 1.0] },
+            bounding_box: BoundingBox {
+                min: [0.0, 0.0, 0.0],
+                max: [1.0, 1.0, 1.0],
+            },
             encoding: "DEFAULT".to_string(),
             attributes: vec![Attribute::new("position", AttributeType::Int32, 3)],
             sources: Vec::new(),

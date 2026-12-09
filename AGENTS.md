@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Behavioral guidelines for Codex agents working in this repository. These guidelines favor caution over speed; use judgment for trivial tasks.
+Single source of agent rules for this repository (Codex reads it directly; Claude Code imports it from `CLAUDE.md`). These guidelines favor caution over speed; use judgment for trivial tasks.
 
 ## 1. Think Before Coding
 
@@ -53,20 +53,19 @@ For multi-step work, state a brief plan with a verification check for each step.
 
 ## 5. Communication and Delegation
 
-Keep routine updates concise. Use normal, precise language for code, commit messages, pull requests, security warnings, and irreversible-action confirmations.
+Defaults: caveman `ultra` and ponytail `ultra`. Claude Code gets them from
+`.claude/settings.json`; other agents apply the `caveman` and `ponytail` skills
+at `ultra` when available. Code, docs, commits, PRs, security warnings, and
+irreversible-action confirmations stay in normal prose.
 
-- Use the `caveman` skill in `ultra` mode when available for routine communication.
-- The primary agent owns planning, coordination, review, and user communication.
-- Delegate only when the user or an applicable instruction explicitly permits it and the work splits into independent, well-scoped tasks.
-- Prefer the `cavecrew` skill for compressed code location, small edits, or diff review when applicable.
-- Give subagents self-contained prompts containing the goal, relevant files, success criteria, and expected output.
-- Keep work inline when it is trivial, ambiguous, tightly coupled, or depends on full conversation context.
-
-These guidelines are succeeding when diffs stay focused, implementations remain simple, verification is explicit, and ambiguity is resolved before it causes rework.
+- The primary agent owns planning, coordination, review, final verification, and user communication.
+- Delegate independent, well-scoped work (locating code, 1-2 file edits, diff review, mechanical refactors) to a cheaper model, and name the model explicitly.
+- Subagents inherit none of these rules. Every dispatch prompt states: goal, files, success criteria, output format, and "caveman ultra, ponytail ultra, report result not journey".
+- Keep work inline when it is trivial, ambiguous, tightly coupled, or needs full conversation context.
 
 ## 6. Plan Translation Keys
 
-The files under `docs/superpowers/plans/round-*/` were authored for Claude Code. Keep those plans unchanged and apply these translations when executing them with Codex:
+The files under `docs/plans/round-*/` were authored for Claude Code. Keep those plans unchanged and apply these translations when executing them with Codex:
 
 | Plan wording | Codex interpretation |
 | --- | --- |
@@ -80,13 +79,17 @@ The files under `docs/superpowers/plans/round-*/` were authored for Claude Code.
 
 All technical requirements, task ordering, checkboxes, verification commands, expected outputs, and progress-tracker rules in the plans retain their literal meaning unless another repository instruction explicitly overrides them.
 
-## 7. Mandatory Progress Synchronization
+## 7. Project Facts
 
-Each `docs/superpowers/plans/round-*/PROGRESS.md` records implementation progress for its round, including verified work on unmerged branches.
+- Workspace: `crates/cirrus-core` (format, reader, converter, `cirrus-convert` CLI behind the default `cli` feature), `crates/cirrus-render` (wgpu streaming renderer), `crates/cirrus-app` (egui app).
+- Library consumers depend on `cirrus-core` with `default-features = false`.
+- Gate, also run by CI (`.github/workflows/ci.yml`):
+  `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+- GPU and fixture tests are `#[ignore]`d. Run them locally with `cargo test --workspace -- --ignored` when touching rendering or format code.
 
-- Keep the original checkout's tracker and the active implementation worktree's tracker identical. A link to another tracker does not satisfy this rule.
-- Synchronize both copies at session start, after every task commit or status change, before starting the next task, and before a handoff or final response.
-- Reconcile progress against commits and verification evidence. Record each completed task's SHA and commit timestamp, update all counts and bars, and identify the active branch/worktree and next task. Distinguish pending review or acceptance checks from completed work.
-- Do not reset verified progress merely because the original checkout has not merged the implementation branch. State the implementation location explicitly instead.
-- Verify synchronization with a byte comparison or matching file hashes. Do not continue to the next task while the trackers differ.
-- Commit tracker updates on the implementation branch. Keep these instructions synchronized in the original checkout and active worktree; preserve unrelated local edits.
+## 8. Specs, Plans, and Progress
+
+- Specs go in `docs/specs/round-NN/`, plans in `docs/plans/round-NN/`, not `docs/superpowers/`.
+- A spec and plan are required only for 4+ files, a new subsystem or dependency, ambiguous requirements, or multi-session work. Small fixes, dependency bumps, and doc edits go straight to code plus the gate.
+- Write one plan at a time. Write the next plan after the current one is implemented and verified.
+- Update the round's `PROGRESS.md` (status, short SHA) in the same commit as the task. Git history holds everything else.

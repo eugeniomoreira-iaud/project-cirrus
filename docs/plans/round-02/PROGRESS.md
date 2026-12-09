@@ -5,8 +5,9 @@ shared contract in [00-overview.md](00-overview.md) before executing anything.
 
 **Round 02 paused at user request:** Plan 01 and Plan 02 Task 1 verified;
 Plan 02 Task 2 is next. See [HANDOFF.md](HANDOFF.md) to resume.
-The implementation is on `codex/round02` in the original checkout,
-`D:\Git\project-cirrus`. There is no second worktree or tracker copy.
+`codex/round02` was merged into `main` on 2026-12-09. Commit `b234bb5`
+(cloud close and cache rebuild safety) landed after the handoff and is not yet
+recorded below; reconcile it against Plan 02 Task 2 before resuming.
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
 
@@ -39,8 +40,8 @@ its plan table. Then redraw the bars: every bar is 20 cells wide, filled cells =
 overall bar, its percentage and count, and the row for the plan you touched.
 
 Every task ends with tests passing, clippy clean, and its own commit, so stopping
-between tasks always leaves the repo in a working state. Synchronize and commit
-tracker updates under AGENTS.md section 7 before starting the next task.
+between tasks always leaves the repo in a working state. Update this tracker
+in the task commit before starting the next task.
 
 Planning review reconciled the existing core APIs, graphics dependency versions,
 cross-plan interfaces, memory ownership, cancellation, source identity, and

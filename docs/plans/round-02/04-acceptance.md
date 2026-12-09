@@ -8,7 +8,7 @@
 
 **Tech Stack:** Plans 01–03 dependencies, std::time::Instant, serde JSON, existing sysinfo, Windows PowerShell.
 
-**Spec:** `docs/superpowers/specs/round-02/desktop-viewer-design.md`
+**Spec:** `docs/specs/round-02/desktop-viewer-design.md`
 
 ## Global Constraints
 

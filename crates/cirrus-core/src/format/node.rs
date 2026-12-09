@@ -160,7 +160,11 @@ mod tests {
     fn child_index_of_inverts_child() {
         for index in 0..8u8 {
             let child = root().child(index);
-            assert_eq!(root().child_index_of(child.center()), index, "child {index}");
+            assert_eq!(
+                root().child_index_of(child.center()),
+                index,
+                "child {index}"
+            );
         }
     }
 

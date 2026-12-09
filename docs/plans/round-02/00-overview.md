@@ -10,7 +10,7 @@ The main agent owns contracts, coordination, review, and final verification.
 
 **Tech Stack:** Rust, eframe/egui-wgpu/wgpu, glam, serde, native file dialogs.
 
-**Spec:** `docs/superpowers/specs/round-02/desktop-viewer-design.md` (approved).
+**Spec:** `docs/specs/round-02/desktop-viewer-design.md` (approved).
 
 ## Global Constraints
 

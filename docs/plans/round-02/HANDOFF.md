@@ -5,7 +5,7 @@ incomplete. Resume at **Plan 02 Task 2**, not Plan 01.
 
 ## Checkout and verified progress
 
-- Repository: `D:/Git/project-cirrus`; branch: `codex/round02`.
+- Branch `codex/round02` merged into `main` on 2026-12-09.
 - Only one registered checkout exists. There is no second tracker to synchronize.
 - Plan 01: all five tasks and final integration review complete.
 - Plan 02: Task 1 complete; Tasks 2–4 pending.

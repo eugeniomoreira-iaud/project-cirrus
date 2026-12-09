@@ -10,7 +10,7 @@ explicit JSON records and the existing file-job infrastructure.
 
 **Tech Stack:** Plan 01 pins, glam f64, wgpu 27.0.1, serde, tempfile 3.
 
-**Spec:** `docs/superpowers/specs/round-02/desktop-viewer-design.md`
+**Spec:** `docs/specs/round-02/desktop-viewer-design.md`
 
 ## Global Constraints
 

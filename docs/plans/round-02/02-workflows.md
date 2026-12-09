@@ -8,7 +8,7 @@
 
 **Tech Stack:** Plan 01 dependency pins, existing cirrus-core conversion/cache APIs, bounded worker channels.
 
-**Spec:** `docs/superpowers/specs/round-02/desktop-viewer-design.md`
+**Spec:** `docs/specs/round-02/desktop-viewer-design.md`
 
 ## Global Constraints
 

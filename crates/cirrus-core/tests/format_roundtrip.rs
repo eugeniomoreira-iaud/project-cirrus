@@ -9,7 +9,11 @@ fn full_metadata() -> Metadata {
         description: String::new(),
         points: 1_234_567,
         projection: String::new(),
-        hierarchy: HierarchyInfo { first_chunk_size: 13112, step_size: 5, depth: 9 },
+        hierarchy: HierarchyInfo {
+            first_chunk_size: 13112,
+            step_size: 5,
+            depth: 9,
+        },
         offset: [500000.0, 4000000.0, 100.0],
         scale: [0.001, 0.001, 0.001],
         spacing: 1.5625,
@@ -39,7 +43,10 @@ fn metadata_serde_roundtrip_through_a_file() {
     m.write(&path).unwrap();
 
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("boundingBox"), "keys must be camelCase: {text}");
+    assert!(
+        text.contains("boundingBox"),
+        "keys must be camelCase: {text}"
+    );
     assert!(text.contains("firstChunkSize"));
     assert!(text.contains("numElements"));
     assert!(text.contains("int32"));
@@ -56,7 +63,10 @@ fn metadata_omits_empty_sources() {
     m.sources.clear();
     m.write(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(!text.contains("sources"), "empty sources must be omitted: {text}");
+    assert!(
+        !text.contains("sources"),
+        "empty sources must be omitted: {text}"
+    );
 }
 
 #[test]
@@ -149,9 +159,19 @@ use cirrus_core::format::hierarchy::{
 
 /// Perfect octree: `levels` levels below the root, every node holding all 8 children.
 fn full_tree(levels: u32) -> TreeNode {
-    let mut node = TreeNode { num_points: 7, byte_offset: 0, byte_size: 140, ..Default::default() };
+    let mut node = TreeNode {
+        num_points: 7,
+        byte_offset: 0,
+        byte_size: 140,
+        ..Default::default()
+    };
     for _ in 0..levels {
-        let mut parent = TreeNode { num_points: 7, byte_offset: 0, byte_size: 140, ..Default::default() };
+        let mut parent = TreeNode {
+            num_points: 7,
+            byte_offset: 0,
+            byte_size: 140,
+            ..Default::default()
+        };
         for slot in parent.children.iter_mut() {
             *slot = Some(Box::new(node.clone()));
         }

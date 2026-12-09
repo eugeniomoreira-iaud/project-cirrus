@@ -24,3 +24,6 @@ Cargo.lock.orig
 *.swp
 .DS_Store
 Thumbs.db
+
+# Local tool state
+.serena/

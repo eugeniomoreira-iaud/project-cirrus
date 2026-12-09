@@ -50,7 +50,10 @@ fn write_full_octree(dir: &Path) {
     let attributes = RecordLayout::standard_attributes(true, true, false, &[]);
     let layout = RecordLayout::from_attributes(&attributes).unwrap();
     let offset = [1000.0, 2000.0, 3000.0];
-    let quantizer = Quantizer { offset, scale: [0.001, 0.001, 0.001] };
+    let quantizer = Quantizer {
+        offset,
+        scale: [0.001, 0.001, 0.001],
+    };
     let bbox = Aabb::new([1000.0, 2000.0, 3000.0], [1064.0, 2064.0, 3064.0]);
 
     let mut data = Vec::new();
@@ -109,7 +112,10 @@ fn write_full_octree(dir: &Path) {
         offset,
         scale: [0.001, 0.001, 0.001],
         spacing: 0.5,
-        bounding_box: BoundingBox { min: bbox.min, max: bbox.max },
+        bounding_box: BoundingBox {
+            min: bbox.min,
+            max: bbox.max,
+        },
         encoding: "DEFAULT".to_string(),
         attributes,
         sources: Vec::new(),
