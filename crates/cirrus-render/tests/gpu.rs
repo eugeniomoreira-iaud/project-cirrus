@@ -78,7 +78,8 @@ fn real_adapter_initializes_and_resizes_private_viewport_targets() -> Result<(),
     engine.after_submit(&queue);
     let first_revision = engine.viewport_revision();
     assert!(engine.color_view().is_some());
-    assert_eq!(engine.stats().viewport_bytes, 64 * 64 * 8);
+    // Default EDL adds a 4-byte-per-pixel input target and 16 uniform bytes.
+    assert_eq!(engine.stats().viewport_bytes, 64 * 64 * 12 + 16);
 
     engine.set_view(camera, [32, 48], Vec::new());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -88,7 +89,7 @@ fn real_adapter_initializes_and_resizes_private_viewport_targets() -> Result<(),
     assert!(engine.viewport_revision() > first_revision);
     assert_eq!(
         engine.stats().viewport_bytes,
-        (64 * 64 + 32 * 48) * 8,
+        (64 * 64 + 32 * 48) * 12 + 2 * 16,
         "old targets stay charged until the resize submission completes"
     );
     queue.submit([encoder.finish()]);
@@ -103,7 +104,7 @@ fn real_adapter_initializes_and_resizes_private_viewport_targets() -> Result<(),
     engine.prepare_frame(&device, &queue, &mut encoder);
     queue.submit([encoder.finish()]);
     engine.after_submit(&queue);
-    assert_eq!(engine.stats().viewport_bytes, 32 * 48 * 8);
+    assert_eq!(engine.stats().viewport_bytes, 32 * 48 * 12 + 16);
     Ok(())
 }
 

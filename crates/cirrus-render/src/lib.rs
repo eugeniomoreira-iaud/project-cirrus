@@ -13,5 +13,6 @@ pub use engine::{RenderEvent, RenderStats, ViewerEngine};
 pub use selection::{select_nodes, DrawNode, NodeSnapshot};
 pub use streaming::{DecodedNode, StreamRequest};
 pub use types::{
-    ClipBox, CloudKey, CloudView, ColorMode, NodeKey, PickHit, PointRef, RenderLimits, Transform,
+    ClipBox, CloudKey, CloudView, ColorMode, EdlSettings, NodeKey, PickHit, PointRef, RenderLimits,
+    Transform,
 };

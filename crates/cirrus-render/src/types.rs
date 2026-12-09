@@ -100,3 +100,77 @@ pub struct PickHit {
     pub normal: Option<[f32; 3]>,
     pub extras: Vec<(String, f32)>,
 }
+
+/// Viewport-wide eye-dome lighting. `radius` is in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdlSettings {
+    pub enabled: bool,
+    pub strength: f32,
+    pub radius: f32,
+}
+
+impl EdlSettings {
+    pub const STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=5.0;
+    pub const RADIUS_RANGE: std::ops::RangeInclusive<f32> = 1.0..=3.0;
+
+    /// Rejects NaN, infinities and values outside the documented ranges.
+    pub fn validate(&self) -> Result<(), String> {
+        if !Self::STRENGTH_RANGE.contains(&self.strength) {
+            return Err(format!("EDL strength {} is outside 0 to 5", self.strength));
+        }
+        if !Self::RADIUS_RANGE.contains(&self.radius) {
+            return Err(format!("EDL radius {} is outside 1 to 3", self.radius));
+        }
+        Ok(())
+    }
+}
+
+impl Default for EdlSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            strength: 1.0,
+            radius: 1.4,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EdlSettings;
+
+    #[test]
+    fn edl_defaults_are_on_and_valid() {
+        let settings = EdlSettings::default();
+        assert!(settings.enabled);
+        assert_eq!((settings.strength, settings.radius), (1.0, 1.4));
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn edl_accepts_range_bounds_and_rejects_non_finite_or_out_of_range() {
+        let with = |strength, radius| EdlSettings {
+            enabled: true,
+            strength,
+            radius,
+        };
+        for (strength, radius) in [(0.0, 1.0), (5.0, 3.0)] {
+            assert!(with(strength, radius).validate().is_ok());
+        }
+        for (strength, radius) in [
+            (f32::NAN, 1.4),
+            (f32::INFINITY, 1.4),
+            (-0.1, 1.4),
+            (5.1, 1.4),
+            (1.0, f32::NAN),
+            (1.0, f32::NEG_INFINITY),
+            (1.0, 0.9),
+            (1.0, 3.1),
+        ] {
+            assert!(
+                with(strength, radius).validate().is_err(),
+                "{strength} {radius}"
+            );
+        }
+    }
+}

@@ -98,10 +98,7 @@ impl Camera {
         } else {
             f64::from(viewport[0]) / f64::from(viewport[1])
         });
-        let distance = self.distance.clamp(1e-6, 1e15);
-        // Preserve depth precision while retaining ample room around a fitted sphere.
-        let near = (distance * 0.01).clamp(1e-9, 1e13);
-        let far = (distance * 100.0).clamp(near * 2.0, 1e18);
+        let (near, far) = self.depth_range();
         let projection = match self.projection {
             Projection::Perspective => DMat4::perspective_rh(
                 self.vertical_fov.clamp(1e-6, std::f64::consts::PI - 1e-6),
@@ -125,6 +122,15 @@ impl Camera {
         let (forward, _, up) = self.basis();
         let view = DMat4::look_at_rh(DVec3::ZERO, forward, up);
         projection * view
+    }
+
+    /// Near and far clip distances of `view_projection`.
+    pub(crate) fn depth_range(&self) -> (f64, f64) {
+        let distance = self.distance.clamp(1e-6, 1e15);
+        // Preserve depth precision while retaining ample room around a fitted sphere.
+        let near = (distance * 0.01).clamp(1e-9, 1e13);
+        let far = (distance * 100.0).clamp(near * 2.0, 1e18);
+        (near, far)
     }
 
     fn basis(&self) -> (DVec3, DVec3, DVec3) {
