@@ -16,8 +16,8 @@ use crate::open_jobs::{
     ShutdownReport,
 };
 use crate::scene::{
-    clip_edges, color_availability, default_clip, into_cloud_state, pivot_world, rebuild_source,
-    rotation_degrees, rotation_from_degrees, Scene,
+    clip_edges, color_availability, default_clip, into_cloud_state, move_pivot, pivot_world,
+    rebuild_source, rotation_degrees, rotation_from_degrees, Scene,
 };
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
@@ -41,6 +41,8 @@ pub struct CirrusApp {
     viewport: [u32; 2],
     /// Close progress and when closing started.
     shutdown: Option<(ShutdownReport, Instant)>,
+    /// Escape cancelled a drag that is still held; ignore it until release.
+    edit_cancelled: bool,
 }
 
 struct PickerJob {
@@ -135,6 +137,7 @@ impl CirrusApp {
             transient_error: None,
             viewport: [1, 1],
             shutdown: None,
+            edit_cancelled: false,
         }
     }
 
@@ -561,10 +564,17 @@ impl eframe::App for CirrusApp {
                 ui.separator();
                 let keyboard_free = !ui.ctx().wants_keyboard_input();
                 let (undo_key, redo_key) = ui.input_mut(|input| {
-                    (
-                        keyboard_free && input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
-                        keyboard_free && input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y),
-                    )
+                    if !keyboard_free {
+                        return (false, false);
+                    }
+                    // Ctrl+Shift+Z first: logical matching would also take it as Ctrl+Z.
+                    let shift_redo = input.consume_key(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::Z,
+                    );
+                    let undo = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z);
+                    let redo = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y);
+                    (undo, shift_redo || redo)
                 });
                 if ui.button("Undo").clicked() || undo_key {
                     self.scene.undo();
@@ -628,6 +638,7 @@ impl eframe::App for CirrusApp {
                 }
             }
             if select.is_some() {
+                self.scene.commit_preview();
                 self.scene.selected_cloud = select;
             }
             if let Some(key) = close {
@@ -727,12 +738,20 @@ impl eframe::App for CirrusApp {
                 ui.label("Transform (source units, degrees XYZ)");
                 let speed = cloud.metadata.spacing.max(1e-3);
                 let mut transform = cloud.view.transform;
+                // ponytail: Euler angles are re-derived from the quaternion each
+                // frame, so editing one axis near Y = ±90° can jump orientation;
+                // keep the Euler triple in UI state while a field is focused if
+                // that matters.
                 let mut degrees = rotation_degrees(transform.rotation);
+                let mut pivot = transform.pivot;
                 let moved = edit_vec3(ui, "Move", &mut transform.translation, speed);
                 let turned = edit_vec3(ui, "Rotate", &mut degrees, 0.5);
-                let pivoted = edit_vec3(ui, "Pivot", &mut transform.pivot, speed);
+                let pivoted = edit_vec3(ui, "Pivot", &mut pivot, speed);
                 if turned.0 {
                     transform.rotation = rotation_from_degrees(degrees);
+                }
+                if pivoted.0 {
+                    transform = move_pivot(transform, pivot);
                 }
                 let reset_transform = ui.button("Reset transform").clicked();
 
@@ -749,12 +768,15 @@ impl eframe::App for CirrusApp {
                 if let Some(clip) = &mut clip {
                     let mut min = DVec3::from_array(clip.bounds.min);
                     let mut max = DVec3::from_array(clip.bounds.max);
-                    for edit in [
-                        edit_vec3(ui, "Min", &mut min, speed),
-                        edit_vec3(ui, "Max", &mut max, speed),
-                    ] {
-                        clipped = (clipped.0 || edit.0, clipped.1 || edit.1);
+                    let low = edit_vec3(ui, "Min", &mut min, speed);
+                    let high = edit_vec3(ui, "Max", &mut max, speed);
+                    if low.0 {
+                        min = min.min(max);
                     }
+                    if high.0 {
+                        max = max.max(min);
+                    }
+                    clipped = (clipped.0 || low.0 || high.0, clipped.1 || low.1 || high.1);
                     clip.bounds = Aabb::new(min.to_array(), max.to_array());
                     ui.horizontal(|ui| {
                         let inside = ui.radio_value(&mut clip.keep_inside, true, "Inside");
@@ -785,8 +807,12 @@ impl eframe::App for CirrusApp {
                     Ok(())
                 };
                 let mut edits = size_edit.and(color_edit);
+                let finished = moved.1 || turned.1 || pivoted.1 || clipped.1;
                 if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    self.edit_cancelled = self.scene.preview.is_some() && !finished;
                     self.scene.cancel_preview();
+                } else if self.edit_cancelled {
+                    self.edit_cancelled = !finished;
                 } else {
                     if moved.0 || turned.0 || pivoted.0 {
                         edits = edits.and(self.scene.preview_transform(key, transform));
@@ -794,7 +820,7 @@ impl eframe::App for CirrusApp {
                     if clipped.0 {
                         edits = edits.and(self.scene.preview_clip(key, clip));
                     }
-                    if moved.1 || turned.1 || pivoted.1 || clipped.1 {
+                    if finished {
                         self.scene.commit_preview();
                     }
                 }

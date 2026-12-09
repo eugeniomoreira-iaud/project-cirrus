@@ -100,6 +100,15 @@ pub fn rotation_degrees(rotation: DQuat) -> DVec3 {
     DVec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
 }
 
+/// Moves the rotation pivot while keeping every point in place, by
+/// compensating translation: `t' = t + (I - R)(p - p')`.
+pub fn move_pivot(mut transform: Transform, pivot: DVec3) -> Transform {
+    let shift = transform.pivot - pivot;
+    transform.translation += shift - transform.rotation * shift;
+    transform.pivot = pivot;
+    transform
+}
+
 pub fn pivot_world(cloud: &CloudState) -> DVec3 {
     let transform = &cloud.view.transform;
     DVec3::from_array(cloud.metadata.offset) + transform.pivot + transform.translation
@@ -130,7 +139,7 @@ pub fn clip_edges(cloud: &CloudState) -> Vec<[DVec3; 2]> {
 }
 
 /// Projects a world segment to physical viewport pixels (origin top-left)
-/// with camera-relative f64 math, cutting it at the near plane.
+/// with camera-relative f64 math, clipped to the near plane and viewport.
 pub fn project_segment(
     camera: &Camera,
     viewport: [u32; 2],
@@ -141,13 +150,23 @@ pub fn project_segment(
     let origin = camera.origin();
     let mut start = matrix * (start - origin).extend(1.0);
     let mut end = matrix * (end - origin).extend(1.0);
-    if start.z < 0.0 && end.z < 0.0 {
-        return None;
-    }
-    if start.z < 0.0 {
-        start += (end - start) * (start.z / (start.z - end.z));
-    } else if end.z < 0.0 {
-        end += (start - end) * (end.z / (end.z - start.z));
+    // Near plane, then the four side planes, so pixels stay inside the viewport.
+    for plane in [
+        DVec4::Z,
+        DVec4::new(1.0, 0.0, 0.0, 1.0),
+        DVec4::new(-1.0, 0.0, 0.0, 1.0),
+        DVec4::new(0.0, 1.0, 0.0, 1.0),
+        DVec4::new(0.0, -1.0, 0.0, 1.0),
+    ] {
+        let (from, to) = (plane.dot(start), plane.dot(end));
+        if from < 0.0 && to < 0.0 {
+            return None;
+        }
+        if from < 0.0 {
+            start += (end - start) * (from / (from - to));
+        } else if to < 0.0 {
+            end += (start - end) * (to / (to - from));
+        }
     }
     let size = DVec2::new(f64::from(viewport[0]), f64::from(viewport[1]));
     let pixel = |clip: DVec4| DVec2::new(clip.x / clip.w + 1.0, 1.0 - clip.y / clip.w) * 0.5 * size;
@@ -602,9 +621,9 @@ mod tests {
     use glam::{DQuat, DVec3};
 
     use super::{
-        clip_edges, color_supported, default_clip, pivot_world, project_segment, rebuild_source,
-        rotation_degrees, rotation_from_degrees, transformed_bounds, CloudState, Scene,
-        SourceIdentity,
+        clip_edges, color_supported, default_clip, move_pivot, pivot_world, project_segment,
+        rebuild_source, rotation_degrees, rotation_from_degrees, transformed_bounds, CloudState,
+        Scene, SourceIdentity,
     };
     use crate::undo::UndoStack;
 
@@ -798,6 +817,21 @@ mod tests {
     }
 
     #[test]
+    fn pivot_edit_keeps_points_in_place() {
+        let mut transform = Transform::identity(DVec3::new(1.0, 2.0, 3.0));
+        transform.translation = DVec3::new(4.0, -5.0, 6.0);
+        transform.rotation = rotation_from_degrees(DVec3::new(30.0, -20.0, 75.0));
+        let offset = DVec3::splat(100.0);
+        let moved = move_pivot(transform, DVec3::new(-7.0, 8.0, 0.5));
+        assert_eq!(moved.pivot, DVec3::new(-7.0, 8.0, 0.5));
+        for local in [DVec3::ZERO, DVec3::new(3.0, -1.0, 9.0)] {
+            assert!(moved
+                .local_to_world(local, offset)
+                .abs_diff_eq(transform.local_to_world(local, offset), 1e-9));
+        }
+    }
+
+    #[test]
     fn rotation_turns_points_around_nonzero_pivot() {
         let mut scene = two_cloud_scene();
         let mut transform = Transform::identity(DVec3::new(1.0, 0.0, 0.0));
@@ -858,6 +892,15 @@ mod tests {
         assert!(project_segment(&scene.camera, [800, 600], behind, behind).is_none());
         let [_, near] = project_segment(&scene.camera, [800, 600], target, behind).unwrap();
         assert!(near.is_finite());
+        let size = glam::DVec2::new(800.0, 600.0);
+        let side = scene.camera.target + DVec3::X * 1e9;
+        let [start, end] = project_segment(&scene.camera, [800, 600], target, side).unwrap();
+        for pixel in [start, end] {
+            assert!(
+                pixel.cmpge(glam::DVec2::ZERO).all() && pixel.cmple(size).all(),
+                "{pixel:?}"
+            );
+        }
     }
 
     #[test]

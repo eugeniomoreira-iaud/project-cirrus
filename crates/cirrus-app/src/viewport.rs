@@ -143,7 +143,7 @@ fn paint_overlay(
     edges: &[[DVec3; 2]],
 ) {
     let rect = painter.clip_rect();
-    let scale = 1.0 / painter.ctx().pixels_per_point();
+    let scale = rect.size() / egui::vec2(viewport[0] as f32, viewport[1] as f32);
     let to_screen =
         |pixel: glam::DVec2| rect.min + egui::vec2(pixel.x as f32, pixel.y as f32) * scale;
     let clip_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 200, 0));
