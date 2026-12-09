@@ -1,0 +1,764 @@
+//! Versioned `.cirrus-scene` JSON records: what a saved scene holds, how it
+//! is validated, and atomic save and load. Runtime keys, GPU data, undo
+//! history and point records never enter the file.
+
+use std::collections::HashSet;
+use std::f64::consts::PI;
+use std::path::{Component, Path, PathBuf};
+
+use cirrus_core::Aabb;
+use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits, Transform};
+use glam::{DQuat, DVec3};
+
+use crate::measurements::{Measurement, MeasurementEndpoint};
+use crate::scene::{color_availability, color_supported, CloudState, Scene, SourceIdentity};
+
+/// The only scene format version this build reads and writes.
+pub const SCENE_VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct SceneFileV1 {
+    pub version: u32,
+    pub clouds: Vec<CloudDto>,
+    pub camera: CameraDto,
+    pub limits: LimitsDto,
+    pub edl: EdlDto,
+    pub measurements: Vec<MeasurementDto>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct CloudDto {
+    pub id: u64,
+    pub name: String,
+    pub original_input: String,
+    pub output_path: String,
+    pub source_identity: SourceIdentity,
+    pub visible: bool,
+    pub point_size: f32,
+    pub color: ColorDto,
+    pub transform: TransformDto,
+    pub clip: Option<ClipDto>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct TransformDto {
+    pub translation: [f64; 3],
+    pub pivot: [f64; 3],
+    pub rotation_xyzw: [f64; 4],
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ClipDto {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub keep_inside: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(tag = "mode", content = "value")]
+pub enum ColorDto {
+    Rgb,
+    Intensity,
+    Elevation,
+    Uniform([f32; 3]),
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(tag = "mode", content = "value")]
+pub enum ProjectionDto {
+    Perspective,
+    Orthographic,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct CameraDto {
+    pub target: [f64; 3],
+    pub yaw: f64,
+    pub pitch: f64,
+    pub distance: f64,
+    pub vertical_fov: f64,
+    pub ortho_height: f64,
+    pub projection: ProjectionDto,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct LimitsDto {
+    pub point_budget: u64,
+    pub cpu_bytes: u64,
+    pub gpu_bytes: u64,
+}
+
+/// Viewport-wide eye-dome lighting, saved with the scene.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct EdlDto {
+    pub enabled: bool,
+    pub strength: f32,
+    pub radius: f32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct EndpointDto {
+    pub cloud: u64,
+    pub source_identity: SourceIdentity,
+    pub node_name: String,
+    pub record_index: u32,
+    pub local_position: [f64; 3],
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct MeasurementDto {
+    pub first: EndpointDto,
+    pub second: EndpointDto,
+}
+
+/// Checks every record before it is written or after it is read, naming the
+/// offending field.
+pub fn validate(file: &SceneFileV1) -> Result<(), String> {
+    if file.version != SCENE_VERSION {
+        return Err(unsupported_version(u64::from(file.version)));
+    }
+    let camera = &file.camera;
+    finite("camera.target", &camera.target)?;
+    finite("camera.yaw and camera.pitch", &[camera.yaw, camera.pitch])?;
+    for (field, value) in [
+        ("camera.distance", camera.distance),
+        ("camera.ortho_height", camera.ortho_height),
+    ] {
+        if !(value.is_finite() && value > 0.0) {
+            return Err(format!("{field}: must be positive, not {value}"));
+        }
+    }
+    if !(camera.vertical_fov > 0.0 && camera.vertical_fov < PI) {
+        return Err(format!(
+            "camera.vertical_fov: must be between 0 and pi radians, not {}",
+            camera.vertical_fov
+        ));
+    }
+    let limits = &file.limits;
+    if limits.point_budget == 0 || limits.cpu_bytes == 0 || limits.gpu_bytes == 0 {
+        return Err("limits: point budget and memory limits must be positive".to_owned());
+    }
+    edl_settings(&file.edl)
+        .validate()
+        .map_err(|error| format!("edl: {error}"))?;
+    let mut ids = HashSet::new();
+    for (index, cloud) in file.clouds.iter().enumerate() {
+        let at = |field: &str| format!("clouds[{index}].{field}");
+        if !ids.insert(cloud.id) {
+            return Err(format!("{}: duplicate cloud ID {}", at("id"), cloud.id));
+        }
+        for (field, path) in [
+            ("output_path", &cloud.output_path),
+            ("original_input", &cloud.original_input),
+        ] {
+            if path.trim().is_empty() {
+                return Err(format!("{}: must not be empty", at(field)));
+            }
+        }
+        if !(1.0..=20.0).contains(&cloud.point_size) {
+            return Err(format!(
+                "{}: must be 1 to 20 pixels, not {}",
+                at("point_size"),
+                cloud.point_size
+            ));
+        }
+        if let ColorDto::Uniform(color) = cloud.color {
+            if !color.iter().all(|value| (0.0..=1.0).contains(value)) {
+                return Err(format!(
+                    "{}: uniform components must be 0 to 1, not {color:?}",
+                    at("color")
+                ));
+            }
+        }
+        let transform = &cloud.transform;
+        finite(&at("transform.translation"), &transform.translation)?;
+        finite(&at("transform.pivot"), &transform.pivot)?;
+        let length = DQuat::from_array(transform.rotation_xyzw).length();
+        if !length.is_finite() || (length - 1.0).abs() > 1e-6 {
+            return Err(format!(
+                "{}: must be a unit quaternion, not length {length}",
+                at("transform.rotation_xyzw")
+            ));
+        }
+        if let Some(clip) = &cloud.clip {
+            finite(&at("clip.min"), &clip.min)?;
+            finite(&at("clip.max"), &clip.max)?;
+            if (0..3).any(|axis| clip.min[axis] > clip.max[axis]) {
+                return Err(format!(
+                    "{}: minimum exceeds maximum on an axis",
+                    at("clip")
+                ));
+            }
+        }
+    }
+    for (index, measurement) in file.measurements.iter().enumerate() {
+        for (end, endpoint) in [
+            ("first", &measurement.first),
+            ("second", &measurement.second),
+        ] {
+            let at = |field: &str| format!("measurements[{index}].{end}.{field}");
+            if !ids.contains(&endpoint.cloud) {
+                return Err(format!(
+                    "{}: no cloud with ID {}",
+                    at("cloud"),
+                    endpoint.cloud
+                ));
+            }
+            if !legal_node_name(&endpoint.node_name) {
+                return Err(format!(
+                    "{}: {:?} is not r followed by digits 0 to 7",
+                    at("node_name"),
+                    endpoint.node_name
+                ));
+            }
+            finite(&at("local_position"), &endpoint.local_position)?;
+        }
+    }
+    Ok(())
+}
+
+fn unsupported_version(version: u64) -> String {
+    format!(
+        "Scene format version {version} is not supported; this Cirrus reads version {SCENE_VERSION}"
+    )
+}
+
+fn finite(field: &str, values: &[f64]) -> Result<(), String> {
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(format!("{field}: must be finite numbers, not {values:?}"))
+    }
+}
+
+/// Octree node names: `r` followed by child indices 0 to 7.
+fn legal_node_name(name: &str) -> bool {
+    name.strip_prefix('r')
+        .is_some_and(|rest| rest.bytes().all(|byte| (b'0'..=b'7').contains(&byte)))
+}
+
+/// Validates, then replaces `path` through a staged file in the same
+/// directory, so a failed save leaves the previous file untouched.
+pub fn save_atomic(path: &Path, file: &SceneFileV1) -> Result<(), String> {
+    validate(file)?;
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => std::env::current_dir().map_err(|e| e.to_string())?,
+    };
+    let bytes = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut temp, &bytes).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+/// Reads and validates a scene file; versions other than 1 are refused
+/// before their contents are interpreted.
+pub fn load(path: &Path) -> Result<SceneFileV1, String> {
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{} is not valid scene JSON: {error}", path.display()))?;
+    match value.get("version").and_then(serde_json::Value::as_u64) {
+        Some(version) if version == u64::from(SCENE_VERSION) => {}
+        Some(version) => return Err(unsupported_version(version)),
+        None => return Err(format!("{} has no scene format version", path.display())),
+    }
+    let file = serde_json::from_value(value)
+        .map_err(|error| format!("{} is not a valid scene: {error}", path.display()))?;
+    validate(&file)?;
+    Ok(file)
+}
+
+/// File worker: stores paths relative to the scene's directory where they
+/// share its root, then saves atomically.
+pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<(), String> {
+    let dir = scene_dir(path)?;
+    relocate(&mut file, |stored| relative_path(&dir, stored));
+    save_atomic(path, &file)
+}
+
+/// File worker: loads a scene and resolves its paths against its directory.
+pub fn open_from(path: &Path) -> Result<SceneFileV1, String> {
+    let mut file = load(path)?;
+    let dir = scene_dir(path)?;
+    relocate(&mut file, |stored| absolute_path(&dir, stored));
+    Ok(file)
+}
+
+fn scene_dir(path: &Path) -> Result<PathBuf, String> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let canonical = std::fs::canonicalize(&parent)
+        .map_err(|error| format!("Cannot resolve {}: {error}", parent.display()))?;
+    Ok(PathBuf::from(portable(&canonical)))
+}
+
+fn relocate(file: &mut SceneFileV1, map: impl Fn(&str) -> String) {
+    let identity = |identity: &mut SourceIdentity| {
+        for fingerprint in &mut identity.files {
+            fingerprint.path = map(&fingerprint.path);
+        }
+    };
+    for cloud in &mut file.clouds {
+        cloud.original_input = map(&cloud.original_input);
+        cloud.output_path = map(&cloud.output_path);
+        identity(&mut cloud.source_identity);
+    }
+    for measurement in &mut file.measurements {
+        identity(&mut measurement.first.source_identity);
+        identity(&mut measurement.second.source_identity);
+    }
+}
+
+/// Forward slashes, without the Windows verbatim `\\?\` prefix, matching
+/// source fingerprint paths.
+fn portable(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = text.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else {
+        text.strip_prefix("//?/").unwrap_or(&text).to_owned()
+    }
+}
+
+/// `path` relative to `dir` when both share a drive or root; otherwise the
+/// absolute path unchanged. Purely lexical: both are already canonical.
+fn relative_path(dir: &Path, path: &str) -> String {
+    let target = Path::new(path);
+    if !target.is_absolute() {
+        return path.to_owned();
+    }
+    let base = dir.components().collect::<Vec<_>>();
+    let target = target.components().collect::<Vec<_>>();
+    let root = base
+        .iter()
+        .take_while(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
+        .count();
+    let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    if common < root {
+        return path.to_owned();
+    }
+    let mut parts = vec![".."; base.len() - common]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    parts.extend(
+        target[common..]
+            .iter()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+    );
+    parts.join("/")
+}
+
+/// Resolves a stored path against `dir`, removing `.` and `..` lexically.
+fn absolute_path(dir: &Path, stored: &str) -> String {
+    let mut resolved = PathBuf::new();
+    for part in dir.join(stored).components() {
+        match part {
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::CurDir => {}
+            part => resolved.push(part),
+        }
+    }
+    portable(&resolved)
+}
+
+/// In-memory scene record; paths stay absolute until a file worker saves it.
+pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> SceneFileV1 {
+    let camera = &scene.camera;
+    let mut clouds = scene
+        .clouds
+        .iter()
+        .map(|cloud| {
+            let view = &cloud.view;
+            CloudDto {
+                id: cloud.persistent_cloud_id,
+                name: cloud.name.clone(),
+                original_input: portable(&cloud.original_input),
+                output_path: portable(&cloud.output_path),
+                source_identity: cloud.source_identity.clone(),
+                visible: view.visible,
+                point_size: view.point_size,
+                color: match view.color {
+                    ColorMode::Rgb => ColorDto::Rgb,
+                    ColorMode::Intensity => ColorDto::Intensity,
+                    ColorMode::Elevation => ColorDto::Elevation,
+                    ColorMode::Uniform(color) => ColorDto::Uniform(color),
+                },
+                transform: TransformDto {
+                    translation: view.transform.translation.to_array(),
+                    pivot: view.transform.pivot.to_array(),
+                    rotation_xyzw: view.transform.rotation.to_array(),
+                },
+                clip: view.clip.map(|clip| ClipDto {
+                    min: clip.bounds.min,
+                    max: clip.bounds.max,
+                    keep_inside: clip.keep_inside,
+                }),
+            }
+        })
+        .collect::<Vec<_>>();
+    clouds.extend(unresolved.iter().cloned());
+    let endpoint = |endpoint: &MeasurementEndpoint| EndpointDto {
+        cloud: endpoint.persistent_cloud_id,
+        source_identity: endpoint.source_identity.clone(),
+        node_name: endpoint.node_name.clone(),
+        record_index: endpoint.record_index,
+        local_position: endpoint.local_position.to_array(),
+    };
+    SceneFileV1 {
+        version: SCENE_VERSION,
+        clouds,
+        camera: CameraDto {
+            target: camera.target.to_array(),
+            yaw: camera.yaw,
+            pitch: camera.pitch,
+            distance: camera.distance,
+            vertical_fov: camera.vertical_fov,
+            ortho_height: camera.ortho_height,
+            projection: match camera.projection {
+                Projection::Perspective => ProjectionDto::Perspective,
+                Projection::Orthographic => ProjectionDto::Orthographic,
+            },
+        },
+        limits: LimitsDto {
+            point_budget: scene.limits.point_budget,
+            cpu_bytes: scene.limits.cpu_bytes,
+            gpu_bytes: scene.limits.gpu_bytes,
+        },
+        edl: EdlDto {
+            enabled: edl.enabled,
+            strength: edl.strength,
+            radius: edl.radius,
+        },
+        measurements: scene
+            .measurements
+            .iter()
+            .map(|measurement| MeasurementDto {
+                first: endpoint(&measurement.first),
+                second: endpoint(&measurement.second),
+            })
+            .collect(),
+    }
+}
+
+pub fn edl_settings(edl: &EdlDto) -> EdlSettings {
+    EdlSettings {
+        enabled: edl.enabled,
+        strength: edl.strength,
+        radius: edl.radius,
+    }
+}
+
+/// A scene with the saved camera, limits and measurements and no clouds
+/// open yet; its clouds reopen through [`restore_cloud`].
+pub fn scene_from_file(file: &SceneFileV1) -> Scene {
+    let camera = &file.camera;
+    let endpoint = |endpoint: &EndpointDto| MeasurementEndpoint {
+        persistent_cloud_id: endpoint.cloud,
+        source_identity: endpoint.source_identity.clone(),
+        node_name: endpoint.node_name.clone(),
+        record_index: endpoint.record_index,
+        local_position: DVec3::from_array(endpoint.local_position),
+    };
+    Scene {
+        clouds: Vec::new(),
+        camera: Camera {
+            target: DVec3::from_array(camera.target),
+            yaw: camera.yaw,
+            pitch: camera.pitch,
+            distance: camera.distance,
+            vertical_fov: camera.vertical_fov,
+            ortho_height: camera.ortho_height,
+            projection: match camera.projection {
+                ProjectionDto::Perspective => Projection::Perspective,
+                ProjectionDto::Orthographic => Projection::Orthographic,
+            },
+        },
+        limits: RenderLimits {
+            point_budget: file.limits.point_budget,
+            cpu_bytes: file.limits.cpu_bytes,
+            gpu_bytes: file.limits.gpu_bytes,
+        },
+        selected_cloud: None,
+        history: Default::default(),
+        preview: None,
+        revision: 0,
+        saved_revision: 0,
+        measurements: file
+            .measurements
+            .iter()
+            .zip(1..)
+            .map(|(measurement, id)| Measurement {
+                id,
+                first: endpoint(&measurement.first),
+                second: endpoint(&measurement.second),
+            })
+            .collect(),
+        last_cloud_id: file.clouds.iter().map(|cloud| cloud.id).max().unwrap_or(0),
+    }
+}
+
+/// Adds a reopened saved cloud under its saved ID and settings. Returns
+/// whether its source still matches the saved identity; measurements on a
+/// changed source stay unavailable instead of rebinding. The scene turns
+/// dirty only when the cloud's location or identity differs from the record.
+pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto) -> bool {
+    let matches = saved.source_identity.same_content(&cloud.source_identity);
+    let changed = portable(&cloud.output_path) != saved.output_path
+        || cloud.source_identity != saved.source_identity;
+    cloud.persistent_cloud_id = saved.id;
+    cloud.name = saved.name.clone();
+    cloud.original_input = PathBuf::from(&saved.original_input);
+    let color = match saved.color {
+        ColorDto::Rgb => ColorMode::Rgb,
+        ColorDto::Intensity => ColorMode::Intensity,
+        ColorDto::Elevation => ColorMode::Elevation,
+        ColorDto::Uniform(color) => ColorMode::Uniform(color),
+    };
+    let available = color_availability(&cloud.metadata.attributes);
+    let view = &mut cloud.view;
+    if color_supported(color, available.rgb, available.intensity) {
+        view.color = color;
+    }
+    view.visible = saved.visible;
+    view.point_size = saved.point_size;
+    view.transform = Transform {
+        translation: DVec3::from_array(saved.transform.translation),
+        rotation: DQuat::from_array(saved.transform.rotation_xyzw).normalize(),
+        pivot: DVec3::from_array(saved.transform.pivot),
+    };
+    view.clip = saved.clip.map(|clip| ClipBox {
+        bounds: Aabb::new(clip.min, clip.max),
+        keep_inside: clip.keep_inside,
+    });
+    scene.last_cloud_id = scene.last_cloud_id.max(saved.id);
+    scene.selected_cloud.get_or_insert(cloud.key);
+    scene.clouds.push(cloud);
+    if changed {
+        scene.mark_dirty();
+    }
+    matches
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::PI;
+
+    use crate::scene::SourceIdentity;
+
+    use super::*;
+
+    pub(crate) fn empty_scene_file() -> SceneFileV1 {
+        let limits = cirrus_render::RenderLimits::default();
+        let edl = cirrus_render::EdlSettings::default();
+        SceneFileV1 {
+            version: 1,
+            clouds: Vec::new(),
+            camera: CameraDto {
+                target: [0.0; 3],
+                yaw: 0.0,
+                pitch: 0.0,
+                distance: 1.0,
+                vertical_fov: PI / 3.0,
+                ortho_height: 1.0,
+                projection: ProjectionDto::Perspective,
+            },
+            limits: LimitsDto {
+                point_budget: limits.point_budget,
+                cpu_bytes: limits.cpu_bytes,
+                gpu_bytes: limits.gpu_bytes,
+            },
+            edl: EdlDto {
+                enabled: edl.enabled,
+                strength: edl.strength,
+                radius: edl.radius,
+            },
+            measurements: Vec::new(),
+        }
+    }
+
+    fn cloud(id: u64) -> CloudDto {
+        CloudDto {
+            id,
+            name: format!("cloud {id}"),
+            original_input: "C:/data/scan.las".to_owned(),
+            output_path: "C:/data/scan.octree".to_owned(),
+            source_identity: SourceIdentity { files: Vec::new() },
+            visible: true,
+            point_size: 2.0,
+            color: ColorDto::Uniform([0.5, 0.25, 1.0]),
+            transform: TransformDto {
+                translation: [1.0, 2.0, 3.0],
+                pivot: [0.5; 3],
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            },
+            clip: Some(ClipDto {
+                min: [0.0; 3],
+                max: [1.0; 3],
+                keep_inside: false,
+            }),
+        }
+    }
+
+    fn endpoint(cloud: u64) -> EndpointDto {
+        EndpointDto {
+            cloud,
+            source_identity: SourceIdentity { files: Vec::new() },
+            node_name: "r07".to_owned(),
+            record_index: 3,
+            local_position: [0.1, 0.2, 0.3],
+        }
+    }
+
+    fn sample() -> SceneFileV1 {
+        let mut file = empty_scene_file();
+        file.clouds = vec![cloud(1), cloud(2)];
+        file.measurements = vec![MeasurementDto {
+            first: endpoint(1),
+            second: endpoint(2),
+        }];
+        file
+    }
+
+    #[test]
+    fn rejected_save_preserves_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        std::fs::write(&path, b"original").unwrap();
+        let mut bad = empty_scene_file();
+        bad.version = 99;
+        assert!(save_atomic(&path, &bad).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    }
+
+    #[test]
+    fn save_replaces_an_existing_file_and_loads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        std::fs::write(&path, b"original").unwrap();
+        let file = sample();
+        save_atomic(&path, &file).unwrap();
+        assert_eq!(load(&path).unwrap(), file);
+        // Only the destination remains; the staging file was renamed onto it.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains(r#""mode": "Uniform""#), "{json}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sharing_denied_replacement_keeps_the_original() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        std::fs::write(&path, b"original").unwrap();
+        // No sharing: Windows refuses to replace a file another handle holds.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(save_atomic(&path, &sample()).is_err());
+        drop(held);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn validation_rejects_bad_records_with_field_context() {
+        type Corrupt = fn(&mut SceneFileV1);
+        let cases: [(&str, Corrupt); 12] = [
+            ("version", |file| file.version = 2),
+            ("duplicate cloud ID", |file| file.clouds[1].id = 1),
+            ("camera.target", |file| file.camera.target[1] = f64::NAN),
+            ("camera.distance", |file| file.camera.distance = 0.0),
+            ("camera.vertical_fov", |file| file.camera.vertical_fov = PI),
+            ("limits", |file| file.limits.gpu_bytes = 0),
+            ("clouds[0].point_size", |file| {
+                file.clouds[0].point_size = 21.0
+            }),
+            ("clouds[1].color", |file| {
+                file.clouds[1].color = ColorDto::Uniform([f32::INFINITY, 0.0, 0.0])
+            }),
+            ("clouds[0].transform.rotation_xyzw", |file| {
+                file.clouds[0].transform.rotation_xyzw = [0.0, 0.0, 0.0, 2.0]
+            }),
+            ("clouds[0].clip", |file| {
+                file.clouds[0].clip.as_mut().unwrap().min[2] = 5.0
+            }),
+            ("measurements[0].second.node_name", |file| {
+                file.measurements[0].second.node_name = "r8".to_owned()
+            }),
+            ("measurements[0].first.cloud", |file| {
+                file.measurements[0].first.cloud = 9
+            }),
+        ];
+        assert_eq!(validate(&sample()), Ok(()));
+        for (field, corrupt) in cases {
+            let mut file = sample();
+            corrupt(&mut file);
+            let error = validate(&file).unwrap_err();
+            assert!(error.contains(field), "{field}: {error}");
+        }
+        let mut file = sample();
+        file.clouds[0].output_path.clear();
+        assert!(validate(&file)
+            .unwrap_err()
+            .contains("clouds[0].output_path"));
+        let mut file = sample();
+        file.clouds[0].transform.translation[0] = f64::INFINITY;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        assert!(save_atomic(&path, &file).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn load_rejects_malformed_json_and_future_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(load(&path).unwrap_err().contains("not valid scene JSON"));
+        let mut future = serde_json::to_value(sample()).unwrap();
+        future["version"] = 7.into();
+        future["unknown_future_field"] = true.into();
+        std::fs::write(&path, serde_json::to_vec(&future).unwrap()).unwrap();
+        let error = load(&path).unwrap_err();
+        assert!(error.contains("version 7"), "{error}");
+        std::fs::write(&path, br#"{"version": 1, "clouds": 3}"#).unwrap();
+        assert!(load(&path).is_err());
+    }
+
+    #[test]
+    fn paths_are_relative_on_shared_roots_and_resolve_back() {
+        let dir = Path::new("C:/projects/site/scenes");
+        let cases = [
+            ("C:/projects/site/clouds/a.octree", "../clouds/a.octree"),
+            ("C:/projects/site/scenes/b.octree", "b.octree"),
+            ("C:/other/c.octree", "../../../other/c.octree"),
+        ];
+        for (absolute, relative) in cases {
+            if cfg!(windows) {
+                assert_eq!(relative_path(dir, absolute), relative);
+            }
+            assert_eq!(absolute_path(dir, relative), absolute);
+        }
+        // A relative path never climbs above the root.
+        assert_eq!(absolute_path(Path::new("/a"), "../../b"), "/b");
+        #[cfg(windows)]
+        assert_eq!(relative_path(dir, "D:/data/d.octree"), "D:/data/d.octree");
+        #[cfg(not(windows))]
+        assert_eq!(
+            relative_path(Path::new("/srv/scenes"), "/srv/clouds/a.octree"),
+            "../clouds/a.octree"
+        );
+    }
+}

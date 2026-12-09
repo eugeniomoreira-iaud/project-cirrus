@@ -924,6 +924,53 @@ impl OpenManager {
     pub fn has_pending_jobs(&self) -> bool {
         !self.jobs.is_empty()
     }
+
+    /// No job is running and every closed cloud's detach was acknowledged.
+    pub fn is_idle(&self) -> bool {
+        self.jobs.is_empty() && self.detaching.is_empty()
+    }
+}
+
+/// One background file task (scene save or load) the UI polls without
+/// blocking.
+pub struct FileJob<T> {
+    receiver: Receiver<Result<T, String>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl<T: Send + 'static> FileJob<T> {
+    pub fn spawn(
+        wake: impl Fn() + Send + 'static,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let handle = std::thread::Builder::new()
+            .name("cirrus-file-job".to_owned())
+            .spawn(move || {
+                let _ = sender.send(work());
+                wake();
+            })
+            .map_err(|error| format!("Could not start a file worker: {error}"))?;
+        Ok(Self {
+            receiver,
+            handle: Some(handle),
+        })
+    }
+
+    /// The result once the worker finished; a worker that died reports an error.
+    pub fn poll(&mut self) -> Option<Result<T, String>> {
+        let result = match self.receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => {
+                Err("The file worker stopped unexpectedly".to_owned())
+            }
+        };
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        Some(result)
+    }
 }
 
 impl Drop for OpenManager {
@@ -1372,7 +1419,7 @@ mod tests {
     use cirrus_render::{Camera, CloudKey, ColorMode, RenderEvent, RenderLimits, ViewerEngine};
 
     use super::{
-        paths_overlap, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest, OpenResult,
+        paths_overlap, FileJob, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest, OpenResult,
         ShutdownReport,
     };
     use crate::test_support::{write_test_octree, write_test_ply};
@@ -1390,6 +1437,23 @@ mod tests {
         }
         .complete());
         assert!(ShutdownReport::default().complete());
+    }
+
+    #[test]
+    fn file_jobs_report_results_and_dead_workers() {
+        let finish = |mut job: FileJob<u32>| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(result) = job.poll() {
+                    return result;
+                }
+                assert!(Instant::now() < deadline, "file job timed out");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        assert_eq!(finish(FileJob::spawn(|| {}, || Ok(7)).unwrap()), Ok(7));
+        let died = FileJob::spawn(|| {}, || -> Result<u32, String> { panic!("worker died") });
+        assert!(finish(died.unwrap()).is_err());
     }
 
     #[test]

@@ -614,6 +614,7 @@ dependencies = [
  "glam",
  "rfd",
  "serde",
+ "serde_json",
  "tempfile",
  "wgpu",
 ]

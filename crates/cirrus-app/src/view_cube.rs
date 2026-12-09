@@ -209,6 +209,7 @@ mod tests {
                 revision: 0,
                 saved_revision: 0,
                 measurements: Vec::new(),
+                last_cloud_id: 0,
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

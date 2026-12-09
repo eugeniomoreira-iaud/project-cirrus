@@ -7,7 +7,10 @@ use eframe::egui::{self, Key, Modifiers};
 use egui_phosphor::regular as icons;
 use glam::DVec3;
 
-use super::{format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Tool};
+use super::{
+    format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
+    UnsavedChoice,
+};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rotation_degrees,
     rotation_from_degrees, ColorAvailability,
@@ -75,6 +78,11 @@ impl CirrusApp {
         if pressed(Modifiers::COMMAND, Key::O) {
             self.start_picker(ctx, DialogKind::File);
         }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
+            self.save_scene(ctx, true);
+        } else if pressed(Modifiers::COMMAND, Key::S) {
+            self.save_scene(ctx, false);
+        }
         let shift_redo = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         if pressed(Modifiers::COMMAND, Key::Z) {
             self.scene.undo();
@@ -128,11 +136,50 @@ impl CirrusApp {
                     {
                         self.start_picker(&ctx, DialogKind::Directory);
                     }
+                    ui.separator();
+                    if ui
+                        .add_enabled(
+                            !self.scene_busy(),
+                            egui::Button::new(format!("{} Open scene...", icons::FILE_CLOUD)),
+                        )
+                        .on_hover_text("Replace this scene with a saved .cirrus-scene file")
+                        .on_disabled_hover_text("Wait for the scene save or open to finish")
+                        .clicked()
+                    {
+                        self.proceed(&ctx, Proceed::OpenScene, None);
+                    }
                 })
                 .response
                 .on_hover_text("Open a cloud or .octree folder (Ctrl+O)")
                 .on_disabled_hover_text("Open is unavailable while a file picker is open");
             });
+            let can_save = !self.scene_busy();
+            if icon_button(ui, can_save, icons::FLOPPY_DISK, "Save scene (Ctrl+S)").clicked() {
+                self.save_scene(&ctx, false);
+            }
+            if icon_button(
+                ui,
+                can_save,
+                icons::FLOPPY_DISK_BACK,
+                "Save scene as... (Ctrl+Shift+S)",
+            )
+            .clicked()
+            {
+                self.save_scene(&ctx, true);
+            }
+            let name = self
+                .scene_path
+                .as_ref()
+                .and_then(|path| path.file_stem())
+                .map_or_else(|| "Untitled scene".into(), |stem| stem.to_string_lossy());
+            let dirty = self.scene.is_dirty();
+            ui.label(if dirty {
+                format!("{name} *")
+            } else {
+                name.into_owned()
+            })
+            .on_hover_text(if dirty { "Unsaved changes" } else { "Saved" });
+            ui.separator();
             if icon_button(ui, true, icons::ARROW_COUNTER_CLOCKWISE, "Undo (Ctrl+Z)").clicked() {
                 self.scene.undo();
             }
@@ -156,6 +203,39 @@ impl CirrusApp {
                 }
             });
         });
+    }
+
+    /// Save / Discard / Cancel before closing or replacing a dirty scene.
+    pub(super) fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.unsaved_prompt else {
+            return;
+        };
+        let mut choice = None;
+        let modal = egui::Modal::new(egui::Id::new("unsaved_changes")).show(ctx, |ui| {
+            ui.heading("Unsaved changes");
+            ui.label(match action {
+                Proceed::Close => "Save changes to this scene before closing?",
+                Proceed::OpenScene => "Save changes to this scene before opening another?",
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    choice = Some(UnsavedChoice::Save);
+                }
+                if ui.button("Discard").clicked() {
+                    choice = Some(UnsavedChoice::Discard);
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = Some(UnsavedChoice::Cancel);
+                }
+            });
+        });
+        if modal.should_close() && choice.is_none() {
+            choice = Some(UnsavedChoice::Cancel);
+        }
+        if let Some(choice) = choice {
+            self.unsaved_prompt = None;
+            self.proceed(ctx, action, Some(choice));
+        }
     }
 
     pub(super) fn tool_rail(&mut self, ui: &mut egui::Ui) {
@@ -192,7 +272,8 @@ impl CirrusApp {
         if let Some(job) = cancel {
             self.cancel_job(job);
         }
-        if self.scene.clouds.is_empty() && self.jobs.is_empty() {
+        if self.scene.clouds.is_empty() && self.jobs.is_empty() && self.unresolved_clouds.is_empty()
+        {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(icons::DOWNLOAD_SIMPLE).size(32.0));
@@ -262,7 +343,70 @@ impl CirrusApp {
                 } else if self.awaiting_first_draw.contains(&key) {
                     ui.small("Loading");
                 }
+                let changed = self
+                    .scene
+                    .measurements
+                    .iter()
+                    .flat_map(|measurement| [&measurement.first, &measurement.second])
+                    .any(|end| {
+                        end.persistent_cloud_id == cloud.persistent_cloud_id
+                            && !end.source_identity.same_content(&cloud.source_identity)
+                    });
+                if changed {
+                    ui.colored_label(ui.visuals().warn_fg_color, icons::LINK_BREAK)
+                        .on_hover_text(
+                            "Source changed since its measurements were taken; they stay unavailable",
+                        );
+                }
             });
+        }
+        let mut missing_action = None;
+        for saved in &self.unresolved_clouds {
+            // Still opening: its job row above shows progress.
+            if self.scene_opens.values().any(|id| *id == saved.id) {
+                continue;
+            }
+            ui.horizontal(|ui| {
+                ui.colored_label(ui.visuals().error_fg_color, icons::LINK_BREAK)
+                    .on_hover_text("Missing source: right-click the name to relink or remove it");
+                let row = ui
+                    .selectable_label(false, egui::RichText::new(&saved.name).weak())
+                    .on_hover_text(format!(
+                        "Not found or unreadable: {}\nRight-click to relink or remove",
+                        saved.output_path
+                    ));
+                row.context_menu(|ui| {
+                    if ui
+                        .button(format!("{} Relink...", icons::LINK_SIMPLE))
+                        .on_hover_text("Choose the moved .octree folder")
+                        .clicked()
+                    {
+                        missing_action = Some((saved.id, true));
+                    }
+                    if ui
+                        .button(format!("{} Remove from scene", icons::X))
+                        .on_hover_text("Also removes its measurements")
+                        .clicked()
+                    {
+                        missing_action = Some((saved.id, false));
+                    }
+                });
+            });
+        }
+        match missing_action {
+            Some((id, true)) => {
+                let ctx = ui.ctx().clone();
+                self.start_picker(&ctx, DialogKind::Relink { id });
+            }
+            Some((id, false)) => {
+                self.unresolved_clouds.retain(|saved| saved.id != id);
+                self.scene.measurements.retain(|measurement| {
+                    measurement.first.persistent_cloud_id != id
+                        && measurement.second.persistent_cloud_id != id
+                });
+                self.scene.mark_dirty();
+            }
+            None => {}
         }
         if let Some((key, visible)) = visibility {
             if let Err(error) = self.scene.set_visible(key, visible) {

@@ -13,6 +13,17 @@ pub struct ViewportTexture {
     revision: u64,
 }
 
+impl ViewportTexture {
+    /// Frees the registered target before its engine is replaced; the next
+    /// frame registers the new engine's target.
+    pub fn release(&mut self, render_state: &eframe::egui_wgpu::RenderState) {
+        if let Some(id) = self.id.take() {
+            render_state.renderer.write().free_texture(&id);
+        }
+        self.revision = 0;
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ViewportFrame {
     pub viewport: [u32; 2],

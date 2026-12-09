@@ -13,7 +13,6 @@ env_logger.workspace = true
 glam.workspace = true
 rfd.workspace = true
 serde.workspace = true
-wgpu.workspace = true
-
-[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile.workspace = true
+wgpu.workspace = true

@@ -80,7 +80,7 @@ impl MeasurementEndpoint {
     pub fn world(&self, scene: &Scene) -> Option<DVec3> {
         let cloud = scene.clouds.iter().find(|cloud| {
             cloud.persistent_cloud_id == self.persistent_cloud_id
-                && cloud.source_identity == self.source_identity
+                && cloud.source_identity.same_content(&self.source_identity)
         })?;
         Some(cloud.view.transform.local_to_world(
             self.local_position,

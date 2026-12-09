@@ -25,6 +25,9 @@ pub struct Scene {
     /// The one authoritative collection; the measure tool holds only a
     /// pending first endpoint.
     pub measurements: Vec<Measurement>,
+    /// Highest persistent cloud ID handed out, including saved clouds that
+    /// are still opening or missing, so new clouds never reuse one.
+    pub last_cloud_id: u64,
 }
 
 pub struct CloudState {
@@ -231,9 +234,10 @@ impl Scene {
             .clouds
             .iter()
             .map(|cloud| cloud.persistent_cloud_id)
-            .max()
-            .map_or(Some(1), |id| id.checked_add(1))
+            .fold(self.last_cloud_id, u64::max)
+            .checked_add(1)
             .ok_or("This scene has no persistent cloud ID left.")?;
+        self.last_cloud_id = cloud.persistent_cloud_id;
         self.selected_cloud = Some(cloud.key);
         self.clouds.push(cloud);
         self.mark_dirty();
@@ -566,6 +570,24 @@ impl SourceIdentity {
     pub fn matches_disk(&self) -> bool {
         self.files.iter().all(SourceFingerprint::matches_disk)
     }
+
+    /// Same files by role (file name), size and mtime wherever the folder now
+    /// lives, so relocating an unchanged cache keeps its identity.
+    pub fn same_content(&self, other: &Self) -> bool {
+        let files = |identity: &Self| {
+            let mut files = identity
+                .files
+                .iter()
+                .map(|file| {
+                    let role = file.path.rsplit('/').next().unwrap_or_default();
+                    (role.to_owned(), file.size, file.mtime)
+                })
+                .collect::<Vec<_>>();
+            files.sort();
+            files
+        };
+        files(self) == files(other)
+    }
 }
 
 /// Resolves the one recorded source a cache can be rebuilt from.
@@ -737,6 +759,7 @@ pub(crate) mod tests {
             revision: 0,
             saved_revision: 0,
             measurements: Vec::new(),
+            last_cloud_id: 0,
         }
     }
 

@@ -1,0 +1,231 @@
+//! Saves a scene of tiny converted clouds, reopens it with fresh runtime keys,
+//! and relinks a moved or replaced cache.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use cirrus_app::measurements::{Measurement, MeasurementEndpoint};
+use cirrus_app::open_jobs::{OpenJobEvent, OpenManager, OpenRequest, OpenResult};
+use cirrus_app::scene::{into_cloud_state, CloudState, Scene};
+use cirrus_app::scene_file::{
+    open_from, restore_cloud, save_to, scene_from_file, snapshot, CloudDto, ProjectionDto,
+};
+use cirrus_core::Aabb;
+use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits};
+use glam::{DQuat, DVec3};
+
+fn write_ply(path: &Path, points: &[[f64; 3]]) {
+    let mut text = format!(
+        "ply\nformat ascii 1.0\nelement vertex {}\nproperty double x\nproperty double y\nproperty double z\nend_header\n",
+        points.len()
+    );
+    for [x, y, z] in points {
+        text.push_str(&format!("{x} {y} {z}\n"));
+    }
+    std::fs::write(path, text).unwrap();
+}
+
+fn open(manager: &mut OpenManager, request: OpenRequest) -> Result<OpenResult, String> {
+    let job = manager.submit(request).map_err(|error| error.message)?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        for event in manager.poll() {
+            match event {
+                OpenJobEvent::Ready { job: done, result } if done == job => return Ok(result),
+                OpenJobEvent::Failed { job: done, error } if done == job => {
+                    return Err(error.message)
+                }
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "open timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Opens a cloud and drops its reader so its folder can be moved.
+fn open_cloud(manager: &mut OpenManager, request: OpenRequest) -> Result<CloudState, String> {
+    let (cloud, octree) = into_cloud_state(open(manager, request)?);
+    drop(octree);
+    manager.close_cloud(cloud.key);
+    Ok(cloud)
+}
+
+fn convert(manager: &mut OpenManager, dir: &Path, name: &str, points: &[[f64; 3]]) -> CloudState {
+    let input = dir.join(format!("{name}.ply"));
+    write_ply(&input, points);
+    let request = OpenRequest::Source {
+        input,
+        output: Some(dir.join("clouds").join(format!("{name}.octree"))),
+    };
+    open_cloud(manager, request).unwrap()
+}
+
+fn existing(path: impl Into<PathBuf>) -> OpenRequest {
+    OpenRequest::Existing(path.into())
+}
+
+fn endpoint(cloud: &CloudState, local: DVec3) -> MeasurementEndpoint {
+    MeasurementEndpoint {
+        persistent_cloud_id: cloud.persistent_cloud_id,
+        source_identity: cloud.source_identity.clone(),
+        node_name: "r".to_owned(),
+        record_index: 0,
+        local_position: local,
+    }
+}
+
+fn saved<'a>(file: &'a [CloudDto], name: &str) -> &'a CloudDto {
+    file.iter().find(|cloud| cloud.name == name).unwrap()
+}
+
+#[test]
+fn scenes_round_trip_relink_and_keep_missing_clouds() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("clouds")).unwrap();
+    std::fs::create_dir_all(dir.path().join("scenes")).unwrap();
+    let mut manager = OpenManager::new();
+    let mut scene = Scene {
+        clouds: Vec::new(),
+        camera: Camera::fit(Aabb::new([0.0; 3], [1.0; 3]), 1.0),
+        limits: RenderLimits {
+            point_budget: 123_456,
+            ..RenderLimits::default()
+        },
+        selected_cloud: None,
+        history: Default::default(),
+        preview: None,
+        revision: 0,
+        saved_revision: 0,
+        measurements: Vec::new(),
+        last_cloud_id: 0,
+    };
+    for (name, points) in [
+        ("a", &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]][..]),
+        ("b", &[[5.0, 5.0, 5.0], [6.0, 5.0, 5.0]][..]),
+    ] {
+        let mut cloud = convert(&mut manager, dir.path(), name, points);
+        cloud.name = name.to_owned();
+        scene.add_cloud(cloud).unwrap();
+    }
+    let (a, b) = (scene.clouds[0].key, scene.clouds[1].key);
+    let mut moved = scene.clouds[0].view.transform;
+    moved.translation = DVec3::new(10.0, -2.0, 0.5);
+    moved.rotation = DQuat::from_rotation_z(0.7);
+    moved.pivot = DVec3::new(0.25, 0.0, 0.0);
+    scene.set_transform(a, moved).unwrap();
+    let clip = ClipBox {
+        bounds: Aabb::new([-1.0; 3], [0.5, 1.0, 1.0]),
+        keep_inside: false,
+    };
+    scene.set_clip(b, Some(clip)).unwrap();
+    scene.set_visible(b, false).unwrap();
+    scene.set_point_size(b, 7.5).unwrap();
+    scene.selected_cloud = Some(a);
+    scene
+        .set_color_mode(ColorMode::Uniform([0.2, 0.4, 0.6]))
+        .unwrap();
+    scene.camera.yaw = 0.3;
+    scene.camera.pitch = -0.2;
+    scene.camera.projection = Projection::Orthographic;
+    scene.add_measurement(Measurement {
+        id: 0,
+        first: endpoint(&scene.clouds[0], DVec3::ZERO),
+        second: endpoint(&scene.clouds[1], DVec3::X),
+    });
+    let distance = scene.measurements[0].world_distance(&scene).unwrap();
+    let edl = EdlSettings {
+        enabled: false,
+        strength: 2.5,
+        radius: 2.0,
+    };
+
+    let before = snapshot(&scene, &[], edl);
+    let revision = scene.revision;
+    let path = dir.path().join("scenes").join("site.cirrus-scene");
+    save_to(&path, before.clone()).unwrap();
+    // A save records the revision it captured; a later edit stays dirty.
+    scene.saved_revision = revision;
+    assert!(!scene.is_dirty());
+    scene.set_point_size(a, 3.0).unwrap();
+    assert!(scene.is_dirty());
+
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        json.contains(r#""output_path": "../clouds/a.octree""#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#""path": "../clouds/b.octree/octree.bin""#),
+        "{json}"
+    );
+    let file = open_from(&path).unwrap();
+    assert_eq!(file, before);
+    assert_eq!(file.camera.projection, ProjectionDto::Orthographic);
+    assert_eq!(file.limits.point_budget, 123_456);
+
+    // Reopen with fresh runtime keys; saved IDs, settings and measurements return.
+    let mut reopened = scene_from_file(&file);
+    assert_eq!(reopened.camera.yaw, 0.3);
+    assert_eq!(reopened.limits.point_budget, 123_456);
+    for cloud in &file.clouds {
+        let state = open_cloud(&mut manager, existing(&cloud.output_path)).unwrap();
+        assert!(state.key != a && state.key != b);
+        assert!(restore_cloud(&mut reopened, state, cloud));
+    }
+    assert!(!reopened.is_dirty());
+    assert_eq!(snapshot(&reopened, &[], edl), before);
+    let restored = reopened.measurements[0].world_distance(&reopened).unwrap();
+    assert!((restored - distance).abs() < 1e-9);
+    let added = convert(&mut manager, dir.path(), "c", &[[0.0; 3]]);
+    reopened.add_cloud(added).unwrap();
+    assert_eq!(reopened.clouds[2].persistent_cloud_id, 3);
+    // Closing a cloud generation drops the measurements on it.
+    reopened.remove_cloud(reopened.clouds[0].key);
+    assert!(reopened.measurements.is_empty());
+
+    // Move b's folder: it fails to open, stays unresolved and survives saves.
+    std::fs::rename(
+        dir.path().join("clouds").join("b.octree"),
+        dir.path().join("moved.octree"),
+    )
+    .unwrap();
+    let mut partial = scene_from_file(&file);
+    let saved_a = saved(&file.clouds, "a");
+    let saved_b = saved(&file.clouds, "b");
+    let state = open_cloud(&mut manager, existing(&saved_a.output_path)).unwrap();
+    restore_cloud(&mut partial, state, saved_a);
+    assert!(open_cloud(&mut manager, existing(&saved_b.output_path)).is_err());
+    let unresolved = vec![saved_b.clone()];
+    let kept = snapshot(&partial, &unresolved, edl);
+    assert!(kept.clouds.contains(saved_b));
+    assert_eq!(kept.measurements, before.measurements);
+    assert!(partial.measurements[0].world_distance(&partial).is_none());
+    let resaved = dir.path().join("scenes").join("partial.cirrus-scene");
+    save_to(&resaved, kept).unwrap();
+    assert!(open_from(&resaved).unwrap().clouds.contains(saved_b));
+
+    // Relinking the moved, unchanged folder restores the measurement.
+    let mut relinked = scene_from_file(&file);
+    let state = open_cloud(&mut manager, existing(&saved_a.output_path)).unwrap();
+    restore_cloud(&mut relinked, state, saved_a);
+    let moved = open_cloud(&mut manager, existing(dir.path().join("moved.octree"))).unwrap();
+    assert!(restore_cloud(&mut relinked, moved, saved_b));
+    assert!(relinked.is_dirty(), "the new location must be saved");
+    let relinked_distance = relinked.measurements[0].world_distance(&relinked).unwrap();
+    assert!((relinked_distance - distance).abs() < 1e-9);
+
+    // A different dataset opens with the saved settings but never rebinds.
+    let mut mismatched = scene_from_file(&file);
+    let state = open_cloud(&mut manager, existing(&saved_a.output_path)).unwrap();
+    restore_cloud(&mut mismatched, state, saved_a);
+    let other = open_cloud(
+        &mut manager,
+        existing(dir.path().join("clouds").join("c.octree")),
+    );
+    assert!(!restore_cloud(&mut mismatched, other.unwrap(), saved_b));
+    assert_eq!(mismatched.clouds[1].view.point_size, 7.5);
+    assert!(mismatched.measurements[0]
+        .world_distance(&mismatched)
+        .is_none());
+}
