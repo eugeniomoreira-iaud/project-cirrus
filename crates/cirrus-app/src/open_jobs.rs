@@ -79,6 +79,22 @@ pub enum OpenJobEvent {
 struct JobState {
     key: CloudKey,
     cancel: CancelToken,
+    /// The submitted request, or `None` for a destructive rebuild that is
+    /// never retried.
+    request: Option<OpenRequest>,
+}
+
+/// Progress of an orderly shutdown; the app may close once it is complete.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShutdownReport {
+    pub running_jobs: u32,
+    pub awaiting_detach: u32,
+}
+
+impl ShutdownReport {
+    pub fn complete(self) -> bool {
+        self.running_jobs == 0 && self.awaiting_detach == 0
+    }
 }
 
 struct WorkerRequest {
@@ -310,10 +326,15 @@ pub struct OpenManager {
     jobs: HashMap<u64, JobState>,
     rebuilds: HashMap<u64, PendingRebuild>,
     detach_requests: Vec<CloudKey>,
+    /// Keys handed out for renderer detach and not yet acknowledged.
+    detaching: HashSet<CloudKey>,
+    /// Retryable failed requests, by failed job.
+    failed: HashMap<u64, OpenRequest>,
+    shutting_down: bool,
     next_job: u64,
     next_cloud: u64,
     worker_error: Option<String>,
-    _worker: Option<JoinHandle<()>>,
+    worker: Option<JoinHandle<()>>,
     pub conversion_memory_budget: u64,
     pub conversion_threads: usize,
 }
@@ -404,10 +425,13 @@ impl OpenManager {
             jobs: HashMap::new(),
             rebuilds: HashMap::new(),
             detach_requests: Vec::new(),
+            detaching: HashSet::new(),
+            failed: HashMap::new(),
+            shutting_down: false,
             next_job: 0,
             next_cloud: 0,
             worker_error,
-            _worker: worker,
+            worker,
             conversion_memory_budget: DEFAULT_CONVERSION_MEMORY_BUDGET,
             conversion_threads: DEFAULT_CONVERSION_THREADS,
         }
@@ -450,6 +474,7 @@ impl OpenManager {
             JobState {
                 key,
                 cancel: Arc::clone(&cancel),
+                request: Some(request.clone()),
             },
         );
         self.send_request(WorkerRequest {
@@ -588,6 +613,7 @@ impl OpenManager {
             JobState {
                 key: rebuilt,
                 cancel: Arc::clone(&cancel),
+                request: None,
             },
         );
         self.rebuilds.insert(
@@ -623,6 +649,7 @@ impl OpenManager {
             }
             if !opening {
                 self.detach_requests.push(key);
+                self.detaching.insert(key);
             }
             awaiting.insert(key);
         }
@@ -749,10 +776,16 @@ impl OpenManager {
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner())
                         .release_job(job);
-                    if let Some(state) = state {
+                    if let Some(state) = &state {
                         self.acknowledge(state.key);
                     }
                     if live {
+                        if let Some(request) = state
+                            .and_then(|state| state.request)
+                            .filter(|_| error.retryable)
+                        {
+                            self.failed.insert(job, request);
+                        }
                         events.push(OpenJobEvent::Failed { job, error });
                     } else {
                         events.push(OpenJobEvent::Cancelled { job });
@@ -795,8 +828,65 @@ impl OpenManager {
         self.close_keys(&[key]);
     }
 
+    /// Resubmits a retryable failed source conversion into `destination`
+    /// under a fresh job and key, through the same path lease gate.
+    ///
+    /// Cancelled jobs, corrupt caches and rebuilds are never retried.
+    pub fn retry(&mut self, job: u64, destination: PathBuf) -> Result<u64, OpenError> {
+        let Some(OpenRequest::Source { input, .. }) = self.failed.get(&job) else {
+            return Err(OpenError {
+                cloud: None,
+                kind: OpenErrorKind::Worker,
+                message: format!(
+                    "Open job {job} has no retryable conversion failure; cancelled jobs,                      corrupt caches and rebuilds are not retried"
+                ),
+                retryable: false,
+            });
+        };
+        let request = OpenRequest::Source {
+            input: input.clone(),
+            output: Some(destination),
+        };
+        let retried = self.submit(request)?;
+        self.failed.remove(&job);
+        Ok(retried)
+    }
+
+    /// Starts or continues an orderly shutdown without blocking.
+    ///
+    /// The first call refuses further submissions, cancels every queued or
+    /// active open and requests detach for every live cloud. Every call joins
+    /// the worker once it has exited and reports what is still outstanding.
+    pub fn shutdown(&mut self) -> ShutdownReport {
+        if !self.shutting_down {
+            self.shutting_down = true;
+            self.worker_error = Some("Cirrus is closing; no new clouds can be opened".to_owned());
+            self.request_sender = None;
+            let jobs = self.jobs.keys().copied().collect::<Vec<_>>();
+            for job in jobs {
+                self.cancel(job);
+            }
+            let live = self
+                .live_keys
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .iter()
+                .copied()
+                .collect::<Vec<_>>();
+            self.close_keys(&live);
+        }
+        if let Some(worker) = self.worker.take_if(|worker| worker.is_finished()) {
+            let _ = worker.join();
+        }
+        ShutdownReport {
+            running_jobs: (self.jobs.len() + usize::from(self.worker.is_some())) as u32,
+            awaiting_detach: self.detaching.len() as u32,
+        }
+    }
+
     pub fn accept_render_event(&mut self, event: &RenderEvent) {
         if let RenderEvent::Detached(key) = event {
+            self.detaching.remove(key);
             self.leases
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -1164,12 +1254,20 @@ fn classify_core(
         cirrus_core::Error::OutOfMemory { .. } => (
             OpenErrorKind::MemoryAdmission,
             true,
-            format!("Could not convert {}: {error}", input.display()),
+            format!(
+                "Not enough conversion memory to convert {} into {}: {error}.                  Raise the conversion memory budget and retry",
+                input.display(),
+                output.display()
+            ),
         ),
         cirrus_core::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound => (
             OpenErrorKind::MissingPath,
             true,
-            format!("Could not open {}: {error}", input.display()),
+            format!(
+                "Missing file while opening {} (cache {}): {error}",
+                input.display(),
+                output.display()
+            ),
         ),
         cirrus_core::Error::Io(io)
             if converting && io.kind() == std::io::ErrorKind::PermissionDenied =>
@@ -1178,8 +1276,9 @@ fn classify_core(
                 OpenErrorKind::DestinationDenied,
                 true,
                 format!(
-                    "Could not write {}: {error}. Choose destination",
-                    output.display()
+                    "Could not write {} for {}: {error}. Choose destination",
+                    output.display(),
+                    input.display()
                 ),
             )
         }
@@ -1188,15 +1287,30 @@ fn classify_core(
             false,
             format!("Unsupported input {}: {error}", input.display()),
         ),
-        cirrus_core::Error::Format { .. } if !converting => (
-            OpenErrorKind::CorruptCache,
-            false,
-            format!("Could not open cache {}: {error}", output.display()),
-        ),
+        cirrus_core::Error::Format { path, .. } if !converting => {
+            let part = match path.file_name().and_then(|name| name.to_str()) {
+                Some("metadata.json") => "metadata",
+                Some("hierarchy.bin") => "hierarchy",
+                _ => "node data",
+            };
+            (
+                OpenErrorKind::CorruptCache,
+                false,
+                format!(
+                    "Corrupt {part} in cache {} opened from {}: {error}.                      Rebuild the cache from its source",
+                    output.display(),
+                    input.display()
+                ),
+            )
+        }
         _ => (
             OpenErrorKind::Worker,
             true,
-            format!("Could not open {}: {error}", input.display()),
+            format!(
+                "Opening worker failed for {} (cache {}): {error}",
+                input.display(),
+                output.display()
+            ),
         ),
     };
     OpenError {
@@ -1217,8 +1331,26 @@ mod tests {
     use cirrus_core::Aabb;
     use cirrus_render::{Camera, CloudKey, ColorMode, RenderEvent, RenderLimits, ViewerEngine};
 
-    use super::{paths_overlap, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest, OpenResult};
+    use super::{
+        paths_overlap, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest, OpenResult,
+        ShutdownReport,
+    };
     use crate::test_support::{write_test_octree, write_test_ply};
+
+    #[test]
+    fn shutdown_requires_workers_and_readers_to_finish() {
+        assert!(!ShutdownReport {
+            running_jobs: 1,
+            awaiting_detach: 0
+        }
+        .complete());
+        assert!(!ShutdownReport {
+            running_jobs: 0,
+            awaiting_detach: 1
+        }
+        .complete());
+        assert!(ShutdownReport::default().complete());
+    }
 
     #[test]
     fn ownership_conflicts_in_both_ancestor_directions() {
@@ -1861,5 +1993,325 @@ mod tests {
 
         manager.close_cloud(mapped.key);
         manager.accept_render_event(&RenderEvent::Detached(mapped.key));
+    }
+
+    fn shutdown_until(
+        manager: &mut OpenManager,
+        done: impl Fn(ShutdownReport) -> bool,
+    ) -> ShutdownReport {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            manager.poll();
+            let report = manager.shutdown();
+            if done(report) {
+                return report;
+            }
+            assert!(Instant::now() < deadline, "shutdown timed out: {report:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn shutdown_waits_for_worker_exit_and_detach_acknowledgment() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_conversion_gate(reached_sender, release_receiver);
+        let attached = open_existing(&mut manager, &output);
+        let attached_octree = attached.octree;
+        let converting = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(dir.path().join("other.octree")),
+            })
+            .unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+
+        let report = manager.shutdown();
+        assert!(!report.complete());
+        assert!(report.running_jobs >= 1);
+        assert_eq!(report.awaiting_detach, 1);
+        assert_eq!(manager.take_detach_requests(), vec![attached.key]);
+        assert!(manager.submit(OpenRequest::Existing(output)).is_err());
+
+        release_sender.send(()).unwrap();
+        assert!(matches!(
+            wait_for_terminal(&mut manager, converting),
+            OpenJobEvent::Cancelled { .. }
+        ));
+        let report = shutdown_until(&mut manager, |report| report.running_jobs == 0);
+        assert!(manager.worker.is_none(), "exited worker was not joined");
+        assert_eq!(report.awaiting_detach, 1);
+        assert!(
+            !report.complete(),
+            "closed before the renderer acknowledged"
+        );
+
+        drop(attached_octree);
+        manager.accept_render_event(&RenderEvent::Detached(attached.key));
+        assert!(manager.shutdown().complete());
+    }
+
+    #[test]
+    fn repeated_shutdown_issues_no_duplicate_detaches() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, None);
+        let mut manager = OpenManager::new();
+        let closed = open_existing(&mut manager, &output);
+        let live = open_existing(&mut manager, &output);
+        manager.close_cloud(closed.key);
+        assert_eq!(manager.take_detach_requests(), vec![closed.key]);
+
+        for _ in 0..3 {
+            assert_eq!(manager.shutdown().awaiting_detach, 2);
+        }
+        assert_eq!(manager.take_detach_requests(), vec![live.key]);
+
+        manager.accept_render_event(&RenderEvent::Detached(closed.key));
+        manager.accept_render_event(&RenderEvent::Detached(live.key));
+        shutdown_until(&mut manager, ShutdownReport::complete);
+        assert!(manager.take_detach_requests().is_empty());
+    }
+
+    #[test]
+    fn failed_open_preserves_another_attached_cloud() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cached.octree");
+        write_test_octree(&output, None);
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_error_gate(reached_sender, release_receiver);
+        let attached = open_existing(&mut manager, &output);
+
+        let failing = manager
+            .submit(OpenRequest::Existing(dir.path().join("missing.octree")))
+            .unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        release_sender.send(()).unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, failing) else {
+            panic!("missing cache did not fail");
+        };
+
+        assert_eq!(error.kind, OpenErrorKind::MissingPath);
+        assert!(manager.take_detach_requests().is_empty());
+        assert!(manager.live_keys.lock().unwrap().contains(&attached.key));
+        assert!(manager
+            .leases
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|lease| lease.readers.contains(&attached.key)));
+    }
+
+    #[test]
+    fn cancelled_job_cannot_be_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.ply");
+        write_test_ply(&source);
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_conversion_gate(reached_sender, release_receiver);
+        let job = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(dir.path().join("first.octree")),
+            })
+            .unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        manager.cancel(job);
+        release_sender.send(()).unwrap();
+        assert!(matches!(
+            wait_for_terminal(&mut manager, job),
+            OpenJobEvent::Cancelled { .. }
+        ));
+
+        let elsewhere = dir.path().join("elsewhere.octree");
+        assert!(manager.retry(job, elsewhere.clone()).is_err());
+        assert!(!manager.has_pending_jobs());
+        assert!(!elsewhere.exists());
+    }
+
+    #[test]
+    fn retry_clones_request_into_destination_through_the_lease_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        let mapped = open_existing(&mut manager, &output);
+        let mapped_octree = mapped.octree;
+        let failed = manager
+            .submit(OpenRequest::Source {
+                input: source.clone(),
+                output: Some(output.clone()),
+            })
+            .unwrap();
+        assert!(busy(&wait_for_terminal(&mut manager, failed)));
+
+        let blocked = manager.retry(failed, output.clone()).unwrap();
+        assert_ne!(blocked, failed);
+        assert!(busy(&wait_for_terminal(&mut manager, blocked)));
+        assert!(
+            manager.retry(failed, output.clone()).is_err(),
+            "a retried failure was retried twice"
+        );
+
+        // Queued ahead of the rebuild after its reader is released, the retry
+        // must still be refused by the rebuild reservation.
+        let rebuild = manager
+            .request_rebuild(mapped.key, source.clone(), output.clone())
+            .unwrap();
+        assert_eq!(manager.take_detach_requests(), vec![mapped.key]);
+        drop(mapped_octree);
+        manager.accept_render_event(&RenderEvent::Detached(mapped.key));
+        let racing = manager.retry(blocked, output.clone()).unwrap();
+        let events = wait_for_terminals(&mut manager, &[racing, rebuild]);
+        assert!(matches!(
+            &events[&racing],
+            OpenJobEvent::Failed { error, .. }
+                if error.kind == OpenErrorKind::BusyPath && error.message.contains("being rebuilt")
+        ));
+        assert!(matches!(&events[&rebuild], OpenJobEvent::Ready { .. }));
+
+        let elsewhere = dir.path().join("elsewhere.octree");
+        let moved = manager.retry(racing, elsewhere.clone()).unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, moved) else {
+            panic!("retry into the chosen destination did not open");
+        };
+        assert_eq!(result.original_input, source);
+        assert_eq!(result.output_path, elsewhere.canonicalize().unwrap());
+        assert_ne!(result.key.id, mapped.key.id);
+    }
+
+    #[test]
+    fn corruption_and_rebuild_failures_are_never_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let corrupt = dir.path().join("corrupt.octree");
+        std::fs::create_dir(&corrupt).unwrap();
+        std::fs::write(corrupt.join("metadata.json"), b"not json").unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let elsewhere = dir.path().join("elsewhere.octree");
+        let mut manager = OpenManager::new();
+
+        let job = manager.submit(OpenRequest::Existing(corrupt)).unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("corrupt cache did not fail");
+        };
+        assert_eq!(error.kind, OpenErrorKind::CorruptCache);
+        assert!(error.message.contains("Corrupt metadata"));
+        assert!(manager.retry(job, elsewhere.clone()).is_err());
+
+        let mapped = open_existing(&mut manager, &output);
+        manager.conversion_memory_budget = 0;
+        let rebuild = manager
+            .request_rebuild(mapped.key, source, output.clone())
+            .unwrap();
+        drop(mapped.octree);
+        manager.accept_render_event(&RenderEvent::Detached(mapped.key));
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, rebuild) else {
+            panic!("rebuild without memory did not fail");
+        };
+        assert_eq!(error.kind, OpenErrorKind::MemoryAdmission);
+        assert!(error.retryable);
+        assert!(manager.retry(rebuild, elsewhere.clone()).is_err());
+        assert!(!elsewhere.exists());
+    }
+
+    #[test]
+    fn open_errors_have_distinct_contextual_messages() {
+        use cirrus_core::Error;
+        use std::io::ErrorKind;
+
+        let key = CloudKey {
+            id: 1,
+            generation: 1,
+        };
+        let input = Path::new("in/survey.laz");
+        let output = Path::new("out/survey.octree");
+        let classify =
+            |error, converting| super::classify_core(error, key, input, output, converting);
+        let format = |name: &str| Error::Format {
+            path: output.join(name),
+            detail: "bad".to_owned(),
+        };
+        let cases = [
+            (
+                classify(Error::Io(ErrorKind::NotFound.into()), true),
+                OpenErrorKind::MissingPath,
+                "Missing file",
+            ),
+            (
+                classify(
+                    Error::Source {
+                        file: input.to_path_buf(),
+                        offset: 0,
+                        detail: "unsupported extension".to_owned(),
+                    },
+                    true,
+                ),
+                OpenErrorKind::UnsupportedInput,
+                "Unsupported input",
+            ),
+            (
+                classify(Error::Io(ErrorKind::PermissionDenied.into()), true),
+                OpenErrorKind::DestinationDenied,
+                "Choose destination",
+            ),
+            (
+                classify(format("metadata.json"), false),
+                OpenErrorKind::CorruptCache,
+                "Corrupt metadata",
+            ),
+            (
+                classify(format("hierarchy.bin"), false),
+                OpenErrorKind::CorruptCache,
+                "Corrupt hierarchy",
+            ),
+            (
+                classify(format("octree.bin"), false),
+                OpenErrorKind::CorruptCache,
+                "Corrupt node data",
+            ),
+            (
+                classify(
+                    Error::OutOfMemory {
+                        needed: 2,
+                        budget: 1,
+                    },
+                    true,
+                ),
+                OpenErrorKind::MemoryAdmission,
+                "conversion memory",
+            ),
+            (
+                classify(
+                    Error::Attr {
+                        name: "rgb".to_owned(),
+                        detail: "bad".to_owned(),
+                    },
+                    true,
+                ),
+                OpenErrorKind::Worker,
+                "Opening worker failed",
+            ),
+        ];
+        for (index, (error, kind, phrase)) in cases.iter().enumerate() {
+            assert_eq!(error.kind, *kind, "{}", error.message);
+            assert!(error.message.contains(phrase), "{}", error.message);
+            assert!(error.message.contains("survey"), "{}", error.message);
+            for (other, _, other_phrase) in &cases[index + 1..] {
+                assert!(!other.message.contains(phrase), "{}", other.message);
+                assert!(!error.message.contains(other_phrase), "{}", error.message);
+            }
+        }
+        assert!(cases[0].0.retryable && cases[6].0.retryable);
+        assert!(!cases[3].0.retryable && !cases[4].0.retryable && !cases[5].0.retryable);
     }
 }

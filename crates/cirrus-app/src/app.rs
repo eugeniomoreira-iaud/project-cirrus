@@ -12,6 +12,7 @@ use eframe::egui;
 
 use crate::open_jobs::{
     supported_source, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
+    ShutdownReport,
 };
 use crate::scene::{color_availability, into_cloud_state, rebuild_source, Scene};
 
@@ -27,28 +28,31 @@ pub struct CirrusApp {
     submitted_requests: HashMap<u64, OpenRequest>,
     latest_job: Option<u64>,
     last_open_error: Option<OpenError>,
-    failed_destination_request: Option<OpenRequest>,
+    failed_destination: Option<(u64, OpenRequest)>,
     cloud_errors: HashMap<CloudKey, String>,
     awaiting_first_draw: HashSet<CloudKey>,
     transient_error: Option<String>,
     viewport: [u32; 2],
+    shutdown: Option<ShutdownReport>,
 }
 
 struct PickerJob {
-    receiver: Receiver<Result<Option<OpenRequest>, String>>,
-    result: Option<Result<Option<OpenRequest>, String>>,
+    receiver: Receiver<Result<Option<PathBuf>, String>>,
+    result: Option<Result<Option<PathBuf>, String>>,
     handle: Option<JoinHandle<()>>,
+    /// The failed job and its request when picking a retry destination.
+    retry: Option<(u64, OpenRequest)>,
 }
 
 enum PickerPoll {
     Pending,
-    Finished(Result<Option<OpenRequest>, String>),
+    Finished(Result<Option<PathBuf>, String>),
 }
 
 enum DialogKind {
     File,
     Directory,
-    Destination { request: OpenRequest },
+    Destination { job: u64, request: OpenRequest },
 }
 
 struct JobStatus {
@@ -114,11 +118,12 @@ impl CirrusApp {
             submitted_requests: HashMap::new(),
             latest_job: None,
             last_open_error: None,
-            failed_destination_request: None,
+            failed_destination: None,
             cloud_errors: HashMap::new(),
             awaiting_first_draw: HashSet::new(),
             transient_error: None,
             viewport: [1, 1],
+            shutdown: None,
         }
     }
 
@@ -128,6 +133,10 @@ impl CirrusApp {
         }
         let (sender, receiver) = mpsc::sync_channel(1);
         let repaint = ctx.clone();
+        let retry = match &kind {
+            DialogKind::Destination { job, request } => Some((*job, request.clone())),
+            DialogKind::File | DialogKind::Directory => None,
+        };
         let spawn = std::thread::Builder::new()
             .name("cirrus-file-picker".to_owned())
             .spawn(move || {
@@ -139,7 +148,7 @@ impl CirrusApp {
                         )
                         .pick_file(),
                     DialogKind::Directory => rfd::FileDialog::new().pick_folder(),
-                    DialogKind::Destination { request } => {
+                    DialogKind::Destination { request, .. } => {
                         let file_name = match request {
                             OpenRequest::Source { input, .. } => input
                                 .file_stem()
@@ -154,11 +163,7 @@ impl CirrusApp {
                             .save_file()
                     }
                 };
-                let request = selected.and_then(|path| match kind {
-                    DialogKind::Directory | DialogKind::File => Some(request_for_path(path)),
-                    DialogKind::Destination { request } => source_with_destination(&request, path),
-                });
-                let _ = sender.try_send(Ok(request));
+                let _ = sender.try_send(Ok(selected));
                 repaint.request_repaint();
             });
         match spawn {
@@ -167,6 +172,7 @@ impl CirrusApp {
                     receiver,
                     result: None,
                     handle: Some(handle),
+                    retry,
                 });
                 self.transient_error = None;
             }
@@ -183,16 +189,27 @@ impl CirrusApp {
         let PickerPoll::Finished(result) = picker.poll() else {
             return;
         };
-        self.picker = None;
+        let retry = self.picker.take().and_then(|picker| picker.retry);
         match result {
-            Ok(Some(request)) => self.submit(request),
+            Ok(Some(path)) => match retry {
+                Some((job, request)) => {
+                    let retried = self.open_manager.retry(job, path);
+                    self.track(retried, request);
+                }
+                None => self.submit(request_for_path(path)),
+            },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
         }
     }
 
     fn submit(&mut self, request: OpenRequest) {
-        match self.open_manager.submit(request.clone()) {
+        let submitted = self.open_manager.submit(request.clone());
+        self.track(submitted, request);
+    }
+
+    fn track(&mut self, submitted: Result<u64, OpenError>, request: OpenRequest) {
+        match submitted {
             Ok(job) => {
                 self.jobs.insert(
                     job,
@@ -204,7 +221,7 @@ impl CirrusApp {
                 self.submitted_requests.insert(job, request);
                 self.latest_job = Some(job);
                 self.last_open_error = None;
-                self.failed_destination_request = None;
+                self.failed_destination = None;
                 self.transient_error = None;
             }
             Err(error) => self.last_open_error = Some(error),
@@ -260,12 +277,13 @@ impl CirrusApp {
                 OpenJobEvent::Failed { job, error } => {
                     self.jobs.remove(&job);
                     let request = self.submitted_requests.remove(&job);
-                    self.failed_destination_request =
-                        if error.kind == OpenErrorKind::DestinationDenied {
-                            request.filter(|request| matches!(request, OpenRequest::Source { .. }))
-                        } else {
-                            None
-                        };
+                    self.failed_destination = if error.kind == OpenErrorKind::DestinationDenied {
+                        request
+                            .filter(|request| matches!(request, OpenRequest::Source { .. }))
+                            .map(|request| (job, request))
+                    } else {
+                        None
+                    };
                     self.last_open_error = Some(error);
                 }
                 OpenJobEvent::Cancelled { job } => {
@@ -353,7 +371,8 @@ impl CirrusApp {
                     }
                 }
                 RenderEvent::Error { cloud, message } => {
-                    self.cloud_errors.insert(cloud, message);
+                    self.cloud_errors
+                        .insert(cloud, format!("Render failure: {message}"));
                     self.awaiting_first_draw.remove(&cloud);
                 }
                 RenderEvent::Pick { .. } => {}
@@ -361,9 +380,43 @@ impl CirrusApp {
         }
     }
 
+    /// Runs the nonblocking close protocol once the window asks to close.
+    ///
+    /// Native close is cancelled until every opening worker is joined, every
+    /// detach is acknowledged and the renderer has retired its GPU memory;
+    /// frames keep repainting meanwhile so all of that can make progress.
+    fn continue_close(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|input| input.viewport().close_requested());
+        if !close_requested && self.shutdown.is_none() {
+            return;
+        }
+        let report = self.open_manager.shutdown();
+        self.shutdown = Some(report);
+        let retiring = self
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.stats().retired_gpu_bytes != 0);
+        if report.complete() && !retiring {
+            if !close_requested {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        } else {
+            if close_requested {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
+
     fn status_text(&self) -> String {
         if let Some(error) = &self.startup_error {
             return error.clone();
+        }
+        if let Some(report) = self.shutdown {
+            return format!(
+                "Closing — waiting for {} opening jobs and {} renderer detaches",
+                report.running_jobs, report.awaiting_detach
+            );
         }
         if self.picker.is_some() {
             return "Choose a point cloud or octree".to_owned();
@@ -442,7 +495,7 @@ impl eframe::App for CirrusApp {
                 choose_destination = ui
                     .add_enabled(
                         self.picker.is_none()
-                            && self.failed_destination_request.is_some()
+                            && self.failed_destination.is_some()
                             && self.last_open_error.as_ref().is_some_and(|error| {
                                 error.kind == OpenErrorKind::DestinationDenied
                             }),
@@ -681,13 +734,14 @@ impl eframe::App for CirrusApp {
             self.cancel_latest_job();
         }
         if choose_destination {
-            if let Some(request) = self.failed_destination_request.clone() {
-                self.start_picker(ctx, DialogKind::Destination { request });
+            if let Some((job, request)) = self.failed_destination.clone() {
+                self.start_picker(ctx, DialogKind::Destination { job, request });
             }
         }
         if rebuild_cloud {
             self.rebuild_selected_cloud();
         }
+        self.continue_close(ctx);
         self.drain_detach_requests();
 
         let status = self.status_text();
@@ -796,16 +850,6 @@ fn render_counters(stats: RenderStats, limits: RenderLimits) -> String {
     )
 }
 
-fn source_with_destination(request: &OpenRequest, output: PathBuf) -> Option<OpenRequest> {
-    match request {
-        OpenRequest::Source { input, .. } => Some(OpenRequest::Source {
-            input: input.clone(),
-            output: Some(output),
-        }),
-        OpenRequest::Existing(_) => None,
-    }
-}
-
 fn still_awaiting_first_draw(
     awaiting: bool,
     visible: bool,
@@ -822,12 +866,12 @@ fn cirrus_core_bounds() -> Aabb {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use cirrus_core::format::metadata::{Attribute, AttributeType};
     use cirrus_render::ColorMode;
 
-    use super::{request_for_path, source_with_destination, still_awaiting_first_draw};
+    use super::{request_for_path, still_awaiting_first_draw};
     use crate::open_jobs::OpenRequest;
     use crate::scene::color_availability;
 
@@ -884,22 +928,5 @@ mod tests {
         assert!(!availability.rgb_all_zero);
         assert!(!availability.intensity);
         assert_eq!(availability.default_mode(), ColorMode::Rgb);
-    }
-
-    #[test]
-    fn denied_source_can_be_resubmitted_with_a_chosen_destination() {
-        let request = OpenRequest::Source {
-            input: PathBuf::from("survey.laz"),
-            output: None,
-        };
-
-        let retry = source_with_destination(&request, PathBuf::from("chosen.octree"));
-
-        assert!(matches!(
-            retry,
-            Some(OpenRequest::Source { input, output: Some(output) })
-                if input == Path::new("survey.laz")
-                    && output == Path::new("chosen.octree")
-        ));
     }
 }
