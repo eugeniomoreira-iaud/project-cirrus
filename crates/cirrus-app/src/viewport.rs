@@ -1,4 +1,4 @@
-use cirrus_render::{Camera, CloudView, ViewerEngine};
+use cirrus_render::{Camera, CloudView, PickHit, ViewerEngine};
 use eframe::egui;
 use glam::DVec3;
 
@@ -17,7 +17,90 @@ pub struct ViewportTexture {
 pub struct ViewportFrame {
     pub viewport: [u32; 2],
     pub pointer_pixel: Option<[u32; 2]>,
+    /// A left click (not a drag) inside a non-empty viewport at `pointer_pixel`.
+    pub clicked: bool,
     pub interacting: bool,
+}
+
+/// Inspect-tool state. Each click gets a new request ID; bumping the ID
+/// without a click drops whatever answer is still pending.
+#[derive(Default)]
+pub struct Inspector {
+    pub active: bool,
+    request: u64,
+    result: Option<Option<PickHit>>,
+}
+
+impl Inspector {
+    pub fn invalidate(&mut self) {
+        self.request += 1;
+    }
+
+    pub fn request(&mut self, engine: &mut ViewerEngine, pixel: [u32; 2]) {
+        self.request += 1;
+        engine.request_pick(self.request, pixel);
+    }
+
+    pub fn accept(&mut self, request: u64, hit: Option<PickHit>) {
+        if request == self.request {
+            self.result = Some(hit);
+        }
+    }
+}
+
+pub fn show_inspector(
+    ctx: &egui::Context,
+    inspector: &Inspector,
+    clouds: &[crate::scene::CloudState],
+) {
+    if !inspector.active {
+        return;
+    }
+    egui::Window::new("Inspect").show(ctx, |ui| {
+        ui.small(
+            "Picks use the currently loaded detail, not a full-resolution nearest-point search.",
+        );
+        let hit = match &inspector.result {
+            None => {
+                ui.label("Click a displayed point.");
+                return;
+            }
+            Some(None) => {
+                ui.label("No displayed point there.");
+                return;
+            }
+            Some(Some(hit)) => hit,
+        };
+        let Some(cloud) = clouds.iter().find(|cloud| cloud.key == hit.point.cloud) else {
+            ui.label("That cloud is no longer open.");
+            return;
+        };
+        let world = cloud.view.transform.local_to_world(
+            hit.point.local_position,
+            DVec3::from_array(cloud.metadata.offset),
+        );
+        ui.label(&cloud.name);
+        ui.label(format!(
+            "World X {:.3}  Y {:.3}  Z {:.3} (source units)",
+            world.x, world.y, world.z
+        ));
+        ui.small(format!(
+            "Node {} record {}",
+            hit.point.node_name, hit.point.record_index
+        ));
+        if let Some([r, g, b]) = hit.rgb {
+            ui.label(format!("RGB {r} {g} {b}"));
+        }
+        if let Some(intensity) = hit.intensity {
+            ui.label(format!("Intensity {intensity}"));
+        }
+        if let Some([x, y, z]) = hit.normal {
+            ui.label(format!("Normal {x:.3} {y:.3} {z:.3}"));
+        }
+        for (name, value) in &hit.extras {
+            ui.label(format!("{name} {value}"));
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -34,6 +117,7 @@ pub fn show(
     let mut frame = ViewportFrame {
         viewport: [1, 1],
         pointer_pixel: None,
+        clicked: false,
         interacting: false,
     };
     egui::CentralPanel::default().show(ctx, |ui| {
@@ -44,6 +128,7 @@ pub fn show(
         let (Some(engine), Some(render_state)) = (engine, render_state) else {
             return;
         };
+        let usable = ui.available_size().min_elem() >= 1.0;
         let logical_size = ui.available_size().max(egui::Vec2::splat(1.0));
         let pixels_per_point = ctx.pixels_per_point();
         let viewport = [
@@ -52,7 +137,7 @@ pub fn show(
         ];
         frame.viewport = viewport;
 
-        let (rect, response) = ui.allocate_exact_size(logical_size, egui::Sense::drag());
+        let (rect, response) = ui.allocate_exact_size(logical_size, egui::Sense::click_and_drag());
         let pointer_delta = response.drag_delta();
         let wheel = if response.hovered() {
             ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
@@ -89,6 +174,11 @@ pub fn show(
                 viewport,
             )
         });
+        frame.clicked = usable
+            && response.clicked()
+            && response
+                .interact_pointer_pos()
+                .is_some_and(|position| rect.contains(position));
         frame.interacting = response.dragged() || wheel != 0.0;
 
         engine.set_view(camera.clone(), viewport, clouds.to_vec());

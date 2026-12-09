@@ -5,7 +5,8 @@ struct Uniforms {
     rotation_2: vec4<f32>,
     base_relative: vec4<f32>,
     pivot_point_size: vec4<f32>,
-    viewport: vec4<f32>,
+    viewport: vec2<f32>,
+    pick_slot: vec2<u32>,
     uniform_color: vec4<f32>,
     intensity_range: vec4<f32>,
     elevation: vec4<f32>,
@@ -22,6 +23,7 @@ struct VertexOutput {
     @location(0) circle: vec2<f32>,
     @location(1) encoded_color: vec3<f32>,
     @location(2) local_position: vec3<f32>,
+    @location(3) @interpolate(flat) record_index: u32,
 };
 
 fn srgb_channel_to_linear(value: f32) -> f32 {
@@ -95,12 +97,12 @@ fn vertex_main(
     output.circle = corner;
     output.encoded_color = encoded_color;
     output.local_position = local_position;
-    _ = record_index;
+    output.record_index = record_index;
     return output;
 }
 
-@fragment
-fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
+// Shared by the color and pick passes so both keep exactly the same pixels.
+fn discard_masked(input: VertexOutput) {
     if dot(input.circle, input.circle) > 1.0 {
         discard;
     }
@@ -109,5 +111,24 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (uniforms.flags.w == 1u && !inside) || (uniforms.flags.w == 2u && inside) {
         discard;
     }
+}
+
+@fragment
+fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    discard_masked(input);
     return vec4<f32>(srgb_to_linear(clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+}
+
+struct PickOutput {
+    @location(0) id: vec2<u32>,
+    @location(1) depth: f32,
+};
+
+@fragment
+fn fragment_pick(input: VertexOutput) -> PickOutput {
+    discard_masked(input);
+    var output: PickOutput;
+    output.id = vec2<u32>(uniforms.pick_slot.x, input.record_index);
+    output.depth = input.position.z;
+    return output;
 }

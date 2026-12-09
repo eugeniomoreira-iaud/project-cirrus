@@ -11,8 +11,9 @@ use glam::DVec3;
 
 use crate::budget::{decoded_charge, Budget, Reservation};
 use crate::gpu::CloudMetadata;
+use crate::picking::resolve_hit;
 use crate::selection::node_priority;
-use crate::{select_nodes, Camera, CloudKey, CloudView, DrawNode, NodeKey, NodeSnapshot};
+use crate::{select_nodes, Camera, CloudKey, CloudView, DrawNode, NodeKey, NodeSnapshot, PickHit};
 
 const REQUEST_CAPACITY: usize = 32;
 const RESULT_CAPACITY: usize = 8;
@@ -62,13 +63,29 @@ pub struct DecodedNode {
 pub(crate) enum WorkerMessage {
     Decoded(DecodedNode),
     Detached(CloudKey),
-    Error { cloud: CloudKey, message: String },
+    Error {
+        cloud: CloudKey,
+        message: String,
+    },
+    Pick {
+        request: u64,
+        cloud: CloudKey,
+        hit: Result<PickHit, String>,
+    },
 }
 
 pub(crate) enum Control {
-    Attach { key: CloudKey, octree: Arc<Octree> },
+    Attach {
+        key: CloudKey,
+        octree: Arc<Octree>,
+    },
     Detach(CloudKey),
     Evicted(NodeKey),
+    Pick {
+        request: u64,
+        key: NodeKey,
+        record_index: u32,
+    },
 }
 
 #[derive(Clone)]
@@ -223,6 +240,8 @@ struct ReadJob {
     lease: Arc<()>,
     cancelled: Arc<AtomicBool>,
     reservation: Reservation,
+    /// `(request, record_index)` when this read resolves an inspected point.
+    pick: Option<(u64, u32)>,
     #[cfg(test)]
     gate: Option<Arc<ReadGate>>,
 }
@@ -516,6 +535,7 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
     let mut incremental_selection: Option<IncrementalSelection> = None;
     let mut delivered_hierarchy_errors = HashSet::<CloudKey>::new();
     let mut pending_hierarchy_errors = HashMap::<CloudKey, String>::new();
+    let mut picks = VecDeque::<(u64, NodeKey, u32)>::new();
 
     while !shutdown.load(Ordering::Acquire) {
         loop {
@@ -581,10 +601,31 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                         cloud.requested.remove(&key);
                     }
                 }
+                Ok(Control::Pick {
+                    request,
+                    key,
+                    record_index,
+                }) => {
+                    // The engine abandons all but its two newest resolutions.
+                    if picks.len() == 2 {
+                        picks.pop_front();
+                    }
+                    picks.push_back((request, key, record_index));
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }
         }
+        service_picks(
+            &mut picks,
+            &clouds,
+            &requests,
+            &messages,
+            &budget,
+            budget_limit,
+            &pending_loads,
+            &wake,
+        );
 
         let newest = latest_view
             .lock()
@@ -876,6 +917,7 @@ fn service_load_queues(
                 lease: Arc::clone(&cloud.lease),
                 cancelled: Arc::clone(&cloud.cancelled),
                 reservation,
+                pick: None,
                 #[cfg(test)]
                 gate: None,
             };
@@ -897,6 +939,68 @@ fn service_load_queues(
                 }
             }
         }
+    }
+}
+
+/// Rereads picked nodes through the bounded read queue under the decoded-memory
+/// budget. Picks of closed clouds are dropped; the engine completes them.
+#[allow(clippy::too_many_arguments)]
+fn service_picks(
+    picks: &mut VecDeque<(u64, NodeKey, u32)>,
+    clouds: &HashMap<CloudKey, CloudState>,
+    requests: &SyncSender<ReadJob>,
+    messages: &SyncSender<WorkerMessage>,
+    budget: &Budget,
+    budget_limit: u64,
+    pending_loads: &AtomicU32,
+    wake: &WakeNotifier,
+) {
+    while let Some(&(request, key, record_index)) = picks.front() {
+        let Some(cloud) = clouds.get(&key.cloud) else {
+            picks.pop_front();
+            continue;
+        };
+        let points = cloud.octree.node(key.node).num_points;
+        let charge = decoded_charge(cloud.octree.layout(), points);
+        let Some(charge) = charge.filter(|charge| *charge <= budget_limit) else {
+            let message = format!(
+                "cannot inspect node {}: its decoded points exceed the CPU budget",
+                key.node.0
+            );
+            if messages
+                .try_send(WorkerMessage::Pick {
+                    request,
+                    cloud: key.cloud,
+                    hit: Err(message),
+                })
+                .is_err()
+            {
+                return;
+            }
+            picks.pop_front();
+            wake.notify();
+            continue;
+        };
+        let Some(reservation) = budget.reserve(charge) else {
+            return;
+        };
+        pending_loads.fetch_add(1, Ordering::AcqRel);
+        let job = ReadJob {
+            key,
+            octree: Arc::clone(&cloud.octree),
+            lease: Arc::clone(&cloud.lease),
+            cancelled: Arc::clone(&cloud.cancelled),
+            reservation,
+            pick: Some((request, record_index)),
+            #[cfg(test)]
+            gate: None,
+        };
+        if requests.try_send(job).is_err() {
+            pending_loads.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        picks.pop_front();
+        wake.notify();
     }
 }
 
@@ -1011,11 +1115,17 @@ fn execute_read(
     let data = match job.octree.read_node(job.key.node) {
         Ok(data) => data,
         Err(error) => {
+            let cloud = job.key.cloud;
+            let message = format!("cannot read node {}: {error}", job.key.node.0);
             let _ = send_cancellable(
                 messages,
-                WorkerMessage::Error {
-                    cloud: job.key.cloud,
-                    message: format!("cannot read node {}: {error}", job.key.node.0),
+                match job.pick {
+                    Some((request, _)) => WorkerMessage::Pick {
+                        request,
+                        cloud,
+                        hit: Err(message),
+                    },
+                    None => WorkerMessage::Error { cloud, message },
                 },
                 &job.cancelled,
                 shutdown,
@@ -1025,6 +1135,24 @@ fn execute_read(
             return;
         }
     };
+    if let Some((request, record_index)) = job.pick {
+        let node_name = job.octree.node_name(job.key.node);
+        let hit = resolve_hit(job.key.cloud, node_name, &data, record_index);
+        drop(data);
+        let _ = send_cancellable(
+            messages,
+            WorkerMessage::Pick {
+                request,
+                cloud: job.key.cloud,
+                hit,
+            },
+            &job.cancelled,
+            shutdown,
+            pending_uploads,
+            wake,
+        );
+        return;
+    }
     let ReadJob {
         key,
         reservation,
@@ -1190,6 +1318,7 @@ mod tests {
             lease,
             cancelled: Arc::clone(&cancelled),
             reservation,
+            pick: None,
             gate: Some(Arc::clone(&gate)),
         };
         let worker_shutdown = Arc::clone(&shutdown);

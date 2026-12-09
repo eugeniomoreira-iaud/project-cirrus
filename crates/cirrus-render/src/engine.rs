@@ -5,6 +5,7 @@ use std::sync::Arc;
 use cirrus_core::Octree;
 
 use crate::gpu::{FrameUploadBudget, FrameView, GpuState};
+use crate::picking::{PickId, PickSnapshot};
 use crate::streaming::{
     decrement_pending, next_revision, Control, DecodedNode, ViewUpdate, WorkerMessage, WorkerSystem,
 };
@@ -40,6 +41,9 @@ pub struct ViewerEngine {
     resident_nodes: HashSet<NodeKey>,
     minimum_output_revisions: HashMap<CloudKey, u64>,
     last_view: Option<(Camera, [u32; 2], Vec<CloudView>)>,
+    last_draws: Vec<DrawNode>,
+    /// Picks whose records are being reread by a worker, oldest first.
+    resolving: VecDeque<(u64, CloudKey)>,
     decoded: HashMap<NodeKey, Arc<DecodedNode>>,
     completed: VecDeque<NodeKey>,
     events: VecDeque<RenderEvent>,
@@ -73,6 +77,8 @@ impl ViewerEngine {
             resident_nodes: HashSet::new(),
             minimum_output_revisions: HashMap::new(),
             last_view: None,
+            last_draws: Vec::new(),
+            resolving: VecDeque::new(),
             decoded: HashMap::new(),
             completed: VecDeque::new(),
             events: VecDeque::new(),
@@ -109,6 +115,7 @@ impl ViewerEngine {
                 message,
             });
         }
+        self.abandon_picks(|cloud| cloud.id == key.id);
         let _ = self.workers.control.send(Control::Attach { key, octree });
         let _ = self.publish_view();
     }
@@ -137,6 +144,7 @@ impl ViewerEngine {
                 .fetch_add(1, Ordering::AcqRel);
         }
         self.reported_errors.retain(|(cloud, _)| *cloud != key);
+        self.abandon_picks(|cloud| cloud == key);
         let _ = self.workers.control.send(Control::Detach(key));
         let _ = self.publish_view();
     }
@@ -158,6 +166,71 @@ impl ViewerEngine {
         }
         self.last_view = Some((camera, viewport, clouds));
         let _ = self.publish_view();
+    }
+
+    /// Picks the point drawn at physical `pixel` of the last rendered frame.
+    /// Exactly one `RenderEvent::Pick` answers each request: a miss, a stale
+    /// view, a closed cloud or a replaced click report `hit: None`.
+    pub fn request_pick(&mut self, request: u64, pixel: [u32; 2]) {
+        if let (Some((camera, viewport, clouds)), Some(gpu)) = (&self.last_view, &mut self.gpu) {
+            if pixel[0] < viewport[0] && pixel[1] < viewport[1] {
+                gpu.queue_pick(
+                    request,
+                    pixel,
+                    FrameView {
+                        camera,
+                        viewport: *viewport,
+                        clouds,
+                        draws: &self.last_draws,
+                        revision: 0,
+                    },
+                );
+                return;
+            }
+        }
+        self.push_event(RenderEvent::Pick { request, hit: None });
+    }
+
+    fn finish_readback(&mut self, snapshot: PickSnapshot, id: Option<PickId>) {
+        let view_unchanged = self
+            .last_view
+            .as_ref()
+            .is_some_and(|(camera, viewport, clouds)| {
+                *viewport == snapshot.viewport
+                    && same_camera(camera, &snapshot.camera)
+                    && same_clouds(clouds, &snapshot.clouds)
+            });
+        let target = id
+            .filter(|_| view_unchanged)
+            .and_then(|id| Some((*snapshot.slots.get(id.draw_slot as usize)?, id.record_index)))
+            .filter(|(key, _)| {
+                self.current_generations.get(&key.cloud.id) == Some(&key.cloud.generation)
+            });
+        let request = snapshot.request;
+        let Some((key, record_index)) = target else {
+            self.push_event(RenderEvent::Pick { request, hit: None });
+            return;
+        };
+        if self.resolving.len() == 2 {
+            let (abandoned, _) = self.resolving.pop_front().unwrap();
+            self.push_event(RenderEvent::Pick {
+                request: abandoned,
+                hit: None,
+            });
+        }
+        self.resolving.push_back((request, key.cloud));
+        let _ = self.workers.control.send(Control::Pick {
+            request,
+            key,
+            record_index,
+        });
+    }
+
+    fn abandon_picks(&mut self, closed: impl Fn(CloudKey) -> bool) {
+        while let Some(index) = self.resolving.iter().position(|(_, cloud)| closed(*cloud)) {
+            let (request, _) = self.resolving.remove(index).unwrap();
+            self.push_event(RenderEvent::Pick { request, hit: None });
+        }
     }
 
     pub fn set_resident_nodes(&mut self, nodes: Vec<NodeKey>) {
@@ -275,6 +348,14 @@ impl ViewerEngine {
         if let Some(gpu) = &self.gpu {
             gpu.drain_completions();
         }
+        let picks = self
+            .gpu
+            .as_mut()
+            .map(GpuState::completed_picks)
+            .unwrap_or_default();
+        for (snapshot, id) in picks {
+            self.finish_readback(snapshot, id);
+        }
         self.poll();
         let current_draws = self.selected_nodes();
         let decoded = self
@@ -344,7 +425,9 @@ impl ViewerEngine {
                     revision: self.view_revision.load(Ordering::Acquire),
                 },
             );
+            gpu.encode_pick(device, encoder, &self.workers.budget);
         }
+        self.last_draws = draws;
     }
 
     pub fn color_view(&self) -> Option<&wgpu::TextureView> {
@@ -475,6 +558,26 @@ impl ViewerEngine {
                     }
                 }
                 WorkerMessage::Detached(key) => self.push_event(RenderEvent::Detached(key)),
+                WorkerMessage::Pick {
+                    request,
+                    cloud,
+                    hit,
+                } => {
+                    let Some(index) = self
+                        .resolving
+                        .iter()
+                        .position(|pending| *pending == (request, cloud))
+                    else {
+                        continue;
+                    };
+                    self.resolving.remove(index);
+                    let hit = hit
+                        .map_err(|message| {
+                            self.push_event(RenderEvent::Error { cloud, message });
+                        })
+                        .ok();
+                    self.push_event(RenderEvent::Pick { request, hit });
+                }
                 WorkerMessage::Error { cloud, message } => {
                     if self.current_generations.get(&cloud.id) == Some(&cloud.generation)
                         && self.reported_errors.insert((cloud, message.clone()))

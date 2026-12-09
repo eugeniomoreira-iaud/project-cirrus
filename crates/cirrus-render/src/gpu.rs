@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
@@ -10,6 +10,7 @@ use cirrus_core::NodeData;
 use glam::{DQuat, DVec3};
 
 use crate::budget::{Budget, Reservation};
+use crate::picking::{crop_to_pixel, decode_id, row_pitch, PickId, PickSnapshot};
 use crate::streaming::DecodedNode;
 use crate::{Camera, CloudKey, CloudView, ColorMode, DrawNode, NodeKey, RenderLimits};
 
@@ -18,6 +19,11 @@ const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const FRAME_UPLOAD_MILLIS: u128 = 2;
 const COMPLETION_DRAIN_RESOURCES: usize = 8;
 const COMPLETION_DRAIN_BYTES: u64 = 8 * 1024 * 1024;
+const PICKS_IN_FLIGHT: usize = 2;
+/// One aligned 256-byte row per readback attachment: IDs at 0, depth at 256.
+const PICK_READBACK_BYTES: u64 = 512;
+/// One pixel each of Rg32Uint, R32Float and Depth32Float.
+const PICK_TARGET_BYTES: u64 = 16;
 
 pub(crate) struct FrameUploadBudget {
     started: Instant,
@@ -153,7 +159,8 @@ struct Uniforms {
     rotation_2: [f32; 4],
     base_relative: [f32; 4],
     pivot_point_size: [f32; 4],
-    viewport: [f32; 4],
+    viewport: [f32; 2],
+    pick_slot: [u32; 2],
     uniform_color: [f32; 4],
     intensity_range: [f32; 4],
     elevation: [f32; 4],
@@ -322,6 +329,23 @@ impl CompletionQueue {
     }
 }
 
+struct QueuedPick {
+    snapshot: PickSnapshot,
+    draws: Vec<(wgpu::Buffer, u32)>,
+    uniforms: Vec<u8>,
+}
+
+struct InFlightPick {
+    id: u64,
+    snapshot: PickSnapshot,
+    readback: wgpu::Buffer,
+    _draws: Vec<wgpu::Buffer>,
+    _uniforms: wgpu::Buffer,
+    _targets: [wgpu::Texture; 3],
+    _gpu: Reservation,
+    _cpu: Reservation,
+}
+
 pub(crate) struct FrameView<'a> {
     pub camera: &'a Camera,
     pub viewport: [u32; 2],
@@ -339,6 +363,7 @@ pub(crate) struct UploadResult {
 
 pub(crate) struct GpuState {
     pipeline: wgpu::RenderPipeline,
+    pick_pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -366,6 +391,12 @@ pub(crate) struct GpuState {
     completion_callbacks: Arc<AtomicU32>,
     completion_queue: Arc<CompletionQueue>,
     use_counter: u64,
+    pick_queued: Option<QueuedPick>,
+    picks_in_flight: Vec<InFlightPick>,
+    picks_done: Vec<PickSnapshot>,
+    pick_counter: u64,
+    pick_sender: mpsc::SyncSender<(u64, bool)>,
+    pick_receiver: mpsc::Receiver<(u64, bool)>,
 }
 
 impl GpuState {
@@ -401,45 +432,63 @@ impl GpuState {
             1 => Uint32,
             2 => Float32x4
         ];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cirrus point pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex_main"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<GpuPoint>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &point_attributes,
-                }],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview: None,
-            cache: None,
-        });
+        let create_pipeline = |label, fragment, targets: &[Option<wgpu::ColorTargetState>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vertex_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<GpuPoint>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &point_attributes,
+                    }],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets,
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let target = |format| {
+            Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })
+        };
+        let pipeline = create_pipeline(
+            "cirrus point pipeline",
+            "fragment_main",
+            &[target(wgpu::TextureFormat::Rgba8UnormSrgb)],
+        );
+        let pick_pipeline = create_pipeline(
+            "cirrus pick pipeline",
+            "fragment_pick",
+            &[
+                target(wgpu::TextureFormat::Rg32Uint),
+                target(wgpu::TextureFormat::R32Float),
+            ],
+        );
         let uniform_stride = align_up(
             std::mem::size_of::<Uniforms>() as u64,
             u64::from(device.limits().min_uniform_buffer_offset_alignment),
@@ -451,8 +500,10 @@ impl GpuState {
         let uniform_buffer = create_uniform_buffer(device, uniform_stride);
         let uniform_bind_group =
             create_uniform_bind_group(device, &uniform_layout, &uniform_buffer);
+        let (pick_sender, pick_receiver) = mpsc::sync_channel(PICKS_IN_FLIGHT);
         Ok(Self {
             pipeline,
+            pick_pipeline,
             uniform_layout,
             uniform_buffer,
             uniform_bind_group,
@@ -480,6 +531,12 @@ impl GpuState {
             completion_callbacks: Arc::new(AtomicU32::new(0)),
             completion_queue: Arc::new(CompletionQueue::default()),
             use_counter: 0,
+            pick_queued: None,
+            picks_in_flight: Vec::new(),
+            picks_done: Vec::new(),
+            pick_counter: 0,
+            pick_sender,
+            pick_receiver,
         })
     }
 
@@ -1084,6 +1141,262 @@ impl GpuState {
         self.uniform_stride.saturating_mul(clouds.len() as u64)
     }
 
+    /// Freezes the draw packet a click saw. Replacing an unrendered click
+    /// completes it as a miss; at most one click waits for a readback slot.
+    pub(crate) fn queue_pick(&mut self, request: u64, pixel: [u32; 2], frame: FrameView<'_>) {
+        let matrix = (crop_to_pixel(pixel, frame.viewport)
+            * frame.camera.view_projection(frame.viewport))
+        .to_cols_array();
+        let view_projection = std::array::from_fn(|column| {
+            std::array::from_fn(|row| matrix[column * 4 + row] as f32)
+        });
+        let mut slots = Vec::new();
+        let mut draws = Vec::new();
+        let mut uniforms = Vec::new();
+        for draw in frame.draws {
+            let (Some(view), Some(metadata), Some(resident)) = (
+                frame.clouds.iter().find(|view| view.key == draw.key.cloud),
+                self.metadata.get(&draw.key.cloud),
+                self.residents.get(&draw.key),
+            ) else {
+                continue;
+            };
+            let mut uniform = Uniforms::new(frame.camera, frame.viewport, view, metadata);
+            uniform.view_projection = view_projection;
+            uniform.viewport = [1.0; 2];
+            uniform.pick_slot = [slots.len() as u32, 0];
+            let start = uniforms.len();
+            uniforms.resize(start + self.uniform_stride as usize, 0);
+            uniforms[start..start + std::mem::size_of::<Uniforms>()]
+                .copy_from_slice(bytemuck::bytes_of(&uniform));
+            slots.push(draw.key);
+            draws.push((resident.buffer.clone(), draw.count.min(resident.count)));
+        }
+        if uniforms.is_empty() {
+            uniforms.resize(self.uniform_stride as usize, 0);
+        }
+        let snapshot = PickSnapshot {
+            request,
+            camera: frame.camera.clone(),
+            viewport: frame.viewport,
+            clouds: frame.clouds.to_vec(),
+            slots,
+        };
+        if let Some(replaced) = self.pick_queued.replace(QueuedPick {
+            snapshot,
+            draws,
+            uniforms,
+        }) {
+            self.picks_done.push(replaced.snapshot);
+        }
+    }
+
+    /// Renders the queued click into one-pixel ID/depth targets and maps their
+    /// readback after submission. Waits while the budgets have no room.
+    pub(crate) fn encode_pick(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        cpu_budget: &Budget,
+    ) {
+        if self.picks_in_flight.len() >= PICKS_IN_FLIGHT {
+            return;
+        }
+        let Some(pick) = self.pick_queued.take() else {
+            return;
+        };
+        let uniform_bytes = pick.uniforms.len() as u64;
+        let gpu_bytes = uniform_bytes + PICK_READBACK_BYTES + PICK_TARGET_BYTES;
+        if gpu_bytes > self.gpu_limit || uniform_bytes + PICK_READBACK_BYTES > self.cpu_limit {
+            self.picks_done.push(pick.snapshot);
+            return;
+        }
+        let Some(cpu) = cpu_budget.reserve(uniform_bytes + PICK_READBACK_BYTES) else {
+            self.pick_queued = Some(pick);
+            return;
+        };
+        let Some(gpu) = self.gpu_budget.reserve(gpu_bytes) else {
+            drop(cpu);
+            if let Some(key) = self.least_recent_resident() {
+                self.retire_resident(key);
+            }
+            self.pick_queued = Some(pick);
+            return;
+        };
+
+        let size = wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
+        let target = |label, format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let readable = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        let ids = target("cirrus pick ids", wgpu::TextureFormat::Rg32Uint, readable);
+        let depths = target(
+            "cirrus pick depths",
+            wgpu::TextureFormat::R32Float,
+            readable,
+        );
+        let depth = target(
+            "cirrus pick depth test",
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cirrus pick uniforms"),
+            size: uniform_bytes,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        uniform_buffer
+            .slice(..)
+            .get_mapped_range_mut()
+            .copy_from_slice(&pick.uniforms);
+        uniform_buffer.unmap();
+        let bind_group = create_uniform_bind_group(device, &self.uniform_layout, &uniform_buffer);
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cirrus pick readback"),
+            size: PICK_READBACK_BYTES,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        {
+            let ids_view = ids.create_view(&Default::default());
+            let depths_view = depths.create_view(&Default::default());
+            let depth_view = depth.create_view(&Default::default());
+            let attachment = |view, clear| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("cirrus pick pass"),
+                color_attachments: &[
+                    attachment(
+                        &ids_view,
+                        wgpu::Color {
+                            r: f64::from(u32::MAX),
+                            g: f64::from(u32::MAX),
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    attachment(
+                        &depths_view,
+                        wgpu::Color {
+                            r: 1.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                ],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.pick_pipeline);
+            for (slot, (buffer, count)) in pick.draws.iter().enumerate() {
+                pass.set_bind_group(
+                    0,
+                    &bind_group,
+                    &[u32::try_from(slot as u64 * self.uniform_stride).unwrap()],
+                );
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..6, 0..*count);
+            }
+        }
+        for (texture, offset) in [(&ids, 0), (&depths, 256)] {
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: row_pitch(8),
+                        rows_per_image: Some(1),
+                    },
+                },
+                size,
+            );
+        }
+        let id = self.pick_counter;
+        self.pick_counter = self.pick_counter.wrapping_add(1);
+        let sender = self.pick_sender.clone();
+        encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, .., move |result| {
+            let _ = sender.try_send((id, result.is_ok()));
+        });
+        self.picks_in_flight.push(InFlightPick {
+            id,
+            snapshot: pick.snapshot,
+            readback,
+            _draws: pick.draws.into_iter().map(|(buffer, _)| buffer).collect(),
+            _uniforms: uniform_buffer,
+            _targets: [ids, depths, depth],
+            _gpu: gpu,
+            _cpu: cpu,
+        });
+    }
+
+    /// Finished clicks with their decoded hit. Mappings, targets and budget
+    /// reservations are released here, whatever the outcome.
+    pub(crate) fn completed_picks(&mut self) -> Vec<(PickSnapshot, Option<PickId>)> {
+        let mut done = std::mem::take(&mut self.picks_done)
+            .into_iter()
+            .map(|snapshot| (snapshot, None))
+            .collect::<Vec<_>>();
+        while let Ok((id, mapped)) = self.pick_receiver.try_recv() {
+            let Some(index) = self.picks_in_flight.iter().position(|pick| pick.id == id) else {
+                continue;
+            };
+            let pick = self.picks_in_flight.swap_remove(index);
+            let hit = if mapped {
+                let hit = {
+                    let bytes = pick.readback.slice(..).get_mapped_range();
+                    let word = |offset: usize| {
+                        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+                    };
+                    decode_id([word(0), word(4)], f32::from_bits(word(256)))
+                };
+                pick.readback.unmap();
+                hit
+            } else {
+                None
+            };
+            done.push((pick.snapshot, hit));
+        }
+        done
+    }
+
     pub(crate) fn pending_uploads(&self) -> u32 {
         u32::try_from(self.pending.len())
             .unwrap_or(u32::MAX)
@@ -1092,6 +1405,9 @@ impl GpuState {
             .saturating_add(self.completion_callbacks.load(Ordering::Acquire))
             .saturating_add(self.completion_queue.pending())
             .saturating_add(u32::from(!self.submission_resources.is_empty()))
+            .saturating_add(self.picks_in_flight.len() as u32)
+            .saturating_add(self.picks_done.len() as u32)
+            .saturating_add(u32::from(self.pick_queued.is_some()))
     }
 
     pub(crate) fn gpu_bytes(&self) -> u64 {
@@ -1194,12 +1510,8 @@ impl Uniforms {
                 view.transform.pivot.z as f32,
                 point_size,
             ],
-            viewport: [
-                viewport[0].max(1) as f32,
-                viewport[1].max(1) as f32,
-                0.0,
-                0.0,
-            ],
+            viewport: [viewport[0].max(1) as f32, viewport[1].max(1) as f32],
+            pick_slot: [0; 2],
             uniform_color: [
                 uniform_color[0].clamp(0.0, 1.0),
                 uniform_color[1].clamp(0.0, 1.0),

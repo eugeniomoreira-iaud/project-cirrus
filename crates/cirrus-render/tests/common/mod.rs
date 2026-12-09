@@ -169,6 +169,45 @@ pub fn test_octree(root_points: u32, child_points: &[u32]) -> TestOctree {
     }
 }
 
+/// A root-only octree whose records sit exactly at `points`, in order.
+pub fn point_octree(points: &[[f64; 3]]) -> TestOctree {
+    let TestOctree { directory, octree } = test_octree(points.len() as u32, &[]);
+    drop(octree);
+    let path = directory.path().join("test.octree");
+    let attributes = RecordLayout::standard_attributes(false, false, false, &[]);
+    let layout = RecordLayout::from_attributes(&attributes).unwrap();
+    let quantizer = Quantizer {
+        offset: [0.0; 3],
+        scale: [0.001; 3],
+    };
+    let mut data = Vec::new();
+    for point in points {
+        layout.write_record(&mut data, quantizer.quantize(*point), None, None, None, &[]);
+    }
+    std::fs::write(path.join("octree.bin"), data).unwrap();
+    TestOctree {
+        octree: Arc::new(Octree::open(&path).unwrap()),
+        directory,
+    }
+}
+
+pub fn real_device() -> Result<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue), String> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .map_err(|error| format!("no compatible wgpu adapter: {error}"))?;
+    let info = adapter.get_info();
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("cirrus gpu test device"),
+        ..Default::default()
+    }))
+    .map_err(|error| format!("cannot request wgpu device: {error}"))?;
+    Ok((info, device, queue))
+}
+
 fn full_tree(depth: u32, points: u32) -> NodeSpec {
     NodeSpec {
         points,

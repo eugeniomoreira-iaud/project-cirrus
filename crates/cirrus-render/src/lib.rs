@@ -2,6 +2,7 @@ pub mod budget;
 pub mod camera;
 pub mod engine;
 pub mod gpu;
+pub mod picking;
 pub mod selection;
 pub mod streaming;
 pub mod types;

@@ -28,6 +28,7 @@ pub struct CirrusApp {
     engine: Option<ViewerEngine>,
     render_state: Option<eframe::egui_wgpu::RenderState>,
     viewport_texture: crate::viewport::ViewportTexture,
+    inspector: crate::viewport::Inspector,
     open_manager: OpenManager,
     picker: Option<PickerJob>,
     jobs: BTreeMap<u64, JobStatus>,
@@ -125,6 +126,7 @@ impl CirrusApp {
             engine,
             render_state,
             viewport_texture: Default::default(),
+            inspector: Default::default(),
             open_manager: OpenManager::new(),
             picker: None,
             jobs: BTreeMap::new(),
@@ -396,7 +398,7 @@ impl CirrusApp {
                         .insert(cloud, format!("Render failure: {message}"));
                     self.awaiting_first_draw.remove(&cloud);
                 }
-                RenderEvent::Pick { .. } => {}
+                RenderEvent::Pick { request, hit } => self.inspector.accept(request, hit),
             }
         }
     }
@@ -561,6 +563,12 @@ impl eframe::App for CirrusApp {
                 let projection = &mut self.scene.camera.projection;
                 ui.selectable_value(projection, Projection::Perspective, "Perspective");
                 ui.selectable_value(projection, Projection::Orthographic, "Orthographic");
+                if ui
+                    .toggle_value(&mut self.inspector.active, "Inspect")
+                    .changed()
+                {
+                    self.inspector.invalidate();
+                }
                 ui.separator();
                 let keyboard_free = !ui.ctx().wants_keyboard_input();
                 let (undo_key, redo_key) = ui.input_mut(|input| {
@@ -914,6 +922,21 @@ impl eframe::App for CirrusApp {
             self.render_state.as_ref(),
             &mut self.viewport_texture,
         );
+        if viewport_frame.viewport != self.viewport
+            || viewport_frame.interacting
+            || ctx.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            self.inspector.invalidate();
+        }
+        if let (true, true, Some(pixel), Some(engine)) = (
+            self.inspector.active,
+            viewport_frame.clicked,
+            viewport_frame.pointer_pixel,
+            self.engine.as_mut(),
+        ) {
+            self.inspector.request(engine, pixel);
+        }
+        crate::viewport::show_inspector(ctx, &self.inspector, &self.scene.clouds);
         self.viewport = viewport_frame.viewport;
         let view = |camera: &Camera| {
             (

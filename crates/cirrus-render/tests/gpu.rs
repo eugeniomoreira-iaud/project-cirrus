@@ -9,7 +9,7 @@ use cirrus_core::NodeData;
 use cirrus_render::gpu::{normalize_intensity, pack_node, GpuPoint};
 use cirrus_render::{Camera, RenderEvent, RenderLimits, ViewerEngine};
 
-use common::{test_octree, view};
+use common::{real_device, test_octree, view};
 
 #[test]
 fn gpu_record_has_exact_budgeted_size() {
@@ -54,23 +54,6 @@ fn constant_intensity_range_uses_mid_gray() {
     assert_eq!(normalize_intensity(0.0, [0.0, 100.0]), 0.0);
     assert_eq!(normalize_intensity(50.0, [0.0, 100.0]), 0.5);
     assert_eq!(normalize_intensity(100.0, [0.0, 100.0]), 1.0);
-}
-
-fn real_device() -> Result<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue), String> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }))
-    .map_err(|error| format!("no compatible wgpu adapter: {error}"))?;
-    let info = adapter.get_info();
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("cirrus gpu test device"),
-        ..Default::default()
-    }))
-    .map_err(|error| format!("cannot request wgpu device: {error}"))?;
-    Ok((info, device, queue))
 }
 
 #[test]
