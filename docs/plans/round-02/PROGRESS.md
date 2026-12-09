@@ -3,11 +3,12 @@
 Tracker for the four Round 02 desktop viewer plans. One row per task. Read the
 shared contract in [00-overview.md](00-overview.md) before executing anything.
 
-**Round 02 paused at user request:** Plan 01 and Plan 02 Task 1 verified;
-Plan 02 Task 2 is next. See [HANDOFF.md](HANDOFF.md) to resume.
-`codex/round02` was merged into `main` on 2026-12-09. Plan 02 Task 2 code is
-`b234bb5` plus review fixes; only its manual smoke (two clouds, close during
-loads, rebuild a shared cache) remains before it counts as done.
+**Status 2026-12-09:** every task is implemented and independently reviewed
+except Plan 04 Task 2, which needs real-GPU evidence. `codex/round02` was merged
+into `main`. Rows marked `smoke pending` passed tests, clippy and code review but
+still need the manual GUI check their plan describes. The viewer layout was
+redesigned and eye-dome lighting added per
+[ui-redesign-design.md](../../specs/round-02/ui-redesign-design.md).
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
 
@@ -19,25 +20,16 @@ Each plan consumes the preceding runnable application.
 
 ## Overall
 
-```
-████████░░░░░░░░░░░░ 37.5%   6/16 tasks
-```
+| Plan | Done | Smoke pending | Open |
+|---|---|---|---|
+| 01 viewer | 5/5 | 0 | 0 |
+| 02 workflows | 1/4 | 3 | 0 |
+| 03 scene tools | 0/4 | 4 | 0 |
+| 04 acceptance and handoff | 0/3 | 2 | 1 (real-GPU evidence) |
 
-| Plan | Progress | Done |
-|---|---|---|
-| 01 viewer | `████████████████████` | 5/5 |
-| 02 workflows | `█████░░░░░░░░░░░░░░░` | 1/4 |
-| 03 scene tools | `░░░░░░░░░░░░░░░░░░░░` | 0/4 |
-| 04 acceptance and handoff | `░░░░░░░░░░░░░░░░░░░░` | 0/3 |
-
-**How to update this file:** when a task's commit lands, set its status to `done`,
-paste the short SHA, and record the commit's own timestamp
-(`git log --format='%h %ad' --date=format:'%Y-%m-%d %H:%M' -1`). Timestamps are
-local time (America/Cayenne, UTC−03:00). Leave a task `todo` until its required
-tests, clippy, review, and task-specific gates pass. Describe ongoing work below
-its plan table. Then redraw the bars: every bar is 20 cells wide, filled cells =
-`round(done / total * 20)`, using `█` for filled and `░` for empty. Update the
-overall bar, its percentage and count, and the row for the plan you touched.
+**How to update this file:** in each task commit set the row's status and short
+SHA. A task is `done` only after its tests, clippy, review and its plan's manual
+checks pass.
 
 Every task ends with tests passing, clippy clean, and its own commit, so stopping
 between tasks always leaves the repo in a working state. Update this tracker
@@ -58,7 +50,7 @@ use caveman; code and documents use precise normal prose.
 
 ## Plan 01 — Viewer, streaming, and navigation
 
-`████████████████████` 5/5 · File: [01-viewer.md](01-viewer.md) · depends on: Round 01
+5/5 done · File: [01-viewer.md](01-viewer.md) · depends on: Round 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -134,14 +126,14 @@ facade remains deferred to the real picking work in Plan 03 Task 2, before any
 UI consumer. Only the original checkout exists.
 ## Plan 02 — Opening workflows and cloud controls
 
-`█████░░░░░░░░░░░░░░░` 1/4 · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
+1/4 done, 3 smoke pending · File: [02-workflows.md](02-workflows.md) · depends on: plan 01
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
 | 1 | Background opening | done | `2f672a0` | 2026-09-06 11:45 |
-| 2 | Safe close and rebuild | review fixed; manual smoke pending | `b234bb5` | — |
-| 3 | Cloud/display controls | reviewed; manual smoke pending | — | — |
-| 4 | Recovery and shutdown | todo | — | — |
+| 2 | Safe close and rebuild | smoke pending | `b234bb5`, `6598705` | — |
+| 3 | Cloud/display controls | smoke pending | `89133f0` | — |
+| 4 | Recovery and shutdown | smoke pending | `9ec26e5`, `9b78cd9` | — |
 
 Task 1 verification: 24 app tests, fresh workspace tests, all-target Clippy,
 formatting, and independent spec/quality review passed. Scene records now support
@@ -159,24 +151,24 @@ any tracked edits. Task 2 is not implemented or verified.
 
 ## Plan 03 — Scene tools and persistence
 
-`░░░░░░░░░░░░░░░░░░░░` 0/4 · File: [03-tools.md](03-tools.md) · depends on: plan 02
+0/4 done, 4 smoke pending · File: [03-tools.md](03-tools.md) · depends on: plan 02
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
-| 1 | Transforms, clips, Undo/Redo | todo | — | — |
-| 2 | Picking and inspection | todo | — | — |
-| 3 | Measurements | implemented; review pending | `2c919f8` | — |
-| 4 | Scene persistence | implemented; review pending | `004a0fe` | — |
+| 1 | Transforms, clips, Undo/Redo | smoke pending | `0544868`, `2b48042` | — |
+| 2 | Picking and inspection | smoke pending; GPU tests ran on WARP only | `e5543ae` | — |
+| 3 | Measurements | smoke pending (1-unit fixture check) | `2c919f8`, `c9f7c93` | — |
+| 4 | Scene persistence | smoke pending | `004a0fe`, `2d890cb` | — |
 
 ## Plan 04 — Acceptance and Windows handoff
 
-`░░░░░░░░░░░░░░░░░░░░` 0/3 · File: [04-acceptance.md](04-acceptance.md) · depends on: plans 01, 02, 03
+0/3 done, 2 smoke pending, 1 open · File: [04-acceptance.md](04-acceptance.md) · depends on: plans 01, 02, 03
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
-| 1 | Metrics and repeatable orbit | todo | — | — |
-| 2 | Performance/lifecycle evidence | todo | — | — |
-| 3 | Windows release handoff | todo | — | — |
+| 1 | Metrics and repeatable orbit | smoke pending | `05040ab`, `8e41da0` | — |
+| 2 | Performance/lifecycle evidence | open: needs real-GPU runs (see round-02-acceptance.md) | — | — |
+| 3 | Windows release handoff | smoke pending (launch from Explorer) | `a29eceb` | — |
 
 ---
 
