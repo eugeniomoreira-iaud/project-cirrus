@@ -27,3 +27,4 @@ Thumbs.db
 
 # Local tool state
 .serena/
+.claude/worktrees/
