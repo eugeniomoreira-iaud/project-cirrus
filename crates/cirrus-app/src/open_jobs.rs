@@ -1044,7 +1044,7 @@ fn octree_directory(path: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-fn supported_source(path: &Path) -> bool {
+pub(crate) fn supported_source(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {

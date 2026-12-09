@@ -140,7 +140,7 @@ UI consumer. Only the original checkout exists.
 |---|---|---|---|---|
 | 1 | Background opening | done | `2f672a0` | 2026-09-06 11:45 |
 | 2 | Safe close and rebuild | review fixed; manual smoke pending | `b234bb5` | — |
-| 3 | Cloud/display controls | todo | — | — |
+| 3 | Cloud/display controls | reviewed; manual smoke pending | — | — |
 | 4 | Recovery and shutdown | todo | — | — |
 
 Task 1 verification: 24 app tests, fresh workspace tests, all-target Clippy,

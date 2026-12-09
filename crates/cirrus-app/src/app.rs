@@ -5,10 +5,14 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use cirrus_core::Aabb;
-use cirrus_render::{Camera, CloudKey, ColorMode, RenderEvent, RenderLimits, ViewerEngine};
+use cirrus_render::{
+    Camera, CloudKey, ColorMode, Projection, RenderEvent, RenderLimits, RenderStats, ViewerEngine,
+};
 use eframe::egui;
 
-use crate::open_jobs::{OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest};
+use crate::open_jobs::{
+    supported_source, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
+};
 use crate::scene::{color_availability, into_cloud_state, rebuild_source, Scene};
 
 pub struct CirrusApp {
@@ -151,19 +155,7 @@ impl CirrusApp {
                     }
                 };
                 let request = selected.and_then(|path| match kind {
-                    DialogKind::Directory => Some(OpenRequest::Existing(path)),
-                    DialogKind::File
-                        if path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .is_some_and(|name| name.eq_ignore_ascii_case("metadata.json")) =>
-                    {
-                        Some(OpenRequest::Existing(path))
-                    }
-                    DialogKind::File => Some(OpenRequest::Source {
-                        input: path,
-                        output: None,
-                    }),
+                    DialogKind::Directory | DialogKind::File => Some(request_for_path(path)),
                     DialogKind::Destination { request } => source_with_destination(&request, path),
                 });
                 let _ = sender.try_send(Ok(request));
@@ -251,20 +243,14 @@ impl CirrusApp {
                     let first = self.scene.clouds.is_empty();
                     let (cloud, octree) = into_cloud_state(result);
                     let key = cloud.key;
-                    if first {
-                        self.scene.camera = fit_camera(
-                            Aabb::new(
-                                cloud.metadata.bounding_box.min,
-                                cloud.metadata.bounding_box.max,
-                            ),
-                            self.viewport,
-                        );
-                    }
                     if let Some(engine) = &mut self.engine {
                         engine.attach(key, octree);
                         self.awaiting_first_draw.insert(key);
                         self.scene.selected_cloud = Some(key);
                         self.scene.clouds.push(cloud);
+                        if first {
+                            self.scene.fit_selected(self.viewport);
+                        }
                     } else {
                         drop(octree);
                         self.open_manager.close_cloud(key);
@@ -289,13 +275,6 @@ impl CirrusApp {
             }
         }
         self.latest_job = self.jobs.keys().next_back().copied();
-    }
-
-    fn close_selected_cloud(&mut self) {
-        let Some(key) = self.scene.selected_cloud else {
-            return;
-        };
-        self.open_manager.close_cloud(key);
     }
 
     fn rebuild_selected_cloud(&mut self) {
@@ -382,24 +361,6 @@ impl CirrusApp {
         }
     }
 
-    fn fit_selected(&mut self) {
-        let Some(cloud) = self
-            .scene
-            .clouds
-            .iter()
-            .find(|cloud| Some(cloud.key) == self.scene.selected_cloud)
-        else {
-            return;
-        };
-        self.scene.camera = fit_camera(
-            Aabb::new(
-                cloud.metadata.bounding_box.min,
-                cloud.metadata.bounding_box.max,
-            ),
-            self.viewport,
-        );
-    }
-
     fn status_text(&self) -> String {
         if let Some(error) = &self.startup_error {
             return error.clone();
@@ -453,9 +414,7 @@ impl eframe::App for CirrusApp {
         let mut open_file = false;
         let mut open_directory = false;
         let mut cancel_open = false;
-        let mut close_cloud = false;
         let mut rebuild_cloud = false;
-        let mut fit = false;
         let mut choose_destination = false;
         let rebuild = self
             .scene
@@ -490,18 +449,40 @@ impl eframe::App for CirrusApp {
                         egui::Button::new("Choose destination..."),
                     )
                     .clicked();
-                fit = ui
+                ui.separator();
+                if ui
                     .add_enabled(
-                        self.scene.selected_cloud.is_some(),
-                        egui::Button::new("Fit"),
+                        self.scene.clouds.iter().any(|cloud| cloud.view.visible),
+                        egui::Button::new("Fit all"),
                     )
-                    .clicked();
-                close_cloud = ui
+                    .clicked()
+                {
+                    self.scene.fit_all(self.viewport);
+                }
+                if ui
                     .add_enabled(
-                        self.scene.selected_cloud.is_some(),
-                        egui::Button::new("Close"),
+                        self.scene
+                            .selected()
+                            .is_some_and(|cloud| cloud.view.visible),
+                        egui::Button::new("Fit selected"),
                     )
-                    .clicked();
+                    .clicked()
+                {
+                    self.scene.fit_selected(self.viewport);
+                }
+                if ui.button("Top").clicked() {
+                    self.scene.top();
+                }
+                if ui.button("Front").clicked() {
+                    self.scene.front();
+                }
+                if ui.button("Side").clicked() {
+                    self.scene.side();
+                }
+                let projection = &mut self.scene.camera.projection;
+                ui.selectable_value(projection, Projection::Perspective, "Perspective");
+                ui.selectable_value(projection, Projection::Orthographic, "Orthographic");
+                ui.separator();
                 let rebuild_hint = match &rebuild {
                     Some(Ok(_)) => "Close every cloud using this cache and convert it again",
                     Some(Err(reason)) => reason.as_str(),
@@ -529,18 +510,38 @@ impl eframe::App for CirrusApp {
                     "No clouds open"
                 });
             }
-            for cloud in &mut self.scene.clouds {
+            let mut visibility = None;
+            let mut select = None;
+            let mut close = None;
+            for cloud in &self.scene.clouds {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut cloud.view.visible, "");
+                    let mut visible = cloud.view.visible;
+                    if ui.checkbox(&mut visible, "").changed() {
+                        visibility = Some((cloud.key, visible));
+                    }
                     if ui
                         .selectable_label(self.scene.selected_cloud == Some(cloud.key), &cloud.name)
                         .clicked()
                     {
-                        self.scene.selected_cloud = Some(cloud.key);
+                        select = Some(cloud.key);
+                    }
+                    if ui.small_button("Close").clicked() {
+                        close = Some(cloud.key);
                     }
                 });
                 ui.small(format!("{} points", cloud.metadata.points));
                 ui.small(cloud.output_path.display().to_string());
+            }
+            if let Some((key, visible)) = visibility {
+                if let Err(error) = self.scene.set_visible(key, visible) {
+                    self.transient_error = Some(error);
+                }
+            }
+            if select.is_some() {
+                self.scene.selected_cloud = select;
+            }
+            if let Some(key) = close {
+                self.open_manager.close_cloud(key);
             }
         });
 
@@ -567,51 +568,61 @@ impl eframe::App for CirrusApp {
                             .prefix("Threads "),
                     );
                 });
-                let Some(index) = self
-                    .scene
-                    .clouds
-                    .iter()
-                    .position(|cloud| Some(cloud.key) == self.scene.selected_cloud)
-                else {
+                let Some(cloud) = self.scene.selected() else {
                     ui.label("Open a cloud to view its properties");
                     return;
                 };
-                let cloud = &mut self.scene.clouds[index];
+                let key = cloud.key;
                 let availability = color_availability(&cloud.metadata.attributes);
+                ui.separator();
+                ui.label(format!("{} points", cloud.metadata.points));
+                let bounds = &cloud.metadata.bounding_box;
+                ui.small(format!("Min {:.3?}", bounds.min));
+                ui.small(format!("Max {:.3?}", bounds.max));
+                ui.small(format!("Spacing {:.3}", cloud.metadata.spacing));
+                let attributes = cloud
+                    .metadata
+                    .attributes
+                    .iter()
+                    .map(|attribute| attribute.name.as_str())
+                    .collect::<Vec<_>>();
+                ui.small(format!("Attributes: {}", attributes.join(", ")));
+
+                ui.separator();
                 ui.label("Point size (physical pixels)");
-                ui.add(
-                    egui::DragValue::new(&mut cloud.view.point_size)
-                        .range(1.0..=20.0)
-                        .speed(0.25),
-                );
-                if !cloud.view.point_size.is_finite() {
-                    cloud.view.point_size = 2.0;
-                }
-                cloud.view.point_size = cloud.view.point_size.clamp(1.0, 20.0);
+                let mut point_size = cloud.view.point_size;
+                let size_changed = ui
+                    .add(
+                        egui::DragValue::new(&mut point_size)
+                            .range(1.0..=20.0)
+                            .speed(0.25),
+                    )
+                    .changed();
 
                 ui.separator();
                 ui.label("Color");
+                let mut color = cloud.view.color;
                 ui.add_enabled_ui(availability.rgb, |ui| {
-                    ui.radio_value(&mut cloud.view.color, ColorMode::Rgb, "RGB");
+                    ui.radio_value(&mut color, ColorMode::Rgb, "RGB");
                 });
                 ui.add_enabled_ui(availability.intensity, |ui| {
-                    ui.radio_value(&mut cloud.view.color, ColorMode::Intensity, "Intensity");
+                    ui.radio_value(&mut color, ColorMode::Intensity, "Intensity");
                 });
-                ui.radio_value(&mut cloud.view.color, ColorMode::Elevation, "Elevation");
-                let mut uniform = match cloud.view.color {
+                ui.radio_value(&mut color, ColorMode::Elevation, "Elevation");
+                let mut uniform = match color {
                     ColorMode::Uniform(color) => color,
                     _ => [0.82, 0.82, 0.82],
                 };
                 if ui
-                    .radio(matches!(cloud.view.color, ColorMode::Uniform(_)), "Uniform")
+                    .radio(matches!(color, ColorMode::Uniform(_)), "Uniform")
                     .clicked()
                 {
-                    cloud.view.color = ColorMode::Uniform(uniform);
+                    color = ColorMode::Uniform(uniform);
                 }
-                if matches!(cloud.view.color, ColorMode::Uniform(_))
+                if matches!(color, ColorMode::Uniform(_))
                     && ui.color_edit_button_rgb(&mut uniform).changed()
                 {
-                    cloud.view.color = ColorMode::Uniform(uniform);
+                    color = ColorMode::Uniform(uniform);
                 }
                 if availability.rgb_all_zero {
                     ui.small("RGB disabled: this cloud's recorded RGB range is all zero.");
@@ -627,7 +638,38 @@ impl eframe::App for CirrusApp {
                     Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
                     Err(reason) => ui.small(reason),
                 };
+                let color_changed = color != cloud.view.color;
+                let size_edit = if size_changed {
+                    self.scene.set_point_size(key, point_size)
+                } else {
+                    Ok(())
+                };
+                let color_edit = if color_changed {
+                    self.scene.set_color_mode(color)
+                } else {
+                    Ok(())
+                };
+                if let Err(error) = size_edit.and(color_edit) {
+                    self.transient_error = Some(error);
+                }
             });
+
+        let dropped = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect::<Vec<_>>()
+        });
+        if self.engine.is_none() && !dropped.is_empty() {
+            self.transient_error =
+                Some("Cannot open dropped files: the renderer is unavailable.".to_owned());
+        } else {
+            for path in dropped {
+                self.submit(request_for_path(path));
+            }
+        }
 
         if open_file {
             self.start_picker(ctx, DialogKind::File);
@@ -643,21 +685,30 @@ impl eframe::App for CirrusApp {
                 self.start_picker(ctx, DialogKind::Destination { request });
             }
         }
-        if close_cloud {
-            self.close_selected_cloud();
-        }
         if rebuild_cloud {
             self.rebuild_selected_cloud();
         }
         self.drain_detach_requests();
-        if fit {
-            self.fit_selected();
-            ctx.request_repaint();
-        }
 
         let status = self.status_text();
+        let progress = self.jobs.values().next().and_then(|job| job.fraction);
+        let counters = render_counters(
+            self.engine
+                .as_ref()
+                .map(ViewerEngine::stats)
+                .unwrap_or_default(),
+            self.scene.limits,
+        );
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.label(status);
+            ui.horizontal(|ui| {
+                ui.label(status);
+                if let Some(fraction) = progress {
+                    ui.add(egui::ProgressBar::new(fraction).desired_width(160.0));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.small(counters);
+                });
+            });
         });
 
         let cloud_views = self
@@ -716,8 +767,33 @@ impl eframe::App for CirrusApp {
     }
 }
 
-fn viewport_aspect(viewport: [u32; 2]) -> f64 {
-    f64::from(viewport[0].max(1)) / f64::from(viewport[1].max(1))
+/// Classifies a picked or dropped path by name only, so the UI thread never
+/// touches the disk. Anything that is not a LAS/LAZ/E57/PLY source is opened
+/// as an existing octree; the opening worker reports unsupported inputs.
+fn request_for_path(path: PathBuf) -> OpenRequest {
+    if supported_source(&path) {
+        OpenRequest::Source {
+            input: path,
+            output: None,
+        }
+    } else {
+        OpenRequest::Existing(path)
+    }
+}
+
+fn render_counters(stats: RenderStats, limits: RenderLimits) -> String {
+    const MIB: u64 = 1024 * 1024;
+    format!(
+        "{} / {} points | CPU {} / {} MiB | GPU {} / {} MiB | {} loads, {} uploads pending",
+        stats.visible_points,
+        limits.point_budget,
+        stats.cpu_bytes / MIB,
+        limits.cpu_bytes / MIB,
+        stats.gpu_bytes / MIB,
+        limits.gpu_bytes / MIB,
+        stats.pending_loads,
+        stats.pending_uploads,
+    )
 }
 
 fn source_with_destination(request: &OpenRequest, output: PathBuf) -> Option<OpenRequest> {
@@ -728,10 +804,6 @@ fn source_with_destination(request: &OpenRequest, output: PathBuf) -> Option<Ope
         }),
         OpenRequest::Existing(_) => None,
     }
-}
-
-fn fit_camera(bounds: Aabb, viewport: [u32; 2]) -> Camera {
-    Camera::fit(bounds, viewport_aspect(viewport))
 }
 
 fn still_awaiting_first_draw(
@@ -755,18 +827,24 @@ mod tests {
     use cirrus_core::format::metadata::{Attribute, AttributeType};
     use cirrus_render::ColorMode;
 
-    use super::{fit_camera, source_with_destination, still_awaiting_first_draw};
+    use super::{request_for_path, source_with_destination, still_awaiting_first_draw};
     use crate::open_jobs::OpenRequest;
     use crate::scene::color_availability;
 
     #[test]
-    fn fit_uses_current_viewport_aspect() {
-        let bounds = cirrus_core::Aabb::new([0.0; 3], [10.0; 3]);
-
-        let portrait = fit_camera(bounds, [500, 1000]);
-        let landscape = fit_camera(bounds, [1000, 500]);
-
-        assert!(portrait.distance > landscape.distance);
+    fn picked_and_dropped_paths_share_request_classification() {
+        for existing in ["a/metadata.json", "a/b.OCTREE", "a/plain-folder"] {
+            assert!(matches!(
+                request_for_path(PathBuf::from(existing)),
+                OpenRequest::Existing(_)
+            ));
+        }
+        for source in ["survey.laz", "scan.E57", "a.las", "b.ply"] {
+            assert!(matches!(
+                request_for_path(PathBuf::from(source)),
+                OpenRequest::Source { output: None, .. }
+            ));
+        }
     }
 
     #[test]
