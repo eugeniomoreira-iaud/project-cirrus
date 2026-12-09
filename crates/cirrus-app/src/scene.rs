@@ -2,18 +2,25 @@ use std::f64::consts::FRAC_PI_2;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::{Aabb, Octree};
-use cirrus_render::{Camera, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
-use glam::DVec3;
+use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
+use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
 use crate::open_jobs::OpenResult;
+use crate::undo::{EditCommand, UndoStack};
 
 pub struct Scene {
     pub clouds: Vec<CloudState>,
     pub camera: Camera,
     pub limits: RenderLimits,
     pub selected_cloud: Option<CloudKey>,
+    pub history: UndoStack,
+    /// Uncommitted numeric-edit preview: the state before it and its latest value.
+    pub preview: Option<EditCommand>,
+    pub revision: u64,
+    pub saved_revision: u64,
 }
 
 pub struct CloudState {
@@ -23,6 +30,8 @@ pub struct CloudState {
     pub original_input: PathBuf,
     pub output_path: PathBuf,
     pub source_identity: SourceIdentity,
+    /// Scene-unique ID that survives saving; runtime keys never persist.
+    pub persistent_cloud_id: u64,
     pub view: CloudView,
 }
 
@@ -57,6 +66,120 @@ pub fn transformed_bounds(cloud: &CloudState) -> Aabb {
     Aabb::new(min.to_array(), max.to_array())
 }
 
+/// Default rotation pivot: the cloud-local bounding-box center.
+pub fn default_pivot(metadata: &Metadata) -> DVec3 {
+    DVec3::from_array(metadata.bounding_box.min) * 0.5
+        + DVec3::from_array(metadata.bounding_box.max) * 0.5
+        - DVec3::from_array(metadata.offset)
+}
+
+/// Clip box around the whole cloud in cloud-local coordinates.
+pub fn default_clip(metadata: &Metadata) -> ClipBox {
+    let offset = DVec3::from_array(metadata.offset);
+    let bounds = &metadata.bounding_box;
+    ClipBox {
+        bounds: Aabb::new(
+            (DVec3::from_array(bounds.min) - offset).to_array(),
+            (DVec3::from_array(bounds.max) - offset).to_array(),
+        ),
+        keep_inside: true,
+    }
+}
+
+pub fn rotation_from_degrees(degrees: DVec3) -> DQuat {
+    DQuat::from_euler(
+        EulerRot::XYZ,
+        degrees.x.to_radians(),
+        degrees.y.to_radians(),
+        degrees.z.to_radians(),
+    )
+}
+
+pub fn rotation_degrees(rotation: DQuat) -> DVec3 {
+    let (x, y, z) = rotation.to_euler(EulerRot::XYZ);
+    DVec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
+}
+
+pub fn pivot_world(cloud: &CloudState) -> DVec3 {
+    let transform = &cloud.view.transform;
+    DVec3::from_array(cloud.metadata.offset) + transform.pivot + transform.translation
+}
+
+/// World-space edges of the cloud's local clip box after its transform.
+pub fn clip_edges(cloud: &CloudState) -> Vec<[DVec3; 2]> {
+    let Some(clip) = cloud.view.clip else {
+        return Vec::new();
+    };
+    let offset = DVec3::from_array(cloud.metadata.offset);
+    let corner = |index: usize| {
+        let pick = |axis: usize| {
+            if index & (1 << axis) == 0 {
+                clip.bounds.min[axis]
+            } else {
+                clip.bounds.max[axis]
+            }
+        };
+        let local = DVec3::new(pick(0), pick(1), pick(2));
+        cloud.view.transform.local_to_world(local, offset)
+    };
+    (0..8)
+        .flat_map(|index| (0..3).map(move |axis| (index, index | 1 << axis)))
+        .filter(|(start, end)| start != end)
+        .map(|(start, end)| [corner(start), corner(end)])
+        .collect()
+}
+
+/// Projects a world segment to physical viewport pixels (origin top-left)
+/// with camera-relative f64 math, cutting it at the near plane.
+pub fn project_segment(
+    camera: &Camera,
+    viewport: [u32; 2],
+    start: DVec3,
+    end: DVec3,
+) -> Option<[DVec2; 2]> {
+    let matrix = camera.view_projection(viewport);
+    let origin = camera.origin();
+    let mut start = matrix * (start - origin).extend(1.0);
+    let mut end = matrix * (end - origin).extend(1.0);
+    if start.z < 0.0 && end.z < 0.0 {
+        return None;
+    }
+    if start.z < 0.0 {
+        start += (end - start) * (start.z / (start.z - end.z));
+    } else if end.z < 0.0 {
+        end += (start - end) * (end.z / (end.z - start.z));
+    }
+    let size = DVec2::new(f64::from(viewport[0]), f64::from(viewport[1]));
+    let pixel = |clip: DVec4| DVec2::new(clip.x / clip.w + 1.0, 1.0 - clip.y / clip.w) * 0.5 * size;
+    Some([pixel(start), pixel(end)])
+}
+
+fn valid_transform(mut value: Transform) -> Result<Transform, String> {
+    if !value.translation.is_finite() || !value.pivot.is_finite() {
+        return Err("Translation and pivot must be finite numbers.".to_owned());
+    }
+    let length = value.rotation.length();
+    if !length.is_finite() || (length - 1.0).abs() > 1e-6 {
+        return Err(format!(
+            "Rotation must be a unit quaternion, not length {length}."
+        ));
+    }
+    value.rotation = value.rotation.normalize();
+    Ok(value)
+}
+
+fn valid_clip(clip: ClipBox) -> Result<ClipBox, String> {
+    let min = DVec3::from_array(clip.bounds.min);
+    let max = DVec3::from_array(clip.bounds.max);
+    if !min.is_finite() || !max.is_finite() {
+        Err("Clip bounds must be finite numbers.".to_owned())
+    } else if min.cmpgt(max).any() {
+        Err("Clip minimum must not exceed maximum on any axis.".to_owned())
+    } else {
+        Ok(clip)
+    }
+}
+
 impl Scene {
     pub fn selected(&self) -> Option<&CloudState> {
         self.clouds
@@ -71,9 +194,173 @@ impl Scene {
             .ok_or_else(|| "That cloud is no longer open.".to_owned())
     }
 
-    pub fn set_visible(&mut self, key: CloudKey, visible: bool) -> Result<(), String> {
-        self.cloud_mut(key)?.view.visible = visible;
+    pub fn is_dirty(&self) -> bool {
+        self.revision != self.saved_revision
+    }
+
+    pub fn mark_dirty(&mut self) {
+        self.revision += 1;
+    }
+
+    /// Adds an opened cloud under the next persistent ID and selects it.
+    pub fn add_cloud(&mut self, mut cloud: CloudState) -> Result<(), String> {
+        cloud.persistent_cloud_id = self
+            .clouds
+            .iter()
+            .map(|cloud| cloud.persistent_cloud_id)
+            .max()
+            .map_or(Some(1), |id| id.checked_add(1))
+            .ok_or("This scene has no persistent cloud ID left.")?;
+        self.selected_cloud = Some(cloud.key);
+        self.clouds.push(cloud);
+        self.mark_dirty();
         Ok(())
+    }
+
+    /// Removes a closed or replaced cloud generation and its edit history.
+    pub fn remove_cloud(&mut self, key: CloudKey) {
+        let count = self.clouds.len();
+        self.clouds.retain(|cloud| cloud.key != key);
+        self.history.remove_cloud(key);
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.key() == key)
+        {
+            self.preview = None;
+        }
+        if self.selected_cloud == Some(key) {
+            self.selected_cloud = self.clouds.first().map(|cloud| cloud.key);
+        }
+        if self.clouds.len() != count {
+            self.mark_dirty();
+        }
+    }
+
+    pub fn set_visible(&mut self, key: CloudKey, visible: bool) -> Result<(), String> {
+        let view = &mut self.cloud_mut(key)?.view;
+        if view.visible != visible {
+            view.visible = visible;
+            self.mark_dirty();
+        }
+        Ok(())
+    }
+
+    pub fn set_transform(&mut self, key: CloudKey, value: Transform) -> Result<(), String> {
+        self.preview_transform(key, value)?;
+        self.commit_preview();
+        Ok(())
+    }
+
+    pub fn set_clip(&mut self, key: CloudKey, value: Option<ClipBox>) -> Result<(), String> {
+        self.preview_clip(key, value)?;
+        self.commit_preview();
+        Ok(())
+    }
+
+    /// Clears translation and rotation and restores the default pivot.
+    pub fn reset_transform(&mut self, key: CloudKey) -> Result<(), String> {
+        let pivot = default_pivot(&self.cloud_mut(key)?.metadata);
+        self.set_transform(key, Transform::identity(pivot))
+    }
+
+    pub fn reset_clip(&mut self, key: CloudKey) -> Result<(), String> {
+        self.set_clip(key, None)
+    }
+
+    /// Shows a validated transform without recording it; consecutive
+    /// previews of one cloud's transform commit as a single command.
+    pub fn preview_transform(&mut self, key: CloudKey, value: Transform) -> Result<(), String> {
+        let after = valid_transform(value)?;
+        let before = std::mem::replace(&mut self.cloud_mut(key)?.view.transform, after);
+        self.stage(EditCommand::Transform { key, before, after });
+        Ok(())
+    }
+
+    /// Clip counterpart of [`Scene::preview_transform`].
+    pub fn preview_clip(&mut self, key: CloudKey, value: Option<ClipBox>) -> Result<(), String> {
+        let after = value.map(valid_clip).transpose()?;
+        let before = std::mem::replace(&mut self.cloud_mut(key)?.view.clip, after);
+        self.stage(EditCommand::Clip { key, before, after });
+        Ok(())
+    }
+
+    fn stage(&mut self, command: EditCommand) {
+        self.preview = match (self.preview.take(), command) {
+            (
+                Some(EditCommand::Transform { key, before, .. }),
+                EditCommand::Transform {
+                    key: next, after, ..
+                },
+            ) if key == next => Some(EditCommand::Transform { key, before, after }),
+            (
+                Some(EditCommand::Clip { key, before, .. }),
+                EditCommand::Clip {
+                    key: next, after, ..
+                },
+            ) if key == next => Some(EditCommand::Clip { key, before, after }),
+            (pending, command) => {
+                self.preview = pending;
+                self.commit_preview();
+                Some(command)
+            }
+        };
+    }
+
+    /// Records the pending preview as one command if it changed anything.
+    pub fn commit_preview(&mut self) {
+        let Some(command) = self.preview.take() else {
+            return;
+        };
+        let changed = match &command {
+            EditCommand::Transform { before, after, .. } => before != after,
+            EditCommand::Clip { before, after, .. } => before != after,
+        };
+        if changed {
+            self.history.push(command);
+            self.mark_dirty();
+        }
+    }
+
+    /// Restores the state from before the pending preview.
+    pub fn cancel_preview(&mut self) {
+        if let Some(command) = self.preview.take() {
+            self.apply(&command, true);
+        }
+    }
+
+    pub fn undo(&mut self) -> bool {
+        self.commit_preview();
+        let Some(command) = self.history.undo() else {
+            return false;
+        };
+        self.apply(&command, true);
+        self.mark_dirty();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.commit_preview();
+        let Some(command) = self.history.redo() else {
+            return false;
+        };
+        self.apply(&command, false);
+        self.mark_dirty();
+        true
+    }
+
+    fn apply(&mut self, command: &EditCommand, undo: bool) {
+        let Ok(cloud) = self.cloud_mut(command.key()) else {
+            return;
+        };
+        match *command {
+            EditCommand::Transform { before, after, .. } => {
+                cloud.view.transform = if undo { before } else { after };
+            }
+            EditCommand::Clip { before, after, .. } => {
+                cloud.view.clip = if undo { before } else { after };
+            }
+        }
     }
 
     /// Changes the selected cloud's color mode, keeping the old mode when the
@@ -95,7 +382,10 @@ impl Scene {
                 cloud.name
             ));
         }
-        cloud.view.color = mode;
+        if cloud.view.color != mode {
+            cloud.view.color = mode;
+            self.mark_dirty();
+        }
         Ok(())
     }
 
@@ -103,7 +393,11 @@ impl Scene {
         if !(1.0..=20.0).contains(&pixels) {
             return Err(format!("Point size must be 1 to 20 pixels, not {pixels}."));
         }
-        self.cloud_mut(key)?.view.point_size = pixels;
+        let view = &mut self.cloud_mut(key)?.view;
+        if view.point_size != pixels {
+            view.point_size = pixels;
+            self.mark_dirty();
+        }
         Ok(())
     }
 
@@ -218,16 +512,7 @@ pub fn rebuild_source(sources: &[SourceFingerprint]) -> Result<PathBuf, String> 
 }
 
 pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
-    let bounds = Aabb::new(
-        result.metadata.bounding_box.min,
-        result.metadata.bounding_box.max,
-    );
-    let center = bounds.center();
-    let pivot = glam::DVec3::new(
-        center[0] - result.metadata.offset[0],
-        center[1] - result.metadata.offset[1],
-        center[2] - result.metadata.offset[2],
-    );
+    let pivot = default_pivot(&result.metadata);
     let color = color_availability(&result.metadata.attributes).default_mode();
     let name = if result.metadata.name.trim().is_empty() {
         result
@@ -256,6 +541,7 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
             original_input: result.original_input,
             output_path: result.output_path,
             source_identity: result.source_identity,
+            persistent_cloud_id: 0,
             view,
         },
         octree,
@@ -312,12 +598,15 @@ mod tests {
     use cirrus_core::format::metadata::{
         Attribute, AttributeType, BoundingBox, HierarchyInfo, Metadata, SourceFingerprint,
     };
-    use cirrus_render::{Camera, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
+    use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
     use glam::{DQuat, DVec3};
 
     use super::{
-        color_supported, rebuild_source, transformed_bounds, CloudState, Scene, SourceIdentity,
+        clip_edges, color_supported, default_clip, pivot_world, project_segment, rebuild_source,
+        rotation_degrees, rotation_from_degrees, transformed_bounds, CloudState, Scene,
+        SourceIdentity,
     };
+    use crate::undo::UndoStack;
 
     fn cloud(id: u64, min: f64, max: f64, attributes: Vec<Attribute>) -> CloudState {
         let key = CloudKey { id, generation: 0 };
@@ -350,6 +639,7 @@ mod tests {
             original_input: PathBuf::new(),
             output_path: PathBuf::new(),
             source_identity: SourceIdentity { files: Vec::new() },
+            persistent_cloud_id: id,
             view: CloudView {
                 key,
                 visible: true,
@@ -370,6 +660,10 @@ mod tests {
             camera: Camera::fit(cirrus_core::Aabb::new([-1.0; 3], [1.0; 3]), 1.0),
             limits: RenderLimits::default(),
             selected_cloud: None,
+            history: UndoStack::default(),
+            preview: None,
+            revision: 0,
+            saved_revision: 0,
         }
     }
 
@@ -501,6 +795,204 @@ mod tests {
             let clip = matrix * (camera.target + screen_up - camera.origin()).extend(1.0);
             assert!(clip.x.abs() < 1e-9 && clip.y > 0.0, "{clip:?}");
         }
+    }
+
+    #[test]
+    fn rotation_turns_points_around_nonzero_pivot() {
+        let mut scene = two_cloud_scene();
+        let mut transform = Transform::identity(DVec3::new(1.0, 0.0, 0.0));
+        transform.rotation = rotation_from_degrees(DVec3::new(0.0, 0.0, 90.0));
+        scene.set_transform(key(1), transform).unwrap();
+
+        let cloud = &scene.clouds[0];
+        let offset = DVec3::splat(-1.0);
+        assert_near(pivot_world(cloud), [0.0, -1.0, -1.0]);
+        assert_near(
+            cloud
+                .view
+                .transform
+                .local_to_world(DVec3::new(2.0, 0.0, 0.0), offset),
+            [0.0, 0.0, -1.0],
+        );
+        assert_near(
+            rotation_degrees(cloud.view.transform.rotation),
+            [0.0, 0.0, 90.0],
+        );
+    }
+
+    #[test]
+    fn clip_box_is_local_and_follows_translation_and_rotation() {
+        let mut scene = two_cloud_scene();
+        let clip = default_clip(&scene.clouds[1].metadata);
+        assert_eq!(clip.bounds.min, [0.0; 3]);
+        assert_eq!(clip.bounds.max, [2.0; 3]);
+        assert!(clip.keep_inside);
+        scene.set_clip(key(2), Some(clip)).unwrap();
+        let mut transform = Transform::identity(DVec3::ZERO);
+        transform.translation = DVec3::new(10.0, 0.0, 0.0);
+        transform.rotation = DQuat::from_rotation_z(f64::to_radians(90.0));
+        scene.set_transform(key(2), transform).unwrap();
+
+        let edges = clip_edges(&scene.clouds[1]);
+        assert_eq!(edges.len(), 12);
+        let corners = edges.iter().flatten().copied().collect::<Vec<_>>();
+        // Local corner (2, 0, 0) rotates onto +Y, then shifts by offset and +X.
+        assert!(corners
+            .iter()
+            .any(|corner| corner.abs_diff_eq(DVec3::new(11.0, 3.0, 1.0), 1e-9)));
+        let world = DVec3::new(10.5, 1.5, 1.5);
+        let local = scene.clouds[1]
+            .view
+            .transform
+            .world_to_local(world, DVec3::ONE);
+        assert!(clip.bounds.contains(local.to_array()), "{local:?}");
+
+        scene.camera.target = pivot_world(&scene.clouds[1]);
+        let target = scene.camera.target;
+        let [center, _] = project_segment(&scene.camera, [800, 600], target, target).unwrap();
+        assert!(
+            center.abs_diff_eq(glam::DVec2::new(400.0, 300.0), 1e-6),
+            "{center:?}"
+        );
+        let behind = scene.camera.origin() * 2.0 - target;
+        assert!(project_segment(&scene.camera, [800, 600], behind, behind).is_none());
+        let [_, near] = project_segment(&scene.camera, [800, 600], target, behind).unwrap();
+        assert!(near.is_finite());
+    }
+
+    #[test]
+    fn invalid_numeric_edits_leave_state_unchanged() {
+        let mut scene = two_cloud_scene();
+        let original = scene.clouds[0].view.transform;
+        let mut invalid = Vec::new();
+        for (translation, pivot) in [
+            (DVec3::new(f64::NAN, 0.0, 0.0), original.pivot),
+            (DVec3::ZERO, DVec3::new(0.0, f64::INFINITY, 0.0)),
+        ] {
+            invalid.push(Transform {
+                translation,
+                pivot,
+                ..original
+            });
+        }
+        for rotation in [
+            DQuat::from_xyzw(0.0, 0.0, 0.0, 0.0),
+            DQuat::from_xyzw(0.0, 0.0, 0.0, 2.0),
+            DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0),
+        ] {
+            invalid.push(Transform {
+                rotation,
+                ..original
+            });
+        }
+        for transform in invalid {
+            assert!(scene.set_transform(key(1), transform).is_err());
+            assert!(scene.preview_transform(key(1), transform).is_err());
+        }
+        let local = cirrus_core::Aabb::new([0.0; 3], [1.0; 3]);
+        for bounds in [
+            cirrus_core::Aabb::new([1.0, 0.0, 0.0], [0.0, 1.0, 1.0]),
+            cirrus_core::Aabb::new([f64::NAN, 0.0, 0.0], [1.0; 3]),
+        ] {
+            let clip = Some(ClipBox {
+                bounds,
+                keep_inside: true,
+            });
+            assert!(scene.set_clip(key(1), clip).is_err());
+        }
+        assert!(scene
+            .set_clip(
+                key(9),
+                Some(ClipBox {
+                    bounds: local,
+                    keep_inside: true
+                })
+            )
+            .is_err());
+        assert_eq!(scene.clouds[0].view.transform, original);
+        assert_eq!(scene.clouds[0].view.clip, None);
+        assert!(!scene.is_dirty());
+        assert!(!scene.undo());
+
+        let nearly_unit = Transform {
+            rotation: DQuat::from_xyzw(0.0, 0.0, 0.0, 1.0 + 5e-7),
+            ..original
+        };
+        scene.set_transform(key(1), nearly_unit).unwrap();
+        assert_eq!(scene.clouds[0].view.transform.rotation, DQuat::IDENTITY);
+    }
+
+    #[test]
+    fn undo_redo_restore_scene_state() {
+        let mut scene = two_cloud_scene();
+        let original = scene.clouds[0].view.transform;
+        let mut moved = original;
+        moved.translation = DVec3::new(1.0, 2.0, 3.0);
+        moved.pivot = DVec3::new(5.0, 5.0, 5.0);
+        let clip = Some(default_clip(&scene.clouds[0].metadata));
+
+        scene.set_transform(key(1), moved).unwrap();
+        scene.set_clip(key(1), clip).unwrap();
+        assert!(scene.is_dirty());
+        assert!(scene.undo());
+        assert_eq!(scene.clouds[0].view.clip, None);
+        assert!(scene.undo());
+        assert_eq!(scene.clouds[0].view.transform, original);
+        assert!(!scene.undo());
+        assert!(scene.redo());
+        assert_eq!(scene.clouds[0].view.transform, moved);
+        assert!(scene.redo());
+        assert_eq!(scene.clouds[0].view.clip, clip);
+        assert!(!scene.redo());
+
+        scene.reset_transform(key(1)).unwrap();
+        assert_eq!(
+            scene.clouds[0].view.transform,
+            Transform::identity(DVec3::ONE)
+        );
+        scene.reset_clip(key(1)).unwrap();
+        assert_eq!(scene.clouds[0].view.clip, None);
+        assert!(scene.undo() && scene.undo());
+        assert_eq!(scene.clouds[0].view.transform, moved);
+
+        let revision = scene.revision;
+        scene.set_transform(key(1), moved).unwrap();
+        scene.set_visible(key(1), true).unwrap();
+        assert_eq!(scene.revision, revision, "no-op edits are not changes");
+        scene.set_visible(key(1), false).unwrap();
+        assert_eq!(scene.revision, revision + 1);
+        scene.saved_revision = scene.revision;
+        assert!(!scene.is_dirty());
+
+        scene.remove_cloud(key(1));
+        assert!(scene.is_dirty());
+        assert!(!scene.undo(), "closed cloud history is dropped");
+    }
+
+    #[test]
+    fn previews_commit_one_command_and_cancel_restores() {
+        let mut scene = two_cloud_scene();
+        let original = scene.clouds[0].view.transform;
+        let mut moved = original;
+        for x in 1..=5 {
+            moved.translation.x = f64::from(x);
+            scene.preview_transform(key(1), moved).unwrap();
+        }
+        assert!(!scene.is_dirty(), "previews do not count until committed");
+        scene.commit_preview();
+        assert_eq!(scene.revision, 1);
+        assert!(scene.undo());
+        assert_eq!(scene.clouds[0].view.transform, original);
+        assert!(!scene.undo(), "drag committed exactly one command");
+
+        scene
+            .preview_clip(key(1), Some(default_clip(&scene.clouds[0].metadata)))
+            .unwrap();
+        scene.cancel_preview();
+        assert_eq!(scene.clouds[0].view.clip, None);
+        scene.commit_preview();
+        assert!(scene.redo(), "cancelled preview keeps redo");
+        assert_eq!(scene.clouds[0].view.transform, moved);
     }
 
     fn recorded(path: &str) -> SourceFingerprint {

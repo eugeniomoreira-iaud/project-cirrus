@@ -1,9 +1,11 @@
 use cirrus_render::{Camera, CloudView, ViewerEngine};
 use eframe::egui;
+use glam::DVec3;
 
 use crate::input::{
     apply_navigation, logical_delta_to_physical, logical_position_to_physical, ViewportInput,
 };
+use crate::scene::project_segment;
 
 #[derive(Default)]
 pub struct ViewportTexture {
@@ -18,11 +20,13 @@ pub struct ViewportFrame {
     pub interacting: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ctx: &egui::Context,
     startup_error: Option<&str>,
     camera: &mut Camera,
     clouds: &[CloudView],
+    overlay: Option<(DVec3, Vec<[DVec3; 2]>)>,
     engine: Option<&mut ViewerEngine>,
     render_state: Option<&eframe::egui_wgpu::RenderState>,
     texture: &mut ViewportTexture,
@@ -123,6 +127,36 @@ pub fn show(
                 egui::Color32::WHITE,
             );
         }
+        if let Some((pivot, edges)) = overlay {
+            paint_overlay(ui.painter_at(rect), camera, viewport, pivot, &edges);
+        }
     });
     frame
+}
+
+/// Draws the selected cloud's clip-box wireframe and pivot crosshair.
+fn paint_overlay(
+    painter: egui::Painter,
+    camera: &Camera,
+    viewport: [u32; 2],
+    pivot: DVec3,
+    edges: &[[DVec3; 2]],
+) {
+    let rect = painter.clip_rect();
+    let scale = 1.0 / painter.ctx().pixels_per_point();
+    let to_screen =
+        |pixel: glam::DVec2| rect.min + egui::vec2(pixel.x as f32, pixel.y as f32) * scale;
+    let clip_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 200, 0));
+    for [start, end] in edges {
+        if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
+            painter.line_segment([to_screen(start), to_screen(end)], clip_stroke);
+        }
+    }
+    if let Some([center, _]) = project_segment(camera, viewport, pivot, pivot) {
+        let center = to_screen(center);
+        let stroke = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0, 220, 255));
+        for arm in [egui::vec2(8.0, 0.0), egui::vec2(0.0, 8.0)] {
+            painter.line_segment([center - arm, center + arm], stroke);
+        }
+    }
 }

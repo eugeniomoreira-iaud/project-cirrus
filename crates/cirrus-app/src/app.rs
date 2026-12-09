@@ -9,12 +9,16 @@ use cirrus_render::{
     Camera, CloudKey, ColorMode, Projection, RenderEvent, RenderLimits, RenderStats, ViewerEngine,
 };
 use eframe::egui;
+use glam::DVec3;
 
 use crate::open_jobs::{
     supported_source, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
     ShutdownReport,
 };
-use crate::scene::{color_availability, into_cloud_state, rebuild_source, Scene};
+use crate::scene::{
+    clip_edges, color_availability, default_clip, into_cloud_state, pivot_world, rebuild_source,
+    rotation_degrees, rotation_from_degrees, Scene,
+};
 
 pub struct CirrusApp {
     scene: Scene,
@@ -107,6 +111,10 @@ impl CirrusApp {
                 camera: Camera::fit(cirrus_core_bounds(), 16.0 / 9.0),
                 limits,
                 selected_cloud: None,
+                history: Default::default(),
+                preview: None,
+                revision: 0,
+                saved_revision: 0,
             },
             startup_error,
             engine,
@@ -263,9 +271,10 @@ impl CirrusApp {
                     if let Some(engine) = &mut self.engine {
                         engine.attach(key, octree);
                         self.awaiting_first_draw.insert(key);
-                        self.scene.selected_cloud = Some(key);
-                        self.scene.clouds.push(cloud);
-                        if first {
+                        if let Err(error) = self.scene.add_cloud(cloud) {
+                            self.transient_error = Some(error);
+                            self.open_manager.close_cloud(key);
+                        } else if first {
                             self.scene.fit_selected(self.viewport);
                         }
                     } else {
@@ -337,12 +346,9 @@ impl CirrusApp {
     /// acknowledged immediately.
     fn drain_detach_requests(&mut self) {
         for key in self.open_manager.take_detach_requests() {
-            self.scene.clouds.retain(|cloud| cloud.key != key);
+            self.scene.remove_cloud(key);
             self.cloud_errors.remove(&key);
             self.awaiting_first_draw.remove(&key);
-            if self.scene.selected_cloud == Some(key) {
-                self.scene.selected_cloud = self.scene.clouds.first().map(|cloud| cloud.key);
-            }
             match &mut self.engine {
                 Some(engine) => engine.detach(key),
                 None => self
@@ -362,13 +368,9 @@ impl CirrusApp {
             self.open_manager.accept_render_event(&event);
             match event {
                 RenderEvent::Detached(key) => {
-                    self.scene.clouds.retain(|cloud| cloud.key != key);
+                    self.scene.remove_cloud(key);
                     self.cloud_errors.remove(&key);
                     self.awaiting_first_draw.remove(&key);
-                    if self.scene.selected_cloud == Some(key) {
-                        self.scene.selected_cloud =
-                            self.scene.clouds.first().map(|cloud| cloud.key);
-                    }
                 }
                 RenderEvent::Error { cloud, message } => {
                     self.cloud_errors
@@ -463,6 +465,7 @@ impl eframe::App for CirrusApp {
         self.poll_picker();
         self.poll_open_jobs();
         self.poll_engine_events();
+        let camera_before = self.scene.camera.clone();
 
         let mut open_file = false;
         let mut open_directory = false;
@@ -535,6 +538,20 @@ impl eframe::App for CirrusApp {
                 let projection = &mut self.scene.camera.projection;
                 ui.selectable_value(projection, Projection::Perspective, "Perspective");
                 ui.selectable_value(projection, Projection::Orthographic, "Orthographic");
+                ui.separator();
+                let keyboard_free = !ui.ctx().wants_keyboard_input();
+                let (undo_key, redo_key) = ui.input_mut(|input| {
+                    (
+                        keyboard_free && input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
+                        keyboard_free && input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y),
+                    )
+                });
+                if ui.button("Undo").clicked() || undo_key {
+                    self.scene.undo();
+                }
+                if ui.button("Redo").clicked() || redo_key {
+                    self.scene.redo();
+                }
                 ui.separator();
                 let rebuild_hint = match &rebuild {
                     Some(Ok(_)) => "Close every cloud using this cache and convert it again",
@@ -687,6 +704,51 @@ impl eframe::App for CirrusApp {
                 }
 
                 ui.separator();
+                ui.label("Transform (source units, degrees XYZ)");
+                let speed = cloud.metadata.spacing.max(1e-3);
+                let mut transform = cloud.view.transform;
+                let mut degrees = rotation_degrees(transform.rotation);
+                let moved = edit_vec3(ui, "Move", &mut transform.translation, speed);
+                let turned = edit_vec3(ui, "Rotate", &mut degrees, 0.5);
+                let pivoted = edit_vec3(ui, "Pivot", &mut transform.pivot, speed);
+                if turned.0 {
+                    transform.rotation = rotation_from_degrees(degrees);
+                }
+                let reset_transform = ui.button("Reset transform").clicked();
+
+                ui.separator();
+                let mut clip = cloud.view.clip;
+                let mut clipping = clip.is_some();
+                let toggled = ui
+                    .checkbox(&mut clipping, "Clip box (cloud-local source units)")
+                    .changed();
+                if toggled {
+                    clip = clipping.then(|| default_clip(&cloud.metadata));
+                }
+                let mut clipped = (toggled, toggled);
+                if let Some(clip) = &mut clip {
+                    let mut min = DVec3::from_array(clip.bounds.min);
+                    let mut max = DVec3::from_array(clip.bounds.max);
+                    for edit in [
+                        edit_vec3(ui, "Min", &mut min, speed),
+                        edit_vec3(ui, "Max", &mut max, speed),
+                    ] {
+                        clipped = (clipped.0 || edit.0, clipped.1 || edit.1);
+                    }
+                    clip.bounds = Aabb::new(min.to_array(), max.to_array());
+                    ui.horizontal(|ui| {
+                        let inside = ui.radio_value(&mut clip.keep_inside, true, "Inside");
+                        let outside = ui.radio_value(&mut clip.keep_inside, false, "Outside");
+                        if inside.changed() || outside.changed() {
+                            clipped = (true, true);
+                        }
+                    });
+                }
+                let reset_clip = ui
+                    .add_enabled(clip.is_some(), egui::Button::new("Reset clip"))
+                    .clicked();
+
+                ui.separator();
                 match rebuild_source(&cloud.metadata.sources) {
                     Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
                     Err(reason) => ui.small(reason),
@@ -702,7 +764,27 @@ impl eframe::App for CirrusApp {
                 } else {
                     Ok(())
                 };
-                if let Err(error) = size_edit.and(color_edit) {
+                let mut edits = size_edit.and(color_edit);
+                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    self.scene.cancel_preview();
+                } else {
+                    if moved.0 || turned.0 || pivoted.0 {
+                        edits = edits.and(self.scene.preview_transform(key, transform));
+                    }
+                    if clipped.0 {
+                        edits = edits.and(self.scene.preview_clip(key, clip));
+                    }
+                    if moved.1 || turned.1 || pivoted.1 || clipped.1 {
+                        self.scene.commit_preview();
+                    }
+                }
+                if reset_transform {
+                    edits = edits.and(self.scene.reset_transform(key));
+                }
+                if reset_clip {
+                    edits = edits.and(self.scene.reset_clip(key));
+                }
+                if let Err(error) = edits {
                     self.transient_error = Some(error);
                 }
             });
@@ -771,16 +853,33 @@ impl eframe::App for CirrusApp {
             .iter()
             .map(|cloud| cloud.view.clone())
             .collect::<Vec<_>>();
+        let overlay = self
+            .scene
+            .selected()
+            .filter(|cloud| cloud.view.visible)
+            .map(|cloud| (pivot_world(cloud), clip_edges(cloud)));
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
             &mut self.scene.camera,
             &cloud_views,
+            overlay,
             self.engine.as_mut(),
             self.render_state.as_ref(),
             &mut self.viewport_texture,
         );
         self.viewport = viewport_frame.viewport;
+        let view = |camera: &Camera| {
+            (
+                camera.target,
+                [camera.yaw, camera.pitch, camera.distance],
+                [camera.vertical_fov, camera.ortho_height],
+                camera.projection,
+            )
+        };
+        if view(&camera_before) != view(&self.scene.camera) {
+            self.scene.mark_dirty();
+        }
 
         let stats = self
             .engine
@@ -819,6 +918,22 @@ impl eframe::App for CirrusApp {
             ctx.request_repaint();
         }
     }
+}
+
+/// Three numeric fields on one row. Returns whether a value changed and
+/// whether an edit finished (drag release, Enter or focus loss).
+fn edit_vec3(ui: &mut egui::Ui, label: &str, value: &mut DVec3, speed: f64) -> (bool, bool) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let mut edit = (false, false);
+        for axis in 0..3 {
+            let response = ui.add(egui::DragValue::new(&mut value[axis]).speed(speed));
+            edit.0 |= response.changed();
+            edit.1 |= response.drag_stopped() || response.lost_focus();
+        }
+        edit
+    })
+    .inner
 }
 
 /// Classifies a picked or dropped path by name only, so the UI thread never

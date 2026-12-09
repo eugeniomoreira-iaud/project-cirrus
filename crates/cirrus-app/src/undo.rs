@@ -1,0 +1,114 @@
+use cirrus_render::{ClipBox, CloudKey, Transform};
+
+#[derive(Clone, Debug)]
+pub enum EditCommand {
+    Transform {
+        key: CloudKey,
+        before: Transform,
+        after: Transform,
+    },
+    Clip {
+        key: CloudKey,
+        before: Option<ClipBox>,
+        after: Option<ClipBox>,
+    },
+}
+
+/// Bounded edit history. Commands move between the stacks; applying them is
+/// the scene's job, so undo and redo never record new commands.
+#[derive(Default)]
+pub struct UndoStack {
+    undo: Vec<EditCommand>,
+    redo: Vec<EditCommand>,
+}
+
+const MAX_COMMANDS: usize = 128;
+
+impl EditCommand {
+    pub fn key(&self) -> CloudKey {
+        match self {
+            Self::Transform { key, .. } | Self::Clip { key, .. } => *key,
+        }
+    }
+}
+
+impl UndoStack {
+    /// Records an accepted edit, clears redo and drops the oldest command
+    /// beyond the bound.
+    pub fn push(&mut self, command: EditCommand) {
+        self.redo.clear();
+        self.undo.push(command);
+        if self.undo.len() > MAX_COMMANDS {
+            self.undo.remove(0);
+        }
+    }
+
+    pub fn undo(&mut self) -> Option<EditCommand> {
+        let command = self.undo.pop()?;
+        self.redo.push(command.clone());
+        Some(command)
+    }
+
+    pub fn redo(&mut self) -> Option<EditCommand> {
+        let command = self.redo.pop()?;
+        self.undo.push(command.clone());
+        Some(command)
+    }
+
+    /// Drops every command of a closed or replaced cloud generation.
+    pub fn remove_cloud(&mut self, key: CloudKey) {
+        self.undo.retain(|command| command.key() != key);
+        self.redo.retain(|command| command.key() != key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cirrus_render::{CloudKey, Transform};
+
+    use super::{EditCommand, UndoStack};
+
+    #[test]
+    fn new_edit_clears_redo() {
+        let mut history = UndoStack::default();
+        let key = CloudKey {
+            id: 1,
+            generation: 1,
+        };
+        let before = Transform::identity(glam::DVec3::ZERO);
+        let mut after = before;
+        after.translation = glam::DVec3::X;
+        history.push(EditCommand::Transform { key, before, after });
+        assert!(history.undo().is_some());
+        history.push(EditCommand::Clip {
+            key,
+            before: None,
+            after: None,
+        });
+        assert!(history.redo().is_none());
+    }
+
+    #[test]
+    fn history_is_bounded_and_drops_closed_generations() {
+        let mut history = UndoStack::default();
+        let old = CloudKey {
+            id: 1,
+            generation: 1,
+        };
+        let new = CloudKey {
+            id: 1,
+            generation: 2,
+        };
+        for key in [old, new].into_iter().cycle().take(130) {
+            history.push(EditCommand::Clip {
+                key,
+                before: None,
+                after: None,
+            });
+        }
+        assert_eq!(history.undo.len(), 128);
+        history.remove_cloud(old);
+        assert_eq!(history.undo.len(), 64);
+        assert!(history.undo.iter().all(|command| command.key() == new));
+    }
+}
