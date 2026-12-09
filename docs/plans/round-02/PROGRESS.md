@@ -165,7 +165,7 @@ any tracked edits. Task 2 is not implemented or verified.
 |---|---|---|---|---|
 | 1 | Transforms, clips, Undo/Redo | todo | — | — |
 | 2 | Picking and inspection | todo | — | — |
-| 3 | Measurements | todo | — | — |
+| 3 | Measurements | implemented; review pending | `2c919f8` | — |
 | 4 | Scene persistence | todo | — | — |
 
 ## Plan 04 — Acceptance and Windows handoff
