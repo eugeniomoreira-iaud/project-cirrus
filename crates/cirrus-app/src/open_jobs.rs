@@ -120,6 +120,8 @@ struct PendingRebuild {
 #[derive(Default)]
 struct PathLeases {
     entries: Vec<PathLease>,
+    /// Paths held for a pending rebuild job until it reaches a terminal.
+    reservations: Vec<(PathBuf, u64)>,
 }
 
 struct PathLease {
@@ -137,6 +139,7 @@ impl PathLeases {
         if conflict {
             return Err(busy_path_error(key, &path));
         }
+        self.check_reservations(&path, job, key)?;
         if let Some(lease) = self.entries.iter_mut().find(|lease| lease.path == path) {
             lease.opening_readers.insert(job);
         } else {
@@ -159,6 +162,7 @@ impl PathLeases {
         }) {
             return Err(busy_path_error(key, &path));
         }
+        self.check_reservations(&path, job, key)?;
         self.entries.push(PathLease {
             path,
             readers: HashSet::new(),
@@ -168,7 +172,39 @@ impl PathLeases {
         Ok(())
     }
 
+    /// Refuses `path` while an overlapping rebuild is pending, and refuses a
+    /// rebuild job whose output is not the cache it reserved.
+    fn check_reservations(&self, path: &Path, job: u64, key: CloudKey) -> Result<(), OpenError> {
+        for (reserved, owner) in &self.reservations {
+            if *owner == job && !paths_overlap(reserved, path) {
+                return Err(OpenError {
+                    cloud: Some(key),
+                    kind: OpenErrorKind::BusyPath,
+                    message: format!(
+                        "{} is not the cache being rebuilt ({})",
+                        path.display(),
+                        reserved.display()
+                    ),
+                    retryable: false,
+                });
+            }
+            if *owner != job && paths_overlap(reserved, path) {
+                return Err(OpenError {
+                    cloud: Some(key),
+                    kind: OpenErrorKind::BusyPath,
+                    message: format!(
+                        "{} overlaps a cache being rebuilt; try again when it finishes",
+                        path.display()
+                    ),
+                    retryable: true,
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn transfer_to_reader(&mut self, job: u64, key: CloudKey) {
+        self.reservations.retain(|(_, owner)| *owner != job);
         let lease = self
             .entries
             .iter_mut()
@@ -182,6 +218,7 @@ impl PathLeases {
     }
 
     fn release_job(&mut self, job: u64) {
+        self.reservations.retain(|(_, owner)| *owner != job);
         for lease in &mut self.entries {
             lease.opening_readers.remove(&job);
             if lease.writer == Some(job) {
@@ -495,7 +532,7 @@ impl OpenManager {
             });
         }
         let (sharing, opening) = {
-            let leases = self
+            let mut leases = self
                 .leases
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
@@ -525,6 +562,8 @@ impl OpenManager {
             let opening = overlapping
                 .flat_map(|lease| lease.opening_readers.iter().copied())
                 .collect::<Vec<_>>();
+            let reserved = mapped.path.clone();
+            leases.reservations.push((reserved, job));
             (sharing, opening)
         };
         self.next_job = job;
@@ -614,6 +653,10 @@ impl OpenManager {
                 live_keys.remove(&rebuild.key);
                 drop(live_keys);
                 self.jobs.remove(&job);
+                self.leases
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .release_job(job);
                 events.push(OpenJobEvent::Cancelled { job });
                 continue;
             }
@@ -631,6 +674,10 @@ impl OpenManager {
                 cancel: rebuild.cancel,
             };
             if let Err(error) = self.send_request(request) {
+                self.leases
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .release_job(job);
                 events.push(OpenJobEvent::Failed { job, error });
             }
         }
@@ -1024,7 +1071,11 @@ fn canonical_path_for_lease(path: &Path) -> std::io::Result<PathBuf> {
                     existing.join(suffix),
                 )));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) || error.raw_os_error() == Some(267) => {}
             Err(error) => return Err(error),
         }
     }
@@ -1058,6 +1109,9 @@ fn platform_path_key(path: PathBuf) -> PathBuf {
     } else if let Some(rest) = normalized.strip_prefix("\\\\?\\") {
         normalized = rest.to_owned();
     }
+    // ponytail: Unicode to_lowercase, not the NTFS upcase table; non-ASCII case
+    // folding and 8.3 short names in a not-yet-existing suffix can alias. Upgrade
+    // to CompareStringOrdinal(ignore case) if that matters.
     PathBuf::from(normalized.to_lowercase())
 }
 
@@ -1632,6 +1686,108 @@ mod tests {
         // later open of the same cache completes only if no conversion ran.
         let reopened = open_existing(&mut manager, &output);
         assert_eq!(reopened.metadata.name, "app-test");
+    }
+
+    fn wait_for_terminals(
+        manager: &mut OpenManager,
+        jobs: &[u64],
+    ) -> std::collections::HashMap<u64, OpenJobEvent> {
+        let mut found = std::collections::HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while found.len() < jobs.len() {
+            for event in manager.poll() {
+                let job = match &event {
+                    OpenJobEvent::Progress { .. } => continue,
+                    OpenJobEvent::Ready { job, .. }
+                    | OpenJobEvent::Failed { job, .. }
+                    | OpenJobEvent::Cancelled { job } => *job,
+                };
+                if jobs.contains(&job) {
+                    found.insert(job, event);
+                }
+            }
+            assert!(Instant::now() < deadline, "open jobs timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        found
+    }
+
+    fn busy(event: &OpenJobEvent) -> bool {
+        matches!(event, OpenJobEvent::Failed { error, .. } if error.kind == OpenErrorKind::BusyPath)
+    }
+
+    #[test]
+    fn rebuild_refuses_opens_queued_before_or_requested_during_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let blocker_source = dir.path().join("blocker.ply");
+        write_test_ply(&blocker_source);
+        let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let mut manager = OpenManager::with_conversion_gate(reached_sender, release_receiver);
+        let mapped = open_existing(&mut manager, &output);
+        let mapped_octree = mapped.octree;
+        let blocker = manager
+            .submit(OpenRequest::Source {
+                input: blocker_source,
+                output: Some(dir.path().join("blocker.octree")),
+            })
+            .unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        let queued = manager
+            .submit(OpenRequest::Existing(output.clone()))
+            .unwrap();
+
+        let job = manager
+            .request_rebuild(mapped.key, source, output.clone())
+            .unwrap();
+        assert_eq!(manager.take_detach_requests(), vec![mapped.key]);
+        let during = manager
+            .submit(OpenRequest::Existing(output.clone()))
+            .unwrap();
+        drop(mapped_octree);
+        manager.accept_render_event(&RenderEvent::Detached(mapped.key));
+        manager.poll();
+        release_sender.send(()).unwrap();
+
+        let events = wait_for_terminals(&mut manager, &[blocker, queued, during, job]);
+        assert!(busy(&events[&queued]), "queued open attached");
+        assert!(busy(&events[&during]), "open during the wait attached");
+        let OpenJobEvent::Ready { result, .. } = &events[&job] else {
+            panic!("rebuild did not complete");
+        };
+        assert_eq!(result.key.generation, 2);
+        assert_eq!(result.metadata.name, "cached");
+    }
+
+    #[test]
+    fn rebuild_output_must_overlap_the_mapped_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        let mapped = open_existing(&mut manager, &output);
+        let mapped_octree = mapped.octree;
+        let elsewhere = dir.path().join("elsewhere.octree");
+
+        let job = manager
+            .request_rebuild(mapped.key, source, elsewhere.clone())
+            .unwrap();
+        drop(mapped_octree);
+        manager.accept_render_event(&RenderEvent::Detached(mapped.key));
+        assert!(busy(&wait_for_terminal(&mut manager, job)));
+        assert!(!elsewhere.exists());
+    }
+
+    #[test]
+    fn lease_path_walks_past_a_file_ancestor() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, b"not a directory").unwrap();
+        let lease =
+            super::canonical_path_for_lease(&file.join("child").join("cache.octree")).unwrap();
+        assert!(lease.starts_with(super::canonical_path_for_lease(&file).unwrap()));
     }
 
     #[cfg(windows)]

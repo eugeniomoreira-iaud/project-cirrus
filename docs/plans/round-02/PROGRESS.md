@@ -5,9 +5,9 @@ shared contract in [00-overview.md](00-overview.md) before executing anything.
 
 **Round 02 paused at user request:** Plan 01 and Plan 02 Task 1 verified;
 Plan 02 Task 2 is next. See [HANDOFF.md](HANDOFF.md) to resume.
-`codex/round02` was merged into `main` on 2026-12-09. Commit `b234bb5`
-(cloud close and cache rebuild safety) landed after the handoff and is not yet
-recorded below; reconcile it against Plan 02 Task 2 before resuming.
+`codex/round02` was merged into `main` on 2026-12-09. Plan 02 Task 2 code is
+`b234bb5` plus review fixes; only its manual smoke (two clouds, close during
+loads, rebuild a shared cache) remains before it counts as done.
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
 
@@ -139,7 +139,7 @@ UI consumer. Only the original checkout exists.
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
 | 1 | Background opening | done | `2f672a0` | 2026-09-06 11:45 |
-| 2 | Safe close and rebuild | todo | — | — |
+| 2 | Safe close and rebuild | review fixed; manual smoke pending | `b234bb5` | — |
 | 3 | Cloud/display controls | todo | — | — |
 | 4 | Recovery and shutdown | todo | — | — |
 
