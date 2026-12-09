@@ -1,4 +1,5 @@
-// Eye-dome lighting (Potree): darkens pixels that sit behind their neighbours.
+// Eye-dome lighting (Potree): darkens pixels that sit behind their neighbours
+// and outlines point silhouettes against the background.
 
 struct EdlUniforms {
     strength: f32,
@@ -34,9 +35,6 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
     let pixel = vec2<i32>(position.xy);
     let color = textureLoad(color_texture, pixel, 0);
     let depth = textureLoad(depth_texture, pixel, 0);
-    if depth >= 1.0 {
-        return color;
-    }
     let last = vec2<i32>(textureDimensions(depth_texture)) - 1;
     let center = log2(linear_depth(depth));
     var sum = 0.0;
@@ -44,7 +42,12 @@ fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
         let angle = f32(i) * 0.7853982;
         let offset = vec2<i32>(round(vec2<f32>(cos(angle), sin(angle)) * edl.radius));
         let neighbour = textureLoad(depth_texture, clamp(pixel + offset, vec2<i32>(0), last), 0);
-        sum += max(0.0, center - log2(linear_depth(neighbour)));
+        if depth >= 1.0 {
+            // Background next to a point: Potree's silhouette outline.
+            sum += select(0.0, 100.0, neighbour < 1.0);
+        } else {
+            sum += max(0.0, center - log2(linear_depth(neighbour)));
+        }
     }
     // Potree averages the 8 responses before applying exp(-strength * 300 * x).
     let shade = exp(-edl.strength * 300.0 * sum / 8.0);

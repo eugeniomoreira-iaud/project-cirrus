@@ -183,6 +183,21 @@ fn real_adapter_edl_darkens_depth_edges_but_not_flat_interiors() -> Result<(), S
             (CENTER - 12..=CENTER + 12).contains(&x) && x.abs_diff(CENTER) > 2,
             "{projection:?}: darkening sits at the near square's outline, x = {x}"
         );
+        // Background just left of the cloud's silhouette versus a far corner.
+        let outline = (0..SIZE)
+            .find(|x| red(&plain, *x, CENTER) == white)
+            .unwrap()
+            - 1;
+        let background = red(&plain, 0, 0);
+        assert_eq!(
+            [red(&plain, outline, CENTER), red(&shaded, 0, 0)],
+            [background; 2],
+            "{projection:?}: EDL off and lone background are unchanged"
+        );
+        assert!(
+            red(&shaded, outline, CENTER) < background,
+            "{projection:?}: background bordering points is outlined"
+        );
     }
     Ok(())
 }
