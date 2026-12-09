@@ -282,6 +282,8 @@ struct WorkerHooks {
     conversion_gate: Option<CompletionGate>,
     #[cfg(test)]
     terminal_sent: Option<SyncSender<u64>>,
+    #[cfg(test)]
+    panic_before_conversion: bool,
 }
 
 impl WorkerHooks {
@@ -294,6 +296,8 @@ impl WorkerHooks {
     }
 
     fn before_conversion(&mut self, _job: u64) {
+        #[cfg(test)]
+        assert!(!self.panic_before_conversion, "test worker panic");
         #[cfg(test)]
         if let Some(gate) = self.conversion_gate.take() {
             let _ = gate.reached.send(_job);
@@ -328,7 +332,7 @@ pub struct OpenManager {
     detach_requests: Vec<CloudKey>,
     /// Keys handed out for renderer detach and not yet acknowledged.
     detaching: HashSet<CloudKey>,
-    /// Retryable failed requests, by failed job.
+    /// Source conversions refused for their destination, by failed job.
     failed: HashMap<u64, OpenRequest>,
     shutting_down: bool,
     next_job: u64,
@@ -780,11 +784,15 @@ impl OpenManager {
                         self.acknowledge(state.key);
                     }
                     if live {
-                        if let Some(request) = state
-                            .and_then(|state| state.request)
-                            .filter(|_| error.retryable)
+                        if let Some(request @ OpenRequest::Source { .. }) =
+                            state.and_then(|state| state.request)
                         {
-                            self.failed.insert(job, request);
+                            if matches!(
+                                error.kind,
+                                OpenErrorKind::DestinationDenied | OpenErrorKind::BusyPath
+                            ) {
+                                self.failed.insert(job, request);
+                            }
                         }
                         events.push(OpenJobEvent::Failed { job, error });
                     } else {
@@ -838,7 +846,7 @@ impl OpenManager {
                 cloud: None,
                 kind: OpenErrorKind::Worker,
                 message: format!(
-                    "Open job {job} has no retryable conversion failure; cancelled jobs,                      corrupt caches and rebuilds are not retried"
+                    "Open job {job} has no retryable conversion failure; cancelled jobs, corrupt caches and rebuilds are not retried"
                 ),
                 retryable: false,
             });
@@ -862,6 +870,7 @@ impl OpenManager {
             self.shutting_down = true;
             self.worker_error = Some("Cirrus is closing; no new clouds can be opened".to_owned());
             self.request_sender = None;
+            self.failed.clear();
             let jobs = self.jobs.keys().copied().collect::<Vec<_>>();
             for job in jobs {
                 self.cancel(job);
@@ -876,7 +885,24 @@ impl OpenManager {
             self.close_keys(&live);
         }
         if let Some(worker) = self.worker.take_if(|worker| worker.is_finished()) {
-            let _ = worker.join();
+            if worker.join().is_err() {
+                // A panicked worker never sends the terminals it owes; settle
+                // every job it held so close cannot wait on them forever.
+                let orphaned = self
+                    .jobs
+                    .iter()
+                    .filter(|(job, _)| !self.rebuilds.contains_key(job))
+                    .map(|(job, state)| (*job, state.key))
+                    .collect::<Vec<_>>();
+                for (job, key) in orphaned {
+                    self.jobs.remove(&job);
+                    self.leases
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .release_job(job);
+                    self.acknowledge(key);
+                }
+            }
         }
         ShutdownReport {
             running_jobs: (self.jobs.len() + usize::from(self.worker.is_some())) as u32,
@@ -1255,7 +1281,7 @@ fn classify_core(
             OpenErrorKind::MemoryAdmission,
             true,
             format!(
-                "Not enough conversion memory to convert {} into {}: {error}.                  Raise the conversion memory budget and retry",
+                "Not enough conversion memory to convert {} into {}: {error}. Raise the conversion memory budget and retry",
                 input.display(),
                 output.display()
             ),
@@ -1297,12 +1323,26 @@ fn classify_core(
                 OpenErrorKind::CorruptCache,
                 false,
                 format!(
-                    "Corrupt {part} in cache {} opened from {}: {error}.                      Rebuild the cache from its source",
+                    "Corrupt {part} in cache {} opened from {}: {error}. Rebuild the cache from its source",
                     output.display(),
                     input.display()
                 ),
             )
         }
+        cirrus_core::Error::Source { .. } => (
+            OpenErrorKind::UnsupportedInput,
+            false,
+            format!("Malformed input {}: {error}", input.display()),
+        ),
+        cirrus_core::Error::Format { .. } => (
+            OpenErrorKind::Worker,
+            false,
+            format!(
+                "Conversion of {} into {} failed on malformed data: {error}",
+                input.display(),
+                output.display()
+            ),
+        ),
         _ => (
             OpenErrorKind::Worker,
             true,
@@ -2301,11 +2341,29 @@ mod tests {
                 OpenErrorKind::Worker,
                 "Opening worker failed",
             ),
+            (
+                classify(
+                    Error::Source {
+                        file: input.to_path_buf(),
+                        offset: 7,
+                        detail: "bad header".to_owned(),
+                    },
+                    true,
+                ),
+                OpenErrorKind::UnsupportedInput,
+                "Malformed input",
+            ),
+            (
+                classify(format("chunk-r7"), true),
+                OpenErrorKind::Worker,
+                "Conversion of",
+            ),
         ];
         for (index, (error, kind, phrase)) in cases.iter().enumerate() {
             assert_eq!(error.kind, *kind, "{}", error.message);
             assert!(error.message.contains(phrase), "{}", error.message);
             assert!(error.message.contains("survey"), "{}", error.message);
+            assert!(!error.message.contains("  "), "{}", error.message);
             for (other, _, other_phrase) in &cases[index + 1..] {
                 assert!(!other.message.contains(phrase), "{}", other.message);
                 assert!(!error.message.contains(other_phrase), "{}", error.message);
@@ -2313,5 +2371,62 @@ mod tests {
         }
         assert!(cases[0].0.retryable && cases[6].0.retryable);
         assert!(!cases[3].0.retryable && !cases[4].0.retryable && !cases[5].0.retryable);
+        assert!(!cases[8].0.retryable && !cases[9].0.retryable);
+    }
+
+    #[test]
+    fn only_destination_failures_are_kept_for_retry_until_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        let _mapped = open_existing(&mut manager, &output);
+
+        let missing = manager
+            .submit(OpenRequest::Existing(dir.path().join("missing.octree")))
+            .unwrap();
+        assert!(matches!(
+            wait_for_terminal(&mut manager, missing),
+            OpenJobEvent::Failed { error, .. } if error.retryable
+        ));
+        assert!(
+            manager.failed.is_empty(),
+            "an existing-cache failure was kept"
+        );
+
+        let busy_output = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(output),
+            })
+            .unwrap();
+        assert!(busy(&wait_for_terminal(&mut manager, busy_output)));
+        assert_eq!(manager.failed.len(), 1);
+
+        manager.shutdown();
+        assert!(manager.failed.is_empty());
+        assert!(manager
+            .retry(busy_output, dir.path().join("x.octree"))
+            .is_err());
+    }
+
+    #[test]
+    fn shutdown_settles_jobs_owed_by_a_panicked_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.ply");
+        write_test_ply(&source);
+        let mut manager = OpenManager::new_with_hooks(super::WorkerHooks {
+            panic_before_conversion: true,
+            ..super::WorkerHooks::default()
+        });
+        manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(dir.path().join("out.octree")),
+            })
+            .unwrap();
+        wait_until(|| manager.worker.as_ref().unwrap().is_finished());
+
+        shutdown_until(&mut manager, ShutdownReport::complete);
+        assert!(!manager.has_pending_jobs());
     }
 }

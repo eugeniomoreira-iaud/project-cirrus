@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
 use cirrus_render::{
@@ -19,6 +19,8 @@ use crate::scene::{
     clip_edges, color_availability, default_clip, into_cloud_state, pivot_world, rebuild_source,
     rotation_degrees, rotation_from_degrees, Scene,
 };
+
+const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
 
 pub struct CirrusApp {
     scene: Scene,
@@ -37,7 +39,8 @@ pub struct CirrusApp {
     awaiting_first_draw: HashSet<CloudKey>,
     transient_error: Option<String>,
     viewport: [u32; 2],
-    shutdown: Option<ShutdownReport>,
+    /// Close progress and when closing started.
+    shutdown: Option<(ShutdownReport, Instant)>,
 }
 
 struct PickerJob {
@@ -201,7 +204,17 @@ impl CirrusApp {
         match result {
             Ok(Some(path)) => match retry {
                 Some((job, request)) => {
-                    let retried = self.open_manager.retry(job, path);
+                    let retried = self.open_manager.retry(job, path.clone());
+                    if retried.as_ref().is_err_and(|error| !error.retryable) {
+                        self.failed_destination = None;
+                    }
+                    let request = match request {
+                        OpenRequest::Source { input, .. } => OpenRequest::Source {
+                            input,
+                            output: Some(path),
+                        },
+                        existing @ OpenRequest::Existing(_) => existing,
+                    };
                     self.track(retried, request);
                 }
                 None => self.submit(request_for_path(path)),
@@ -286,7 +299,10 @@ impl CirrusApp {
                 OpenJobEvent::Failed { job, error } => {
                     self.jobs.remove(&job);
                     let request = self.submitted_requests.remove(&job);
-                    self.failed_destination = if error.kind == OpenErrorKind::DestinationDenied {
+                    self.failed_destination = if matches!(
+                        error.kind,
+                        OpenErrorKind::DestinationDenied | OpenErrorKind::BusyPath
+                    ) {
                         request
                             .filter(|request| matches!(request, OpenRequest::Source { .. }))
                             .map(|request| (job, request))
@@ -392,13 +408,19 @@ impl CirrusApp {
         if !close_requested && self.shutdown.is_none() {
             return;
         }
+        let started = self
+            .shutdown
+            .map_or_else(Instant::now, |(_, started)| started);
         let report = self.open_manager.shutdown();
-        self.shutdown = Some(report);
+        self.shutdown = Some((report, started));
         let retiring = self
             .engine
             .as_ref()
             .is_some_and(|engine| engine.stats().retired_gpu_bytes != 0);
-        if report.complete() && !retiring {
+        // A renderer or worker that died never settles, so a close request
+        // repeated after the timeout closes anyway.
+        let forced = close_requested && started.elapsed() >= FORCE_CLOSE_AFTER;
+        if forced || (report.complete() && !retiring) {
             if !close_requested {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -414,10 +436,12 @@ impl CirrusApp {
         if let Some(error) = &self.startup_error {
             return error.clone();
         }
-        if let Some(report) = self.shutdown {
+        if let Some((report, _)) = self.shutdown {
             return format!(
-                "Closing — waiting for {} opening jobs and {} renderer detaches",
-                report.running_jobs, report.awaiting_detach
+                "Closing — waiting for {} opening jobs and {} renderer detaches (close again after {} s to force)",
+                report.running_jobs,
+                report.awaiting_detach,
+                FORCE_CLOSE_AFTER.as_secs()
             );
         }
         if self.picker.is_some() {
@@ -497,11 +521,7 @@ impl eframe::App for CirrusApp {
                     .clicked();
                 choose_destination = ui
                     .add_enabled(
-                        self.picker.is_none()
-                            && self.failed_destination.is_some()
-                            && self.last_open_error.as_ref().is_some_and(|error| {
-                                error.kind == OpenErrorKind::DestinationDenied
-                            }),
+                        self.picker.is_none() && self.failed_destination.is_some(),
                         egui::Button::new("Choose destination..."),
                     )
                     .clicked();
