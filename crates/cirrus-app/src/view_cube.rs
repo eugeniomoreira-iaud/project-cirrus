@@ -204,6 +204,7 @@ mod tests {
                 preview: None,
                 revision: 0,
                 saved_revision: 0,
+                measurements: Vec::new(),
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

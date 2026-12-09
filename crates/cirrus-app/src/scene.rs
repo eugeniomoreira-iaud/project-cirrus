@@ -8,6 +8,7 @@ use cirrus_core::{Aabb, Octree};
 use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
+use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::undo::{EditCommand, UndoStack};
 
@@ -21,6 +22,9 @@ pub struct Scene {
     pub preview: Option<EditCommand>,
     pub revision: u64,
     pub saved_revision: u64,
+    /// The one authoritative collection; the measure tool holds only a
+    /// pending first endpoint.
+    pub measurements: Vec<Measurement>,
 }
 
 pub struct CloudState {
@@ -236,9 +240,21 @@ impl Scene {
         Ok(())
     }
 
-    /// Removes a closed or replaced cloud generation and its edit history.
+    /// Removes a closed or replaced cloud generation, its edit history and
+    /// its measurements, so the scene keeps no dangling cloud IDs.
     pub fn remove_cloud(&mut self, key: CloudKey) {
         let count = self.clouds.len();
+        if let Some(id) = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == key)
+            .map(|cloud| cloud.persistent_cloud_id)
+        {
+            self.measurements.retain(|measurement| {
+                measurement.first.persistent_cloud_id != id
+                    && measurement.second.persistent_cloud_id != id
+            });
+        }
         self.clouds.retain(|cloud| cloud.key != key);
         self.history.remove_cloud(key);
         if self
@@ -252,6 +268,18 @@ impl Scene {
             self.selected_cloud = self.clouds.first().map(|cloud| cloud.key);
         }
         if self.clouds.len() != count {
+            self.mark_dirty();
+        }
+    }
+
+    pub fn add_measurement(&mut self, measurement: Measurement) {
+        self.measurements.push(measurement);
+        self.mark_dirty();
+    }
+
+    pub fn delete_measurement(&mut self, index: usize) {
+        if index < self.measurements.len() {
+            self.measurements.remove(index);
             self.mark_dirty();
         }
     }
@@ -629,7 +657,7 @@ pub(crate) fn color_availability(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
 
     use cirrus_core::format::metadata::{
@@ -688,7 +716,7 @@ mod tests {
         }
     }
 
-    fn two_cloud_scene() -> Scene {
+    pub(crate) fn two_cloud_scene() -> Scene {
         Scene {
             clouds: vec![
                 cloud(1, -1.0, 1.0, Vec::new()),
@@ -701,6 +729,7 @@ mod tests {
             preview: None,
             revision: 0,
             saved_revision: 0,
+            measurements: Vec::new(),
         }
     }
 

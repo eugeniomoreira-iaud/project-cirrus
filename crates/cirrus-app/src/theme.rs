@@ -7,6 +7,7 @@ pub const ACCENT: Color32 = Color32::from_rgb(56, 132, 244);
 pub const VIEWPORT_BACKGROUND: Color32 = Color32::BLACK;
 pub const CLIP_BOX: Color32 = Color32::from_rgb(255, 200, 0);
 pub const PIVOT: Color32 = Color32::from_rgb(0, 220, 255);
+pub const MEASURE: Color32 = Color32::from_rgb(255, 96, 208);
 
 /// Installs the phosphor icon font and the dark style. Call once at startup.
 pub fn install(ctx: &egui::Context) {

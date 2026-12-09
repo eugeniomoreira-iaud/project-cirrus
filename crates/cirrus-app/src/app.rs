@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
 use cirrus_render::{
-    Camera, CloudKey, EdlSettings, RenderEvent, RenderLimits, RenderStats, ViewerEngine,
+    Camera, CloudKey, EdlSettings, PickHit, RenderEvent, RenderLimits, RenderStats, ViewerEngine,
 };
 use eframe::egui;
 
@@ -27,6 +27,7 @@ enum Tool {
     Transform,
     Clip,
     Inspect,
+    Measure,
 }
 
 pub struct CirrusApp {
@@ -36,6 +37,11 @@ pub struct CirrusApp {
     render_state: Option<eframe::egui_wgpu::RenderState>,
     viewport_texture: crate::viewport::ViewportTexture,
     inspector: crate::viewport::Inspector,
+    measure: crate::measurements::MeasurementTool,
+    /// The last measure click hit no displayed point.
+    measure_missed: bool,
+    /// Measurement highlighted in the viewport; UI state, not scene state.
+    selected_measurement: Option<usize>,
     open_manager: OpenManager,
     picker: Option<PickerJob>,
     jobs: BTreeMap<u64, JobStatus>,
@@ -133,12 +139,16 @@ impl CirrusApp {
                 preview: None,
                 revision: 0,
                 saved_revision: 0,
+                measurements: Vec::new(),
             },
             startup_error,
             engine,
             render_state,
             viewport_texture: Default::default(),
             inspector: Default::default(),
+            measure: Default::default(),
+            measure_missed: false,
+            selected_measurement: None,
             open_manager: OpenManager::new(),
             picker: None,
             jobs: BTreeMap::new(),
@@ -415,8 +425,23 @@ impl CirrusApp {
                         .insert(cloud, format!("Render failure: {message}"));
                     self.awaiting_first_draw.remove(&cloud);
                 }
+                RenderEvent::Pick { request, hit } if self.tool == Tool::Measure => {
+                    if self.inspector.is_current(request) {
+                        self.measure_pick(hit);
+                    }
+                }
                 RenderEvent::Pick { request, hit } => self.inspector.accept(request, hit),
             }
+        }
+    }
+
+    /// Feeds an accepted pick to the measure tool; a miss keeps the pending
+    /// first endpoint.
+    fn measure_pick(&mut self, hit: Option<PickHit>) {
+        let endpoint = hit.and_then(|hit| crate::measurements::endpoint(&self.scene, &hit.point));
+        self.measure_missed = endpoint.is_none();
+        if let Some(measurement) = endpoint.and_then(|endpoint| self.measure.click(endpoint)) {
+            self.scene.add_measurement(measurement);
         }
     }
 
@@ -487,6 +512,14 @@ impl CirrusApp {
             if let Some(error) = self.cloud_errors.get(&key) {
                 return error.clone();
             }
+        }
+        if self.tool == Tool::Measure {
+            return match (self.measure_missed, self.measure.pending.is_some()) {
+                (true, _) => "Measure: no displayed point there, click again",
+                (false, false) => "Measure: click the first point",
+                (false, true) => "Measure: click the second point (Esc cancels)",
+            }
+            .to_owned();
         }
         let stats = self
             .engine
@@ -570,6 +603,35 @@ impl eframe::App for CirrusApp {
             .selected()
             .filter(|cloud| cloud.view.visible)
             .map(|cloud| (pivot_world(cloud), clip_edges(cloud)));
+        // A pending endpoint never outlives its cloud.
+        let pending = self
+            .measure
+            .pending
+            .as_ref()
+            .map(|endpoint| endpoint.world(&self.scene));
+        if pending == Some(None) {
+            self.measure.cancel();
+        }
+        let mut marks = self
+            .scene
+            .measurements
+            .iter()
+            .enumerate()
+            .filter_map(|(index, measurement)| {
+                let ends = measurement.world_ends(&self.scene)?;
+                Some(crate::viewport::MeasureMark {
+                    ends,
+                    label: format!("{:.3}", ends[0].distance(ends[1])),
+                    selected: self.selected_measurement == Some(index),
+                })
+            })
+            .collect::<Vec<_>>();
+        // The pending first endpoint is a marker without a segment or label.
+        marks.extend(pending.flatten().map(|point| crate::viewport::MeasureMark {
+            ends: [point; 2],
+            label: String::new(),
+            selected: false,
+        }));
         if let Some(engine) = self.engine.as_mut() {
             // The engine keeps its previous settings when these are rejected;
             // the sliders already clamp to the valid ranges.
@@ -583,6 +645,7 @@ impl eframe::App for CirrusApp {
             &mut self.scene.camera,
             &cloud_views,
             overlay,
+            &marks,
             self.engine.as_mut(),
             self.render_state.as_ref(),
             &mut self.viewport_texture,
@@ -594,7 +657,7 @@ impl eframe::App for CirrusApp {
             self.inspector.invalidate();
         }
         if let (true, true, Some(pixel), Some(engine)) = (
-            self.tool == Tool::Inspect,
+            matches!(self.tool, Tool::Inspect | Tool::Measure),
             viewport_frame.clicked,
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),

@@ -13,7 +13,7 @@ use crate::scene::{
     rotation_from_degrees, ColorAvailability,
 };
 
-const TOOLS: [(Tool, &str, &str); 4] = [
+const TOOLS: [(Tool, &str, &str); 5] = [
     (
         Tool::Select,
         icons::CURSOR,
@@ -34,6 +34,11 @@ const TOOLS: [(Tool, &str, &str); 4] = [
         icons::CROSSHAIR,
         "Inspect: click a displayed point to read its attributes",
     ),
+    (
+        Tool::Measure,
+        icons::RULER,
+        "Measure: click two displayed points (M)",
+    ),
 ];
 
 enum RowAction {
@@ -52,6 +57,8 @@ impl CirrusApp {
         self.scene.commit_preview();
         self.edit_cancelled = false;
         self.inspector.invalidate();
+        self.measure.cancel();
+        self.measure_missed = false;
         self.tool = tool;
         self.tool_changed = true;
     }
@@ -90,6 +97,9 @@ impl CirrusApp {
         }
         if pressed(Modifiers::NONE, Key::E) {
             self.edl.enabled = !self.edl.enabled;
+        }
+        if pressed(Modifiers::NONE, Key::M) {
+            self.set_tool(Tool::Measure);
         }
     }
 
@@ -269,7 +279,11 @@ impl CirrusApp {
     pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
         let tool = self.tool;
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
-        let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
+        let (open_transform, open_clip, open_measure) = (
+            open_with(Tool::Transform),
+            open_with(Tool::Clip),
+            open_with(Tool::Measure),
+        );
         let Some(cloud) = self.scene.selected() else {
             egui::CollapsingHeader::new("Display")
                 .default_open(true)
@@ -377,6 +391,44 @@ impl CirrusApp {
                 }
             });
 
+        let mut measure_action = None;
+        egui::CollapsingHeader::new("Measurements")
+            .open(open_measure)
+            .show(ui, |ui| {
+                ui.small(
+                    "Distances in source units. Measure tool (M): click two displayed points.",
+                );
+                for (index, measurement) in self.scene.measurements.iter().enumerate() {
+                    let ends = measurement.world_ends(&self.scene);
+                    ui.horizontal(|ui| {
+                        let label = match ends {
+                            Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),
+                            None => format!("#{} unavailable", index + 1),
+                        };
+                        if ui
+                            .selectable_label(self.selected_measurement == Some(index), label)
+                            .on_hover_text("Highlight in the viewport")
+                            .clicked()
+                        {
+                            measure_action = Some((index, false));
+                        }
+                        if icon_button(ui, true, icons::TRASH, "Delete measurement").clicked() {
+                            measure_action = Some((index, true));
+                        }
+                    });
+                    match ends {
+                        Some([a, b]) => {
+                            let delta = b - a;
+                            ui.small(format!(
+                                "ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}",
+                                delta.x, delta.y, delta.z
+                            ))
+                        }
+                        None => ui.small("A measured cloud is missing or its source changed."),
+                    };
+                }
+            });
+
         egui::CollapsingHeader::new("Info").show(ui, |ui| {
             ui.label(format!("{} points", cloud.metadata.points));
             let bounds = &cloud.metadata.bounding_box;
@@ -435,6 +487,17 @@ impl CirrusApp {
         }
         if let Err(error) = edits {
             self.transient_error = Some(error);
+        }
+        match measure_action {
+            Some((index, true)) => {
+                self.scene.delete_measurement(index);
+                self.selected_measurement = None;
+            }
+            Some((index, false)) => {
+                self.selected_measurement =
+                    (self.selected_measurement != Some(index)).then_some(index);
+            }
+            None => {}
         }
     }
 

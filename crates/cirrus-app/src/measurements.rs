@@ -1,0 +1,248 @@
+//! Two-point distance measurements whose endpoints are stable cloud-local
+//! records, so they follow cloud transforms and never outlive their source.
+
+use cirrus_render::{PointRef, Transform};
+use glam::DVec3;
+
+use crate::scene::{Scene, SourceIdentity};
+
+#[derive(Clone, Debug)]
+pub struct MeasurementEndpoint {
+    pub persistent_cloud_id: u64,
+    pub source_identity: SourceIdentity,
+    pub node_name: String,
+    pub record_index: u32,
+    pub local_position: DVec3,
+}
+
+#[derive(Clone, Debug)]
+pub struct Measurement {
+    pub first: MeasurementEndpoint,
+    pub second: MeasurementEndpoint,
+}
+
+/// The measure tool owns only an incomplete first endpoint; finished
+/// measurements live in [`Scene::measurements`].
+#[derive(Default)]
+pub struct MeasurementTool {
+    pub pending: Option<MeasurementEndpoint>,
+}
+
+impl MeasurementTool {
+    /// The first click stores an endpoint; the second completes a measurement.
+    pub fn click(&mut self, endpoint: MeasurementEndpoint) -> Option<Measurement> {
+        match self.pending.take() {
+            Some(first) => Some(Measurement {
+                first,
+                second: endpoint,
+            }),
+            None => {
+                self.pending = Some(endpoint);
+                None
+            }
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+}
+
+pub fn endpoint_distance(
+    a: DVec3,
+    ta: &Transform,
+    oa: DVec3,
+    b: DVec3,
+    tb: &Transform,
+    ob: DVec3,
+) -> f64 {
+    ta.local_to_world(a, oa).distance(tb.local_to_world(b, ob))
+}
+
+/// A stable endpoint for a picked point of a cloud that is still open.
+pub fn endpoint(scene: &Scene, point: &PointRef) -> Option<MeasurementEndpoint> {
+    let cloud = scene.clouds.iter().find(|cloud| cloud.key == point.cloud)?;
+    Some(MeasurementEndpoint {
+        persistent_cloud_id: cloud.persistent_cloud_id,
+        source_identity: cloud.source_identity.clone(),
+        node_name: point.node_name.clone(),
+        record_index: point.record_index,
+        local_position: point.local_position,
+    })
+}
+
+impl MeasurementEndpoint {
+    /// World position on the open cloud it was picked on; `None` once that
+    /// cloud is closed or its source identity changed.
+    pub fn world(&self, scene: &Scene) -> Option<DVec3> {
+        let cloud = scene.clouds.iter().find(|cloud| {
+            cloud.persistent_cloud_id == self.persistent_cloud_id
+                && cloud.source_identity == self.source_identity
+        })?;
+        Some(cloud.view.transform.local_to_world(
+            self.local_position,
+            DVec3::from_array(cloud.metadata.offset),
+        ))
+    }
+}
+
+impl Measurement {
+    pub fn world_ends(&self, scene: &Scene) -> Option<[DVec3; 2]> {
+        Some([self.first.world(scene)?, self.second.world(scene)?])
+    }
+
+    /// Distance in source units under the clouds' current transforms.
+    pub fn world_distance(&self, scene: &Scene) -> Option<f64> {
+        let [a, b] = self.world_ends(scene)?;
+        Some(a.distance(b))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cirrus_render::{Camera, PointRef, Transform};
+    use glam::{DQuat, DVec3};
+
+    use super::{endpoint, endpoint_distance, Measurement, MeasurementTool};
+    use crate::scene::project_segment;
+    use crate::scene::tests::two_cloud_scene;
+    use crate::viewport::Inspector;
+
+    fn point(scene: &crate::scene::Scene, index: usize, local: DVec3) -> PointRef {
+        PointRef {
+            cloud: scene.clouds[index].key,
+            node_name: "r0".to_owned(),
+            record_index: 7,
+            local_position: local,
+        }
+    }
+
+    #[test]
+    fn unit_distance_survives_large_offset_and_transform() {
+        let mut t = Transform::identity(glam::DVec3::ZERO);
+        t.rotation = glam::DQuat::from_rotation_z(0.6);
+        t.translation = glam::DVec3::new(10.0, 20.0, 30.0);
+        let offset = glam::DVec3::new(700000.0, 9500000.0, 100.0);
+        let d = endpoint_distance(glam::DVec3::ZERO, &t, offset, glam::DVec3::X, &t, offset);
+        assert!((d - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn second_click_completes_and_escape_rejects_late_hits() {
+        let scene = two_cloud_scene();
+        let a = endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap();
+        let b = endpoint(&scene, &point(&scene, 1, DVec3::X)).unwrap();
+        let mut tool = MeasurementTool::default();
+        assert!(tool.click(a.clone()).is_none());
+        assert!(tool.pending.is_some());
+        let measurement = tool.click(b.clone()).unwrap();
+        assert!(tool.pending.is_none());
+        assert_eq!(measurement.first.local_position, DVec3::ZERO);
+        assert_eq!(measurement.second.local_position, DVec3::X);
+
+        // Escape cancels the first endpoint and bumps the pick epoch, so a
+        // readback for the old request no longer counts as a click.
+        let mut inspector = Inspector::default();
+        assert!(tool.click(a).is_none());
+        let late = 0;
+        assert!(inspector.is_current(late));
+        tool.cancel();
+        inspector.invalidate();
+        assert!(tool.pending.is_none());
+        assert!(!inspector.is_current(late));
+        assert!(tool.click(b).is_none());
+    }
+
+    #[test]
+    fn endpoints_follow_their_clouds_independently() {
+        let mut scene = two_cloud_scene();
+        let measurement = Measurement {
+            first: endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
+            second: endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
+        };
+        // Offsets are [-1; 3] and [1; 3].
+        let before = measurement.world_distance(&scene).unwrap();
+        assert!((before - 12.0_f64.sqrt()).abs() < 1e-9);
+        let key = scene.clouds[1].key;
+        let mut moved = scene.clouds[1].view.transform;
+        moved.translation = DVec3::new(-2.0, -2.0, 0.0);
+        scene.set_transform(key, moved).unwrap();
+        assert!((measurement.world_distance(&scene).unwrap() - 2.0).abs() < 1e-9);
+        let [a, b] = measurement.world_ends(&scene).unwrap();
+        assert!((b - a).abs_diff_eq(DVec3::new(0.0, 0.0, 2.0), 1e-9));
+    }
+
+    #[test]
+    fn rigid_transform_preserves_same_cloud_distance() {
+        let mut scene = two_cloud_scene();
+        let measurement = Measurement {
+            first: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 0.0))).unwrap(),
+            second: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 3.0))).unwrap(),
+        };
+        let key = scene.clouds[0].key;
+        let mut turned = scene.clouds[0].view.transform;
+        turned.rotation = DQuat::from_rotation_x(1.1);
+        turned.translation = DVec3::new(5.0, -3.0, 8.0);
+        scene.set_transform(key, turned).unwrap();
+        assert!((measurement.world_distance(&scene).unwrap() - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn changed_missing_or_closed_clouds_never_resolve() {
+        let mut scene = two_cloud_scene();
+        let measurement = Measurement {
+            first: endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
+            second: endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
+        };
+        let mut other = scene.clouds[1].key;
+        other.generation += 1;
+        let stray = PointRef {
+            cloud: other,
+            ..point(&scene, 1, DVec3::ZERO)
+        };
+        assert!(endpoint(&scene, &stray).is_none());
+
+        scene.add_measurement(measurement.clone());
+        let identity = &mut scene.clouds[1].source_identity.files;
+        identity.push(cirrus_core::format::metadata::SourceFingerprint {
+            path: "changed".to_owned(),
+            size: 1,
+            mtime: 1,
+        });
+        assert!(measurement.world_distance(&scene).is_none());
+        scene.clouds[1].source_identity.files.clear();
+        assert!(measurement.world_distance(&scene).is_some());
+        scene.clouds[1].persistent_cloud_id = 9;
+        assert!(measurement.world_distance(&scene).is_none());
+        scene.clouds[1].persistent_cloud_id = 2;
+
+        let revision = scene.revision;
+        scene.remove_cloud(scene.clouds[0].key);
+        assert!(scene.measurements.is_empty());
+        assert!(scene.revision > revision);
+    }
+
+    #[test]
+    fn markers_project_near_large_offsets() {
+        let offset = DVec3::new(700_000.0, 9_500_000.0, 100.0);
+        let bounds = cirrus_core::Aabb::new(
+            (offset - DVec3::ONE).to_array(),
+            (offset + DVec3::ONE).to_array(),
+        );
+        let camera = Camera::fit(bounds, 1.0);
+        let viewport = [400, 400];
+        let [center, _] = project_segment(&camera, viewport, offset, offset).unwrap();
+        assert!(
+            center.abs_diff_eq(glam::DVec2::splat(200.0), 1e-3),
+            "{center:?}"
+        );
+        let [near, far] = project_segment(
+            &camera,
+            viewport,
+            offset + DVec3::new(0.001, 0.0, 0.0),
+            offset - DVec3::new(0.001, 0.0, 0.0),
+        )
+        .unwrap();
+        assert!(near.distance(far) > 0.01, "{near:?} {far:?}");
+    }
+}

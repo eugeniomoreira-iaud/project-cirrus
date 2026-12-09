@@ -1,5 +1,6 @@
 pub mod app;
 pub mod input;
+pub mod measurements;
 pub mod open_jobs;
 pub mod scene;
 pub mod theme;

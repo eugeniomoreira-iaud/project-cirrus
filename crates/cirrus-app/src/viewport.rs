@@ -24,6 +24,14 @@ pub struct ViewportFrame {
     pub interacting: bool,
 }
 
+/// A measurement drawn over the viewport: world endpoints, distance label
+/// (empty for a lone pending endpoint) and whether it is highlighted.
+pub struct MeasureMark {
+    pub ends: [DVec3; 2],
+    pub label: String,
+    pub selected: bool,
+}
+
 /// Inspect-tool state. Each click gets a new request ID; bumping the ID
 /// without a click drops whatever answer is still pending.
 #[derive(Default)]
@@ -40,6 +48,11 @@ impl Inspector {
     pub fn request(&mut self, engine: &mut ViewerEngine, pixel: [u32; 2]) {
         self.request += 1;
         engine.request_pick(self.request, pixel);
+    }
+
+    /// Whether a readback answers the latest click of the current tool epoch.
+    pub fn is_current(&self, request: u64) -> bool {
+        request == self.request
     }
 
     pub fn accept(&mut self, request: u64, hit: Option<PickHit>) {
@@ -117,6 +130,7 @@ pub fn show(
     camera: &mut Camera,
     clouds: &[CloudView],
     overlay: Option<(DVec3, Vec<[DVec3; 2]>)>,
+    marks: &[MeasureMark],
     engine: Option<&mut ViewerEngine>,
     render_state: Option<&eframe::egui_wgpu::RenderState>,
     texture: &mut ViewportTexture,
@@ -230,6 +244,7 @@ pub fn show(
         if let Some((pivot, edges)) = overlay {
             paint_overlay(ui.painter_at(rect), camera, viewport, pivot, &edges);
         }
+        paint_measurements(ui.painter_at(rect), camera, viewport, marks);
     });
     frame
 }
@@ -242,10 +257,7 @@ fn paint_overlay(
     pivot: DVec3,
     edges: &[[DVec3; 2]],
 ) {
-    let rect = painter.clip_rect();
-    let scale = rect.size() / egui::vec2(viewport[0] as f32, viewport[1] as f32);
-    let to_screen =
-        |pixel: glam::DVec2| rect.min + egui::vec2(pixel.x as f32, pixel.y as f32) * scale;
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
     let clip_stroke = egui::Stroke::new(1.0_f32, crate::theme::CLIP_BOX);
     for [start, end] in edges {
         if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
@@ -257,6 +269,49 @@ fn paint_overlay(
         let stroke = egui::Stroke::new(2.0_f32, crate::theme::PIVOT);
         for arm in [egui::vec2(8.0, 0.0), egui::vec2(0.0, 8.0)] {
             painter.line_segment([center - arm, center + arm], stroke);
+        }
+    }
+}
+
+/// Maps physical viewport pixels to screen points inside `rect`.
+fn screen_mapper(rect: egui::Rect, viewport: [u32; 2]) -> impl Fn(glam::DVec2) -> egui::Pos2 {
+    let scale = rect.size() / egui::vec2(viewport[0] as f32, viewport[1] as f32);
+    move |pixel| rect.min + egui::vec2(pixel.x as f32, pixel.y as f32) * scale
+}
+
+/// Draws each measurement's segment, endpoint markers and distance label.
+fn paint_measurements(
+    painter: egui::Painter,
+    camera: &Camera,
+    viewport: [u32; 2],
+    marks: &[MeasureMark],
+) {
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    let project = |point: DVec3| {
+        project_segment(camera, viewport, point, point).map(|[pixel, _]| to_screen(pixel))
+    };
+    for mark in marks {
+        let color = if mark.selected {
+            crate::theme::ACCENT
+        } else {
+            crate::theme::MEASURE
+        };
+        let stroke = egui::Stroke::new(2.0_f32, color);
+        let [start, end] = mark.ends;
+        if let Some([a, b]) = project_segment(camera, viewport, start, end) {
+            painter.line_segment([to_screen(a), to_screen(b)], stroke);
+        }
+        for point in mark.ends.into_iter().filter_map(project) {
+            painter.circle_stroke(point, 4.0, stroke);
+        }
+        if let Some(middle) = project((start + end) * 0.5).filter(|_| !mark.label.is_empty()) {
+            painter.text(
+                middle - egui::vec2(0.0, 4.0),
+                egui::Align2::CENTER_BOTTOM,
+                &mark.label,
+                egui::FontId::proportional(13.0),
+                color,
+            );
         }
     }
 }
