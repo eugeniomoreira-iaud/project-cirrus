@@ -608,6 +608,7 @@ version = "0.1.0"
 dependencies = [
  "cirrus-core",
  "cirrus-render",
+ "clap",
  "eframe",
  "egui-phosphor",
  "env_logger",
@@ -615,6 +616,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "sysinfo",
  "tempfile",
  "wgpu",
 ]

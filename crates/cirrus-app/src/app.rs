@@ -141,6 +141,8 @@ pub struct CirrusApp {
     unsaved_prompt: Option<Proceed>,
     /// What to continue with once the running save succeeds.
     after_save: Option<Proceed>,
+    /// Set only by `--acceptance-report`.
+    acceptance: Option<crate::diagnostics::Acceptance>,
 }
 
 struct PickerJob {
@@ -269,7 +271,34 @@ impl CirrusApp {
             scene_opens: HashMap::new(),
             unsaved_prompt: None,
             after_save: None,
+            acceptance: None,
         }
+    }
+
+    /// `new` plus the explicit launch options; without them it is `new`.
+    pub fn launch(
+        cc: &eframe::CreationContext<'_>,
+        options: crate::diagnostics::LaunchOptions,
+    ) -> Self {
+        let mut app = Self::new(cc);
+        if let Some(path) = options.open {
+            let accepted = Instant::now();
+            let request = OpenRequest::Existing(path);
+            let submitted = app.open_manager.submit(request.clone());
+            let job = submitted.as_ref().ok().copied();
+            app.track(submitted, request);
+            app.acceptance = options.acceptance_report.map(|report| {
+                crate::diagnostics::Acceptance::new(
+                    report,
+                    options.orbit_seconds,
+                    job,
+                    accepted,
+                    app.render_state.as_ref(),
+                    app.scene.limits,
+                )
+            });
+        }
+        app
     }
 
     fn start_picker(&mut self, ctx: &egui::Context, kind: DialogKind) {
@@ -447,6 +476,9 @@ impl CirrusApp {
                     let first = self.scene.clouds.is_empty() && saved.is_none();
                     let (cloud, octree) = into_cloud_state(result);
                     let key = cloud.key;
+                    if let Some(acceptance) = &mut self.acceptance {
+                        acceptance.cloud_ready(job, key, &cloud.output_path);
+                    }
                     if let Some(engine) = &mut self.engine {
                         engine.attach(key, octree);
                         self.awaiting_first_draw.insert(key);
@@ -952,6 +984,9 @@ impl CirrusApp {
                 None => status.message.clone(),
             };
         }
+        if let Some(acceptance) = &self.acceptance {
+            return acceptance.status();
+        }
         if self.tool == Tool::Measure {
             return match (self.measure_missed, self.measure.pending.is_some()) {
                 (true, _) => "Measure: no displayed point there, click again",
@@ -980,6 +1015,9 @@ impl CirrusApp {
 
 impl eframe::App for CirrusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(acceptance) = &mut self.acceptance {
+            acceptance.begin_frame(Instant::now(), &mut self.scene.camera);
+        }
         self.poll_picker(ctx);
         self.poll_open_jobs();
         self.poll_engine_events();
@@ -1209,6 +1247,16 @@ impl eframe::App for CirrusApp {
         // The status bar is drawn before the panels that act on it.
         if !completed_first_draw.is_empty() || self.status_text() != status {
             ctx.request_repaint();
+        }
+        if let Some(acceptance) = &mut self.acceptance {
+            acceptance.end_frame(
+                ctx,
+                viewport_frame.viewport,
+                viewport_frame.interacting,
+                &completed_first_draw,
+                stats,
+                self.render_state.as_ref(),
+            );
         }
     }
 }
