@@ -38,7 +38,7 @@ File: [03-select-first-editing.md](03-select-first-editing.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Selection ops and node-limited selection | done | `4482c63` |
-| 2 | Colour-override flag for the highlight | todo | — |
+| 2 | Colour-override flag for the highlight | done | `1780d6b` |
 | 3 | Pending selection, commit, restore, files | todo | — |
 | 4 | Classes on the fly | todo | — |
 | 5 | Class tree | todo | — |
