@@ -113,7 +113,8 @@ fn select_node(
 /// gives each point's class after earlier layers; points whose class is not
 /// in `spec.visible` are skipped. Positions, clip box and geometry are all in
 /// the cloud's local frame. `publish` receives each node's members as it
-/// finishes and `progress` the points done out of the total.
+/// finishes, with its point count, and `progress` the points done out of
+/// the total.
 pub fn select(
     octree: &Octree,
     spec: &LayerSpec,
@@ -121,7 +122,7 @@ pub fn select(
     order: &[String],
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
-    publish: &(dyn Fn(&str, Vec<u32>) + Sync),
+    publish: &(dyn Fn(&str, u32, Vec<u32>) + Sync),
 ) -> Result<Members> {
     let mut nodes: Vec<(String, NodeId, u32)> = Vec::new();
     let mut stack = vec![octree.root()];
@@ -156,7 +157,7 @@ pub fn select(
                 if cancel.load(Ordering::Acquire) {
                     return Err(Error::Cancelled);
                 }
-                publish(name, indices.clone());
+                publish(name, *points, indices.clone());
                 progress(
                     done.fetch_add(u64::from(*points), Ordering::AcqRel) + u64::from(*points),
                     total,

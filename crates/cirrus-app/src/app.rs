@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,7 @@ use cirrus_render::{
 use eframe::egui;
 
 use crate::dev_log::DevLog;
+use crate::edits::{EditEvent, EditJobs};
 use crate::open_jobs::{
     supported_source, FileJob, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
     ShutdownReport,
@@ -148,6 +150,9 @@ pub struct CirrusApp {
     performance: Performance,
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
+    edit_jobs: EditJobs,
+    /// Readers of the open clouds, for selection jobs.
+    octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
 }
 
 struct PickerJob {
@@ -245,6 +250,8 @@ impl CirrusApp {
                 measurements: Vec::new(),
                 last_cloud_id: 0,
                 classes: crate::classes::ClassTable::standard(),
+                edits: Default::default(),
+                pending_reloads: Vec::new(),
             },
             startup_error,
             engine,
@@ -288,6 +295,11 @@ impl CirrusApp {
             acceptance: None,
             performance,
             dev_log: None,
+            edit_jobs: {
+                let repaint = cc.egui_ctx.clone();
+                EditJobs::new(move || repaint.request_repaint())
+            },
+            octrees: HashMap::new(),
         }
     }
 
@@ -522,14 +534,20 @@ impl CirrusApp {
                     });
                     self.log_event("cloud_ready", fields);
                     if let Some(engine) = &mut self.engine {
+                        self.octrees.insert(key, Arc::clone(&octree));
                         engine.attach(key, octree);
                         self.awaiting_first_draw.insert(key);
                         if let Some(saved) = saved {
                             if !restore_cloud(&mut self.scene, cloud, &saved) {
-                                self.transient_error = Some(format!(
+                                let mut message = format!(
                                     "{} changed since the scene was saved; its measurements stay unavailable.",
                                     saved.name
-                                ));
+                                );
+                                for status in self.scene.edits.disable_changed(saved.id) {
+                                    message.push(' ');
+                                    message.push_str(&status);
+                                }
+                                self.transient_error = Some(message);
                             }
                         } else if let Err(error) = self.scene.add_cloud(cloud) {
                             self.transient_error = Some(error);
@@ -537,6 +555,7 @@ impl CirrusApp {
                         } else if first {
                             self.scene.fit_selected(self.viewport);
                         }
+                        self.start_cloud_edits(key);
                     } else {
                         drop(octree);
                         self.open_manager.close_cloud(key);
@@ -568,6 +587,66 @@ impl CirrusApp {
                 }
             }
         }
+    }
+
+    /// Gives a newly attached cloud its class overlay and resubmits the
+    /// layers a saved scene left unfinished.
+    fn start_cloud_edits(&mut self, key: CloudKey) {
+        let Some(id) = self
+            .scene
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == key)
+            .map(|cloud| cloud.persistent_cloud_id)
+        else {
+            return;
+        };
+        if let Some(engine) = &mut self.engine {
+            engine.set_class_overlay(key, Some(self.scene.edits.overlay(id)));
+        }
+        if let Some(octree) = self.octrees.get(&key) {
+            for spec in self.scene.edits.incomplete(id) {
+                self.edit_jobs
+                    .submit(&self.scene.edits, id, Arc::clone(octree), spec, Vec::new());
+            }
+        }
+    }
+
+    /// Applies finished, failed and cancelled selection jobs and reloads the
+    /// loaded nodes whose classes changed.
+    fn poll_edit_jobs(&mut self) {
+        for event in self.edit_jobs.poll() {
+            match event {
+                EditEvent::Progress { .. } => {}
+                EditEvent::Node { id, name } => {
+                    if let Some(key) = self.layer_cloud(id) {
+                        self.scene.pending_reloads.push((key, vec![name]));
+                    }
+                }
+                // The saved layer is now complete.
+                EditEvent::Finished { .. } => self.scene.mark_dirty(),
+                EditEvent::Failed { id, message } => {
+                    self.scene.discard_edit(id);
+                    self.transient_error = Some(format!("The edit failed: {message}"));
+                }
+                EditEvent::Cancelled { id } => self.scene.discard_edit(id),
+            }
+        }
+        let reloads = std::mem::take(&mut self.scene.pending_reloads);
+        if let Some(engine) = &mut self.engine {
+            for (key, names) in reloads {
+                engine.reload_nodes(key, &names);
+            }
+        }
+    }
+
+    fn layer_cloud(&self, id: u64) -> Option<CloudKey> {
+        let cloud = self.scene.edits.get(id)?.cloud;
+        self.scene
+            .clouds
+            .iter()
+            .find(|state| state.persistent_cloud_id == cloud)
+            .map(|state| state.key)
     }
 
     fn rebuild_selected_cloud(&mut self) {
@@ -612,6 +691,10 @@ impl CirrusApp {
     /// acknowledged immediately.
     fn drain_detach_requests(&mut self) {
         for key in self.open_manager.take_detach_requests() {
+            self.octrees.remove(&key);
+            if let Some(cloud) = self.scene.clouds.iter().find(|cloud| cloud.key == key) {
+                self.edit_jobs.cancel_cloud(cloud.persistent_cloud_id);
+            }
             self.scene.remove_cloud(key);
             self.cloud_errors.remove(&key);
             self.awaiting_first_draw.remove(&key);
@@ -634,6 +717,7 @@ impl CirrusApp {
             self.open_manager.accept_render_event(&event);
             match event {
                 RenderEvent::Detached(key) => {
+                    self.octrees.remove(&key);
                     self.scene.remove_cloud(key);
                     self.cloud_errors.remove(&key);
                     self.awaiting_first_draw.remove(&key);
@@ -921,6 +1005,7 @@ impl CirrusApp {
             serde_json::json!({ "path": path, "limits": limits_json(scene.limits) }),
         );
         self.scene_epoch += 1;
+        self.edit_jobs.cancel_all();
         self.scene = scene;
         self.edl = edl_settings(&file.edl);
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
@@ -1192,6 +1277,7 @@ impl eframe::App for CirrusApp {
         }
         self.poll_picker(ctx);
         self.poll_open_jobs();
+        self.poll_edit_jobs();
         self.poll_engine_events();
         // The engine ignores an unchanged palette, so pushing every frame also
         // covers table edits, scene replacement and engine rebuilds.

@@ -2,6 +2,7 @@ pub mod app;
 pub mod classes;
 pub mod dev_log;
 pub mod diagnostics;
+pub mod edits;
 pub mod input;
 pub mod measurements;
 pub mod open_jobs;

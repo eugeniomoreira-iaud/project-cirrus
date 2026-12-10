@@ -10,13 +10,16 @@ use cirrus_core::Aabb;
 use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits, Transform};
 use glam::{DQuat, DVec3};
 
+use cirrus_core::edits::{read_layer, write_layer, Layer};
+
 use crate::classes::{ClassEntry, ClassTable};
+use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::measurements::{Measurement, MeasurementEndpoint};
 use crate::scene::{color_availability, color_supported, CloudState, Scene, SourceIdentity};
 
 /// The scene format version this build writes; it also reads version 1,
-/// which has no class table.
-pub const SCENE_VERSION: u32 = 2;
+/// which has no class table, and version 2, which has no edit layers.
+pub const SCENE_VERSION: u32 = 3;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct SceneFileV1 {
@@ -29,6 +32,24 @@ pub struct SceneFileV1 {
     /// Absent in version 1 files, which open with the standard table.
     #[serde(default)]
     pub classes: Vec<ClassEntry>,
+    /// Edit layers in stack order; absent before version 3.
+    #[serde(default)]
+    pub layers: Vec<LayerRefDto>,
+    /// Contents of `layers`, one per entry, kept in the edits folder next to
+    /// the scene rather than in its JSON.
+    #[serde(skip)]
+    pub layer_data: Vec<Layer>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct LayerRefDto {
+    pub id: u64,
+    pub cloud_id: u64,
+    /// `{id}.layer`, inside the edits folder next to the scene file
+    /// (`site.cirrus-edits` for `site.cirrus-scene`).
+    pub file: String,
+    /// False when the cloud's source changed since the layer was made.
+    pub enabled: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -122,6 +143,18 @@ pub struct MeasurementDto {
 pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     if !(1..=SCENE_VERSION).contains(&file.version) {
         return Err(unsupported_version(u64::from(file.version)));
+    }
+    let mut layer_ids = HashSet::new();
+    for (index, layer) in file.layers.iter().enumerate() {
+        if !layer_ids.insert(layer.id) {
+            return Err(format!("layers[{index}].id: {} is not unique", layer.id));
+        }
+        if layer.file != format!("{}.layer", layer.id) {
+            return Err(format!(
+                "layers[{index}].file: must be {}.layer, not {:?}",
+                layer.id, layer.file
+            ));
+        }
     }
     let mut indices = HashSet::new();
     for (index, entry) in file.classes.iter().enumerate() {
@@ -272,19 +305,24 @@ fn legal_node_name(name: &str) -> bool {
 /// directory, so a failed save leaves the previous file untouched.
 pub fn save_atomic(path: &Path, file: &SceneFileV1) -> Result<(), String> {
     validate(file)?;
+    let bytes = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
+    write_atomic(path, &bytes)
+}
+
+/// Replaces `path` with `bytes` through a staged file in the same directory.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => std::env::current_dir().map_err(|e| e.to_string())?,
     };
-    let bytes = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut temp, &bytes).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut temp, bytes).map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     temp.persist(path).map_err(|e| e.error.to_string())?;
     Ok(())
 }
 
-/// Reads and validates a scene file; versions other than 1 and 2 are refused
+/// Reads and validates a scene file; versions other than 1 to 3 are refused
 /// before their contents are interpreted.
 pub fn load(path: &Path) -> Result<SceneFileV1, String> {
     let bytes =
@@ -307,7 +345,44 @@ pub fn load(path: &Path) -> Result<SceneFileV1, String> {
 pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<(), String> {
     let dir = scene_dir(path)?;
     relocate(&mut file, |stored| relative_path(&dir, stored));
-    save_atomic(path, &file)
+    validate(&file)?;
+    let folder = dir.join(edits_folder(path));
+    if !file.layers.is_empty() {
+        std::fs::create_dir_all(&folder)
+            .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
+    }
+    for (entry, layer) in file.layers.iter().zip(&file.layer_data) {
+        write_layer(&folder.join(&entry.file), layer)
+            .map_err(|error| format!("Cannot save layer {}: {error}", entry.id))?;
+    }
+    save_atomic(path, &file)?;
+    // Undone and discarded layers leave once the scene no longer lists them.
+    let kept = file
+        .layers
+        .iter()
+        .map(|entry| folder.join(&entry.file))
+        .collect::<HashSet<_>>();
+    if let Ok(entries) = std::fs::read_dir(&folder) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "layer")
+                && !kept.contains(&path)
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `site.cirrus-edits` for `site.cirrus-scene`.
+fn edits_folder(scene: &Path) -> String {
+    let stem = scene
+        .file_stem()
+        .map_or("scene".into(), |stem| stem.to_string_lossy());
+    format!("{stem}.cirrus-edits")
 }
 
 /// File worker: loads a scene and resolves its paths against its directory.
@@ -315,6 +390,14 @@ pub fn open_from(path: &Path) -> Result<SceneFileV1, String> {
     let mut file = load(path)?;
     let dir = scene_dir(path)?;
     relocate(&mut file, |stored| absolute_path(&dir, stored));
+    file.layer_data = file
+        .layers
+        .iter()
+        .map(|entry| {
+            read_layer(&dir.join(edits_folder(path)).join(&entry.file))
+                .map_err(|error| format!("Cannot read layer {}: {error}", entry.id))
+        })
+        .collect::<Result<_, _>>()?;
     Ok(file)
 }
 
@@ -403,6 +486,12 @@ fn absolute_path(dir: &Path, stored: &str) -> String {
 /// In-memory scene record; paths stay absolute until a file worker saves it.
 pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> SceneFileV1 {
     let camera = &scene.camera;
+    let saved_layers = scene
+        .edits
+        .layers()
+        .into_iter()
+        .filter(|edit| edit.state != LayerState::Undone)
+        .collect::<Vec<_>>();
     let mut clouds = scene
         .clouds
         .iter()
@@ -478,6 +567,16 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             })
             .collect(),
         classes: scene.classes.entries().cloned().collect(),
+        layers: saved_layers
+            .iter()
+            .map(|edit| LayerRefDto {
+                id: edit.layer.spec.id,
+                cloud_id: edit.cloud,
+                file: format!("{}.layer", edit.layer.spec.id),
+                enabled: edit.state == LayerState::Active,
+            })
+            .collect(),
+        layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
     }
 }
 
@@ -536,6 +635,22 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
             .collect(),
         last_cloud_id: file.clouds.iter().map(|cloud| cloud.id).max().unwrap_or(0),
         classes: ClassTable::from_entries(file.classes.iter().cloned()),
+        edits: EditStack::from_layers(
+            file.layers
+                .iter()
+                .zip(&file.layer_data)
+                .map(|(entry, layer)| EditLayer {
+                    cloud: entry.cloud_id,
+                    layer: layer.clone(),
+                    state: if entry.enabled {
+                        LayerState::Active
+                    } else {
+                        LayerState::SourceChanged
+                    },
+                })
+                .collect(),
+        ),
+        pending_reloads: Vec::new(),
     }
 }
 
@@ -629,6 +744,8 @@ mod tests {
             },
             measurements: Vec::new(),
             classes: ClassTable::standard().entries().cloned().collect(),
+            layers: Vec::new(),
+            layer_data: Vec::new(),
         }
     }
 
@@ -723,8 +840,8 @@ mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 14] = [
-            ("version", |file| file.version = 3),
+        let cases: [(&str, Corrupt); 16] = [
+            ("version", |file| file.version = 4),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
             ("camera.distance", |file| file.camera.distance = 0.0),
@@ -751,6 +868,23 @@ mod tests {
             }),
             ("classes[1].index", |file| {
                 file.classes[1].index = file.classes[0].index
+            }),
+            ("layers[1].id", |file| {
+                let layer = LayerRefDto {
+                    id: 4,
+                    cloud_id: 1,
+                    file: "4.layer".to_owned(),
+                    enabled: true,
+                };
+                file.layers = vec![layer.clone(), layer];
+            }),
+            ("layers[0].file", |file| {
+                file.layers = vec![LayerRefDto {
+                    id: 4,
+                    cloud_id: 1,
+                    file: "../4.layer".to_owned(),
+                    enabled: true,
+                }];
             }),
         ];
         assert_eq!(validate(&sample()), Ok(()));

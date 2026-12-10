@@ -10,6 +10,7 @@ use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimit
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
 use crate::classes::ClassTable;
+use crate::edits::{EditStack, LayerState};
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::undo::{EditCommand, UndoStack};
@@ -32,6 +33,10 @@ pub struct Scene {
     pub last_cloud_id: u64,
     /// Class names, colors, visibility and export flags shared by every cloud.
     pub classes: ClassTable,
+    pub edits: EditStack,
+    /// Loaded nodes whose classes changed through undo, redo or a discarded
+    /// layer; the app reloads them in the renderer.
+    pub pending_reloads: Vec<(CloudKey, Vec<String>)>,
 }
 
 pub struct CloudState {
@@ -269,8 +274,8 @@ impl Scene {
         Ok(())
     }
 
-    /// Removes a closed or replaced cloud generation, its edit history and
-    /// its measurements, so the scene keeps no dangling cloud IDs.
+    /// Removes a closed or replaced cloud generation, its edit history, edit
+    /// layers and measurements, so the scene keeps no dangling cloud IDs.
     pub fn remove_cloud(&mut self, key: CloudKey) {
         let count = self.clouds.len();
         if let Some(id) = self
@@ -283,6 +288,7 @@ impl Scene {
                 measurement.first.persistent_cloud_id != id
                     && measurement.second.persistent_cloud_id != id
             });
+            self.edits.remove_cloud(id);
         }
         self.clouds.retain(|cloud| cloud.key != key);
         self.history.remove_cloud(key);
@@ -398,6 +404,7 @@ impl Scene {
         let changed = match &command {
             EditCommand::Transform { before, after, .. } => before != after,
             EditCommand::Clip { before, after, .. } => before != after,
+            EditCommand::AddLayer { .. } => true,
         };
         if changed {
             self.history.push(command);
@@ -433,6 +440,17 @@ impl Scene {
     }
 
     fn apply(&mut self, command: &EditCommand, undo: bool) {
+        if let EditCommand::AddLayer { key, layer_id } = *command {
+            let state = if undo {
+                LayerState::Undone
+            } else {
+                LayerState::Active
+            };
+            self.edits.set_state(layer_id, state);
+            self.pending_reloads
+                .push((key, self.edits.node_names(layer_id)));
+            return;
+        }
         let Ok(cloud) = self.cloud_mut(command.key()) else {
             return;
         };
@@ -443,7 +461,72 @@ impl Scene {
             EditCommand::Clip { before, after, .. } => {
                 cloud.view.clip = if undo { before } else { after };
             }
+            EditCommand::AddLayer { .. } => unreachable!("handled above"),
         }
+    }
+
+    /// Adds an edit layer on cloud `key` and its undo step. It selects the
+    /// points of the visible classes, inside the cloud's clip box, and
+    /// assigns them `target`, or a new deletion class when `None`. The
+    /// returned spec is for the selection job that fills the layer in.
+    pub fn add_edit(
+        &mut self,
+        key: CloudKey,
+        kind: cirrus_core::edits::LayerKind,
+        target: Option<u32>,
+    ) -> Result<cirrus_core::edits::LayerSpec, String> {
+        self.commit_preview();
+        let cloud = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == key)
+            .ok_or("That cloud is no longer open.")?;
+        let (persistent, clip) = (cloud.persistent_cloud_id, cloud.view.clip);
+        let id = self.edits.next_id();
+        let target = target.unwrap_or_else(|| {
+            let kind = match kind {
+                cirrus_core::edits::LayerKind::Lasso(_) => "Lasso",
+                cirrus_core::edits::LayerKind::Plane(_) => "Plane",
+            };
+            self.classes.add_deletion(format!("Deleted — {kind} #{id}"))
+        });
+        let spec = cirrus_core::edits::LayerSpec {
+            id,
+            kind,
+            target,
+            visible: (0..)
+                .zip(self.classes.styles())
+                .filter(|(_, style)| style.visible)
+                .map(|(index, _)| index)
+                .collect(),
+            clip: clip.map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside)),
+        };
+        self.edits.push(persistent, spec.clone());
+        self.history
+            .push(EditCommand::AddLayer { key, layer_id: id });
+        self.mark_dirty();
+        Ok(spec)
+    }
+
+    /// Removes a cancelled or failed layer, its undo step and the deletion
+    /// class it created, and queues its loaded nodes for reloading.
+    pub fn discard_edit(&mut self, id: u64) {
+        let Some(edit) = self.edits.remove(id) else {
+            return;
+        };
+        self.history.remove_layer(id);
+        if edit.layer.spec.target >= 256 {
+            self.classes.remove(edit.layer.spec.target);
+        }
+        if let Some(cloud) = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.persistent_cloud_id == edit.cloud)
+        {
+            let names = edit.layer.members.nodes().map(str::to_owned).collect();
+            self.pending_reloads.push((cloud.key, names));
+        }
+        self.mark_dirty();
     }
 
     /// Changes the selected cloud's color mode, keeping the old mode when the
@@ -810,6 +893,8 @@ pub(crate) mod tests {
             measurements: Vec::new(),
             last_cloud_id: 0,
             classes: crate::classes::ClassTable::standard(),
+            edits: Default::default(),
+            pending_reloads: Vec::new(),
         }
     }
 

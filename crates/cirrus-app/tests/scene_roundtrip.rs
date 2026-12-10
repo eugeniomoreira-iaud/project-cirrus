@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cirrus_app::classes::{ClassEntry, ClassTable};
+use cirrus_app::edits::{EditLayer, EditStack, LayerState};
 use cirrus_app::measurements::{Measurement, MeasurementEndpoint};
 use cirrus_app::open_jobs::{OpenJobEvent, OpenManager, OpenRequest, OpenResult};
 use cirrus_app::scene::{into_cloud_state, CloudState, Scene};
 use cirrus_app::scene_file::{
     open_from, restore_cloud, save_to, scene_from_file, snapshot, CloudDto, ProjectionDto,
 };
+use cirrus_core::edits::{LassoGeometry, Layer, LayerKind, LayerSpec, Members, PlaneGeometry};
 use cirrus_core::Aabb;
 use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits};
 use glam::{DQuat, DVec3};
@@ -101,6 +103,8 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         measurements: Vec::new(),
         last_cloud_id: 0,
         classes: ClassTable::standard(),
+        edits: Default::default(),
+        pending_reloads: Vec::new(),
     };
     for (name, points) in [
         ("a", &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]][..]),
@@ -150,6 +154,48 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         second: endpoint(&scene.clouds[1], DVec3::X),
     });
     let distance = scene.measurements[0].world_distance(&scene).unwrap();
+    // A finished lasso on a and a plane on b whose job never finished.
+    let layer = |id: u64, kind: LayerKind, complete: bool| {
+        let mut members = Members::default();
+        members.insert("r", 2, vec![1]);
+        Layer {
+            spec: LayerSpec {
+                id,
+                kind,
+                target: 6,
+                visible: vec![0, 2],
+                clip: None,
+            },
+            members,
+            complete,
+        }
+    };
+    let lasso = LayerKind::Lasso(LassoGeometry {
+        polygon: vec![[0.0, 0.0], [9.0, 0.0], [0.0, 9.0]],
+        local_to_clip: [[0.5; 4]; 4],
+        viewport: [64, 48],
+    });
+    let plane = LayerKind::Plane(PlaneGeometry {
+        point: [0.0; 3],
+        normal: [0.0, 0.0, 1.0],
+        tolerance: 0.1,
+    });
+    let (id_a, id_b) = (
+        scene.clouds[0].persistent_cloud_id,
+        scene.clouds[1].persistent_cloud_id,
+    );
+    scene.edits = EditStack::from_layers(vec![
+        EditLayer {
+            cloud: id_a,
+            layer: layer(1, lasso, true),
+            state: LayerState::Active,
+        },
+        EditLayer {
+            cloud: id_b,
+            layer: layer(2, plane.clone(), false),
+            state: LayerState::Active,
+        },
+    ]);
     let edl = EdlSettings {
         enabled: false,
         strength: 2.5,
@@ -167,7 +213,14 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert!(scene.is_dirty());
 
     let json = std::fs::read_to_string(&path).unwrap();
-    assert!(json.contains(r#""version": 2"#), "{json}");
+    assert!(json.contains(r#""version": 3"#), "{json}");
+    let edits = dir.path().join("scenes").join("site.cirrus-edits");
+    let mut layer_files = std::fs::read_dir(&edits)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    layer_files.sort();
+    assert_eq!(layer_files, ["1.layer", "2.layer"]);
     assert!(
         json.contains(r#""output_path": "../clouds/a.octree""#),
         "{json}"
@@ -186,6 +239,12 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert_eq!(reopened.camera.yaw, 0.3);
     assert_eq!(reopened.limits.point_budget, 123_456);
     assert_eq!(reopened.classes, scene.classes);
+    assert_eq!(reopened.edits.layers().len(), 2);
+    assert!(reopened.edits.incomplete(id_a).is_empty());
+    let resubmit = reopened.edits.incomplete(id_b);
+    assert_eq!(resubmit.len(), 1);
+    assert_eq!(resubmit[0].kind, plane);
+    assert_eq!(reopened.edits.effective(id_a, "r", &[2, 2]), [2, 6]);
     for cloud in &file.clouds {
         let state = open_cloud(&mut manager, existing(&cloud.output_path)).unwrap();
         assert!(state.key != a && state.key != b);
@@ -250,6 +309,14 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         existing(dir.path().join("clouds").join("c.octree")),
     );
     assert!(!restore_cloud(&mut mismatched, other.unwrap(), saved_b));
+    assert_eq!(
+        mismatched.edits.disable_changed(saved_b.id),
+        ["Layer 2 disabled: source changed."]
+    );
+    assert_eq!(mismatched.edits.effective(id_b, "r", &[2, 2]), [2, 2]);
+    assert!(mismatched.edits.incomplete(id_b).is_empty());
+    let disabled = snapshot(&mismatched, &[], edl);
+    assert!(!disabled.layers[1].enabled && disabled.layers[0].enabled);
     assert_eq!(mismatched.clouds[1].view.point_size, 7.5);
     assert!(mismatched.measurements[0]
         .world_distance(&mismatched)
@@ -258,13 +325,21 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     // Version 1 files have no class table and open with the standard one;
     // later versions are refused.
     let mut v1: serde_json::Value = serde_json::from_str(&json).unwrap();
+    v1.as_object_mut().unwrap().remove("layers");
+    v1["version"] = 2.into();
+    let v2_path = dir.path().join("scenes").join("v2.cirrus-scene");
+    std::fs::write(&v2_path, serde_json::to_vec(&v1).unwrap()).unwrap();
+    assert!(scene_from_file(&open_from(&v2_path).unwrap())
+        .edits
+        .layers()
+        .is_empty());
     v1["version"] = 1.into();
     v1.as_object_mut().unwrap().remove("classes");
     let v1_path = dir.path().join("scenes").join("v1.cirrus-scene");
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
     let old = open_from(&v1_path).unwrap();
     assert_eq!(scene_from_file(&old).classes, ClassTable::standard());
-    v1["version"] = 3.into();
+    v1["version"] = 4.into();
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
-    assert!(open_from(&v1_path).unwrap_err().contains("version 3"));
+    assert!(open_from(&v1_path).unwrap_err().contains("version 4"));
 }

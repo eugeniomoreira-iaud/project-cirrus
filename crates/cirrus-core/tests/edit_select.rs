@@ -134,7 +134,7 @@ fn run(octree: &Octree, spec: &LayerSpec) -> Members {
         &[],
         &cancel,
         &|_, _| {},
-        &|_, _| {},
+        &|_, _, _| {},
     )
     .unwrap()
 }
@@ -193,7 +193,7 @@ fn selection_skips_hidden_and_deleted_points() {
         &[],
         &cancel,
         &|_, _| {},
-        &|_, _| {},
+        &|_, _, _| {},
     )
     .unwrap();
     assert_eq!(indices(&members, "r"), [0, 1, 2, 3, 5, 6, 7, 8]);
@@ -248,7 +248,7 @@ fn loaded_nodes_publish_first() {
         &["r3".to_string()],
         &cancel,
         &|_, _| {},
-        &|node, _| published.lock().unwrap().push(node.to_string()),
+        &|node, _, _| published.lock().unwrap().push(node.to_string()),
     )
     .unwrap();
     let published = published.into_inner().unwrap();
@@ -269,7 +269,7 @@ fn cancel_stops_the_job() {
         &["r".to_string()],
         &cancel,
         &|_, _| {},
-        &|_, _| {
+        &|_, _, _| {
             *published.lock().unwrap() += 1;
             cancel.store(true, Ordering::Release);
         },
