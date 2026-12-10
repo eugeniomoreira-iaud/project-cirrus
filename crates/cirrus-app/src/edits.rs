@@ -361,6 +361,8 @@ impl EditJobs {
                     spec,
                     order,
                 } = job;
+                // Unused until the scheduling rewrite: every node is visited.
+                let _ = order;
                 let effective = |node: &str, data: &NodeData| {
                     stack.merged(cloud, node, &base_classes(data), Some(id))
                 };
@@ -368,7 +370,7 @@ impl EditJobs {
                     &octree,
                     &spec,
                     &effective,
-                    &order,
+                    &|_| true,
                     &token,
                     &|done, total| send(EditEvent::Progress { id, done, total }),
                     &|node, points, indices| {

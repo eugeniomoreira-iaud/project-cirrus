@@ -12,7 +12,9 @@ use cirrus_app::scene::{into_cloud_state, CloudState, Scene};
 use cirrus_app::scene_file::{
     open_from, restore_cloud, save_to, scene_from_file, snapshot, CloudDto, ProjectionDto,
 };
-use cirrus_core::edits::{LassoGeometry, Layer, LayerKind, LayerSpec, Members, PlaneGeometry};
+use cirrus_core::edits::{
+    LassoGeometry, Layer, LayerKind, LayerSpec, Members, PlaneGeometry, SelectOp,
+};
 use cirrus_core::Aabb;
 use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits};
 use glam::{DQuat, DVec3};
@@ -161,7 +163,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         Layer {
             spec: LayerSpec {
                 id,
-                kind,
+                ops: vec![SelectOp::Add(kind)],
                 target: 6,
                 visible: vec![0, 2],
                 clip: None,
@@ -243,7 +245,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert!(reopened.edits.incomplete(id_a).is_empty());
     let resubmit = reopened.edits.incomplete(id_b);
     assert_eq!(resubmit.len(), 1);
-    assert_eq!(resubmit[0].kind, plane);
+    assert_eq!(resubmit[0].ops, [SelectOp::Add(plane)]);
     assert_eq!(reopened.edits.effective(id_a, "r", &[2, 2]), [2, 6]);
     for cloud in &file.clouds {
         let state = open_cloud(&mut manager, existing(&cloud.output_path)).unwrap();

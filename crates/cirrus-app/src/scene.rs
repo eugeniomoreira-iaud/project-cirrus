@@ -492,7 +492,7 @@ impl Scene {
         });
         let spec = cirrus_core::edits::LayerSpec {
             id,
-            kind,
+            ops: vec![cirrus_core::edits::SelectOp::Add(kind)],
             target,
             visible: (0..)
                 .zip(self.classes.styles())

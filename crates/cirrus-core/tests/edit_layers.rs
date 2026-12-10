@@ -1,6 +1,6 @@
 use cirrus_core::edits::{
     merge_classes, read_layer, write_layer, LassoGeometry, Layer, LayerKind, LayerSpec, Members,
-    NodeMembers,
+    NodeMembers, SelectOp,
 };
 
 fn lasso_layer(id: u64, target: u32, nodes: &[(&str, u32, Vec<u32>)]) -> Layer {
@@ -11,16 +11,19 @@ fn lasso_layer(id: u64, target: u32, nodes: &[(&str, u32, Vec<u32>)]) -> Layer {
     Layer {
         spec: LayerSpec {
             id,
-            kind: LayerKind::Lasso(LassoGeometry {
-                polygon: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 8.0]],
-                local_to_clip: [
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.25, -3.5, 0.0, 1.0],
-                ],
-                viewport: [1920, 1080],
-            }),
+            ops: vec![
+                SelectOp::Add(LayerKind::Lasso(LassoGeometry {
+                    polygon: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 8.0]],
+                    local_to_clip: [
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.25, -3.5, 0.0, 1.0],
+                    ],
+                    viewport: [1920, 1080],
+                })),
+                SelectOp::Invert,
+            ],
             target,
             visible: vec![2, 6],
             clip: Some(([-1.0, -2.0, -3.0], [1.0, 2.0, 3.0], true)),
@@ -77,6 +80,10 @@ fn layer_round_trips_through_file() {
     wrong[0] = b'X';
     std::fs::write(&path, wrong).unwrap();
     assert!(read_layer(&path).is_err(), "wrong magic");
+    let mut old = bytes;
+    old[..8].copy_from_slice(b"CIRLYR01");
+    std::fs::write(&path, old).unwrap();
+    assert!(read_layer(&path).is_err(), "old version");
 }
 
 #[test]

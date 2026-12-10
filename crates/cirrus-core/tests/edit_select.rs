@@ -1,8 +1,8 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use cirrus_core::edits::{
-    plane_from_points, select, ClassIndex, LassoGeometry, LayerKind, LayerSpec, Members,
+    plane_from_points, select, ClassIndex, LassoGeometry, LayerKind, LayerSpec, Members, SelectOp,
 };
 use cirrus_core::format::hierarchy::{encode_hierarchy, TreeNode};
 use cirrus_core::format::layout::RecordLayout;
@@ -102,14 +102,18 @@ const IDENTITY: [[f64; 4]; 4] = [
 const CENTRE: [[f64; 2]; 4] = [[40.0, 40.0], [60.0, 40.0], [60.0, 60.0], [40.0, 60.0]];
 const WHOLE: [[f64; 2]; 4] = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
 
+fn lasso_kind(polygon: &[[f64; 2]], local_to_clip: [[f64; 4]; 4]) -> LayerKind {
+    LayerKind::Lasso(LassoGeometry {
+        polygon: polygon.to_vec(),
+        local_to_clip,
+        viewport: [100, 100],
+    })
+}
+
 fn lasso(polygon: &[[f64; 2]], local_to_clip: [[f64; 4]; 4]) -> LayerSpec {
     LayerSpec {
         id: 1,
-        kind: LayerKind::Lasso(LassoGeometry {
-            polygon: polygon.to_vec(),
-            local_to_clip,
-            viewport: [100, 100],
-        }),
+        ops: vec![SelectOp::Add(lasso_kind(polygon, local_to_clip))],
         target: 6,
         visible: vec![2],
         clip: None,
@@ -131,7 +135,7 @@ fn run(octree: &Octree, spec: &LayerSpec) -> Members {
         octree,
         spec,
         &source_classes,
-        &[],
+        &|_| true,
         &cancel,
         &|_, _| {},
         &|_, _, _| {},
@@ -190,7 +194,7 @@ fn selection_skips_hidden_and_deleted_points() {
         &fixture.octree,
         &lasso(&WHOLE, IDENTITY),
         &deleted_centre,
-        &[],
+        &|_| true,
         &cancel,
         &|_, _| {},
         &|_, _, _| {},
@@ -205,7 +209,7 @@ fn plane_selects_the_slab() {
     let plane = plane_from_points([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.005).unwrap();
     assert!((plane.normal[2].abs() - 1.0).abs() < 1e-12);
     let spec = LayerSpec {
-        kind: LayerKind::Plane(plane),
+        ops: vec![SelectOp::Add(LayerKind::Plane(plane))],
         ..lasso(&WHOLE, IDENTITY)
     };
     assert_eq!(indices(&run(&fixture.octree, &spec), "r"), [0, 1]);
@@ -237,43 +241,97 @@ fn eight_children() -> Fixture {
 }
 
 #[test]
-fn loaded_nodes_publish_first() {
+fn node_filter_limits_the_visit() {
     let fixture = eight_children();
     let cancel: CancelToken = Arc::new(AtomicBool::new(false));
     let published = Mutex::new(Vec::new());
+    let totals = Mutex::new(Vec::new());
     let members = select(
         &fixture.octree,
         &lasso(&WHOLE, IDENTITY),
         &source_classes,
-        &["r3".to_string()],
+        &|node| node == "r3",
         &cancel,
-        &|_, _| {},
+        &|done, total| totals.lock().unwrap().push((done, total)),
         &|node, _, _| published.lock().unwrap().push(node.to_string()),
     )
     .unwrap();
-    let published = published.into_inner().unwrap();
-    assert_eq!(published[0], "r3");
-    assert_eq!(published.len(), 9);
-    assert_eq!(members.point_count(), 9 + 16);
+    assert_eq!(published.into_inner().unwrap(), ["r3"]);
+    assert_eq!(members.nodes().collect::<Vec<_>>(), ["r3"]);
+    assert_eq!(totals.into_inner().unwrap(), [(2, 2)]);
+}
+
+fn ops_run(octree: &Octree, ops: Vec<SelectOp>) -> Vec<u32> {
+    let spec = LayerSpec {
+        ops,
+        ..lasso(&WHOLE, IDENTITY)
+    };
+    indices(&run(octree, &spec), "r")
+}
+
+fn add(polygon: &[[f64; 2]]) -> SelectOp {
+    SelectOp::Add(lasso_kind(polygon, IDENTITY))
+}
+
+#[test]
+fn subtract_removes_from_the_selection() {
+    let fixture = octree(&grid(), &[]);
+    let ops = vec![
+        add(&WHOLE),
+        SelectOp::Subtract(lasso_kind(&CENTRE, IDENTITY)),
+    ];
+    assert_eq!(ops_run(&fixture.octree, ops), [0, 1, 2, 3, 5, 6, 7, 8]);
+}
+
+#[test]
+fn invert_flips_the_set_so_far() {
+    let fixture = octree(&grid(), &[]);
+    let ops = vec![add(&CENTRE), SelectOp::Invert];
+    assert_eq!(ops_run(&fixture.octree, ops), [0, 1, 2, 3, 5, 6, 7, 8]);
+    let ops = vec![add(&CENTRE), SelectOp::Invert, add(&CENTRE)];
+    assert_eq!(ops_run(&fixture.octree, ops), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn invert_of_nothing_selects_eligible() {
+    let fixture = octree(&grid(), &[]);
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    let hidden_centre = |_: &str, data: &NodeData| {
+        (0..data.len() as u32)
+            .map(|index| if index == 4 { 300 } else { 2 })
+            .collect::<Vec<ClassIndex>>()
+    };
+    let spec = LayerSpec {
+        ops: vec![SelectOp::Invert],
+        ..lasso(&WHOLE, IDENTITY)
+    };
+    let members = select(
+        &fixture.octree,
+        &spec,
+        &hidden_centre,
+        &|_| true,
+        &cancel,
+        &|_, _| {},
+        &|_, _, _| {},
+    )
+    .unwrap();
+    assert_eq!(indices(&members, "r"), [0, 1, 2, 3, 5, 6, 7, 8]);
 }
 
 #[test]
 fn cancel_stops_the_job() {
     let fixture = eight_children();
-    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    let cancel: CancelToken = Arc::new(AtomicBool::new(true));
     let published = Mutex::new(0);
     let result = select(
         &fixture.octree,
         &lasso(&WHOLE, IDENTITY),
         &source_classes,
-        &["r".to_string()],
+        &|_| true,
         &cancel,
         &|_, _| {},
-        &|_, _, _| {
-            *published.lock().unwrap() += 1;
-            cancel.store(true, Ordering::Release);
-        },
+        &|_, _, _| *published.lock().unwrap() += 1,
     );
     assert!(matches!(result, Err(Error::Cancelled)));
-    assert!(*published.lock().unwrap() < 9);
+    assert_eq!(*published.lock().unwrap(), 0);
 }

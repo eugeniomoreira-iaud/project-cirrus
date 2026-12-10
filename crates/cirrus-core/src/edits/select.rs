@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::prelude::*;
 
-use super::layer::{ClassIndex, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry};
+use super::layer::{ClassIndex, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry, SelectOp};
 use super::members::Members;
 use crate::convert::CancelToken;
 use crate::{Error, NodeData, NodeId, Octree, Result};
@@ -80,8 +80,15 @@ fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
     dot(plane.normal, sub(p, plane.point)).abs() <= plane.tolerance
 }
 
-/// Indices of `data`'s points that `spec` selects: visible effective class,
-/// kept by the clip box, inside the lasso or the plane's slab.
+fn hit(kind: &LayerKind, p: Vec3) -> bool {
+    match kind {
+        LayerKind::Lasso(lasso) => in_lasso(lasso, p),
+        LayerKind::Plane(plane) => in_plane(plane, p),
+    }
+}
+
+/// Indices of `data`'s points that `spec` selects: eligible points (visible
+/// effective class, kept by the clip box) that `spec.ops` leave in the set.
 fn select_node(
     spec: &LayerSpec,
     visible: &HashSet<ClassIndex>,
@@ -99,75 +106,67 @@ fn select_node(
                     let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
                     inside == keep_inside
                 })
-                && match &spec.kind {
-                    LayerKind::Lasso(lasso) => in_lasso(lasso, p),
-                    LayerKind::Plane(plane) => in_plane(plane, p),
-                }
+                && spec.ops.iter().fold(false, |selected, op| match op {
+                    SelectOp::Add(kind) => selected || hit(kind, p),
+                    SelectOp::Subtract(kind) => selected && !hit(kind, p),
+                    SelectOp::Invert => !selected,
+                })
         })
         .map(|(index, _)| index as u32)
         .collect()
 }
 
-/// Runs `spec` over every node of `octree`, the nodes named in `order` first
-/// (the loaded ones, so the view updates early), then the rest. `effective`
-/// gives each point's class after earlier layers; points whose class is not
-/// in `spec.visible` are skipped. Positions, clip box and geometry are all in
-/// the cloud's local frame. `publish` receives each node's members as it
-/// finishes, with its point count, and `progress` the points done out of
-/// the total.
+/// Runs `spec` over the nodes of `octree` that `nodes` accepts; the rest are
+/// skipped and not published. `effective` gives each point's class after
+/// earlier layers; points whose class is not in `spec.visible` are skipped.
+/// Positions, clip box and geometry are all in the cloud's local frame.
+/// `publish` receives each node's members as it finishes, with its point
+/// count, and `progress` the points done out of the visited total.
 pub fn select(
     octree: &Octree,
     spec: &LayerSpec,
     effective: &(dyn Fn(&str, &NodeData) -> Vec<ClassIndex> + Sync),
-    order: &[String],
+    nodes: &(dyn Fn(&str) -> bool + Sync),
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
     publish: &(dyn Fn(&str, u32, Vec<u32>) + Sync),
 ) -> Result<Members> {
-    let mut nodes: Vec<(String, NodeId, u32)> = Vec::new();
+    let mut visit: Vec<(String, NodeId, u32)> = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
         let node = octree.node(id);
-        if node.num_points > 0 {
-            nodes.push((octree.node_name(id), id, node.num_points));
+        let name = octree.node_name(id);
+        if node.num_points > 0 && nodes(&name) {
+            visit.push((name, id, node.num_points));
         }
         stack.extend(octree.try_children(id)?);
     }
-    let (first, rest): (Vec<_>, Vec<_>) = nodes
-        .into_iter()
-        .partition(|(name, _, _)| order.contains(name));
-    let total = first
-        .iter()
-        .chain(&rest)
-        .map(|node| u64::from(node.2))
-        .sum();
+    let total = visit.iter().map(|node| u64::from(node.2)).sum();
     let done = AtomicU64::new(0);
     let visible = spec.visible.iter().copied().collect::<HashSet<_>>();
     let mut members = Members::default();
-    for batch in [first, rest] {
-        let results = batch
-            .par_iter()
-            .map(|(name, id, points)| {
-                if cancel.load(Ordering::Acquire) {
-                    return Err(Error::Cancelled);
-                }
-                let data = octree.read_node(*id)?;
-                let classes = effective(name, &data);
-                let indices = select_node(spec, &visible, &data, &classes);
-                if cancel.load(Ordering::Acquire) {
-                    return Err(Error::Cancelled);
-                }
-                publish(name, *points, indices.clone());
-                progress(
-                    done.fetch_add(u64::from(*points), Ordering::AcqRel) + u64::from(*points),
-                    total,
-                );
-                Ok((name, *points, indices))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        for (name, points, indices) in results {
-            members.insert(name, points, indices);
-        }
+    let results = visit
+        .par_iter()
+        .map(|(name, id, points)| {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let data = octree.read_node(*id)?;
+            let classes = effective(name, &data);
+            let indices = select_node(spec, &visible, &data, &classes);
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            publish(name, *points, indices.clone());
+            progress(
+                done.fetch_add(u64::from(*points), Ordering::AcqRel) + u64::from(*points),
+                total,
+            );
+            Ok((name, *points, indices))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (name, points, indices) in results {
+        members.insert(name, points, indices);
     }
     Ok(members)
 }

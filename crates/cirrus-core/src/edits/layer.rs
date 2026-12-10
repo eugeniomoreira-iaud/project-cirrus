@@ -37,10 +37,19 @@ pub struct PlaneGeometry {
     pub tolerance: f64,
 }
 
+/// One step of a selection, folded in order over each point.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SelectOp {
+    Add(LayerKind),
+    Subtract(LayerKind),
+    /// Flips the set so far.
+    Invert,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LayerSpec {
     pub id: u64,
-    pub kind: LayerKind,
+    pub ops: Vec<SelectOp>,
     pub target: ClassIndex,
     /// Classes visible when the layer was created; only their points count.
     pub visible: Vec<ClassIndex>,
@@ -56,7 +65,7 @@ pub struct Layer {
     pub complete: bool,
 }
 
-const MAGIC: &[u8; 8] = b"CIRLYR01";
+const MAGIC: &[u8; 8] = b"CIRLYR02";
 const ENCODING_LIST: u8 = 0;
 const ENCODING_BITMAP: u8 = 1;
 
@@ -88,7 +97,7 @@ pub fn merge_classes(base: &[u8], node: &str, layers: &[&Layer]) -> Vec<ClassInd
 /// Writes `layer` to `path` through a temporary file and a rename, so a
 /// reader never sees half a layer.
 ///
-/// Format, little-endian: magic `CIRLYR01`; `u32` JSON length and JSON of the
+/// Format, little-endian: magic `CIRLYR02`; `u32` JSON length and JSON of the
 /// spec and `complete`; then per node: `u16` name length, name, `u8` encoding
 /// (0 sorted `u32` list, 1 bitmap), `u32` node point count, `u32` payload
 /// length, payload.
