@@ -226,12 +226,14 @@ the reconversion will disable them. Source identity is the existing Round 02
 
 For each point, the effective class is the target class of the **last** layer
 in the stack that contains it; if none does, the source classification. The
-viewer computes this per loaded node into a `u16` per point (class table
-index) and uploads it as an extra vertex attribute.
+viewer computes this per loaded node into a class index per point and
+uploads it as an extra vertex attribute.
 
-Every point of every loaded node always carries its `u16` class index on the
-GPU, even with no edits (2 bytes per point; counted in the GPU budget), so
-class display needs no layout switch.
+Every point of every loaded node always carries its class index on the GPU,
+even with no edits, so class display needs no layout switch. The GPU carries
+the index as a 4-byte `u32` per point (counted in the GPU budget). In plan 01
+it is the raw LAS code: indices 0-255 are LAS codes, and indices of 256 and
+above are reserved for deletion classes.
 
 ### 7.5 Progress
 
@@ -256,8 +258,9 @@ a cloud later does not change which points an edit selected.
 ## 8. Converter change
 
 The converter keeps the source LAS classification as an octree attribute
-(`classification`, `uint8`). E57 and PLY sources without classification get
-0. Octrees converted before Round 03 have no classification attribute and are
+(`classification`, `uint8`). E57 and PLY sources have no classification;
+when merged with a source that has one, their points get 0. A pure E57 or PLY
+conversion has no classification attribute and displays as 0. Octrees converted before Round 03 have no classification attribute and are
 treated as all 0; Cirrus offers to reconvert but does not require it. The
 metadata version stays "2.0": Potree 2.0 already allows a `classification`
 attribute, so its presence is the signal.
