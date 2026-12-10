@@ -11,6 +11,7 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
+use crate::classes::ClassTable;
 use crate::performance::{Choice, Performance, Tier};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rotation_degrees,
@@ -467,6 +468,7 @@ impl CirrusApp {
         let availability = color_availability(&cloud.metadata.attributes);
 
         let mut color = cloud.view.color;
+        let mut classes = self.scene.classes.clone();
         let mut point_size = cloud.view.point_size;
         let mut size_changed = false;
         egui::CollapsingHeader::new("Display")
@@ -486,6 +488,7 @@ impl CirrusApp {
                 edl_controls(ui, &mut self.edl);
                 performance_controls(ui, &mut self.performance);
             });
+        egui::CollapsingHeader::new("Classes").show(ui, |ui| classes_controls(ui, &mut classes));
 
         let speed = cloud.metadata.spacing.max(1e-3);
         let mut transform = cloud.view.transform;
@@ -583,6 +586,10 @@ impl CirrusApp {
             };
         });
         let color_changed = color != cloud.view.color;
+        if classes != self.scene.classes {
+            self.scene.classes = classes;
+            self.scene.mark_dirty();
+        }
         self.measurements_section(ui, open_measure);
         self.conversion_section(ui);
 
@@ -885,6 +892,9 @@ fn color_choices(ui: &mut egui::Ui, color: &mut ColorMode, availability: ColorAv
     ui.add_enabled_ui(availability.intensity, |ui| {
         ui.radio_value(color, ColorMode::Intensity, "Intensity");
     });
+    ui.add_enabled_ui(availability.classification, |ui| {
+        ui.radio_value(color, ColorMode::Classification, "Classification");
+    });
     ui.radio_value(color, ColorMode::Elevation, "Elevation");
     let mut uniform = match *color {
         ColorMode::Uniform(color) => color,
@@ -907,6 +917,69 @@ fn color_choices(ui: &mut egui::Ui, color: &mut ColorMode, availability: ColorAv
     if !availability.intensity {
         ui.small("Intensity disabled: this cloud has no intensity attribute.");
     }
+    if !availability.classification {
+        ui.small("No classification in this cloud. Rebuild cache to import it from a LAS source.");
+    }
+}
+
+/// One row per class, then the add-class form; edits land in `classes`.
+fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
+    let draft_id = ui.id().with("class_draft");
+    // None while the add-class form is closed.
+    let mut draft: Option<(String, [u8; 3])> = ui
+        .data_mut(|data| data.get_temp::<Option<(String, [u8; 3])>>(draft_id))
+        .flatten();
+    let codes: Vec<u8> = classes.entries().map(|entry| entry.code).collect();
+    for code in codes {
+        let Some(entry) = classes.entry_mut(code) else {
+            continue;
+        };
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut entry.visible, "").on_hover_text("Visible");
+            ui.color_edit_button_srgb(&mut entry.color);
+            ui.label(entry.code.to_string());
+            if entry.user {
+                ui.add(egui::TextEdit::singleline(&mut entry.name).desired_width(90.0));
+            } else {
+                ui.label(&entry.name);
+            }
+            ui.checkbox(&mut entry.export, "").on_hover_text("Export");
+        });
+    }
+    let full = classes.entries().filter(|entry| entry.code >= 64).count() == 192;
+    if full {
+        ui.small("No free class codes (64\u{2013}255).");
+    } else if let Some((name, color)) = &mut draft {
+        let mut done = None;
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(name)
+                    .hint_text("Name")
+                    .desired_width(90.0),
+            );
+            ui.color_edit_button_srgb(color);
+            if ui
+                .add_enabled(!name.trim().is_empty(), egui::Button::new("Add"))
+                .clicked()
+            {
+                done = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                done = Some(false);
+            }
+        });
+        match done {
+            Some(true) => {
+                classes.add_user(name.trim(), *color);
+                draft = None;
+            }
+            Some(false) => draft = None,
+            None => {}
+        }
+    } else if ui.button("+ Add class").clicked() {
+        draft = Some((String::new(), [200, 200, 200]));
+    }
+    ui.data_mut(|data| data.insert_temp(draft_id, draft));
 }
 
 /// Three numeric fields on one row. Returns whether a value changed and

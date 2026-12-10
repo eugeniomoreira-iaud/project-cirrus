@@ -713,7 +713,7 @@ mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 13] = [
+        let cases: [(&str, Corrupt); 14] = [
             ("version", |file| file.version = 3),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
@@ -738,6 +738,9 @@ mod tests {
             }),
             ("measurements[0].first.cloud", |file| {
                 file.measurements[0].first.cloud = 9
+            }),
+            ("classes[1].code", |file| {
+                file.classes[1].code = file.classes[0].code
             }),
         ];
         assert_eq!(validate(&sample()), Ok(()));
