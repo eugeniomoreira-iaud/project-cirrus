@@ -12,7 +12,7 @@ File: [01-classes.md](01-classes.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Classification through converter and reader | todo | — |
+| 1 | Classification through converter and reader | done | 2854c00 |
 | 2 | Class index and palette in the renderer | todo | — |
 | 3 | Class table and scene format 2 | todo | — |
 | 4 | Classes panel and Classification mode | todo | — |
