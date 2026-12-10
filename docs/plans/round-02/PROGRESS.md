@@ -180,7 +180,7 @@ any tracked edits. Task 2 is not implemented or verified.
 | 1 | Draw cap in the engine | smoke pending (orbit on WARP) | `a009829` | — |
 | 2 | Tiers, motion cap, Performance setting | smoke pending (combo, deferred rebuild) | `a009829` | — |
 | 3 | Developer log | smoke pending (interactive session) | `a009829` | — |
-| 4 | macOS CI | open: first macOS CI run | — | — |
+| 4 | macOS CI | done (run 48657103255 green on macos-latest) | `220211e` | 2026-12-10 |
 
 Verification 2026-12-10: gate (fmt, clippy, workspace tests) and every ignored
 `cirrus-render` adapter test passed on WARP, including the new draw-cap
