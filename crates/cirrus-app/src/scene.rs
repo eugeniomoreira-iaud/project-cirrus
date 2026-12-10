@@ -652,6 +652,78 @@ impl Scene {
     }
 }
 
+/// Cloud-local position to clip space for the current camera: view-projection
+/// × translate(−camera origin) × the cloud's local-to-world transform. A
+/// lasso stores it so its selection stays fixed to the cloud's points.
+pub fn lasso_local_to_clip(
+    camera: &Camera,
+    viewport: [u32; 2],
+    cloud: &CloudState,
+) -> [[f64; 4]; 4] {
+    let transform = cloud.view.transform;
+    let offset = DVec3::from_array(cloud.metadata.offset);
+    let local_to_camera = glam::DMat4::from_translation(
+        offset + transform.pivot + transform.translation - camera.origin(),
+    ) * glam::DMat4::from_quat(transform.rotation)
+        * glam::DMat4::from_translation(-transform.pivot);
+    (camera.view_projection(viewport) * local_to_camera).to_cols_array_2d()
+}
+
+/// Outlines of the slab within `tolerance` of the plane through three world
+/// points: the plane's cut through `bounds`, shifted to each side. Empty when
+/// the points are collinear or the plane misses the box.
+pub fn slab_outlines(points: [DVec3; 3], tolerance: f64, bounds: Aabb) -> Vec<[DVec3; 2]> {
+    let normal = (points[1] - points[0])
+        .cross(points[2] - points[0])
+        .normalize_or_zero();
+    if normal == DVec3::ZERO {
+        return Vec::new();
+    }
+    let (min, max) = (DVec3::from_array(bounds.min), DVec3::from_array(bounds.max));
+    let corner = |index: usize| {
+        DVec3::new(
+            if index & 1 == 0 { min.x } else { max.x },
+            if index & 2 == 0 { min.y } else { max.y },
+            if index & 4 == 0 { min.z } else { max.z },
+        )
+    };
+    let mut outlines = Vec::new();
+    for side in [-tolerance, tolerance] {
+        let origin = points[0] + normal * side;
+        let mut cut = Vec::new();
+        for a in 0..8 {
+            for bit in [1, 2, 4] {
+                let b = a | bit;
+                if b == a {
+                    continue;
+                }
+                let (da, db) = (
+                    normal.dot(corner(a) - origin),
+                    normal.dot(corner(b) - origin),
+                );
+                if (da <= 0.0) != (db <= 0.0) {
+                    cut.push(corner(a) + (corner(b) - corner(a)) * (da / (da - db)));
+                }
+            }
+        }
+        if cut.len() < 3 {
+            continue;
+        }
+        // Order around the centre so consecutive points share a box face.
+        let centre = cut.iter().sum::<DVec3>() / cut.len() as f64;
+        let u = (cut[0] - centre).normalize_or_zero();
+        let v = normal.cross(u);
+        cut.sort_by(|p, q| {
+            let angle = |p: &DVec3| (p - centre).dot(v).atan2((p - centre).dot(u));
+            angle(p).total_cmp(&angle(q))
+        });
+        for index in 0..cut.len() {
+            outlines.push([cut[index], cut[(index + 1) % cut.len()]]);
+        }
+    }
+    outlines
+}
+
 /// File identity based on canonical path, byte length, and whole-second mtime.
 ///
 /// This detects ordinary replacement without hashing multi-gigabyte point-cloud
@@ -900,6 +972,49 @@ pub(crate) mod tests {
 
     fn key(id: u64) -> CloudKey {
         CloudKey { id, generation: 0 }
+    }
+
+    #[test]
+    fn lasso_matrix_projects_like_the_viewport() {
+        let mut scene = two_cloud_scene();
+        let mut transform = scene.clouds[1].view.transform;
+        transform.translation = DVec3::new(0.3, -0.2, 0.1);
+        transform.rotation = DQuat::from_rotation_z(0.6);
+        scene.set_transform(key(2), transform).unwrap();
+        let cloud = &scene.clouds[1];
+        let viewport = [800, 600];
+        let m = super::lasso_local_to_clip(&scene.camera, viewport, cloud);
+        let local = DVec3::new(0.4, 0.7, 0.2);
+        let clip = glam::DMat4::from_cols_array_2d(&m) * local.extend(1.0);
+        let pixel = [
+            (clip.x / clip.w + 1.0) * 0.5 * 800.0,
+            (1.0 - clip.y / clip.w) * 0.5 * 600.0,
+        ];
+        let world = cloud
+            .view
+            .transform
+            .local_to_world(local, DVec3::from_array(cloud.metadata.offset));
+        let [expected, _] = project_segment(&scene.camera, viewport, world, world).unwrap();
+        assert!((pixel[0] - expected.x).abs() < 1e-6 && (pixel[1] - expected.y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn slab_outlines_cut_the_box_on_both_sides() {
+        let bounds = cirrus_core::Aabb::new([0.0; 3], [1.0; 3]);
+        let points = [
+            DVec3::new(0.0, 0.0, 0.5),
+            DVec3::new(1.0, 0.0, 0.5),
+            DVec3::new(0.0, 1.0, 0.5),
+        ];
+        let outlines = super::slab_outlines(points, 0.1, bounds);
+        assert_eq!(outlines.len(), 8, "two squares");
+        let heights = outlines
+            .iter()
+            .map(|[a, _]| (a.z * 10.0).round() as i32)
+            .collect::<Vec<_>>();
+        assert!(heights.iter().all(|&z| z == 4 || z == 6));
+        let collinear = [DVec3::ZERO, DVec3::X, DVec3::X * 2.0];
+        assert!(super::slab_outlines(collinear, 0.1, bounds).is_empty());
     }
 
     fn assert_near(actual: DVec3, expected: [f64; 3]) {

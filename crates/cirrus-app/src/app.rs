@@ -89,6 +89,36 @@ enum Tool {
     Clip,
     Inspect,
     Measure,
+    Lasso,
+    Plane,
+}
+
+/// Lasso and Plane tool state; UI state, not scene state.
+pub(crate) struct EditTool {
+    /// Physical pixels of the lasso being drawn.
+    lasso: Vec<[f64; 2]>,
+    /// World points picked for the plane, at most three.
+    picks: Vec<glam::DVec3>,
+    /// Scene units.
+    tolerance: f64,
+    /// Class index to assign; `None` deletes.
+    target: Option<u32>,
+    /// Layer ID, points done and total of the running job.
+    progress: Option<(u64, u64, u64)>,
+    message: Option<String>,
+}
+
+impl Default for EditTool {
+    fn default() -> Self {
+        Self {
+            lasso: Vec::new(),
+            picks: Vec::new(),
+            tolerance: 0.01,
+            target: None,
+            progress: None,
+            message: None,
+        }
+    }
 }
 
 pub struct CirrusApp {
@@ -150,6 +180,7 @@ pub struct CirrusApp {
     performance: Performance,
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
+    edit_tool: EditTool,
     edit_jobs: EditJobs,
     /// Readers of the open clouds, for selection jobs.
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
@@ -295,6 +326,7 @@ impl CirrusApp {
             acceptance: None,
             performance,
             dev_log: None,
+            edit_tool: EditTool::default(),
             edit_jobs: {
                 let repaint = cc.egui_ctx.clone();
                 EditJobs::new(move || repaint.request_repaint())
@@ -616,8 +648,13 @@ impl CirrusApp {
     /// loaded nodes whose classes changed.
     fn poll_edit_jobs(&mut self) {
         for event in self.edit_jobs.poll() {
+            if !matches!(event, EditEvent::Progress { .. } | EditEvent::Node { .. }) {
+                self.edit_tool.progress = None;
+            }
             match event {
-                EditEvent::Progress { .. } => {}
+                EditEvent::Progress { id, done, total } => {
+                    self.edit_tool.progress = Some((id, done, total));
+                }
                 EditEvent::Node { id, name } => {
                     if let Some(key) = self.layer_cloud(id) {
                         self.scene.pending_reloads.push((key, vec![name]));
@@ -733,8 +770,117 @@ impl CirrusApp {
                         self.measure_pick(hit);
                     }
                 }
+                RenderEvent::Pick { request, hit } if self.tool == Tool::Plane => {
+                    if self.inspector.is_current(request) {
+                        self.plane_pick(hit);
+                    }
+                }
                 RenderEvent::Pick { request, hit } => self.inspector.accept(request, hit),
             }
+        }
+    }
+
+    /// Adds a plane point; a fourth click starts a new plane.
+    fn plane_pick(&mut self, hit: Option<PickHit>) {
+        let tool = &mut self.edit_tool;
+        let Some(hit) = hit else {
+            tool.message = Some("No displayed point there, click again.".to_owned());
+            return;
+        };
+        let Some(cloud) = self
+            .scene
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == hit.point.cloud)
+        else {
+            return;
+        };
+        let world = cloud.view.transform.local_to_world(
+            hit.point.local_position,
+            glam::DVec3::from_array(cloud.metadata.offset),
+        );
+        if tool.picks.len() == 3 {
+            tool.picks.clear();
+        }
+        tool.picks.push(world);
+        tool.message = None;
+    }
+
+    /// Adds a layer for `kind` on the selected cloud and starts its job.
+    fn apply_edit(&mut self, kind: cirrus_core::edits::LayerKind) {
+        let Some(cloud) = self.scene.selected() else {
+            self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+            return;
+        };
+        let (key, id) = (cloud.key, cloud.persistent_cloud_id);
+        let Some(octree) = self.octrees.get(&key).cloned() else {
+            return;
+        };
+        match self.scene.add_edit(key, kind, self.edit_tool.target) {
+            Ok(spec) => {
+                let order = self
+                    .engine
+                    .as_ref()
+                    .map(|engine| engine.loaded_nodes(key))
+                    .unwrap_or_default();
+                self.edit_jobs
+                    .submit(&self.scene.edits, id, octree, spec, order);
+                self.edit_tool.message = None;
+            }
+            Err(error) => self.edit_tool.message = Some(error),
+        }
+    }
+
+    /// Builds the lasso layer from the drawn polygon and the current camera.
+    fn apply_lasso(&mut self) {
+        let polygon = std::mem::take(&mut self.edit_tool.lasso);
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
+        if polygon.len() < 3 {
+            return;
+        }
+        let geometry = cirrus_core::edits::LassoGeometry {
+            polygon,
+            local_to_clip: crate::scene::lasso_local_to_clip(
+                &self.scene.camera,
+                self.viewport,
+                cloud,
+            ),
+            viewport: self.viewport,
+        };
+        self.apply_edit(cirrus_core::edits::LayerKind::Lasso(geometry));
+    }
+
+    /// Builds the plane layer from the three picks, in the selected cloud's
+    /// local frame.
+    pub(super) fn apply_plane(&mut self) {
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
+        let [a, b, c] = match self.edit_tool.picks[..] {
+            [a, b, c] => [a, b, c],
+            _ => return,
+        };
+        let offset = glam::DVec3::from_array(cloud.metadata.offset);
+        let local = |world| {
+            cloud
+                .view
+                .transform
+                .world_to_local(world, offset)
+                .to_array()
+        };
+        match cirrus_core::edits::plane_from_points(
+            local(a),
+            local(b),
+            local(c),
+            self.edit_tool.tolerance,
+        ) {
+            Ok(plane) => {
+                self.edit_tool.picks.clear();
+                self.apply_edit(cirrus_core::edits::LayerKind::Plane(plane));
+            }
+            Err(error) => self.edit_tool.message = Some(error.to_string()),
         }
     }
 
@@ -1243,6 +1389,21 @@ impl CirrusApp {
         if let Some(acceptance) = &self.acceptance {
             return acceptance.status();
         }
+        if let Some((_, done, total)) = self.edit_tool.progress {
+            return format!(
+                "Applying edit — {:.0}%",
+                done as f64 * 100.0 / total.max(1) as f64
+            );
+        }
+        if self.tool == Tool::Lasso {
+            return "Lasso: drag around the points to edit".to_owned();
+        }
+        if self.tool == Tool::Plane {
+            return match self.edit_tool.picks.len() {
+                3 => "Plane: set the tolerance and Apply (Esc clears)".to_owned(),
+                n => format!("Plane: click point {} of 3", n + 1),
+            };
+        }
         if self.tool == Tool::Measure {
             return match (self.measure_missed, self.measure.pending.is_some()) {
                 (true, _) => "Measure: no displayed point there, click again",
@@ -1327,6 +1488,9 @@ impl eframe::App for CirrusApp {
             if measuring {
                 self.measure.cancel();
                 self.measure_missed = false;
+            } else if self.tool == Tool::Plane && !self.edit_tool.picks.is_empty() {
+                self.edit_tool.picks.clear();
+                self.edit_tool.message = None;
             } else {
                 self.set_tool(Tool::Select);
             }
@@ -1417,6 +1581,44 @@ impl eframe::App for CirrusApp {
             label: String::new(),
             selected: false,
         }));
+        let plane_picks = if self.tool == Tool::Plane {
+            self.edit_tool.picks.clone()
+        } else {
+            Vec::new()
+        };
+        marks.extend(
+            plane_picks
+                .iter()
+                .map(|&point| crate::viewport::MeasureMark {
+                    ends: [point; 2],
+                    label: String::new(),
+                    selected: true,
+                }),
+        );
+        let slab = match (&plane_picks[..], self.scene.selected()) {
+            (&[a, b, c], Some(cloud)) => {
+                // A kept-inside clip box bounds the slab; its world box is
+                // close enough for a preview.
+                let edges = clip_edges(cloud);
+                let bounds = match cloud.view.clip {
+                    Some(clip) if clip.keep_inside => Aabb::new(
+                        edges
+                            .iter()
+                            .flatten()
+                            .fold(glam::DVec3::INFINITY, |m, p| m.min(*p))
+                            .to_array(),
+                        edges
+                            .iter()
+                            .flatten()
+                            .fold(glam::DVec3::NEG_INFINITY, |m, p| m.max(*p))
+                            .to_array(),
+                    ),
+                    _ => crate::scene::transformed_bounds(cloud),
+                };
+                crate::scene::slab_outlines([a, b, c], self.edit_tool.tolerance, bounds)
+            }
+            _ => Vec::new(),
+        };
         if let Some(engine) = self.engine.as_mut() {
             // The engine keeps its previous settings when these are rejected;
             // the sliders already clamp to the valid ranges.
@@ -1436,7 +1638,12 @@ impl eframe::App for CirrusApp {
             self.render_state.as_ref(),
             &mut self.viewport_texture,
             self.performance.moving_cap(),
+            (self.tool == Tool::Lasso).then_some(&mut self.edit_tool.lasso),
+            &slab,
         );
+        if viewport_frame.lasso_released {
+            self.apply_lasso();
+        }
         self.performance
             .record_frame(frame_begin, viewport_frame.interacting);
         if viewport_frame.viewport != self.viewport
@@ -1461,7 +1668,7 @@ impl eframe::App for CirrusApp {
             face.apply(&mut self.scene);
         }
         if let (true, true, Some(pixel), Some(engine)) = (
-            matches!(self.tool, Tool::Inspect | Tool::Measure),
+            matches!(self.tool, Tool::Inspect | Tool::Measure | Tool::Plane),
             viewport_frame.clicked && cube_face.is_none(),
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),

@@ -18,7 +18,7 @@ use crate::scene::{
     rotation_degrees, rotation_from_degrees, ColorAvailability,
 };
 
-const TOOLS: [(Tool, &str, &str); 5] = [
+const TOOLS: [(Tool, &str, &str); 7] = [
     (
         Tool::Select,
         icons::CURSOR,
@@ -44,6 +44,16 @@ const TOOLS: [(Tool, &str, &str); 5] = [
         icons::RULER,
         "Measure: click two displayed points (M)",
     ),
+    (
+        Tool::Lasso,
+        icons::LASSO,
+        "Lasso: drag around points to assign a class or delete them",
+    ),
+    (
+        Tool::Plane,
+        icons::POLYGON,
+        "Plane: click three points to select a slab",
+    ),
 ];
 
 enum RowAction {
@@ -64,6 +74,9 @@ impl CirrusApp {
         self.inspector.invalidate();
         self.measure.cancel();
         self.measure_missed = false;
+        self.edit_tool.lasso.clear();
+        self.edit_tool.picks.clear();
+        self.edit_tool.message = None;
         self.tool = tool;
         self.tool_changed = true;
     }
@@ -444,6 +457,68 @@ impl CirrusApp {
         }
     }
 
+    /// Target class, Plane picks and tolerance, and the running edit job.
+    fn edit_section(&mut self, ui: &mut egui::Ui) {
+        let plane = self.tool == Tool::Plane;
+        egui::CollapsingHeader::new(if plane { "Plane" } else { "Lasso" })
+            .default_open(true)
+            .show(ui, |ui| {
+                let tool = &mut self.edit_tool;
+                let name = |target: Option<u32>| match target {
+                    None => "Delete".to_owned(),
+                    Some(index) => self
+                        .scene
+                        .classes
+                        .entries()
+                        .find(|entry| entry.index == index)
+                        .map_or(index.to_string(), |entry| entry.name.clone()),
+                };
+                ui.label("Assign to");
+                egui::ComboBox::from_id_salt("edit_target")
+                    .selected_text(name(tool.target))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut tool.target, None, "Delete");
+                        for entry in self
+                            .scene
+                            .classes
+                            .entries()
+                            .filter(|entry| entry.index < 256)
+                        {
+                            ui.selectable_value(&mut tool.target, Some(entry.index), &entry.name);
+                        }
+                    });
+                if plane {
+                    ui.label("Tolerance (scene units)");
+                    ui.add(
+                        egui::DragValue::new(&mut tool.tolerance)
+                            .range(0.0001..=f64::MAX)
+                            .speed(0.001),
+                    );
+                    ui.label(format!("{} of 3 points picked", tool.picks.len()));
+                } else {
+                    ui.small("Drag around points; the edit applies on release.");
+                }
+                if let Some(message) = &tool.message {
+                    ui.colored_label(ui.visuals().warn_fg_color, message);
+                }
+                if let Some((id, done, total)) = tool.progress {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32));
+                        if ui.button("Cancel").clicked() {
+                            self.edit_jobs.cancel(id);
+                        }
+                    });
+                }
+            });
+        if plane
+            && ui
+                .add_enabled(self.edit_tool.picks.len() == 3, egui::Button::new("Apply"))
+                .clicked()
+        {
+            self.apply_plane();
+        }
+    }
+
     pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
         let tool = self.tool;
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
@@ -452,6 +527,9 @@ impl CirrusApp {
             open_with(Tool::Clip),
             open_with(Tool::Measure),
         );
+        if matches!(tool, Tool::Lasso | Tool::Plane) {
+            self.edit_section(ui);
+        }
         let Some(cloud) = self.scene.selected() else {
             egui::CollapsingHeader::new("Display")
                 .default_open(true)
@@ -954,7 +1032,12 @@ fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
         .data_mut(|data| data.get_temp::<Option<(String, [u8; 3])>>(draft_id))
         .flatten();
     let codes: Vec<u32> = classes.entries().map(|entry| entry.index).collect();
+    let mut deleted_heading = false;
     for code in codes {
+        if code >= 256 && !deleted_heading {
+            ui.strong("Deleted");
+            deleted_heading = true;
+        }
         let Some(entry) = classes.entry_mut(code) else {
             continue;
         };

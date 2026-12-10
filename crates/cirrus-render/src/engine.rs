@@ -250,6 +250,18 @@ impl ViewerEngine {
         };
     }
 
+    /// Names of `cloud`'s nodes on the GPU, so an edit job can do them first.
+    pub fn loaded_nodes(&self, cloud: CloudKey) -> Vec<String> {
+        let Some(octree) = self.octrees.get(&cloud) else {
+            return Vec::new();
+        };
+        self.resident_nodes
+            .iter()
+            .filter(|key| key.cloud == cloud)
+            .map(|key| octree.node_name(key.node))
+            .collect()
+    }
+
     /// Drops the decoded and resident copies of `cloud`'s nodes named in
     /// `names`, so they are read again through the current class overlay.
     // ponytail: the nodes (and their drawn descendants) blank until the
