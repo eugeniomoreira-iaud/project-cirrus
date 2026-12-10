@@ -177,9 +177,9 @@ any tracked edits. Task 2 is not implemented or verified.
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
-| 1 | Draw cap in the engine | smoke pending (orbit on WARP) | — | — |
-| 2 | Tiers, motion cap, Performance setting | smoke pending (combo, deferred rebuild) | — | — |
-| 3 | Developer log | smoke pending (interactive session) | — | — |
+| 1 | Draw cap in the engine | smoke pending (orbit on WARP) | `a009829` | — |
+| 2 | Tiers, motion cap, Performance setting | smoke pending (combo, deferred rebuild) | `a009829` | — |
+| 3 | Developer log | smoke pending (interactive session) | `a009829` | — |
 | 4 | macOS CI | open: first macOS CI run | — | — |
 
 Verification 2026-12-10: gate (fmt, clippy, workspace tests) and every ignored
