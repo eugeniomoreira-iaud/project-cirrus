@@ -23,7 +23,7 @@ File: [02-edit-layers.md](02-edit-layers.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Layer model, file format, merge rule | done | see next row's commit |
+| 1 | Layer model, file format, merge rule | done | `6ad7433` |
 | 2 | Wide class indices and deletion classes | todo | — |
 | 3 | Selection job and class overlay | todo | — |
 | 4 | Edit state, jobs, undo, scene format 3 | todo | — |
