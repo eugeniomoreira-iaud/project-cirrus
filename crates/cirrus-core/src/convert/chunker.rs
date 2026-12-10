@@ -545,7 +545,12 @@ fn chunk_one(
             let rgb = batch.rgb.as_ref().map(|values| values[index]);
             let intensity = batch.intensity.as_ref().map(|values| values[index]);
             let normal = batch.normals.as_ref().map(|values| values[index]);
-            let class = batch.classification.as_ref().map(|values| values[index]);
+            let class = layout.classification.map(|_| {
+                batch
+                    .classification
+                    .as_ref()
+                    .map_or(0, |values| values[index])
+            });
             for (extra, source_extra) in extra_map.iter().enumerate() {
                 extra_values[extra] = batch.extras[*source_extra].1[index];
             }

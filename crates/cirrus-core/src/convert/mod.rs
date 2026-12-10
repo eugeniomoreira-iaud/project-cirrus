@@ -676,6 +676,7 @@ fn chunk_limits(
                 .saturating_add(if info.has_rgb { 6 } else { 0 })
                 .saturating_add(if info.has_intensity { 2 } else { 0 })
                 .saturating_add(if info.has_normals { 12 } else { 0 })
+                .saturating_add(if info.has_classification { 1 } else { 0 })
                 .saturating_add((info.extras.len() as u64).saturating_mul(4))
         })
         .max()

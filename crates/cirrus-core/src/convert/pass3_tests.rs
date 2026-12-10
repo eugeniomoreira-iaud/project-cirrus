@@ -326,6 +326,26 @@ fn chunk_batch_limit_uses_widest_original_source_schema() {
 }
 
 #[test]
+fn chunk_batch_limit_charges_classification_byte() {
+    let output_attributes = RecordLayout::standard_attributes(false, false, false, &[]);
+    let layout = RecordLayout::from_attributes(&output_attributes).unwrap();
+    let mut info = SourceInfo {
+        path: PathBuf::from("wide.las"),
+        num_points: Some(1),
+        bbox: None,
+        has_rgb: true,
+        has_intensity: true,
+        has_normals: true,
+        has_classification: false,
+        extras: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+    };
+    // 60 bytes per point: 240 / 60 = 4; the class byte makes it 61: 240 / 61 = 3.
+    assert_eq!(chunk_limits(480, 1, &[info.clone()], &layout).batch_size, 4);
+    info.has_classification = true;
+    assert_eq!(chunk_limits(480, 1, &[info], &layout).batch_size, 3);
+}
+
+#[test]
 fn many_small_chunks_charge_metadata_before_file_work() {
     let mut fixture = manual_chunk(1, 12);
     let dir = fixture._dir.path().to_path_buf();

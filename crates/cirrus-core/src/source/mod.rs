@@ -69,6 +69,8 @@ pub trait PointSource: Send {
 
 /// The attributes present in *every* source. Anything missing from any file is
 /// dropped from the whole cloud, with a warning naming the file that lacks it.
+/// Classification is the exception: kept if any source has it, and sources
+/// without it get class 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttributeSet {
     pub rgb: bool,
@@ -93,7 +95,7 @@ impl AttributeSet {
         let rgb = keep_flag(infos, "rgb", |i| i.has_rgb);
         let intensity = keep_flag(infos, "intensity", |i| i.has_intensity);
         let normals = keep_flag(infos, "normal", |i| i.has_normals);
-        let classification = keep_flag(infos, "classification", |i| i.has_classification);
+        let classification = infos.iter().any(|i| i.has_classification);
 
         // Union of extra names in first-appearance order, then keep only those
         // every file has. A name appearing in a later file but not the first is
@@ -226,6 +228,14 @@ mod tests {
                 extras: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn intersect_keeps_classification_when_any_source_has_it() {
+        let mut with = info("a.las", false, &[]);
+        with.has_classification = true;
+        let infos = vec![with, info("b.ply", false, &[])];
+        assert!(AttributeSet::intersect(&infos).classification);
     }
 
     #[test]

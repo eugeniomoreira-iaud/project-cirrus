@@ -693,21 +693,40 @@ fn all_zero_classification_has_one_bin() {
 }
 
 #[test]
-fn merge_with_ply_drops_classification() {
+fn merge_with_ply_fills_classification_zero() {
     let dir = tempfile::tempdir().unwrap();
     let las = dir.path().join("a.las");
     let ply = dir.path().join("b.ply");
     write_las_classes(&las, &[2, 6, 6, 18]);
-    write_ply_ascii(&ply, &cloud(100, 3));
+    let ply_points = cloud(100, 3);
+    write_ply_ascii(&ply, &ply_points);
     let output = dir.path().join("out.octree");
     let mut opts = options(&las, output.clone());
     opts.inputs.push(ply);
     let cancel: CancelToken = Arc::new(AtomicBool::new(false));
     convert(&opts, &noop, &cancel).unwrap();
     let octree = Octree::open(&output).unwrap();
-    assert!(octree
-        .metadata()
-        .attributes
-        .iter()
-        .all(|attribute| attribute.name != "classification"));
+
+    let total = 4 + ply_points.len() as i64;
+    let histogram = class_histogram(&octree);
+    assert_eq!(histogram.iter().sum::<i64>(), total);
+    assert_eq!(
+        (histogram[0], histogram[2], histogram[6], histogram[18]),
+        (ply_points.len() as i64, 1, 2, 1),
+        "{histogram:?}"
+    );
+
+    let mut ids = Vec::new();
+    octree.traverse(|node| {
+        ids.push(node.id);
+        Descend::Yes
+    });
+    let mut codes = Vec::new();
+    for id in ids {
+        codes.extend(octree.read_node(id).unwrap().classification.expect("codes"));
+    }
+    codes.sort_unstable();
+    assert_eq!(codes.len() as i64, total);
+    assert_eq!(&codes[codes.len() - 4..], &[2, 6, 6, 18]);
+    assert!(codes[..codes.len() - 4].iter().all(|code| *code == 0));
 }
