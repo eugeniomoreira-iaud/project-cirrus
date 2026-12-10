@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::NodeData;
 
+use crate::gpu::GpuPoint;
+
 #[derive(Debug, Clone)]
 pub struct Budget {
     limit: u64,
@@ -79,6 +81,11 @@ pub fn decoded_charge(layout: &RecordLayout, points: u32) -> Option<u64> {
         .checked_add(if layout.rgb.is_some() { 6 } else { 0 })?
         .checked_add(if layout.intensity.is_some() { 2 } else { 0 })?
         .checked_add(if layout.normal.is_some() { 12 } else { 0 })?
+        .checked_add(if layout.classification.is_some() {
+            1
+        } else {
+            0
+        })?
         .checked_add(4u64.checked_mul(extras)?)?;
 
     // NodeData::decode currently reserves the exact point count. The floor and
@@ -90,6 +97,7 @@ pub fn decoded_charge(layout: &RecordLayout, points: u32) -> Option<u64> {
         .checked_add(u64::from(layout.rgb.is_some()))?
         .checked_add(u64::from(layout.intensity.is_some()))?
         .checked_add(u64::from(layout.normal.is_some()))?
+        .checked_add(u64::from(layout.classification.is_some()))?
         .checked_add(extras)?;
     let vector_headers = vector_count.checked_mul(u64::try_from(size_of::<Vec<u8>>()).ok()?)?;
     let outer_extras = extras
@@ -110,5 +118,5 @@ pub fn decoded_charge(layout: &RecordLayout, points: u32) -> Option<u64> {
 
 /// Charge for the explicit upload staging allocation.
 pub fn upload_charge(points: u32) -> Option<u64> {
-    u64::from(points).checked_mul(32)
+    u64::from(points).checked_mul(size_of::<GpuPoint>() as u64)
 }

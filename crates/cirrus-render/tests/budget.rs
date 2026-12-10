@@ -3,6 +3,7 @@ use std::sync::{mpsc, Arc, Barrier};
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Quantizer;
 use cirrus_core::NodeData;
+use cirrus_render::gpu::GpuPoint;
 use cirrus_render::{decoded_charge, upload_charge, Budget};
 
 fn layout(rgb: bool, intensity: bool, normals: bool, extras: &[&str]) -> RecordLayout {
@@ -136,6 +137,43 @@ fn decoded_charge_covers_wide_layout_allocations() {
 }
 
 #[test]
+fn decoded_charge_covers_classification_vector() {
+    let mut attributes = RecordLayout::standard_attributes(false, false, false, &[]);
+    attributes.push(cirrus_core::format::metadata::Attribute::new(
+        "classification",
+        cirrus_core::format::metadata::AttributeType::Uint8,
+        1,
+    ));
+    let layout = RecordLayout::from_attributes(&attributes).unwrap();
+    let plain = self::layout(false, false, false, &[]);
+    let points = 10_000;
+    let charge = decoded_charge(&layout, points).unwrap();
+    assert!(charge >= decoded_charge(&plain, points).unwrap() + 2 * u64::from(points));
+
+    let mut bytes = Vec::new();
+    for point in 0..points as i32 {
+        layout.write_record(&mut bytes, [point, 0, 0], None, None, None, &[]);
+        let at = bytes.len() - layout.record_size;
+        layout.set_classification(&mut bytes[at..], 2);
+    }
+    let data = NodeData::decode(
+        &bytes,
+        &layout,
+        &Quantizer {
+            offset: [0.0; 3],
+            scale: [1.0; 3],
+        },
+    );
+    let classes = data.classification.as_ref().expect("classification");
+    assert_eq!(classes.len(), points as usize);
+    let allocated = std::mem::size_of::<NodeData>()
+        + data.positions.capacity() * std::mem::size_of::<[f32; 3]>()
+        + classes.capacity()
+        + std::mem::size_of::<Vec<u8>>();
+    assert!(charge >= allocated as u64);
+}
+
+#[test]
 fn zero_point_charge_still_covers_allocations() {
     let layout = layout(true, true, false, &["curvature"]);
     assert!(decoded_charge(&layout, 0).unwrap() > 0);
@@ -148,5 +186,8 @@ fn charge_overflow_rejects_admission() {
     let reservation = budget.reserve(u64::MAX).unwrap();
     assert!(budget.reserve(1).is_none());
     drop(reservation);
-    assert_eq!(upload_charge(u32::MAX), Some(u64::from(u32::MAX) * 32));
+    assert_eq!(
+        upload_charge(u32::MAX),
+        Some(u64::from(u32::MAX) * std::mem::size_of::<GpuPoint>() as u64)
+    );
 }
