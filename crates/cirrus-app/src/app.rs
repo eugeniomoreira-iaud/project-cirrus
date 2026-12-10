@@ -305,17 +305,10 @@ impl CirrusApp {
                         Some(format!("Developer log {} failed: {error}", path.display()))
                 }
             }
+        } else if crate::dev_log::debug_mode() {
+            app.set_debug_mode(true);
         }
-        app.log_event(
-            "startup",
-            serde_json::json!({
-                "adapter": app.render_state.as_ref().map(|state| {
-                    crate::diagnostics::describe_adapter(&state.adapter.get_info())
-                }),
-                "detected_tier": app.performance.detected,
-                "limits": limits_json(app.scene.limits),
-            }),
-        );
+        app.log_startup();
         // The acceptance bar is defined for the High tier only.
         let forced = options
             .tier
@@ -1023,6 +1016,44 @@ impl CirrusApp {
             if let Some(engine) = &mut self.engine {
                 engine.set_point_budget(budget);
             }
+        }
+    }
+
+    /// System details first, so logs from other machines can be compared.
+    fn log_startup(&mut self) {
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
+        system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
+        self.log_event(
+            "startup",
+            serde_json::json!({
+                "app_version": env!("CARGO_PKG_VERSION"),
+                "os": sysinfo::System::long_os_version(),
+                "os_version": sysinfo::System::os_version(),
+                "cpu": system.cpus().first().map(|cpu| cpu.brand()),
+                "cpu_threads": system.cpus().len(),
+                "total_memory_bytes": system.total_memory(),
+                "adapter": self.render_state.as_ref().map(|state| {
+                    crate::diagnostics::describe_adapter(&state.adapter.get_info())
+                }),
+                "detected_tier": self.performance.detected,
+                "limits": limits_json(self.scene.limits),
+            }),
+        );
+    }
+
+    /// Debug mode: a persisted switch that records a new log per session in
+    /// the per-user log folder. Turning it off also stops a `--dev-log` log.
+    fn set_debug_mode(&mut self, on: bool) {
+        let result = crate::dev_log::set_debug_mode(on).and_then(|()| {
+            self.dev_log = None;
+            if on {
+                self.dev_log = Some(DevLog::create_session()?);
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            self.transient_error = Some(format!("Debug mode failed: {error}"));
         }
     }
 
