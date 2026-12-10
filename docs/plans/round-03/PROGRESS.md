@@ -16,3 +16,15 @@ File: [01-classes.md](01-classes.md)
 | 2 | Class index and palette in the renderer | done | cd3f8b2 |
 | 3 | Class table and scene format 2 | done | 473463c |
 | 4 | Classes panel and Classification mode | done | b7e59fd |
+
+## Plan 02 — Edit layers, lasso and 3-point plane
+
+File: [02-edit-layers.md](02-edit-layers.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Layer model, file format, merge rule | todo | — |
+| 2 | Wide class indices and deletion classes | todo | — |
+| 3 | Selection job and class overlay | todo | — |
+| 4 | Edit state, jobs, undo, scene format 3 | todo | — |
+| 5 | Lasso and Plane tools | todo | — |
