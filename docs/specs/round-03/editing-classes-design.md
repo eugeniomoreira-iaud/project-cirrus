@@ -74,7 +74,8 @@ The scene holds one class table shared by all clouds.
   take the lowest free code in 64–255.
 - **Deletion classes** (below).
 
-Each class has: table index (`u16`, separate from the LAS code), LAS code
+Each class has: table index (`u16` in the scene, separate from the LAS code;
+the GPU carries it as a `u32`, see 7.4), LAS code
 (none for deletion classes), name, colour (RGB), visible (bool), export
 (bool). Standard and source classes default to visible and exported. The
 table holds at most 65,535 entries; a deletion class whose layer is undone
@@ -260,7 +261,8 @@ a cloud later does not change which points an edit selected.
 The converter keeps the source LAS classification as an octree attribute
 (`classification`, `uint8`). E57 and PLY sources have no classification;
 when merged with a source that has one, their points get 0. A pure E57 or PLY
-conversion has no classification attribute and displays as 0. Octrees converted before Round 03 have no classification attribute and are
+conversion has no classification attribute and displays as 0.
+Octrees converted before Round 03 have no classification attribute and are
 treated as all 0; Cirrus offers to reconvert but does not require it. The
 metadata version stays "2.0": Potree 2.0 already allows a `classification`
 attribute, so its presence is the signal.
