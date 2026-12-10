@@ -15,4 +15,4 @@ File: [01-classes.md](01-classes.md)
 | 1 | Classification through converter and reader | done | 2854c00 |
 | 2 | Class index and palette in the renderer | done | cd3f8b2 |
 | 3 | Class table and scene format 2 | done | 473463c |
-| 4 | Classes panel and Classification mode | todo | — |
+| 4 | Classes panel and Classification mode | smoke pending | b7e59fd |
