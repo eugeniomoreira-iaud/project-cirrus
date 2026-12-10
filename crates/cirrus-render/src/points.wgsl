@@ -18,9 +18,10 @@ struct Uniforms {
 @group(0) @binding(0)
 var<uniform> uniforms: Uniforms;
 
-// One 0xVVBBGGRR entry per class code; a zero top byte hides the class.
+// One 0xVVBBGGRR entry per class index (LAS codes 0-255, deletion classes
+// from 256); a zero top byte hides the class.
 @group(0) @binding(1)
-var<storage, read> palette: array<u32, 256>;
+var<storage, read> palette: array<u32>;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,

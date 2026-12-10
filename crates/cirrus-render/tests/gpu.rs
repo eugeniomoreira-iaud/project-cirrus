@@ -446,6 +446,23 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     engine.set_class_styles(&styles);
     assert!(pick(&mut engine, 2, LEFT)?.is_none());
     assert!(pick(&mut engine, 3, RIGHT)?.is_none());
+
+    // palette_grows_past_256_entries: deletion classes need indices past 255.
+    cloud.color = ColorMode::Classification;
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    let mut wide = vec![
+        ClassStyle {
+            color: [170; 3],
+            visible: true,
+        };
+        300
+    ];
+    wide[2].visible = false;
+    wide[6].color = [0, 255, 0];
+    engine.set_class_styles(&wide);
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(at(&pixels, LEFT), background, "class 2 is hidden");
+    assert_eq!(at(&pixels, RIGHT), [0, 255, 0], "class 6 is drawn");
     Ok(())
 }
 

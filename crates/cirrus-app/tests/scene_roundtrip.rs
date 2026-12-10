@@ -132,7 +132,8 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     entries[1].visible = false;
     entries[2].color = [1, 2, 3];
     entries.push(ClassEntry {
-        code: 70,
+        index: 70,
+        code: Some(70),
         name: "Rubble".to_owned(),
         color: [9, 8, 7],
         visible: true,

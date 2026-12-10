@@ -413,7 +413,8 @@ pub(crate) struct GpuState {
     uniform_bind_group: wgpu::BindGroup,
     // ponytail: 1 KiB, not charged to the GPU budget.
     palette_buffer: wgpu::Buffer,
-    palette: [u32; 256],
+    /// At least 256 entries; the buffer is replaced when it grows.
+    palette: Vec<u32>,
     palette_dirty: bool,
     uniform_reservation: Option<Reservation>,
     uniform_stride: u64,
@@ -622,10 +623,7 @@ impl GpuState {
             format!("GPU budget must fit the {uniform_stride}-byte renderer uniform buffer")
         })?;
         let uniform_buffer = create_uniform_buffer(device, uniform_stride);
-        let palette = [pack_class_style(ClassStyle {
-            color: [170; 3],
-            visible: true,
-        }); 256];
+        let palette = vec![pack_class_style(DEFAULT_CLASS_STYLE); 256];
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cirrus class palette"),
             size: PALETTE_BYTES,
@@ -687,8 +685,15 @@ impl GpuState {
         })
     }
 
-    pub(crate) fn set_class_styles(&mut self, styles: &[ClassStyle; 256]) {
-        let palette = styles.map(pack_class_style);
+    pub(crate) fn set_class_styles(&mut self, styles: &[ClassStyle]) {
+        let mut palette = styles
+            .iter()
+            .copied()
+            .map(pack_class_style)
+            .collect::<Vec<_>>();
+        if palette.len() < 256 {
+            palette.resize(256, pack_class_style(DEFAULT_CLASS_STYLE));
+        }
         if palette != self.palette {
             self.palette = palette;
             self.palette_dirty = true;
@@ -697,10 +702,26 @@ impl GpuState {
 
     /// Queued writes land before the frame's submission, so draw and pick
     /// passes both see the new palette.
-    pub(crate) fn write_palette(&mut self, queue: &wgpu::Queue) {
-        if std::mem::take(&mut self.palette_dirty) {
-            queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(&self.palette));
+    pub(crate) fn write_palette(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if !std::mem::take(&mut self.palette_dirty) {
+            return;
         }
+        let bytes = (self.palette.len() * 4) as u64;
+        if bytes > self.palette_buffer.size() {
+            self.palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cirrus class palette"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.uniform_bind_group = create_uniform_bind_group(
+                device,
+                &self.uniform_layout,
+                &self.uniform_buffer,
+                &self.palette_buffer,
+            );
+        }
+        queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(&self.palette));
     }
 
     pub(crate) fn set_metadata(&mut self, key: CloudKey, metadata: CloudMetadata) {
@@ -1966,6 +1987,12 @@ fn create_uniform_bind_group(
         ],
     })
 }
+
+/// Style of class indices the scene has not set: visible grey.
+const DEFAULT_CLASS_STYLE: ClassStyle = ClassStyle {
+    color: [170; 3],
+    visible: true,
+};
 
 /// `0xVVBBGGRR`: the visible flag sits in the top byte.
 fn pack_class_style(style: ClassStyle) -> u32 {

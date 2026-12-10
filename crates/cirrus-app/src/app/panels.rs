@@ -953,7 +953,7 @@ fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
     let mut draft: Option<(String, [u8; 3])> = ui
         .data_mut(|data| data.get_temp::<Option<(String, [u8; 3])>>(draft_id))
         .flatten();
-    let codes: Vec<u8> = classes.entries().map(|entry| entry.code).collect();
+    let codes: Vec<u32> = classes.entries().map(|entry| entry.index).collect();
     for code in codes {
         let Some(entry) = classes.entry_mut(code) else {
             continue;
@@ -961,7 +961,7 @@ fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut entry.visible, "").on_hover_text("Visible");
             ui.color_edit_button_srgb(&mut entry.color);
-            ui.label(entry.code.to_string());
+            ui.label(entry.code.map_or("—".to_owned(), |code| code.to_string()));
             if entry.user {
                 ui.add(egui::TextEdit::singleline(&mut entry.name).desired_width(90.0));
             } else {
@@ -970,7 +970,11 @@ fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
             ui.checkbox(&mut entry.export, "").on_hover_text("Export");
         });
     }
-    let full = classes.entries().filter(|entry| entry.code >= 64).count() == 192;
+    let full = classes
+        .entries()
+        .filter(|entry| (64..256).contains(&entry.index))
+        .count()
+        == 192;
     if full {
         ui.small("No free class codes (64\u{2013}255).");
     } else if let Some((name, color)) = &mut draft {

@@ -59,8 +59,8 @@ pub enum ColorMode {
     Classification,
 }
 
-/// Display style of one LAS class code. Hidden classes are not drawn or
-/// picked in any color mode.
+/// Display style of one class index. Hidden classes are not drawn or picked
+/// in any color mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClassStyle {
     /// Gamma-encoded display/sRGB bytes.

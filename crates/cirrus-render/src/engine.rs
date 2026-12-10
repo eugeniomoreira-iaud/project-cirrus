@@ -224,9 +224,10 @@ impl ViewerEngine {
         Ok(())
     }
 
-    /// Sets the palette of all 256 class codes from the next frame on. Only the
-    /// palette buffer changes; resident points are not touched.
-    pub fn set_class_styles(&mut self, styles: &[ClassStyle; 256]) {
+    /// Sets the palette, one style per class index, from the next frame on.
+    /// Indices past the slice (and past 255 when it is shorter) draw grey.
+    /// Only the palette buffer changes; resident points are not touched.
+    pub fn set_class_styles(&mut self, styles: &[ClassStyle]) {
         if let Some(gpu) = &mut self.gpu {
             gpu.set_class_styles(styles);
         }
@@ -491,7 +492,7 @@ impl ViewerEngine {
         };
         gpu.set_wanted(self.wanted_counts());
         gpu.enqueue(decoded);
-        gpu.write_palette(queue);
+        gpu.write_palette(device, queue);
         let current_spacing = self.adaptive_spacing(&current_draws);
         let reserved_staging = gpu.uniform_staging_requirement(&current_draws, &current_spacing);
         let mut frame_budget = FrameUploadBudget::scaled(scale);

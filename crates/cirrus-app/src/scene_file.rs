@@ -123,11 +123,21 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     if !(1..=SCENE_VERSION).contains(&file.version) {
         return Err(unsupported_version(u64::from(file.version)));
     }
-    let mut codes = HashSet::new();
+    let mut indices = HashSet::new();
     for (index, entry) in file.classes.iter().enumerate() {
-        if entry.code == 0 || !codes.insert(entry.code) {
+        if entry.index == 0 || !indices.insert(entry.index) {
             return Err(format!(
-                "classes[{index}].code: must be unique and not 0, not {}",
+                "classes[{index}].index: must be unique and not 0, not {}",
+                entry.index
+            ));
+        }
+        let code_matches = match entry.code {
+            Some(code) => u32::from(code) == entry.index,
+            None => entry.index >= 256,
+        };
+        if !code_matches {
+            return Err(format!(
+                "classes[{index}].code: must equal the index below 256 and be absent from 256, not {:?}",
                 entry.code
             ));
         }
@@ -739,8 +749,8 @@ mod tests {
             ("measurements[0].first.cloud", |file| {
                 file.measurements[0].first.cloud = 9
             }),
-            ("classes[1].code", |file| {
-                file.classes[1].code = file.classes[0].code
+            ("classes[1].index", |file| {
+                file.classes[1].index = file.classes[0].index
             }),
         ];
         assert_eq!(validate(&sample()), Ok(()));
