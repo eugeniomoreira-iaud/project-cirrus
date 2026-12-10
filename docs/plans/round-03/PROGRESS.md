@@ -1,8 +1,10 @@
 # Round 03 Progress
 
 Spec: [editing-classes-design.md](../../specs/round-03/editing-classes-design.md).
-Plans are written one at a time: 01 classes, then 02 edit layers with lasso
-and plane, 03 filters, 04 LAS export.
+Plans are written one at a time: 01 classes, 02 edit layers with lasso and
+plane, 03 select-first editing and class tree
+([editing-ux-design.md](../../specs/round-03/editing-ux-design.md)),
+04 filters, 05 LAS export.
 
 Update the row's status and short SHA in the same commit as the task.
 
@@ -27,4 +29,17 @@ File: [02-edit-layers.md](02-edit-layers.md)
 | 2 | Wide class indices and deletion classes | done | 97c016b |
 | 3 | Selection job and class overlay | done | 680350c |
 | 4 | Edit state, jobs, undo, scene format 3 | done | 511218f |
-| 5 | Lasso and Plane tools | smoke pending | dd2b2e8 |
+| 5 | Lasso and Plane tools | superseded by plan 03 | dd2b2e8 |
+
+## Plan 03 — Select-first editing and the class tree
+
+File: [03-select-first-editing.md](03-select-first-editing.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Selection ops and node-limited selection | todo | — |
+| 2 | Colour-override flag for the highlight | todo | — |
+| 3 | Pending selection, commit, restore, files | todo | — |
+| 4 | Classes on the fly | todo | — |
+| 5 | Class tree | todo | — |
+| 6 | Select-first tools, navigation, shortcuts | todo | — |
