@@ -1,8 +1,10 @@
 pub mod app;
+pub mod dev_log;
 pub mod diagnostics;
 pub mod input;
 pub mod measurements;
 pub mod open_jobs;
+pub mod performance;
 pub mod scene;
 pub mod scene_file;
 pub mod theme;

@@ -240,3 +240,78 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn draw_cap_changes_leave_selection_and_residency_alone() -> Result<(), String> {
+    let (info, device, queue) = real_device()?;
+    eprintln!("adapter: {info:?}");
+    let fixture = common::wide_test_octree(2, 8);
+    let cloud = view(1).key;
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+        RenderLimits {
+            point_budget: 10_000,
+            cpu_bytes: 16 << 20,
+            gpu_bytes: 16 << 20,
+        },
+    );
+    engine.attach(cloud, Arc::clone(&fixture.octree));
+    engine.set_view(
+        Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0),
+        [64, 64],
+        vec![view(1)],
+    );
+    let frame = |engine: &mut ViewerEngine| -> Result<_, String> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("cirrus draw cap frame"),
+        });
+        engine.prepare_frame(&device, &queue, &mut encoder);
+        queue.submit([encoder.finish()]);
+        engine.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        Ok(engine.stats())
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let settled = loop {
+        let stats = frame(&mut engine)?;
+        if stats.visible_points > 8 && stats.pending_loads == 0 && stats.pending_uploads == 0 {
+            break stats;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("engine did not settle: {stats:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(settled.drawn_points, settled.visible_points);
+
+    engine.set_draw_cap(8);
+    for _ in 0..5 {
+        let stats = frame(&mut engine)?;
+        assert_eq!(stats.drawn_points, 8, "only the root is drawn");
+        assert_eq!(
+            (
+                stats.visible_points,
+                stats.cpu_bytes,
+                stats.gpu_bytes,
+                stats.pending_loads,
+                stats.pending_uploads
+            ),
+            (
+                settled.visible_points,
+                settled.cpu_bytes,
+                settled.gpu_bytes,
+                0,
+                0
+            ),
+            "the cap must not change selection or residency"
+        );
+    }
+    engine.set_draw_cap(u64::MAX);
+    assert_eq!(frame(&mut engine)?.drawn_points, settled.visible_points);
+    Ok(())
+}

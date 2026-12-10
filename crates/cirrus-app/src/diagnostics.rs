@@ -49,6 +49,12 @@ pub struct LaunchOptions {
     pub acceptance_report: Option<PathBuf>,
     #[arg(long, default_value_t = 60, requires = "acceptance_report")]
     pub orbit_seconds: u64,
+    /// Force a performance tier instead of Auto; acceptance defaults to high.
+    #[arg(long, value_enum)]
+    pub tier: Option<crate::performance::Tier>,
+    /// Developer mode: record events and per-frame timings as JSON Lines here.
+    #[arg(long)]
+    pub dev_log: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -133,6 +139,8 @@ pub struct AcceptanceReport {
     pub octree_file_bytes_logical: u64,
     pub adapter: String,
     pub hardware_adapter: bool,
+    /// Performance tier the orbit ran at; the bar applies to High only.
+    pub tier: Option<crate::performance::Tier>,
     pub total_memory_bytes: u64,
     pub viewport: [u32; 2],
     pub viewport_constant: bool,
@@ -279,6 +287,7 @@ impl Acceptance {
         accepted: Instant,
         render_state: Option<&eframe::egui_wgpu::RenderState>,
         limits: RenderLimits,
+        tier: crate::performance::Tier,
     ) -> Self {
         // A stale report must never pass for this run.
         let _ = std::fs::remove_file(&path);
@@ -292,19 +301,10 @@ impl Acceptance {
             first_draw_done: None,
             phase: Phase::Waiting,
             report: AcceptanceReport {
-                adapter: info.as_ref().map_or_else(
-                    || "no wgpu adapter".to_owned(),
-                    |info| {
-                        format!(
-                            "{} ({:?}, {:?}, driver {} {})",
-                            info.name,
-                            info.backend,
-                            info.device_type,
-                            info.driver,
-                            info.driver_info
-                        )
-                    },
-                ),
+                adapter: info
+                    .as_ref()
+                    .map_or_else(|| "no wgpu adapter".to_owned(), describe_adapter),
+                tier: Some(tier),
                 hardware_adapter: info.is_some_and(|info| hardware_adapter(info.device_type)),
                 point_budget: limits.point_budget,
                 cpu_cache_limit_bytes: limits.cpu_bytes,
@@ -520,6 +520,13 @@ fn spawn_rss_sampler() -> (Sender<()>, JoinHandle<Vec<RssSample>>) {
 }
 
 /// Only real GPUs count; WARP and other software adapters report Cpu.
+pub fn describe_adapter(info: &wgpu::AdapterInfo) -> String {
+    format!(
+        "{} ({:?}, {:?}, driver {} {})",
+        info.name, info.backend, info.device_type, info.driver, info.driver_info
+    )
+}
+
 pub fn hardware_adapter(device_type: wgpu::DeviceType) -> bool {
     matches!(
         device_type,

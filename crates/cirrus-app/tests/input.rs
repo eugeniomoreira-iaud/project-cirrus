@@ -158,3 +158,24 @@ fn pointer_position_is_relative_to_viewport_origin_and_clamped() {
         [29, 0]
     );
 }
+
+#[test]
+fn dragging_right_turns_the_scene_right() {
+    let mut camera = camera();
+    let original = camera.yaw;
+
+    apply_navigation(
+        &mut camera,
+        ViewportInput {
+            hovered: true,
+            dragging: true,
+            left_down: true,
+            pointer_delta: [10.0, 0.0],
+            ..input()
+        },
+        [1920, 1080],
+    );
+
+    let turned = (camera.yaw - original).rem_euclid(std::f64::consts::TAU);
+    assert!(turned > std::f64::consts::PI, "camera moves left: {turned}");
+}

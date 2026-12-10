@@ -22,8 +22,9 @@ pub fn apply_navigation(camera: &mut Camera, input: ViewportInput, viewport: [u3
         if input.middle_down {
             camera.pan(input.pointer_delta, viewport);
         } else if input.left_down {
+            // Dragging right turns the scene right (the camera goes left).
             camera.orbit([
-                input.pointer_delta[0] * ORBIT_RADIANS_PER_PIXEL,
+                -input.pointer_delta[0] * ORBIT_RADIANS_PER_PIXEL,
                 input.pointer_delta[1] * ORBIT_RADIANS_PER_PIXEL,
             ]);
         }

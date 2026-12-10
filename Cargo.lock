@@ -649,7 +649,9 @@ dependencies = [
  "bytemuck",
  "cirrus-core",
  "glam",
+ "png",
  "pollster",
+ "serde_json",
  "tempfile",
  "wgpu",
 ]

@@ -11,6 +11,7 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
+use crate::performance::{Choice, Performance, Tier};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rotation_degrees,
     rotation_from_degrees, ColorAvailability,
@@ -453,7 +454,10 @@ impl CirrusApp {
         let Some(cloud) = self.scene.selected() else {
             egui::CollapsingHeader::new("Display")
                 .default_open(true)
-                .show(ui, |ui| edl_controls(ui, &mut self.edl));
+                .show(ui, |ui| {
+                    edl_controls(ui, &mut self.edl);
+                    performance_controls(ui, &mut self.performance);
+                });
             self.measurements_section(ui, open_measure);
             self.conversion_section(ui);
             ui.label("Open a cloud to view its properties");
@@ -480,6 +484,7 @@ impl CirrusApp {
                     .changed();
                 ui.separator();
                 edl_controls(ui, &mut self.edl);
+                performance_controls(ui, &mut self.performance);
             });
 
         let speed = cloud.metadata.spacing.max(1e-3);
@@ -735,6 +740,9 @@ impl CirrusApp {
                     .map(ViewerEngine::stats)
                     .unwrap_or_default();
                 ui.small(render_counters(stats, self.scene.limits));
+                if self.dev_log.is_some() {
+                    ui.small("dev log");
+                }
             });
         });
     }
@@ -821,6 +829,44 @@ fn toggle_projection(projection: &mut Projection) {
         Projection::Perspective => Projection::Orthographic,
         Projection::Orthographic => Projection::Perspective,
     };
+}
+
+fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance) {
+    let auto = performance.auto_label();
+    let selected = match performance.choice {
+        Choice::Auto => auto.clone(),
+        Choice::Fixed(tier) => tier.name().to_owned(),
+    };
+    egui::ComboBox::from_label("Performance")
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut performance.choice, Choice::Auto, auto);
+            for tier in Tier::ALL {
+                ui.selectable_value(&mut performance.choice, Choice::Fixed(tier), tier.name());
+            }
+        });
+    if performance.pending.is_some() {
+        ui.small("Memory limits apply after the scene is closed or reopened");
+    }
+    let max = performance.tier().max_budget();
+    ui.add(
+        egui::Slider::new(&mut performance.budget, 50_000..=max)
+            .logarithmic(true)
+            .text("Point budget"),
+    )
+    .on_hover_text(
+        "Points loaded and drawn while the view rests. Higher budgets refine \
+         further when you stop moving; the tier's GPU memory sets the maximum.",
+    );
+    ui.small(format!(
+        "While moving: {} pts (auto, aims for 30 fps)",
+        format_points(performance.moving_cap())
+    ));
+    ui.checkbox(&mut performance.adaptive_points, "Adaptive point size")
+        .on_hover_text(
+            "Coarse data draws as large splats that shrink as finer levels load. \
+             Point size is the minimum.",
+        );
 }
 
 fn edl_controls(ui: &mut egui::Ui, edl: &mut EdlSettings) {

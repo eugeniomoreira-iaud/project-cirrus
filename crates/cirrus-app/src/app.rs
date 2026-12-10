@@ -10,10 +10,12 @@ use cirrus_render::{
 };
 use eframe::egui;
 
+use crate::dev_log::DevLog;
 use crate::open_jobs::{
     supported_source, FileJob, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
     ShutdownReport,
 };
+use crate::performance::{Choice, Performance, Tier};
 use crate::scene::{clip_edges, into_cloud_state, pivot_world, rebuild_source, Scene};
 use crate::scene_file::{
     edl_settings, open_from, restore_cloud, save_to, scene_from_file, snapshot, CloudDto,
@@ -143,6 +145,9 @@ pub struct CirrusApp {
     after_save: Option<Proceed>,
     /// Set only by `--acceptance-report`.
     acceptance: Option<crate::diagnostics::Acceptance>,
+    performance: Performance,
+    /// Set only by `--dev-log`.
+    dev_log: Option<DevLog>,
 }
 
 struct PickerJob {
@@ -208,7 +213,12 @@ impl PickerJob {
 
 impl CirrusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let limits = RenderLimits::default();
+        let performance = Performance::new(
+            cc.wgpu_render_state
+                .as_ref()
+                .map(|state| state.adapter.get_info().device_type),
+        );
+        let limits = performance.tier().limits();
         let startup_error = cc.wgpu_render_state.is_none().then(|| {
             "Cirrus could not initialize the wgpu renderer. Check graphics drivers and restart."
                 .to_owned()
@@ -258,7 +268,10 @@ impl CirrusApp {
             edit_cancelled: false,
             tool: Tool::Select,
             tool_changed: false,
-            edl: EdlSettings::default(),
+            edl: EdlSettings {
+                enabled: performance.tier().edl_default(),
+                ..Default::default()
+            },
             scene_path: None,
             scene_save: None,
             scene_load: None,
@@ -272,6 +285,8 @@ impl CirrusApp {
             unsaved_prompt: None,
             after_save: None,
             acceptance: None,
+            performance,
+            dev_log: None,
         }
     }
 
@@ -281,6 +296,33 @@ impl CirrusApp {
         options: crate::diagnostics::LaunchOptions,
     ) -> Self {
         let mut app = Self::new(cc);
+        if let Some(path) = &options.dev_log {
+            match DevLog::create(path) {
+                Ok(log) => app.dev_log = Some(log),
+                Err(error) => {
+                    app.transient_error =
+                        Some(format!("Developer log {} failed: {error}", path.display()))
+                }
+            }
+        }
+        app.log_event(
+            "startup",
+            serde_json::json!({
+                "adapter": app.render_state.as_ref().map(|state| {
+                    crate::diagnostics::describe_adapter(&state.adapter.get_info())
+                }),
+                "detected_tier": app.performance.detected,
+                "limits": limits_json(app.scene.limits),
+            }),
+        );
+        // The acceptance bar is defined for the High tier only.
+        let forced = options
+            .tier
+            .or(options.acceptance_report.as_ref().map(|_| Tier::High));
+        if let Some(tier) = forced {
+            app.performance.choice = Choice::Fixed(tier);
+            app.apply_performance(&cc.egui_ctx);
+        }
         if let Some(path) = options.open {
             let accepted = Instant::now();
             let request = OpenRequest::Existing(path);
@@ -295,6 +337,7 @@ impl CirrusApp {
                     accepted,
                     app.render_state.as_ref(),
                     app.scene.limits,
+                    app.performance.tier(),
                 )
             });
         }
@@ -479,6 +522,11 @@ impl CirrusApp {
                     if let Some(acceptance) = &mut self.acceptance {
                         acceptance.cloud_ready(job, key, &cloud.output_path);
                     }
+                    let fields = serde_json::json!({
+                        "octree": cloud.output_path,
+                        "points": octree.metadata().points,
+                    });
+                    self.log_event("cloud_ready", fields);
                     if let Some(engine) = &mut self.engine {
                         engine.attach(key, octree);
                         self.awaiting_first_draw.insert(key);
@@ -597,6 +645,7 @@ impl CirrusApp {
                     self.awaiting_first_draw.remove(&key);
                 }
                 RenderEvent::Error { cloud, message } => {
+                    self.log_event("render_error", serde_json::json!({ "message": message }));
                     self.cloud_errors
                         .insert(cloud, format!("Render failure: {message}"));
                     self.awaiting_first_draw.remove(&cloud);
@@ -857,29 +906,26 @@ impl CirrusApp {
             return;
         }
         let mut scene = scene_from_file(&file);
+        scene.limits = self.performance.scene_limits(scene.limits);
         let (old, new) = (self.scene.limits, scene.limits);
+        // Every cloud is detached when settled, so the old engine's workers are idle.
         if (old.point_budget, old.cpu_bytes, old.gpu_bytes)
             != (new.point_budget, new.cpu_bytes, new.gpu_bytes)
+            && !(settled && self.rebuild_engine(ctx, new))
         {
-            match self.render_state.as_ref().filter(|_| settled) {
-                Some(state) => {
-                    // Every cloud is detached, so the old engine's workers are idle.
-                    self.viewport_texture.release(state);
-                    let engine =
-                        ViewerEngine::new(&state.device, &state.queue, state.target_format, new);
-                    let repaint = ctx.clone();
-                    engine.set_wake_callback(move || repaint.request_repaint());
-                    self.engine = Some(engine);
-                }
-                None => {
-                    scene.limits = old;
-                    self.transient_error = Some(
-                        "The scene's saved render limits could not be applied; current limits stay."
-                            .to_owned(),
-                    );
-                }
-            }
+            scene.limits = old;
+            self.transient_error = Some(
+                "The scene's saved render limits could not be applied; current limits stay."
+                    .to_owned(),
+            );
         }
+        // The opened scene's limits follow the current choice; nothing waits.
+        self.performance.pending = None;
+        self.performance.budget = scene.limits.point_budget;
+        self.log_event(
+            "scene_opened",
+            serde_json::json!({ "path": path, "limits": limits_json(scene.limits) }),
+        );
         self.scene_epoch += 1;
         self.scene = scene;
         self.edl = edl_settings(&file.edl);
@@ -895,6 +941,99 @@ impl CirrusApp {
         self.awaiting_first_draw.clear();
         self.last_open_error = None;
         self.failed_destination = None;
+    }
+
+    /// Replaces the engine with one using `limits`; call only with no cloud
+    /// attached.
+    fn rebuild_engine(&mut self, ctx: &egui::Context, limits: RenderLimits) -> bool {
+        let Some(state) = self.render_state.as_ref() else {
+            return false;
+        };
+        self.viewport_texture.release(state);
+        let engine = ViewerEngine::new(&state.device, &state.queue, state.target_format, limits);
+        let repaint = ctx.clone();
+        engine.set_wake_callback(move || repaint.request_repaint());
+        self.engine = Some(engine);
+        self.performance.pending = None;
+        self.log_event(
+            "engine_rebuilt",
+            serde_json::json!({ "limits": limits_json(limits) }),
+        );
+        true
+    }
+
+    /// No cloud is attached or on its way, so the engine can be replaced.
+    fn engine_idle(&self) -> bool {
+        self.scene.clouds.is_empty()
+            && self.scene_queue.is_empty()
+            && self.replacing.is_none()
+            && self.open_manager.is_idle()
+            && self
+                .engine
+                .as_ref()
+                .is_none_or(|engine| engine.stats().retired_gpu_bytes == 0)
+    }
+
+    /// Applies the current Performance choice: the point budget and EDL
+    /// default at once, CPU and GPU limits once no cloud is attached.
+    fn apply_performance(&mut self, ctx: &egui::Context) {
+        let tier = self.performance.tier();
+        let target = tier.limits();
+        self.performance.reset_budget();
+        self.sync_budget();
+        if !self.performance.edl_touched {
+            self.edl.enabled = tier.edl_default();
+        }
+        let memory_changed = (self.scene.limits.cpu_bytes, self.scene.limits.gpu_bytes)
+            != (target.cpu_bytes, target.gpu_bytes);
+        self.performance.pending = memory_changed.then_some(target);
+        self.log_event(
+            "performance",
+            serde_json::json!({
+                "choice": match self.performance.choice {
+                    Choice::Auto => "auto",
+                    Choice::Fixed(_) => "fixed",
+                },
+                "tier": tier,
+                "limits": limits_json(target),
+                "memory_pending": memory_changed,
+            }),
+        );
+        self.apply_pending_limits(ctx);
+    }
+
+    fn apply_pending_limits(&mut self, ctx: &egui::Context) {
+        if let Some(limits) = self.performance.pending {
+            let limits = RenderLimits {
+                point_budget: self.performance.budget,
+                ..limits
+            };
+            if self.engine_idle() && self.rebuild_engine(ctx, limits) {
+                self.scene.limits = limits;
+            }
+        }
+    }
+
+    /// Hands a changed point budget to the streamer; no rebuild needed.
+    fn sync_budget(&mut self) {
+        let budget = self.performance.budget;
+        if budget != self.scene.limits.point_budget {
+            self.scene.limits.point_budget = budget;
+            if let Some(engine) = &mut self.engine {
+                engine.set_point_budget(budget);
+            }
+        }
+    }
+
+    fn log_event(&mut self, kind: &str, fields: serde_json::Value) {
+        if let Some(Err(error)) = self.dev_log.as_mut().map(|log| log.event(kind, fields)) {
+            self.dev_log_failed(error);
+        }
+    }
+
+    fn dev_log_failed(&mut self, error: std::io::Error) {
+        self.dev_log = None;
+        self.transient_error = Some(format!("Developer log stopped: {error}"));
     }
 
     fn submit_scene_clouds(&mut self) {
@@ -1015,6 +1154,7 @@ impl CirrusApp {
 
 impl eframe::App for CirrusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let frame_begin = Instant::now();
         if let Some(acceptance) = &mut self.acceptance {
             acceptance.begin_frame(Instant::now(), &mut self.scene.camera);
         }
@@ -1026,6 +1166,7 @@ impl eframe::App for CirrusApp {
         self.submit_scene_clouds();
         let camera_before = self.scene.camera.clone();
         let edl_before = self.edl;
+        let choice_before = self.performance.choice;
         self.tool_changed = false;
         // Shortcuts never fire while a text field has focus.
         let keyboard_free = !ctx.wants_keyboard_input();
@@ -1086,6 +1227,23 @@ impl eframe::App for CirrusApp {
         }
         self.continue_close(ctx);
         self.drain_detach_requests();
+        // Toggles so far are the user's; the tier default comes next.
+        self.performance.edl_touched |= self.edl.enabled != edl_before.enabled;
+        if self.performance.choice != choice_before {
+            self.apply_performance(ctx);
+        } else {
+            self.apply_pending_limits(ctx);
+        }
+        self.sync_budget();
+        let edl_after_tier = self.edl.enabled;
+        let (draw_cap, coarse_for) = self.performance.draw_cap(frame_begin);
+        if let Some(engine) = &mut self.engine {
+            engine.set_draw_cap(draw_cap);
+        }
+        if let Some(wait) = coarse_for {
+            // Refine without further input once the camera rests.
+            ctx.request_repaint_after(wait);
+        }
 
         let cloud_views = self
             .scene
@@ -1142,6 +1300,7 @@ impl eframe::App for CirrusApp {
             if let Err(error) = engine.set_edl(self.edl) {
                 self.transient_error = Some(error);
             }
+            engine.set_adaptive_points(self.performance.adaptive_points);
         }
         let viewport_frame = crate::viewport::show(
             ctx,
@@ -1153,7 +1312,10 @@ impl eframe::App for CirrusApp {
             self.engine.as_mut(),
             self.render_state.as_ref(),
             &mut self.viewport_texture,
+            self.performance.moving_cap(),
         );
+        self.performance
+            .record_frame(frame_begin, viewport_frame.interacting);
         if viewport_frame.viewport != self.viewport
             || viewport_frame.interacting
             || ctx.input(|input| input.key_pressed(egui::Key::Escape))
@@ -1195,6 +1357,7 @@ impl eframe::App for CirrusApp {
             }
         }
         self.viewport = viewport_frame.viewport;
+        self.performance.edl_touched |= self.edl.enabled != edl_after_tier;
         let view = |camera: &Camera| {
             (
                 camera.target,
@@ -1258,7 +1421,39 @@ impl eframe::App for CirrusApp {
                 self.render_state.as_ref(),
             );
         }
+        if let Some(log) = &mut self.dev_log {
+            let fields = serde_json::json!({
+                "render_ms": viewport_frame.render_ms,
+                "interacting": viewport_frame.interacting,
+                "tier": self.performance.tier(),
+                "selection_budget": self.scene.limits.point_budget,
+                "draw_cap": if viewport_frame.interacting {
+                    self.performance.moving_cap()
+                } else {
+                    draw_cap
+                },
+                "drawn_points": stats.drawn_points,
+                "selected_points": stats.visible_points,
+                "cpu_bytes": stats.cpu_bytes,
+                "gpu_bytes": stats.gpu_bytes,
+                "retired_gpu_bytes": stats.retired_gpu_bytes,
+                "pending_loads": stats.pending_loads,
+                "pending_uploads": stats.pending_uploads,
+                "viewport": viewport_frame.viewport,
+            });
+            if let Err(error) = log.frame(frame_begin, fields) {
+                self.dev_log_failed(error);
+            }
+        }
     }
+}
+
+fn limits_json(limits: RenderLimits) -> serde_json::Value {
+    serde_json::json!({
+        "point_budget": limits.point_budget,
+        "cpu_bytes": limits.cpu_bytes,
+        "gpu_bytes": limits.gpu_bytes,
+    })
 }
 
 /// Classifies a picked or dropped path by name only, so the UI thread never

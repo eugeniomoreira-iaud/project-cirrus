@@ -33,6 +33,8 @@ pub struct ViewportFrame {
     /// Screen area of the viewport, for overlays drawn above it.
     pub rect: egui::Rect,
     pub interacting: bool,
+    /// Engine frame preparation and queue submission, on the UI thread.
+    pub render_ms: f64,
 }
 
 /// A measurement drawn over the viewport: world endpoints, distance label
@@ -145,6 +147,7 @@ pub fn show(
     engine: Option<&mut ViewerEngine>,
     render_state: Option<&eframe::egui_wgpu::RenderState>,
     texture: &mut ViewportTexture,
+    moving_draw_cap: u64,
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -152,6 +155,7 @@ pub fn show(
         clicked: false,
         interacting: false,
         rect: egui::Rect::NOTHING,
+        render_ms: 0.0,
     };
     egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(message) = startup_error {
@@ -215,6 +219,12 @@ pub fn show(
                 .is_some_and(|position| rect.contains(position));
         frame.interacting = response.dragged() || wheel != 0.0;
 
+        // Decided here, not from the previous frame: on a slow adapter one
+        // frame outlasts the whole settle window.
+        if frame.interacting {
+            engine.set_draw_cap(moving_draw_cap);
+        }
+        let render_begin = std::time::Instant::now();
         engine.set_view(camera.clone(), viewport, clouds.to_vec());
         let mut encoder =
             render_state
@@ -225,6 +235,7 @@ pub fn show(
         engine.prepare_frame(&render_state.device, &render_state.queue, &mut encoder);
         render_state.queue.submit([encoder.finish()]);
         engine.after_submit(&render_state.queue);
+        frame.render_ms = crate::dev_log::millis(render_begin.elapsed());
 
         let revision = engine.viewport_revision();
         if revision != texture.revision {

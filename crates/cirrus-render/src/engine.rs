@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use cirrus_core::Octree;
 
@@ -30,6 +31,8 @@ pub struct RenderStats {
     pub pending_uploads: u32,
     pub retired_gpu_bytes: u64,
     pub viewport_bytes: u64,
+    /// Points drawn by the last frame, after the draw cap.
+    pub drawn_points: u64,
 }
 
 pub struct ViewerEngine {
@@ -42,6 +45,16 @@ pub struct ViewerEngine {
     minimum_output_revisions: HashMap<CloudKey, u64>,
     last_view: Option<(Camera, [u32; 2], Vec<CloudView>)>,
     last_draws: Vec<DrawNode>,
+    /// Most points drawn per frame; selection and residency ignore it.
+    draw_cap: u64,
+    /// Size splats from node spacing instead of the fixed point size.
+    adaptive_points: bool,
+    /// Attached octrees, for node levels and parents in adaptive sizing.
+    octrees: HashMap<CloudKey, Arc<Octree>>,
+    /// Adaptive spacing of `last_draws`, reused by picking.
+    last_spacing: HashMap<NodeKey, f32>,
+    /// Start of the previous `prepare_frame`, to scale uploads to slow frames.
+    last_prepare: Option<Instant>,
     /// Picks whose records are being reread by a worker, oldest first.
     resolving: VecDeque<(u64, CloudKey)>,
     decoded: HashMap<NodeKey, Arc<DecodedNode>>,
@@ -78,6 +91,11 @@ impl ViewerEngine {
             minimum_output_revisions: HashMap::new(),
             last_view: None,
             last_draws: Vec::new(),
+            draw_cap: u64::MAX,
+            adaptive_points: false,
+            octrees: HashMap::new(),
+            last_spacing: HashMap::new(),
+            last_prepare: None,
             resolving: VecDeque::new(),
             decoded: HashMap::new(),
             completed: VecDeque::new(),
@@ -116,6 +134,8 @@ impl ViewerEngine {
             });
         }
         self.abandon_picks(|cloud| cloud.id == key.id);
+        self.octrees.retain(|cloud, _| cloud.id != key.id);
+        self.octrees.insert(key, Arc::clone(&octree));
         let _ = self.workers.control.send(Control::Attach { key, octree });
         let _ = self.publish_view();
     }
@@ -144,6 +164,7 @@ impl ViewerEngine {
                 .fetch_add(1, Ordering::AcqRel);
         }
         self.reported_errors.retain(|(cloud, _)| *cloud != key);
+        self.octrees.remove(&key);
         self.abandon_picks(|cloud| cloud == key);
         let _ = self.workers.control.send(Control::Detach(key));
         let _ = self.publish_view();
@@ -166,6 +187,28 @@ impl ViewerEngine {
         }
         self.last_view = Some((camera, viewport, clouds));
         let _ = self.publish_view();
+    }
+
+    /// Draws at most `points` from the next frame on, coarsest nodes first.
+    /// Selection, loading and residency are unchanged, so moving the cap
+    /// never evicts or reloads nodes.
+    pub fn set_draw_cap(&mut self, points: u64) {
+        self.draw_cap = points;
+    }
+
+    /// Sizes each splat to cover its node's point spacing on screen (at least
+    /// the cloud's point size), so coarse data draws large and refines as
+    /// finer levels load.
+    pub fn set_adaptive_points(&mut self, enabled: bool) {
+        self.adaptive_points = enabled;
+    }
+
+    /// Changes how many points the streamer selects and keeps resident.
+    pub fn set_point_budget(&mut self, points: u64) {
+        if self.limits.point_budget != points {
+            self.limits.point_budget = points;
+            let _ = self.publish_view();
+        }
     }
 
     /// Sets viewport-wide eye-dome lighting from the next frame on. Invalid
@@ -194,6 +237,7 @@ impl ViewerEngine {
                         clouds,
                         draws: &self.last_draws,
                         revision: 0,
+                        spacing: &self.last_spacing,
                     },
                 );
                 return;
@@ -356,8 +400,20 @@ impl ViewerEngine {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let _ = device.poll(wgpu::PollType::Poll);
+        // Uploads and cleanup get about a tenth of the previous frame, at
+        // least the base 2 ms, so slow adapters still stream quickly.
+        let now = Instant::now();
+        let scale = self
+            .last_prepare
+            .replace(now)
+            .map_or(1, |previous| (now - previous).as_millis() / 20)
+            .clamp(1, 25) as u32;
         if let Some(gpu) = &self.gpu {
-            gpu.drain_completions();
+            for _ in 0..scale {
+                if gpu.drain_completions() == 0 {
+                    break;
+                }
+            }
         }
         let picks = self
             .gpu
@@ -378,8 +434,9 @@ impl ViewerEngine {
             return;
         };
         gpu.enqueue(decoded);
-        let reserved_staging = gpu.uniform_staging_requirement(&current_draws);
-        let mut frame_budget = FrameUploadBudget::new();
+        let current_spacing = self.adaptive_spacing(&current_draws);
+        let reserved_staging = gpu.uniform_staging_requirement(&current_draws, &current_spacing);
+        let mut frame_budget = FrameUploadBudget::scaled(scale);
         if let Some((_, viewport, _)) = &self.last_view {
             gpu.ensure_targets(device, *viewport);
         }
@@ -421,8 +478,12 @@ impl ViewerEngine {
         let Some((camera, viewport, clouds)) = self.last_view.clone() else {
             return;
         };
-        let draws = self.selected_nodes();
+        let selected = self.selected_nodes();
+        let draws = cap_draws(&selected, self.draw_cap);
+        let spacing = self.adaptive_spacing(&draws);
         if let Some(gpu) = &mut self.gpu {
+            // Undrawn selected nodes stay recent, so uploads never evict them.
+            gpu.mark_used(&selected);
             gpu.render(
                 device,
                 encoder,
@@ -434,16 +495,43 @@ impl ViewerEngine {
                     clouds: &clouds,
                     draws: &draws,
                     revision: self.view_revision.load(Ordering::Acquire),
+                    spacing: &spacing,
                 },
             );
             gpu.encode_edl(queue, encoder, &camera);
             gpu.encode_pick(device, encoder, &self.workers.budget);
         }
         self.last_draws = draws;
+        self.last_spacing = spacing;
+    }
+
+    /// Spacing each drawn node's splats cover. A node with drawn children
+    /// takes the largest spacing among them, so parents shrink as their
+    /// children load instead of covering the finer data. Empty when adaptive
+    /// sizing is off.
+    fn adaptive_spacing(&self, draws: &[DrawNode]) -> HashMap<NodeKey, f32> {
+        if !self.adaptive_points {
+            return HashMap::new();
+        }
+        let nodes = draws
+            .iter()
+            .filter_map(|draw| {
+                let octree = self.octrees.get(&draw.key.cloud)?;
+                let node = octree.node(draw.key.node);
+                let own = octree.metadata().spacing / 2f64.powi(node.level as i32);
+                Some((draw.key, node.level, node.parent, own))
+            })
+            .collect();
+        propagate_spacing(nodes)
     }
 
     pub fn color_view(&self) -> Option<&wgpu::TextureView> {
         self.gpu.as_ref().and_then(GpuState::color_view)
+    }
+
+    /// The viewport color target (`Rgba8UnormSrgb`), for offscreen captures.
+    pub fn color_texture(&self) -> Option<&wgpu::Texture> {
+        self.gpu.as_ref().and_then(GpuState::color_texture)
     }
 
     pub fn viewport_revision(&self) -> u64 {
@@ -497,6 +585,11 @@ impl ViewerEngine {
                 .saturating_add(gpu_uploads),
             retired_gpu_bytes,
             viewport_bytes,
+            drawn_points: self
+                .last_draws
+                .iter()
+                .map(|node| u64::from(node.count))
+                .sum(),
         }
     }
 
@@ -617,6 +710,65 @@ impl ViewerEngine {
     }
 }
 
+/// Drawn nodes as (key, level, parent, own spacing) to the spacing each
+/// draws: its own, or the largest among its drawn children.
+fn propagate_spacing(
+    mut nodes: Vec<(NodeKey, u32, Option<cirrus_core::NodeId>, f64)>,
+) -> HashMap<NodeKey, f32> {
+    nodes.sort_by_key(|(_, level, _, _)| std::cmp::Reverse(*level));
+    let drawn = nodes.iter().map(|(key, ..)| *key).collect::<HashSet<_>>();
+    let mut from_children = HashMap::<NodeKey, f64>::new();
+    let mut spacing = HashMap::with_capacity(nodes.len());
+    for (key, _, parent, own) in nodes {
+        let value = from_children.get(&key).copied().unwrap_or(own);
+        spacing.insert(key, value as f32);
+        if let Some(parent) = parent {
+            let parent = NodeKey {
+                cloud: key.cloud,
+                node: parent,
+            };
+            if drawn.contains(&parent) {
+                let entry = from_children.entry(parent).or_insert(value);
+                *entry = entry.max(value);
+            }
+        }
+    }
+    spacing
+}
+
+/// Keeps the coarsest draws whose point counts sum to at most `cap`, in their
+/// original order. Node ids grow from parent to child, so ascending id is
+/// coarse first. Every root (node 0) is kept so no visible cloud goes blank.
+fn cap_draws(draws: &[DrawNode], cap: u64) -> Vec<DrawNode> {
+    let total = draws.iter().map(|node| u64::from(node.count)).sum::<u64>();
+    if total <= cap {
+        return draws.to_vec();
+    }
+    let mut coarse_first = draws.iter().collect::<Vec<_>>();
+    coarse_first.sort_by_key(|node| {
+        (
+            node.key.node.0,
+            node.key.cloud.id,
+            node.key.cloud.generation,
+        )
+    });
+    let mut used = 0u64;
+    let mut kept = HashSet::new();
+    for node in coarse_first {
+        let count = u64::from(node.count);
+        if node.key.node.0 != 0 && used.saturating_add(count) > cap {
+            break;
+        }
+        used = used.saturating_add(count);
+        kept.insert(node.key);
+    }
+    draws
+        .iter()
+        .copied()
+        .filter(|node| kept.contains(&node.key))
+        .collect()
+}
+
 fn same_camera(left: &Camera, right: &Camera) -> bool {
     left.target == right.target
         && left.yaw == right.yaw
@@ -684,6 +836,79 @@ mod tests {
                 node: NodeId(1),
             },
         )
+    }
+
+    fn draw(cloud: u64, node: u32, count: u32) -> DrawNode {
+        DrawNode {
+            key: NodeKey {
+                cloud: CloudKey {
+                    id: cloud,
+                    generation: 1,
+                },
+                node: NodeId(node),
+            },
+            count,
+        }
+    }
+
+    #[test]
+    fn spacing_follows_the_coarsest_drawn_child() {
+        let key = |node| draw(1, node, 1).key;
+        // Root 0 has children 1 and 2; 1 has child 3. Node 2 is not drawn.
+        let spacing = propagate_spacing(vec![
+            (key(0), 0, None, 8.0),
+            (key(1), 1, Some(NodeId(0)), 4.0),
+            (key(3), 2, Some(NodeId(1)), 2.0),
+        ]);
+        assert_eq!(spacing[&key(3)], 2.0, "a leaf keeps its own spacing");
+        assert_eq!(spacing[&key(1)], 2.0, "shrinks to its loaded child");
+        assert_eq!(spacing[&key(0)], 2.0, "propagates up the drawn chain");
+
+        let coarse = propagate_spacing(vec![(key(0), 0, None, 8.0)]);
+        assert_eq!(coarse[&key(0)], 8.0, "alone, the root draws large");
+
+        let mixed = propagate_spacing(vec![
+            (key(0), 0, None, 8.0),
+            (key(1), 1, Some(NodeId(0)), 4.0),
+            (key(2), 1, Some(NodeId(0)), 4.0),
+            (key(3), 2, Some(NodeId(1)), 2.0),
+        ]);
+        assert_eq!(mixed[&key(0)], 4.0, "the coarsest child wins");
+    }
+
+    #[test]
+    fn draw_cap_keeps_coarse_nodes_roots_and_order() {
+        let draws = vec![
+            draw(1, 0, 10),
+            draw(1, 1, 10),
+            draw(1, 5, 10),
+            draw(2, 0, 10),
+            draw(2, 2, 10),
+        ];
+        let total = 50;
+        assert_eq!(
+            cap_draws(&draws, total),
+            draws,
+            "cap at the total draws all"
+        );
+        assert_eq!(cap_draws(&draws, u64::MAX), draws);
+
+        let capped = cap_draws(&draws, 30);
+        assert_eq!(capped, vec![draw(1, 0, 10), draw(1, 1, 10), draw(2, 0, 10)]);
+
+        let roots = cap_draws(&draws, 5);
+        assert_eq!(roots, vec![draw(1, 0, 10), draw(2, 0, 10)], "roots stay");
+
+        for cap in 20..=50 {
+            let kept = cap_draws(&draws, cap);
+            let sum = kept.iter().map(|node| u64::from(node.count)).sum::<u64>();
+            assert!(sum <= cap, "cap {cap} drew {sum}");
+            let positions = kept
+                .iter()
+                .map(|node| draws.iter().position(|d| d == node).unwrap())
+                .collect::<Vec<_>>();
+            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        }
     }
 
     #[test]

@@ -226,6 +226,7 @@ fn acceptance_start_removes_a_stale_report_and_writes_atomically() {
         Instant::now(),
         None,
         RenderLimits::default(),
+        cirrus_app::performance::Tier::High,
     );
     assert!(!path.exists(), "stale report survives a new run");
 

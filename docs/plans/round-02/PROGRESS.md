@@ -26,6 +26,7 @@ Each plan consumes the preceding runnable application.
 | 02 workflows | 1/4 | 3 | 0 |
 | 03 scene tools | 0/4 | 4 | 0 |
 | 04 acceptance and handoff | 0/3 | 2 | 1 (real-GPU evidence) |
+| 05 performance tiers | 0/4 | 3 | 1 (section 8 evidence) |
 
 **How to update this file:** in each task commit set the row's status and short
 SHA. A task is `done` only after its tests, clippy, review and its plan's manual
@@ -169,6 +170,31 @@ any tracked edits. Task 2 is not implemented or verified.
 | 1 | Metrics and repeatable orbit | smoke pending | `05040ab`, `8e41da0` | — |
 | 2 | Performance/lifecycle evidence | open: needs real-GPU runs (see round-02-acceptance.md) | — | — |
 | 3 | Windows release handoff | smoke pending (launch from Explorer) | `a29eceb` | — |
+
+## Plan 05 — Performance tiers and developer log
+
+0/4 done, 3 smoke pending, 1 open · File: [05-performance.md](05-performance.md) · spec: [performance-tiers-design.md](../../specs/round-02/performance-tiers-design.md)
+
+| # | Task | Status | Commit | Completed |
+|---|---|---|---|---|
+| 1 | Draw cap in the engine | smoke pending (orbit on WARP) | — | — |
+| 2 | Tiers, motion cap, Performance setting | smoke pending (combo, deferred rebuild) | — | — |
+| 3 | Developer log | smoke pending (interactive session) | — | — |
+| 4 | macOS CI | open: first macOS CI run | — | — |
+
+Verification 2026-12-10: gate (fmt, clippy, workspace tests) and every ignored
+`cirrus-render` adapter test passed on WARP, including the new draw-cap
+residency test. A 25 s run on the TJA drone octree with `--dev-log` detected
+Low ("Microsoft Basic Render Driver", Cpu), drew 250,000 points, and logged
+startup, cloud_ready and frame records. The log already shows the section 8
+stall: `pending_uploads` stayed at 12 at rest with the cap at full. Not yet
+done: interactive orbit check, section 8 evidence runs.
+
+Follow-ups from the first WARP test (spec sections 12 and 13): user point
+budget, adaptive moving cap, adaptive point size, coarse-first and
+frame-scaled uploads. Gate and all ignored `cirrus-render` adapter tests
+passed. A 20 s High-tier run on the drone octree loaded 2,000,000 points in
+about 6 s with pending uploads draining to 0.
 
 ---
 

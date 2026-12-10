@@ -92,7 +92,19 @@ fn vertex_main(
     }
 
     var output: VertexOutput;
-    let clip_offset = corner * (uniforms.pivot_point_size.w * 0.5) * pixel_ndc * center_clip.w;
+    // Adaptive size: a splat covers its node's point spacing on screen, so
+    // coarse nodes draw large and shrink as finer levels load. The user size
+    // is the minimum. The view-projection y row length is the projection's
+    // y scale (the view is a rotation), and stays consistent in the pick pass.
+    var size_px = uniforms.pivot_point_size.w;
+    let spacing = uniforms.base_relative.w;
+    if spacing > 0.0 {
+        let vp = uniforms.view_projection;
+        let y_scale = length(vec3<f32>(vp[0].y, vp[1].y, vp[2].y));
+        let pixels_per_unit = y_scale * uniforms.viewport.y * 0.5 / max(center_clip.w, 1e-6);
+        size_px = clamp(spacing * pixels_per_unit, size_px, 64.0);
+    }
+    let clip_offset = corner * (size_px * 0.5) * pixel_ndc * center_clip.w;
     output.position = vec4<f32>(center_clip.xy + clip_offset, center_clip.zw);
     output.circle = corner;
     output.encoded_color = encoded_color;

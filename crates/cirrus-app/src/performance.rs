@@ -1,0 +1,334 @@
+//! Performance tiers: render limits picked from the graphics adapter, and the
+//! coarser draw while the camera moves.
+
+use std::time::{Duration, Instant};
+
+use cirrus_render::RenderLimits;
+
+const MIB: u64 = 1024 * 1024;
+/// How long the draw stays coarse after the last interacting frame.
+pub const SETTLE: Duration = Duration::from_millis(250);
+/// Frame interval the moving cap aims for while the camera moves.
+pub const MOVING_TARGET: Duration = Duration::from_millis(33);
+/// The moving cap never drops below this many points.
+pub const MIN_MOVING_CAP: u64 = 20_000;
+/// GPU bytes allowed per budgeted point: a 32-byte point plus headroom for
+/// staging and uniforms, so the budget fits the tier's GPU memory.
+const GPU_BYTES_PER_POINT: u64 = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    High,
+    Medium,
+    Low,
+}
+
+impl Tier {
+    pub const ALL: [Tier; 3] = [Tier::High, Tier::Medium, Tier::Low];
+
+    /// Virtual and unknown adapters are usually remote desktops, VMs or odd
+    /// drivers, so they start Low; the user can raise the tier.
+    pub fn detect(device: wgpu::DeviceType) -> Self {
+        match device {
+            wgpu::DeviceType::DiscreteGpu => Tier::High,
+            wgpu::DeviceType::IntegratedGpu => Tier::Medium,
+            wgpu::DeviceType::Cpu | wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Other => {
+                Tier::Low
+            }
+        }
+    }
+
+    pub fn limits(self) -> RenderLimits {
+        match self {
+            Tier::High => RenderLimits::default(),
+            Tier::Medium => RenderLimits {
+                point_budget: 1_000_000,
+                cpu_bytes: 256 * MIB,
+                gpu_bytes: 256 * MIB,
+            },
+            Tier::Low => RenderLimits {
+                point_budget: 250_000,
+                cpu_bytes: 256 * MIB,
+                gpu_bytes: 128 * MIB,
+            },
+        }
+    }
+
+    pub fn edl_default(self) -> bool {
+        self != Tier::Low
+    }
+
+    /// Highest point budget the tier's GPU memory holds without evicting.
+    pub fn max_budget(self) -> u64 {
+        self.limits().gpu_bytes / GPU_BYTES_PER_POINT
+    }
+
+    /// Share of the selection budget first drawn while the camera moves,
+    /// before the moving cap adapts to measured frames.
+    pub fn motion_fraction(self) -> f64 {
+        match self {
+            Tier::High => 0.5,
+            Tier::Medium => 0.35,
+            Tier::Low => 0.25,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tier::High => "High",
+            Tier::Medium => "Medium",
+            Tier::Low => "Low",
+        }
+    }
+}
+
+/// Auto follows the detected tier; the others pin one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Auto,
+    Fixed(Tier),
+}
+
+pub struct Performance {
+    pub choice: Choice,
+    pub detected: Tier,
+    /// Why Auto picked `detected`, for example "software renderer".
+    pub adapter_kind: &'static str,
+    /// The user toggled EDL this run, so tier changes leave it alone.
+    pub edl_touched: bool,
+    /// CPU and GPU limits waiting for an empty scene to rebuild the engine.
+    pub pending: Option<RenderLimits>,
+    /// Points selected, loaded and drawn at rest; the user may change it.
+    pub budget: u64,
+    /// Splats sized from node spacing, so loading refines visibly.
+    pub adaptive_points: bool,
+    /// Points drawn while moving, adapted to `MOVING_TARGET` from measured
+    /// frame intervals.
+    moving: u64,
+    /// Last interacting frame.
+    last_motion: Option<Instant>,
+    /// Begin of the previous frame and whether it was interacting.
+    last_frame: Option<(Instant, bool)>,
+}
+
+impl Performance {
+    pub fn new(device: Option<wgpu::DeviceType>) -> Self {
+        let device = device.unwrap_or(wgpu::DeviceType::DiscreteGpu);
+        let detected = Tier::detect(device);
+        let budget = detected.limits().point_budget;
+        Self {
+            choice: Choice::Auto,
+            detected,
+            adapter_kind: match device {
+                wgpu::DeviceType::DiscreteGpu => "dedicated GPU",
+                wgpu::DeviceType::IntegratedGpu => "integrated GPU",
+                wgpu::DeviceType::Cpu => "software renderer",
+                wgpu::DeviceType::VirtualGpu => "virtual GPU",
+                wgpu::DeviceType::Other => "unknown adapter",
+            },
+            edl_touched: false,
+            pending: None,
+            budget,
+            adaptive_points: true,
+            moving: (budget as f64 * detected.motion_fraction()) as u64,
+            last_motion: None,
+            last_frame: None,
+        }
+    }
+
+    /// Resets the budget and moving cap to the current tier's defaults.
+    pub fn reset_budget(&mut self) {
+        let tier = self.tier();
+        self.budget = tier.limits().point_budget;
+        self.moving = (self.budget as f64 * tier.motion_fraction()) as u64;
+    }
+
+    pub fn tier(&self) -> Tier {
+        match self.choice {
+            Choice::Auto => self.detected,
+            Choice::Fixed(tier) => tier,
+        }
+    }
+
+    pub fn auto_label(&self) -> String {
+        format!("Auto ({}: {})", self.detected.name(), self.adapter_kind)
+    }
+
+    /// Limits for a scene saved with `saved`. The saved point budget stays,
+    /// up to what the tier's GPU memory holds. Memory limits are, under Auto,
+    /// the minimum of the saved and tier limits, so a workstation scene stays
+    /// usable on a laptop; under a fixed tier, that tier's limits.
+    pub fn scene_limits(&self, saved: RenderLimits) -> RenderLimits {
+        let tier = self.tier();
+        let limits = tier.limits();
+        let point_budget = saved.point_budget.min(tier.max_budget());
+        match self.choice {
+            Choice::Auto => RenderLimits {
+                point_budget,
+                cpu_bytes: saved.cpu_bytes.min(limits.cpu_bytes),
+                gpu_bytes: saved.gpu_bytes.min(limits.gpu_bytes),
+            },
+            Choice::Fixed(_) => RenderLimits {
+                point_budget,
+                ..limits
+            },
+        }
+    }
+
+    /// Records a frame that began at `begin`. Between two interacting frames
+    /// the interval measures a frame drawn at the moving cap, so the cap grows
+    /// when that frame beat `MOVING_TARGET` and shrinks when it missed.
+    pub fn record_frame(&mut self, begin: Instant, interacting: bool) {
+        if interacting {
+            self.last_motion = Some(begin);
+        }
+        if let Some((previous, true)) = self.last_frame {
+            if interacting {
+                let interval = begin.saturating_duration_since(previous).as_secs_f64();
+                let ratio = (MOVING_TARGET.as_secs_f64() / interval.max(1e-6)).clamp(0.7, 1.2);
+                let cap = (self.moving_cap() as f64 * ratio) as u64;
+                self.moving = cap.clamp(MIN_MOVING_CAP, self.budget.max(MIN_MOVING_CAP));
+            }
+        }
+        self.last_frame = Some((begin, interacting));
+    }
+
+    /// Draw cap for an interacting frame.
+    pub fn moving_cap(&self) -> u64 {
+        self.moving.min(self.budget)
+    }
+
+    /// Draw cap for a frame at `now` without interaction, and how long until
+    /// it returns to the full budget.
+    pub fn draw_cap(&self, now: Instant) -> (u64, Option<Duration>) {
+        match self
+            .last_motion
+            .map(|last| now.saturating_duration_since(last))
+        {
+            Some(elapsed) if elapsed < SETTLE => (self.moving_cap(), Some(SETTLE - elapsed)),
+            _ => (self.budget, None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_device_type_maps_to_a_tier() {
+        use wgpu::DeviceType::*;
+        let cases = [
+            (DiscreteGpu, Tier::High),
+            (IntegratedGpu, Tier::Medium),
+            (Cpu, Tier::Low),
+            (VirtualGpu, Tier::Low),
+            (Other, Tier::Low),
+        ];
+        for (device, tier) in cases {
+            assert_eq!(Tier::detect(device), tier, "{device:?}");
+        }
+        assert_eq!(
+            Performance::new(Some(Cpu)).auto_label(),
+            "Auto (Low: software renderer)"
+        );
+        let high = Tier::High.limits();
+        let default = RenderLimits::default();
+        assert_eq!(
+            (high.point_budget, high.cpu_bytes, high.gpu_bytes),
+            (default.point_budget, default.cpu_bytes, default.gpu_bytes)
+        );
+    }
+
+    #[test]
+    fn cap_drops_while_moving_and_returns_after_settling() {
+        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu));
+        let t0 = Instant::now();
+        assert_eq!(performance.draw_cap(t0), (250_000, None));
+        assert_eq!(performance.moving_cap(), 62_500, "Low starts at a quarter");
+        performance.record_frame(t0, true);
+        assert_eq!(performance.draw_cap(t0), (62_500, Some(SETTLE)));
+        let later = t0 + Duration::from_millis(100);
+        performance.record_frame(later, false);
+        assert_eq!(
+            performance.draw_cap(later),
+            (62_500, Some(Duration::from_millis(150)))
+        );
+        assert_eq!(performance.draw_cap(t0 + SETTLE), (250_000, None));
+    }
+
+    #[test]
+    fn moving_cap_adapts_to_frame_intervals_within_bounds() {
+        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu));
+        let start = performance.moving_cap();
+        let mut t = Instant::now();
+        let mut drag = |performance: &mut Performance, step: Duration, frames: usize| {
+            for _ in 0..frames {
+                t += step;
+                performance.record_frame(t, true);
+            }
+        };
+        drag(&mut performance, Duration::from_millis(100), 1);
+        assert_eq!(
+            performance.moving_cap(),
+            start,
+            "first frame has no interval"
+        );
+        drag(&mut performance, Duration::from_millis(100), 1);
+        assert_eq!(performance.moving_cap(), (start as f64 * 0.7) as u64);
+        drag(&mut performance, Duration::from_millis(400), 50);
+        assert_eq!(
+            performance.moving_cap(),
+            MIN_MOVING_CAP,
+            "slow frames floor"
+        );
+        drag(&mut performance, Duration::from_millis(5), 100);
+        assert_eq!(
+            performance.moving_cap(),
+            performance.budget,
+            "fast frames cap at budget"
+        );
+
+        // A pause between drags is not a measured moving frame.
+        performance.record_frame(t + Duration::from_secs(5), false);
+        performance.record_frame(t + Duration::from_secs(10), true);
+        assert_eq!(performance.moving_cap(), performance.budget);
+
+        performance.budget = 100_000;
+        assert_eq!(performance.moving_cap(), 100_000, "never above the budget");
+        performance.reset_budget();
+        assert_eq!(
+            (performance.budget, performance.moving_cap()),
+            (250_000, 62_500)
+        );
+        assert_eq!(Tier::Low.max_budget(), 128 * MIB / 40);
+    }
+
+    #[test]
+    fn scene_limits_take_minimums_under_auto_and_the_tier_when_fixed() {
+        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu));
+        let saved = RenderLimits {
+            point_budget: 100_000,
+            cpu_bytes: 1024 * MIB,
+            gpu_bytes: 64 * MIB,
+        };
+        let auto = performance.scene_limits(saved);
+        assert_eq!(
+            (auto.point_budget, auto.cpu_bytes, auto.gpu_bytes),
+            (100_000, 256 * MIB, 64 * MIB)
+        );
+        performance.choice = Choice::Fixed(Tier::High);
+        let fixed = performance.scene_limits(saved);
+        assert_eq!(
+            (fixed.point_budget, fixed.cpu_bytes, fixed.gpu_bytes),
+            (100_000, 512 * MIB, 512 * MIB)
+        );
+        performance.choice = Choice::Auto;
+        let huge = performance.scene_limits(RenderLimits {
+            point_budget: 50_000_000,
+            ..saved
+        });
+        assert_eq!(huge.point_budget, Tier::Low.max_budget(), "fits GPU memory");
+    }
+}

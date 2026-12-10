@@ -33,29 +33,42 @@ const EDL_UNIFORM_BYTES: u64 = 16;
 pub(crate) struct FrameUploadBudget {
     started: Instant,
     uploaded_bytes: u64,
+    /// Multiple of the base 2 ms / 8 MiB allowance.
+    scale: u32,
 }
 
 impl FrameUploadBudget {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
+        Self::scaled(1)
+    }
+
+    /// A larger allowance for slow frames, where 2 ms of a long frame would
+    /// starve loading.
+    pub(crate) fn scaled(scale: u32) -> Self {
         Self {
             started: Instant::now(),
             uploaded_bytes: 0,
+            scale: scale.max(1),
         }
     }
 
+    fn bytes(&self) -> u64 {
+        FRAME_UPLOAD_BYTES * u64::from(self.scale)
+    }
+
     fn time_available(&self) -> bool {
-        self.started.elapsed().as_millis() < FRAME_UPLOAD_MILLIS
+        self.started.elapsed().as_millis() < FRAME_UPLOAD_MILLIS * u128::from(self.scale)
     }
 
     fn point_bytes_available(&self, reserved_uniform_bytes: u64) -> u64 {
-        FRAME_UPLOAD_BYTES
+        self.bytes()
             .saturating_sub(self.uploaded_bytes)
             .saturating_sub(reserved_uniform_bytes)
     }
 
     fn charge_uniform(&mut self, bytes: u64) -> bool {
-        if !self.time_available() || bytes > FRAME_UPLOAD_BYTES.saturating_sub(self.uploaded_bytes)
-        {
+        if !self.time_available() || bytes > self.bytes().saturating_sub(self.uploaded_bytes) {
             return false;
         }
         self.uploaded_bytes += bytes;
@@ -367,6 +380,8 @@ pub(crate) struct FrameView<'a> {
     pub clouds: &'a [CloudView],
     pub draws: &'a [DrawNode],
     pub revision: u64,
+    /// Adaptive point spacing per node in cloud units; absent means fixed size.
+    pub spacing: &'a HashMap<NodeKey, f32>,
 }
 
 pub(crate) struct UploadResult {
@@ -388,7 +403,8 @@ pub(crate) struct GpuState {
     uniform_reservation: Option<Reservation>,
     uniform_stride: u64,
     uniform_capacity: usize,
-    uniform_clouds: Vec<CloudKey>,
+    /// Uniform slots: cloud and adaptive spacing bits.
+    uniform_clouds: Vec<(CloudKey, u32)>,
     uniform_view_revision: u64,
     uniform_metadata_revision: u64,
     uniform_dirty: bool,
@@ -637,6 +653,14 @@ impl GpuState {
                 self.pending.push_back(node);
             }
         }
+        // Coarse first, so the whole view fills before any region refines.
+        self.pending.make_contiguous().sort_by_key(|node| {
+            (
+                node.key.node.0,
+                node.key.cloud.id,
+                node.key.cloud.generation,
+            )
+        });
     }
 
     pub(crate) fn remove_cloud_id(&mut self, id: u64) {
@@ -922,6 +946,16 @@ impl GpuState {
         }
     }
 
+    /// Marks selected residents as recently used, drawn or not.
+    pub(crate) fn mark_used(&mut self, draws: &[DrawNode]) {
+        for draw in draws {
+            if let Some(resident) = self.residents.get_mut(&draw.key) {
+                self.use_counter = self.use_counter.wrapping_add(1);
+                resident.last_used = self.use_counter;
+            }
+        }
+    }
+
     fn least_recent_resident(&self) -> Option<NodeKey> {
         self.residents
             .iter()
@@ -1085,9 +1119,10 @@ impl GpuState {
             };
             self.use_counter = self.use_counter.wrapping_add(1);
             resident.last_used = self.use_counter;
-            let slot = *cloud_slots.entry(draw.key.cloud).or_insert_with(|| {
+            let slot_key = (draw.key.cloud, spacing_bits(frame.spacing, draw.key));
+            let slot = *cloud_slots.entry(slot_key).or_insert_with(|| {
                 let slot = frame_clouds.len();
-                frame_clouds.push(draw.key.cloud);
+                frame_clouds.push(slot_key);
                 slot
             });
             commands.push((draw.key, draw.count.min(resident.count), slot));
@@ -1136,13 +1171,14 @@ impl GpuState {
                     return self.draw_targets(encoder, &commands);
                 };
                 let mut bytes = vec![0u8; total as usize];
-                for (index, cloud) in frame_clouds.iter().enumerate() {
-                    let uniform = Uniforms::new(
+                for (index, (cloud, spacing)) in frame_clouds.iter().enumerate() {
+                    let mut uniform = Uniforms::new(
                         frame.camera,
                         frame.viewport,
                         views[cloud],
                         &self.metadata[cloud],
                     );
+                    uniform.base_relative[3] = f32::from_bits(*spacing);
                     let start = index * self.uniform_stride as usize;
                     bytes[start..start + std::mem::size_of::<Uniforms>()]
                         .copy_from_slice(bytemuck::bytes_of(&uniform));
@@ -1303,11 +1339,15 @@ impl GpuState {
         keys
     }
 
-    pub(crate) fn uniform_staging_requirement(&self, draws: &[DrawNode]) -> u64 {
+    pub(crate) fn uniform_staging_requirement(
+        &self,
+        draws: &[DrawNode],
+        spacing: &HashMap<NodeKey, f32>,
+    ) -> u64 {
         let clouds = draws
             .iter()
             .filter(|draw| self.residents.contains_key(&draw.key))
-            .map(|draw| draw.key.cloud)
+            .map(|draw| (draw.key.cloud, spacing_bits(spacing, draw.key)))
             .collect::<std::collections::HashSet<_>>();
         self.uniform_stride.saturating_mul(clouds.len() as u64)
     }
@@ -1333,6 +1373,7 @@ impl GpuState {
                 continue;
             };
             let mut uniform = Uniforms::new(frame.camera, frame.viewport, view, metadata);
+            uniform.base_relative[3] = f32::from_bits(spacing_bits(frame.spacing, draw.key));
             uniform.view_projection = view_projection;
             uniform.viewport = [1.0; 2];
             uniform.pick_slot = [slots.len() as u32, 0];
@@ -1593,6 +1634,10 @@ impl GpuState {
         self.viewport_bytes.load(Ordering::Acquire)
     }
 
+    pub(crate) fn color_texture(&self) -> Option<&wgpu::Texture> {
+        self.targets.as_ref().map(|targets| &targets._color)
+    }
+
     pub(crate) fn color_view(&self) -> Option<&wgpu::TextureView> {
         self.targets.as_ref().map(|targets| &targets.sample_view)
     }
@@ -1618,6 +1663,11 @@ impl GpuState {
             callbacks.fetch_sub(1, Ordering::AcqRel);
         });
     }
+}
+
+/// Adaptive spacing of a node as uniform-ready bits; 0.0 means fixed size.
+fn spacing_bits(spacing: &HashMap<NodeKey, f32>, key: NodeKey) -> u32 {
+    spacing.get(&key).copied().unwrap_or(0.0).to_bits()
 }
 
 impl Uniforms {
@@ -1849,6 +1899,7 @@ mod tests {
     };
     use cirrus_core::{NodeData, NodeId};
     use glam::{DQuat, DVec3};
+    use std::collections::HashMap;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
 
@@ -2147,6 +2198,7 @@ mod tests {
                     count: u32::MAX,
                 }],
                 revision: 1,
+                spacing: &HashMap::new(),
             },
         );
         submit_and_read_pixels(device, queue, &mut state, encoder)
@@ -2294,6 +2346,7 @@ mod tests {
                 clouds: std::slice::from_ref(&view),
                 draws: &draws,
                 revision: 1,
+                spacing: &HashMap::new(),
             },
         );
         queue.submit([encoder.finish()]);
@@ -2320,6 +2373,7 @@ mod tests {
                 clouds: std::slice::from_ref(&view),
                 draws: &draws,
                 revision: 1,
+                spacing: &HashMap::new(),
             },
         );
         state.remove_cloud(view.key);
@@ -2425,6 +2479,7 @@ mod tests {
                     clouds: std::slice::from_ref(&view),
                     draws: &draws,
                     revision: 1,
+                    spacing: &HashMap::new(),
                 },
             );
             if frames == 1 {
