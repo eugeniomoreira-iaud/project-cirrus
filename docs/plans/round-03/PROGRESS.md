@@ -27,4 +27,4 @@ File: [02-edit-layers.md](02-edit-layers.md)
 | 2 | Wide class indices and deletion classes | done | 97c016b |
 | 3 | Selection job and class overlay | done | 680350c |
 | 4 | Edit state, jobs, undo, scene format 3 | done | 511218f |
-| 5 | Lasso and Plane tools | todo | — |
+| 5 | Lasso and Plane tools | smoke pending | dd2b2e8 |
