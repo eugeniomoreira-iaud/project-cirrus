@@ -8,6 +8,7 @@ use cirrus_core::{Aabb, Octree};
 use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
+use crate::classes::ClassTable;
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::undo::{EditCommand, UndoStack};
@@ -28,6 +29,8 @@ pub struct Scene {
     /// Highest persistent cloud ID handed out, including saved clouds that
     /// are still opening or missing, so new clouds never reuse one.
     pub last_cloud_id: u64,
+    /// Class names, colors, visibility and export flags shared by every cloud.
+    pub classes: ClassTable,
 }
 
 pub struct CloudState {
@@ -42,13 +45,17 @@ pub struct CloudState {
     pub view: CloudView,
 }
 
-pub fn color_supported(mode: ColorMode, has_rgb: bool, has_intensity: bool) -> bool {
+pub fn color_supported(
+    mode: ColorMode,
+    has_rgb: bool,
+    has_intensity: bool,
+    has_classification: bool,
+) -> bool {
     match mode {
         ColorMode::Rgb => has_rgb,
         ColorMode::Intensity => has_intensity,
         ColorMode::Elevation | ColorMode::Uniform(_) => true,
-        // The class table arrives with the app class panel.
-        ColorMode::Classification => false,
+        ColorMode::Classification => has_classification,
     }
 }
 
@@ -230,6 +237,17 @@ impl Scene {
         self.revision += 1;
     }
 
+    /// Lists the classes a cloud's classification histogram contains.
+    pub fn register_classes(&mut self, metadata: &Metadata) {
+        if let Some(attribute) = metadata
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case("classification"))
+        {
+            self.classes.register_histogram(&attribute.histogram);
+        }
+    }
+
     /// Adds an opened cloud under the next persistent ID and selects it.
     pub fn add_cloud(&mut self, mut cloud: CloudState) -> Result<(), String> {
         cloud.persistent_cloud_id = self
@@ -240,6 +258,7 @@ impl Scene {
             .checked_add(1)
             .ok_or("This scene has no persistent cloud ID left.")?;
         self.last_cloud_id = cloud.persistent_cloud_id;
+        self.register_classes(&cloud.metadata);
         self.selected_cloud = Some(cloud.key);
         self.clouds.push(cloud);
         self.mark_dirty();
@@ -436,7 +455,12 @@ impl Scene {
         let key = self.selected_cloud.ok_or("Select a cloud first.")?;
         let cloud = self.cloud_mut(key)?;
         let available = color_availability(&cloud.metadata.attributes);
-        if !color_supported(mode, available.rgb, available.intensity) {
+        if !color_supported(
+            mode,
+            available.rgb,
+            available.intensity,
+            available.classification,
+        ) {
             return Err(format!(
                 "{} has no usable data for {mode:?} color.",
                 cloud.name
@@ -649,6 +673,7 @@ pub(crate) struct ColorAvailability {
     pub rgb: bool,
     pub rgb_all_zero: bool,
     pub intensity: bool,
+    pub classification: bool,
 }
 
 impl ColorAvailability {
@@ -684,6 +709,9 @@ pub(crate) fn color_availability(
         intensity: attributes
             .iter()
             .any(|attribute| attribute.name.eq_ignore_ascii_case("intensity")),
+        classification: attributes
+            .iter()
+            .any(|attribute| attribute.name.eq_ignore_ascii_case("classification")),
     }
 }
 
@@ -762,6 +790,7 @@ pub(crate) mod tests {
             saved_revision: 0,
             measurements: Vec::new(),
             last_cloud_id: 0,
+            classes: crate::classes::ClassTable::standard(),
         }
     }
 
@@ -778,10 +807,27 @@ pub(crate) mod tests {
 
     #[test]
     fn display_modes_follow_available_attributes() {
-        assert!(!color_supported(ColorMode::Rgb, false, true));
-        assert!(color_supported(ColorMode::Intensity, false, true));
-        assert!(color_supported(ColorMode::Elevation, false, false));
-        assert!(color_supported(ColorMode::Uniform([0.5; 3]), false, false));
+        assert!(!color_supported(ColorMode::Rgb, false, true, false));
+        assert!(color_supported(ColorMode::Intensity, false, true, false));
+        assert!(color_supported(ColorMode::Elevation, false, false, false));
+        assert!(color_supported(
+            ColorMode::Uniform([0.5; 3]),
+            false,
+            false,
+            false
+        ));
+        assert!(!color_supported(
+            ColorMode::Classification,
+            true,
+            true,
+            false
+        ));
+        assert!(color_supported(
+            ColorMode::Classification,
+            false,
+            false,
+            true
+        ));
     }
 
     #[test]

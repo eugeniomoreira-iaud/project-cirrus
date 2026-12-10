@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use cirrus_app::classes::{ClassEntry, ClassTable};
 use cirrus_app::measurements::{Measurement, MeasurementEndpoint};
 use cirrus_app::open_jobs::{OpenJobEvent, OpenManager, OpenRequest, OpenResult};
 use cirrus_app::scene::{into_cloud_state, CloudState, Scene};
@@ -99,6 +100,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         saved_revision: 0,
         measurements: Vec::new(),
         last_cloud_id: 0,
+        classes: ClassTable::standard(),
     };
     for (name, points) in [
         ("a", &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]][..]),
@@ -125,6 +127,19 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     scene
         .set_color_mode(ColorMode::Uniform([0.2, 0.4, 0.6]))
         .unwrap();
+    // A hidden class, a recoloured class and an unused user class.
+    let mut entries: Vec<ClassEntry> = scene.classes.entries().cloned().collect();
+    entries[1].visible = false;
+    entries[2].color = [1, 2, 3];
+    entries.push(ClassEntry {
+        code: 70,
+        name: "Rubble".to_owned(),
+        color: [9, 8, 7],
+        visible: true,
+        export: false,
+        user: true,
+    });
+    scene.classes = ClassTable::from_entries(entries);
     scene.camera.yaw = 0.3;
     scene.camera.pitch = -0.2;
     scene.camera.projection = Projection::Orthographic;
@@ -151,6 +166,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert!(scene.is_dirty());
 
     let json = std::fs::read_to_string(&path).unwrap();
+    assert!(json.contains(r#""version": 2"#), "{json}");
     assert!(
         json.contains(r#""output_path": "../clouds/a.octree""#),
         "{json}"
@@ -168,6 +184,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     let mut reopened = scene_from_file(&file);
     assert_eq!(reopened.camera.yaw, 0.3);
     assert_eq!(reopened.limits.point_budget, 123_456);
+    assert_eq!(reopened.classes, scene.classes);
     for cloud in &file.clouds {
         let state = open_cloud(&mut manager, existing(&cloud.output_path)).unwrap();
         assert!(state.key != a && state.key != b);
@@ -236,4 +253,17 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert!(mismatched.measurements[0]
         .world_distance(&mismatched)
         .is_none());
+
+    // Version 1 files have no class table and open with the standard one;
+    // later versions are refused.
+    let mut v1: serde_json::Value = serde_json::from_str(&json).unwrap();
+    v1["version"] = 1.into();
+    v1.as_object_mut().unwrap().remove("classes");
+    let v1_path = dir.path().join("scenes").join("v1.cirrus-scene");
+    std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
+    let old = open_from(&v1_path).unwrap();
+    assert_eq!(scene_from_file(&old).classes, ClassTable::standard());
+    v1["version"] = 3.into();
+    std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
+    assert!(open_from(&v1_path).unwrap_err().contains("version 3"));
 }

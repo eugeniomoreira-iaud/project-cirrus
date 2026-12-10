@@ -10,11 +10,13 @@ use cirrus_core::Aabb;
 use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits, Transform};
 use glam::{DQuat, DVec3};
 
+use crate::classes::{ClassEntry, ClassTable};
 use crate::measurements::{Measurement, MeasurementEndpoint};
 use crate::scene::{color_availability, color_supported, CloudState, Scene, SourceIdentity};
 
-/// The only scene format version this build reads and writes.
-pub const SCENE_VERSION: u32 = 1;
+/// The scene format version this build writes; it also reads version 1,
+/// which has no class table.
+pub const SCENE_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct SceneFileV1 {
@@ -24,6 +26,9 @@ pub struct SceneFileV1 {
     pub limits: LimitsDto,
     pub edl: EdlDto,
     pub measurements: Vec<MeasurementDto>,
+    /// Absent in version 1 files, which open with the standard table.
+    #[serde(default)]
+    pub classes: Vec<ClassEntry>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -115,8 +120,17 @@ pub struct MeasurementDto {
 /// Checks every record before it is written or after it is read, naming the
 /// offending field.
 pub fn validate(file: &SceneFileV1) -> Result<(), String> {
-    if file.version != SCENE_VERSION {
+    if !(1..=SCENE_VERSION).contains(&file.version) {
         return Err(unsupported_version(u64::from(file.version)));
+    }
+    let mut codes = HashSet::new();
+    for (index, entry) in file.classes.iter().enumerate() {
+        if entry.code == 0 || !codes.insert(entry.code) {
+            return Err(format!(
+                "classes[{index}].code: must be unique and not 0, not {}",
+                entry.code
+            ));
+        }
     }
     let camera = &file.camera;
     finite("camera.target", &camera.target)?;
@@ -226,7 +240,7 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
 
 fn unsupported_version(version: u64) -> String {
     format!(
-        "Scene format version {version} is not supported; this Cirrus reads version {SCENE_VERSION}"
+        "Scene format version {version} is not supported; this Cirrus reads versions 1 to {SCENE_VERSION}"
     )
 }
 
@@ -260,7 +274,7 @@ pub fn save_atomic(path: &Path, file: &SceneFileV1) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads and validates a scene file; versions other than 1 are refused
+/// Reads and validates a scene file; versions other than 1 and 2 are refused
 /// before their contents are interpreted.
 pub fn load(path: &Path) -> Result<SceneFileV1, String> {
     let bytes =
@@ -268,7 +282,7 @@ pub fn load(path: &Path) -> Result<SceneFileV1, String> {
     let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| format!("{} is not valid scene JSON: {error}", path.display()))?;
     match value.get("version").and_then(serde_json::Value::as_u64) {
-        Some(version) if version == u64::from(SCENE_VERSION) => {}
+        Some(version) if (1..=u64::from(SCENE_VERSION)).contains(&version) => {}
         Some(version) => return Err(unsupported_version(version)),
         None => return Err(format!("{} has no scene format version", path.display())),
     }
@@ -453,6 +467,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                 second: endpoint(&measurement.second),
             })
             .collect(),
+        classes: scene.classes.entries().cloned().collect(),
     }
 }
 
@@ -510,6 +525,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
             })
             .collect(),
         last_cloud_id: file.clouds.iter().map(|cloud| cloud.id).max().unwrap_or(0),
+        classes: ClassTable::from_entries(file.classes.iter().cloned()),
     }
 }
 
@@ -539,7 +555,12 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     };
     let available = color_availability(&cloud.metadata.attributes);
     let view = &mut cloud.view;
-    if color_supported(color, available.rgb, available.intensity) {
+    if color_supported(
+        color,
+        available.rgb,
+        available.intensity,
+        available.classification,
+    ) {
         view.color = color;
     }
     view.visible = saved.visible;
@@ -554,6 +575,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
         keep_inside: clip.keep_inside,
     });
     scene.last_cloud_id = scene.last_cloud_id.max(saved.id);
+    scene.register_classes(&cloud.metadata);
     scene.selected_cloud.get_or_insert(cloud.key);
     scene.clouds.push(cloud);
     if changed {
@@ -574,7 +596,7 @@ mod tests {
         let limits = cirrus_render::RenderLimits::default();
         let edl = cirrus_render::EdlSettings::default();
         SceneFileV1 {
-            version: 1,
+            version: 2,
             clouds: Vec::new(),
             camera: CameraDto {
                 target: [0.0; 3],
@@ -596,6 +618,7 @@ mod tests {
                 radius: edl.radius,
             },
             measurements: Vec::new(),
+            classes: ClassTable::standard().entries().cloned().collect(),
         }
     }
 
@@ -691,7 +714,7 @@ mod tests {
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
         let cases: [(&str, Corrupt); 13] = [
-            ("version", |file| file.version = 2),
+            ("version", |file| file.version = 3),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
             ("camera.distance", |file| file.camera.distance = 0.0),

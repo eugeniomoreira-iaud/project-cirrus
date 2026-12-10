@@ -1,4 +1,5 @@
 pub mod app;
+pub mod classes;
 pub mod dev_log;
 pub mod diagnostics;
 pub mod input;

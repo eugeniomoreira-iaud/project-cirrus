@@ -244,6 +244,7 @@ impl CirrusApp {
                 saved_revision: 0,
                 measurements: Vec::new(),
                 last_cloud_id: 0,
+                classes: crate::classes::ClassTable::standard(),
             },
             startup_error,
             engine,
@@ -1161,6 +1162,11 @@ impl eframe::App for CirrusApp {
         self.poll_picker(ctx);
         self.poll_open_jobs();
         self.poll_engine_events();
+        // The engine ignores an unchanged palette, so pushing every frame also
+        // covers table edits, scene replacement and engine rebuilds.
+        if let Some(engine) = &mut self.engine {
+            engine.set_class_styles(&self.scene.classes.styles());
+        }
         self.poll_scene_files(ctx);
         self.finish_scene_replace(ctx);
         self.submit_scene_clouds();
@@ -1607,5 +1613,12 @@ mod tests {
         assert!(!availability.rgb_all_zero);
         assert!(!availability.intensity);
         assert_eq!(availability.default_mode(), ColorMode::Rgb);
+    }
+
+    #[test]
+    fn color_availability_needs_classification_attribute() {
+        let classification = Attribute::new("classification", AttributeType::Uint8, 1);
+        assert!(!color_availability(&[]).classification);
+        assert!(color_availability(&[classification]).classification);
     }
 }

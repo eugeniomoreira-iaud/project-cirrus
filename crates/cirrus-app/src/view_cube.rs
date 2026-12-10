@@ -210,6 +210,7 @@ mod tests {
                 saved_revision: 0,
                 measurements: Vec::new(),
                 last_cloud_id: 0,
+                classes: crate::classes::ClassTable::standard(),
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

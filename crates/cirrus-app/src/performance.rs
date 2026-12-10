@@ -12,9 +12,9 @@ pub const SETTLE: Duration = Duration::from_millis(250);
 pub const MOVING_TARGET: Duration = Duration::from_millis(33);
 /// The moving cap never drops below this many points.
 pub const MIN_MOVING_CAP: u64 = 20_000;
-/// GPU bytes allowed per budgeted point: a 32-byte point plus headroom for
+/// GPU bytes allowed per budgeted point: a 36-byte point plus headroom for
 /// staging and uniforms, so the budget fits the tier's GPU memory.
-const GPU_BYTES_PER_POINT: u64 = 40;
+const GPU_BYTES_PER_POINT: u64 = 44;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -302,7 +302,7 @@ mod tests {
             (performance.budget, performance.moving_cap()),
             (250_000, 62_500)
         );
-        assert_eq!(Tier::Low.max_budget(), 128 * MIB / 40);
+        assert_eq!(Tier::Low.max_budget(), 128 * MIB / 44);
     }
 
     #[test]
