@@ -1,0 +1,12 @@
+//! Non-destructive edit layers: each assigns a class to the points a lasso or
+//! plane selected. A point's effective class comes from the last layer that
+//! contains it. Points are identified by node name and index within the node.
+
+mod layer;
+mod members;
+
+pub use layer::{
+    merge_classes, read_layer, write_layer, ClassIndex, LassoGeometry, Layer, LayerKind, LayerSpec,
+    PlaneGeometry,
+};
+pub use members::{Members, NodeMembers};

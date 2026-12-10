@@ -2,6 +2,7 @@
 //! input sources, and the out-of-core converter.
 
 pub mod convert;
+pub mod edits;
 pub mod error;
 pub mod format;
 pub mod reader;
