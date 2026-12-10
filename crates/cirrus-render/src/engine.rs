@@ -10,7 +10,9 @@ use crate::picking::{PickId, PickSnapshot};
 use crate::streaming::{
     decrement_pending, next_revision, Control, DecodedNode, ViewUpdate, WorkerMessage, WorkerSystem,
 };
-use crate::{Camera, CloudKey, CloudView, DrawNode, EdlSettings, NodeKey, PickHit, RenderLimits};
+use crate::{
+    Camera, ClassStyle, CloudKey, CloudView, DrawNode, EdlSettings, NodeKey, PickHit, RenderLimits,
+};
 
 const EVENT_CAPACITY: usize = 64;
 const METADATA_PER_POLL: usize = 16;
@@ -220,6 +222,14 @@ impl ViewerEngine {
             gpu.set_edl(settings);
         }
         Ok(())
+    }
+
+    /// Sets the palette of all 256 class codes from the next frame on. Only the
+    /// palette buffer changes; resident points are not touched.
+    pub fn set_class_styles(&mut self, styles: &[ClassStyle; 256]) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.set_class_styles(styles);
+        }
     }
 
     /// Picks the point drawn at physical `pixel` of the last rendered frame.
@@ -434,6 +444,7 @@ impl ViewerEngine {
             return;
         };
         gpu.enqueue(decoded);
+        gpu.write_palette(queue);
         let current_spacing = self.adaptive_spacing(&current_draws);
         let reserved_staging = gpu.uniform_staging_requirement(&current_draws, &current_spacing);
         let mut frame_budget = FrameUploadBudget::scaled(scale);

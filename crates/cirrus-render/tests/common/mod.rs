@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use cirrus_core::format::hierarchy::{encode_hierarchy, TreeNode, NODE_RECORD_SIZE};
 use cirrus_core::format::layout::RecordLayout;
-use cirrus_core::format::metadata::{BoundingBox, HierarchyInfo, Metadata, Quantizer};
+use cirrus_core::format::metadata::{
+    Attribute, AttributeType, BoundingBox, HierarchyInfo, Metadata, Quantizer,
+};
 use cirrus_core::Octree;
 
 pub fn snapshot(cloud: u64, node: u32, points: u32, children: Vec<NodeKey>) -> NodeSnapshot {
@@ -185,6 +187,42 @@ pub fn point_octree(points: &[[f64; 3]]) -> TestOctree {
         layout.write_record(&mut data, quantizer.quantize(*point), None, None, None, &[]);
     }
     std::fs::write(path.join("octree.bin"), data).unwrap();
+    TestOctree {
+        octree: Arc::new(Octree::open(&path).unwrap()),
+        directory,
+    }
+}
+
+/// Like `point_octree`, with a LAS class code per record.
+pub fn classified_octree(points: &[([f64; 3], u8)]) -> TestOctree {
+    let positions = points.iter().map(|(p, _)| *p).collect::<Vec<_>>();
+    let TestOctree { directory, octree } = point_octree(&positions);
+    drop(octree);
+    let path = directory.path().join("test.octree");
+    let mut attributes = RecordLayout::standard_attributes(false, false, false, &[]);
+    attributes.push(Attribute::new("classification", AttributeType::Uint8, 1));
+    let layout = RecordLayout::from_attributes(&attributes).unwrap();
+    let quantizer = Quantizer {
+        offset: [0.0; 3],
+        scale: [0.001; 3],
+    };
+    let mut data = Vec::new();
+    for (point, class) in points {
+        let start = data.len();
+        layout.write_record(&mut data, quantizer.quantize(*point), None, None, None, &[]);
+        layout.set_classification(&mut data[start..], *class);
+    }
+    let tree = TreeNode {
+        num_points: points.len() as u32,
+        byte_offset: 0,
+        byte_size: data.len() as i64,
+        children: Default::default(),
+    };
+    std::fs::write(path.join("hierarchy.bin"), encode_hierarchy(&tree, 8).bytes).unwrap();
+    std::fs::write(path.join("octree.bin"), data).unwrap();
+    let mut metadata = Metadata::read(&path.join("metadata.json")).unwrap();
+    metadata.attributes = attributes;
+    metadata.write(&path.join("metadata.json")).unwrap();
     TestOctree {
         octree: Arc::new(Octree::open(&path).unwrap()),
         directory,

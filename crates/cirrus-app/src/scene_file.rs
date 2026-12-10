@@ -61,6 +61,7 @@ pub enum ColorDto {
     Intensity,
     Elevation,
     Uniform([f32; 3]),
+    Classification,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -396,6 +397,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                     ColorMode::Intensity => ColorDto::Intensity,
                     ColorMode::Elevation => ColorDto::Elevation,
                     ColorMode::Uniform(color) => ColorDto::Uniform(color),
+                    ColorMode::Classification => ColorDto::Classification,
                 },
                 transform: TransformDto {
                     translation: view.transform.translation.to_array(),
@@ -533,6 +535,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
         ColorDto::Intensity => ColorMode::Intensity,
         ColorDto::Elevation => ColorMode::Elevation,
         ColorDto::Uniform(color) => ColorMode::Uniform(color),
+        ColorDto::Classification => ColorMode::Classification,
     };
     let available = color_availability(&cloud.metadata.attributes);
     let view = &mut cloud.view;

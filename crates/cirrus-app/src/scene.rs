@@ -47,6 +47,8 @@ pub fn color_supported(mode: ColorMode, has_rgb: bool, has_intensity: bool) -> b
         ColorMode::Rgb => has_rgb,
         ColorMode::Intensity => has_intensity,
         ColorMode::Elevation | ColorMode::Uniform(_) => true,
+        // The class table arrives with the app class panel.
+        ColorMode::Classification => false,
     }
 }
 

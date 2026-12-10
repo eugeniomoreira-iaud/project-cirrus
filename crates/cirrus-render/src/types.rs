@@ -55,6 +55,17 @@ pub enum ColorMode {
     Elevation,
     /// Gamma-encoded display/sRGB components in the inclusive range 0 to 1.
     Uniform([f32; 3]),
+    /// Per-class palette set with `ViewerEngine::set_class_styles`.
+    Classification,
+}
+
+/// Display style of one LAS class code. Hidden classes are not drawn or
+/// picked in any color mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClassStyle {
+    /// Gamma-encoded display/sRGB bytes.
+    pub color: [u8; 3],
+    pub visible: bool,
 }
 
 #[derive(Clone, Debug)]

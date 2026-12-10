@@ -13,10 +13,12 @@ use crate::budget::{Budget, Reservation};
 use crate::picking::{crop_to_pixel, decode_id, row_pitch, PickId, PickSnapshot};
 use crate::streaming::DecodedNode;
 use crate::{
-    Camera, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
+    Camera, ClassStyle, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
     RenderLimits,
 };
 
+/// 256 class styles packed as `0xVVBBGGRR` u32s.
+const PALETTE_BYTES: u64 = 256 * 4;
 const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
 const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const FRAME_UPLOAD_MILLIS: u128 = 2;
@@ -400,6 +402,10 @@ pub(crate) struct GpuState {
     uniform_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
+    // ponytail: 1 KiB, not charged to the GPU budget.
+    palette_buffer: wgpu::Buffer,
+    palette: [u32; 256],
+    palette_dirty: bool,
     uniform_reservation: Option<Reservation>,
     uniform_stride: u64,
     uniform_capacity: usize,
@@ -445,16 +451,28 @@ impl GpuState {
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cirrus point uniform layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(PALETTE_BYTES),
+                    },
+                    count: None,
+                },
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cirrus point pipeline layout"),
@@ -464,7 +482,8 @@ impl GpuState {
         let point_attributes = wgpu::vertex_attr_array![
             0 => Float32x3,
             1 => Uint32,
-            2 => Float32x4
+            2 => Float32x4,
+            3 => Uint32
         ];
         let create_pipeline = |label, fragment, targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -590,8 +609,23 @@ impl GpuState {
             format!("GPU budget must fit the {uniform_stride}-byte renderer uniform buffer")
         })?;
         let uniform_buffer = create_uniform_buffer(device, uniform_stride);
+        let palette = [pack_class_style(ClassStyle {
+            color: [170; 3],
+            visible: true,
+        }); 256];
+        let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cirrus class palette"),
+            size: PALETTE_BYTES,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: true,
+        });
+        palette_buffer
+            .slice(..)
+            .get_mapped_range_mut()
+            .copy_from_slice(bytemuck::cast_slice(&palette));
+        palette_buffer.unmap();
         let uniform_bind_group =
-            create_uniform_bind_group(device, &uniform_layout, &uniform_buffer);
+            create_uniform_bind_group(device, &uniform_layout, &uniform_buffer, &palette_buffer);
         let (pick_sender, pick_receiver) = mpsc::sync_channel(PICKS_IN_FLIGHT);
         Ok(Self {
             pipeline,
@@ -602,6 +636,9 @@ impl GpuState {
             uniform_layout,
             uniform_buffer,
             uniform_bind_group,
+            palette_buffer,
+            palette,
+            palette_dirty: false,
             uniform_reservation: Some(uniform_reservation),
             uniform_stride,
             uniform_capacity: 1,
@@ -633,6 +670,22 @@ impl GpuState {
             pick_sender,
             pick_receiver,
         })
+    }
+
+    pub(crate) fn set_class_styles(&mut self, styles: &[ClassStyle; 256]) {
+        let palette = styles.map(pack_class_style);
+        if palette != self.palette {
+            self.palette = palette;
+            self.palette_dirty = true;
+        }
+    }
+
+    /// Queued writes land before the frame's submission, so draw and pick
+    /// passes both see the new palette.
+    pub(crate) fn write_palette(&mut self, queue: &wgpu::Queue) {
+        if std::mem::take(&mut self.palette_dirty) {
+            queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(&self.palette));
+        }
     }
 
     pub(crate) fn set_metadata(&mut self, key: CloudKey, metadata: CloudMetadata) {
@@ -1327,8 +1380,12 @@ impl GpuState {
         self.uniform_clouds.clear();
         self.uniform_view_revision = 0;
         self.uniform_metadata_revision = 0;
-        self.uniform_bind_group =
-            create_uniform_bind_group(device, &self.uniform_layout, &self.uniform_buffer);
+        self.uniform_bind_group = create_uniform_bind_group(
+            device,
+            &self.uniform_layout,
+            &self.uniform_buffer,
+            &self.palette_buffer,
+        );
         self.retire_buffer(old_buffer, old_reservation, old_bytes);
         true
     }
@@ -1476,7 +1533,12 @@ impl GpuState {
             .get_mapped_range_mut()
             .copy_from_slice(&pick.uniforms);
         uniform_buffer.unmap();
-        let bind_group = create_uniform_bind_group(device, &self.uniform_layout, &uniform_buffer);
+        let bind_group = create_uniform_bind_group(
+            device,
+            &self.uniform_layout,
+            &uniform_buffer,
+            &self.palette_buffer,
+        );
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cirrus pick readback"),
             size: PICK_READBACK_BYTES,
@@ -1700,6 +1762,7 @@ impl Uniforms {
             ColorMode::Intensity => (1, [1.0, 1.0, 1.0]),
             ColorMode::Elevation => (2, [1.0, 1.0, 1.0]),
             ColorMode::Uniform(color) => (3, color),
+            ColorMode::Classification => (4, [1.0, 1.0, 1.0]),
         };
         let (clip_min, clip_max, clip_mode) = match view.clip {
             Some(clip) => (
@@ -1786,19 +1849,32 @@ fn create_uniform_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
+    palette: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("cirrus point uniforms"),
         layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer,
-                offset: 0,
-                size: NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64),
-            }),
-        }],
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer,
+                    offset: 0,
+                    size: NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64),
+                }),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: palette.as_entire_binding(),
+            },
+        ],
     })
+}
+
+/// `0xVVBBGGRR`: the visible flag sits in the top byte.
+fn pack_class_style(style: ClassStyle) -> u32 {
+    let [r, g, b] = style.color;
+    u32::from(style.visible) << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
 }
 
 fn align_up(value: u64, alignment: u64) -> u64 {
@@ -1814,6 +1890,8 @@ pub struct GpuPoint {
     /// Gamma-encoded normalized RGB plus raw intensity. The shader converts
     /// display colors to linear before writing the sRGB render target.
     pub rgb_intensity: [f32; 4],
+    /// LAS classification code, 0 when the cloud has none.
+    pub class_index: u32,
 }
 
 pub fn pack_node(data: &NodeData) -> Vec<GpuPoint> {
@@ -1838,6 +1916,12 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                 .and_then(|values| values.get(index))
                 .copied()
                 .unwrap_or(0);
+            let class_index = data
+                .classification
+                .as_ref()
+                .and_then(|values| values.get(index))
+                .copied()
+                .unwrap_or(0);
             GpuPoint {
                 position: *position,
                 record_index: u32::try_from(index).expect("node record index exceeds u32"),
@@ -1847,6 +1931,7 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     f32::from(rgb[2]) / 65_535.0,
                     f32::from(intensity),
                 ],
+                class_index: u32::from(class_index),
             }
         })
         .collect()
@@ -1952,6 +2037,38 @@ mod tests {
     }
 
     #[test]
+    fn pack_node_range_copies_class_index() {
+        let data = NodeData {
+            positions: vec![[0.0; 3]; 2],
+            classification: Some(vec![2, 6]),
+            ..NodeData::default()
+        };
+        let classes = |data: &NodeData| -> Vec<u32> {
+            super::pack_node_range(data, 0, 2)
+                .iter()
+                .map(|point| point.class_index)
+                .collect()
+        };
+        assert_eq!(classes(&data), [2, 6]);
+        let unclassified = NodeData {
+            classification: None,
+            ..data
+        };
+        assert_eq!(classes(&unclassified), [0, 0]);
+    }
+
+    #[test]
+    fn classification_mode_sets_flag_four() {
+        let uniforms = super::Uniforms::new(
+            &test_camera(Projection::Orthographic),
+            [64, 64],
+            &test_view(ColorMode::Classification, 4.0),
+            &test_metadata([0.0, 1.0]),
+        );
+        assert_eq!(uniforms.flags[0], 4);
+    }
+
+    #[test]
     fn admission_rejects_device_max_buffer_size() {
         assert_eq!(
             admit_node(NodeAdmission {
@@ -1990,7 +2107,7 @@ mod tests {
         assert_eq!(
             admit_node(NodeAdmission {
                 node_bytes: 128,
-                gpu_limit: 1_183,
+                gpu_limit: 1_187,
                 max_buffer_size: 1_024,
                 decoded_bytes: 128,
                 cpu_limit: 1_024,
@@ -2003,7 +2120,7 @@ mod tests {
         assert_eq!(
             admit_node(NodeAdmission {
                 node_bytes: 128,
-                gpu_limit: 1_184,
+                gpu_limit: 1_188,
                 max_buffer_size: 1_024,
                 decoded_bytes: 128,
                 cpu_limit: 1_024,
@@ -2017,7 +2134,7 @@ mod tests {
 
     #[test]
     fn staging_chunk_adapts_to_cpu_and_gpu_headroom() {
-        assert_eq!(staging_records(1_000_000, 96, 160), 3);
+        assert_eq!(staging_records(1_000_000, 108, 160), 3);
         assert_eq!(staging_records(1_000_000, 16, 160), 0);
     }
 
@@ -2359,7 +2476,10 @@ mod tests {
             .map_err(|error| error.to_string())?;
         state.drain_completions();
         let resident_bytes = state.gpu_bytes();
-        assert_eq!(resident_bytes, state.uniform_stride + 32);
+        assert_eq!(
+            resident_bytes,
+            state.uniform_stride + std::mem::size_of::<super::GpuPoint>() as u64
+        );
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("cirrus resident last draw"),
@@ -2382,7 +2502,10 @@ mod tests {
         state.remove_cloud(view.key);
         assert!(state.resident_keys().is_empty());
         assert_eq!(state.gpu_bytes(), resident_bytes);
-        assert_eq!(state.retired_gpu_bytes(), 32);
+        assert_eq!(
+            state.retired_gpu_bytes(),
+            std::mem::size_of::<super::GpuPoint>() as u64
+        );
 
         queue.submit([encoder.finish()]);
         state.after_submit(&queue);
@@ -2390,7 +2513,10 @@ mod tests {
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|error| error.to_string())?;
         assert_eq!(state.gpu_bytes(), resident_bytes);
-        assert_eq!(state.retired_gpu_bytes(), 32);
+        assert_eq!(
+            state.retired_gpu_bytes(),
+            std::mem::size_of::<super::GpuPoint>() as u64
+        );
         assert!(state.pending_uploads() > 0);
 
         assert!(state.drain_completions() > 0);
@@ -2500,8 +2626,15 @@ mod tests {
                 continue;
             }
             if state.resident_keys() == vec![key] {
-                final_pixels = submit_and_read_pixels(&device, &queue, &mut state, encoder)?;
-                break;
+                let pixels = submit_and_read_pixels(&device, &queue, &mut state, encoder)?;
+                // A 2 ms frame that spent its time uploading skips the uniform
+                // write and draws nothing; the next frame must draw the node.
+                if pixel(&pixels, 32, 32) != pixel(&pixels, 0, 0) || frames == 256 {
+                    final_pixels = pixels;
+                    break;
+                }
+                state.drain_completions();
+                continue;
             }
             queue.submit([encoder.finish()]);
             state.after_submit(&queue);

@@ -7,13 +7,16 @@ use std::time::{Duration, Instant};
 use cirrus_core::Aabb;
 use cirrus_core::NodeData;
 use cirrus_render::gpu::{normalize_intensity, pack_node, GpuPoint};
-use cirrus_render::{Camera, RenderEvent, RenderLimits, ViewerEngine};
+use cirrus_render::{
+    Camera, ClassStyle, ColorMode, EdlSettings, Projection, RenderEvent, RenderLimits, ViewerEngine,
+};
+use glam::DVec3;
 
-use common::{real_device, test_octree, view};
+use common::{classified_octree, real_device, test_octree, view};
 
 #[test]
 fn gpu_record_has_exact_budgeted_size() {
-    assert_eq!(size_of::<GpuPoint>(), 32);
+    assert_eq!(size_of::<GpuPoint>(), 36);
 }
 
 #[test]
@@ -315,4 +318,177 @@ fn draw_cap_changes_leave_selection_and_residency_alone() -> Result<(), String> 
     engine.set_draw_cap(u64::MAX);
     assert_eq!(frame(&mut engine)?.drawn_points, settled.visible_points);
     Ok(())
+}
+
+const CLASS_VIEWPORT: [u32; 2] = [96, 64];
+const LEFT: [f64; 3] = [-0.5, 0.0, 0.0];
+const RIGHT: [f64; 3] = [0.5, 0.0, 0.0];
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn class_palette_colours_and_hides_points() -> Result<(), String> {
+    let (info, device, queue) = real_device()?;
+    eprintln!("adapter: {info:?}");
+    let fixture = classified_octree(&[(LEFT, 2), (RIGHT, 6)]);
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        RenderLimits::default(),
+    );
+    engine
+        .set_edl(EdlSettings {
+            enabled: false,
+            ..EdlSettings::default()
+        })
+        .unwrap();
+    let camera = Camera {
+        target: DVec3::ZERO,
+        yaw: -std::f64::consts::FRAC_PI_2,
+        pitch: std::f64::consts::FRAC_PI_2 - 1e-6,
+        distance: 4.0,
+        vertical_fov: std::f64::consts::FRAC_PI_4,
+        ortho_height: 4.0,
+        projection: Projection::Perspective,
+    };
+    let mut cloud = cirrus_render::CloudView {
+        point_size: 6.0,
+        color: ColorMode::Classification,
+        ..view(1)
+    };
+    engine.attach(cloud.key, Arc::clone(&fixture.octree));
+    let mut styles = [ClassStyle {
+        color: [170; 3],
+        visible: true,
+    }; 256];
+    styles[2].color = [255, 0, 0];
+    styles[6].color = [0, 255, 0];
+    engine.set_class_styles(&styles);
+
+    let frame = |engine: &mut ViewerEngine| -> Result<(Vec<u8>, Vec<RenderEvent>), String> {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        engine.prepare_frame(&device, &queue, &mut encoder);
+        queue.submit([encoder.finish()]);
+        engine.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        let events = engine.drain_events();
+        Ok((read_colors(&device, &queue, engine)?, events))
+    };
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let pixels = loop {
+        let (pixels, _) = frame(&mut engine)?;
+        let stats = engine.stats();
+        if stats.visible_points == 2 && stats.pending_loads == 0 && stats.pending_uploads == 0 {
+            break pixels;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("engine did not settle: {stats:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let pixel_of = |world: [f64; 3]| -> usize {
+        let relative = DVec3::from_array(world) - camera.origin();
+        let clip = camera.view_projection(CLASS_VIEWPORT) * relative.extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        let x = ((ndc.x + 1.0) * 0.5 * f64::from(CLASS_VIEWPORT[0])) as usize;
+        let y = ((1.0 - ndc.y) * 0.5 * f64::from(CLASS_VIEWPORT[1])) as usize;
+        (y * CLASS_VIEWPORT[0] as usize + x) * 4
+    };
+    let at = |pixels: &[u8], world| pixels[pixel_of(world)..pixel_of(world) + 3].to_vec();
+    let background = pixels[..3].to_vec();
+    assert_eq!(at(&pixels, LEFT), [255, 0, 0]);
+    assert_eq!(at(&pixels, RIGHT), [0, 255, 0]);
+
+    styles[6].visible = false;
+    engine.set_class_styles(&styles);
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(at(&pixels, LEFT), [255, 0, 0]);
+    assert_eq!(at(&pixels, RIGHT), background, "class 6 is hidden");
+    assert_eq!(engine.stats().pending_uploads, 0, "no point re-upload");
+
+    cloud.color = ColorMode::Rgb;
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    let (pixels, _) = frame(&mut engine)?;
+    assert_ne!(at(&pixels, LEFT), background);
+    assert_eq!(at(&pixels, RIGHT), background, "hidden in every mode");
+
+    let pick = |engine: &mut ViewerEngine, request, world: [f64; 3]| {
+        let index = pixel_of(world) / 4;
+        let pixel = [
+            (index % CLASS_VIEWPORT[0] as usize) as u32,
+            (index / CLASS_VIEWPORT[0] as usize) as u32,
+        ];
+        engine.request_pick(request, pixel);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(hit) = frame(engine)?.1.iter().find_map(|event| match event {
+                RenderEvent::Pick { request: id, hit } if *id == request => Some(hit.clone()),
+                _ => None,
+            }) {
+                return Ok::<_, String>(hit);
+            }
+            if Instant::now() >= deadline {
+                return Err(format!("pick {request} never completed"));
+            }
+        }
+    };
+    assert!(pick(&mut engine, 1, LEFT)?.is_some(), "visible class picks");
+    for style in &mut styles {
+        style.visible = false;
+    }
+    engine.set_class_styles(&styles);
+    assert!(pick(&mut engine, 2, LEFT)?.is_none());
+    assert!(pick(&mut engine, 3, RIGHT)?.is_none());
+    Ok(())
+}
+
+/// RGBA bytes of the viewport target, rows unpadded.
+fn read_colors(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    engine: &ViewerEngine,
+) -> Result<Vec<u8>, String> {
+    let [width, height] = CLASS_VIEWPORT;
+    let row = (width * 4).div_ceil(256) * 256;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        engine
+            .color_texture()
+            .ok_or("no viewport target")?
+            .as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| error.to_string())?;
+    let mapped = buffer.slice(..).get_mapped_range();
+    let pixels = (0..height as usize)
+        .flat_map(|y| mapped[y * row as usize..][..(width * 4) as usize].to_vec())
+        .collect();
+    drop(mapped);
+    buffer.unmap();
+    Ok(pixels)
 }

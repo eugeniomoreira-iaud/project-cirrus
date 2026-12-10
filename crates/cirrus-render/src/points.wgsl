@@ -18,12 +18,17 @@ struct Uniforms {
 @group(0) @binding(0)
 var<uniform> uniforms: Uniforms;
 
+// One 0xVVBBGGRR entry per class code; a zero top byte hides the class.
+@group(0) @binding(1)
+var<storage, read> palette: array<u32, 256>;
+
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) circle: vec2<f32>,
     @location(1) encoded_color: vec3<f32>,
     @location(2) local_position: vec3<f32>,
     @location(3) @interpolate(flat) record_index: u32,
+    @location(4) @interpolate(flat) hidden: u32,
 };
 
 fn srgb_channel_to_linear(value: f32) -> f32 {
@@ -52,6 +57,7 @@ fn vertex_main(
     @location(0) local_position: vec3<f32>,
     @location(1) record_index: u32,
     @location(2) rgb_intensity: vec4<f32>,
+    @location(3) class_index: u32,
 ) -> VertexOutput {
     var corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0),
@@ -90,6 +96,14 @@ fn vertex_main(
         }
         encoded_color = elevation_gradient(elevation);
     }
+    let class_style = palette[class_index];
+    if uniforms.flags.x == 4u {
+        encoded_color = vec3<f32>(
+            f32(class_style & 0xffu),
+            f32((class_style >> 8u) & 0xffu),
+            f32((class_style >> 16u) & 0xffu),
+        ) / 255.0;
+    }
 
     var output: VertexOutput;
     // Adaptive size: a splat covers its node's point spacing on screen, so
@@ -110,12 +124,13 @@ fn vertex_main(
     output.encoded_color = encoded_color;
     output.local_position = local_position;
     output.record_index = record_index;
+    output.hidden = u32((class_style >> 24u) == 0u);
     return output;
 }
 
 // Shared by the color and pick passes so both keep exactly the same pixels.
 fn discard_masked(input: VertexOutput) {
-    if dot(input.circle, input.circle) > 1.0 {
+    if input.hidden != 0u || dot(input.circle, input.circle) > 1.0 {
         discard;
     }
     let inside = all(input.local_position >= uniforms.clip_min.xyz)
