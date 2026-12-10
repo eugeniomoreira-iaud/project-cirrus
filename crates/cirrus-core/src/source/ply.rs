@@ -398,6 +398,7 @@ impl PlySource {
             has_rgb: header.roles.contains(&Field::R),
             has_intensity: header.roles.contains(&Field::Intensity),
             has_normals: header.roles.contains(&Field::Nx),
+            has_classification: false,
             extras: header.extra_names.clone(),
         };
         Ok(PlySource {
@@ -413,6 +414,7 @@ impl PlySource {
             rgb: self.info.has_rgb.then(|| Vec::with_capacity(cap)),
             intensity: self.info.has_intensity.then(|| Vec::with_capacity(cap)),
             normals: self.info.has_normals.then(|| Vec::with_capacity(cap)),
+            classification: None,
             extras: self
                 .info
                 .extras

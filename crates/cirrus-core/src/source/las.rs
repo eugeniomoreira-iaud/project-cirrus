@@ -129,6 +129,7 @@ impl LasSource {
             has_rgb: header.point_format().has_color,
             has_intensity: true,
             has_normals: false,
+            has_classification: true,
             extras: descriptors.iter().map(|d| d.name.clone()).collect(),
         };
         Ok(Self {
@@ -144,6 +145,7 @@ impl LasSource {
             rgb: self.info.has_rgb.then(|| Vec::with_capacity(cap)),
             intensity: Some(Vec::with_capacity(cap)),
             normals: None,
+            classification: Some(Vec::with_capacity(cap)),
             extras: self
                 .descriptors
                 .iter()
@@ -191,6 +193,11 @@ impl PointSource for LasSource {
                     .as_mut()
                     .expect("intensity exists")
                     .push(point.intensity);
+                batch
+                    .classification
+                    .as_mut()
+                    .expect("classification exists")
+                    .push(u8::from(point.classification));
                 if !self.descriptors.is_empty() {
                     if point.extra_bytes.len() < self.extra_stride {
                         return Err(Error::Source {

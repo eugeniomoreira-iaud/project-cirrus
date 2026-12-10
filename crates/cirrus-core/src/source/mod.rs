@@ -12,7 +12,7 @@ pub use self::las::LasSource;
 pub use self::ply::PlySource;
 
 use crate::format::layout::RecordLayout;
-use crate::format::metadata::Attribute;
+use crate::format::metadata::{Attribute, AttributeType};
 use crate::format::node::Aabb;
 
 /// What a reader can tell us about a file before streaming it.
@@ -27,6 +27,7 @@ pub struct SourceInfo {
     pub has_rgb: bool,
     pub has_intensity: bool,
     pub has_normals: bool,
+    pub has_classification: bool,
     /// Extra scalar names in source order.
     pub extras: Vec<String>,
 }
@@ -39,6 +40,8 @@ pub struct PointBatch {
     pub rgb: Option<Vec<[u16; 3]>>,
     pub intensity: Option<Vec<u16>>,
     pub normals: Option<Vec<[f32; 3]>>,
+    /// ASPRS class codes.
+    pub classification: Option<Vec<u8>>,
     pub extras: Vec<(String, Vec<f32>)>,
 }
 
@@ -71,6 +74,7 @@ pub struct AttributeSet {
     pub rgb: bool,
     pub intensity: bool,
     pub normals: bool,
+    pub classification: bool,
     pub extras: Vec<String>,
 }
 
@@ -81,6 +85,7 @@ impl AttributeSet {
                 rgb: false,
                 intensity: false,
                 normals: false,
+                classification: false,
                 extras: Vec::new(),
             };
         }
@@ -88,6 +93,7 @@ impl AttributeSet {
         let rgb = keep_flag(infos, "rgb", |i| i.has_rgb);
         let intensity = keep_flag(infos, "intensity", |i| i.has_intensity);
         let normals = keep_flag(infos, "normal", |i| i.has_normals);
+        let classification = keep_flag(infos, "classification", |i| i.has_classification);
 
         // Union of extra names in first-appearance order, then keep only those
         // every file has. A name appearing in a later file but not the first is
@@ -111,13 +117,19 @@ impl AttributeSet {
             rgb,
             intensity,
             normals,
+            classification,
             extras,
         }
     }
 
     /// The Potree attribute schema our converter writes for this set.
     pub fn to_attributes(&self) -> Vec<Attribute> {
-        RecordLayout::standard_attributes(self.rgb, self.intensity, self.normals, &self.extras)
+        let mut attrs =
+            RecordLayout::standard_attributes(self.rgb, self.intensity, self.normals, &self.extras);
+        if self.classification {
+            attrs.push(Attribute::new("classification", AttributeType::Uint8, 1));
+        }
+        attrs
     }
 
     /// Drops from `batch` anything not in the set, so the chunker never sees an
@@ -131,6 +143,9 @@ impl AttributeSet {
         }
         if !self.normals {
             batch.normals = None;
+        }
+        if !self.classification {
+            batch.classification = None;
         }
         batch
             .extras
@@ -188,6 +203,7 @@ mod tests {
             has_rgb: rgb,
             has_intensity: true,
             has_normals: false,
+            has_classification: false,
             extras: extras.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -206,6 +222,7 @@ mod tests {
                 rgb: false,
                 intensity: true,
                 normals: false,
+                classification: false,
                 extras: Vec::new(),
             }
         );
@@ -217,6 +234,7 @@ mod tests {
             rgb: false,
             intensity: true,
             normals: false,
+            classification: false,
             extras: Vec::new(),
         };
         let mut batch = PointBatch {
@@ -224,6 +242,7 @@ mod tests {
             rgb: Some(vec![[10, 20, 30]]),
             intensity: Some(vec![7]),
             normals: Some(vec![[0.0, 0.0, 1.0]]),
+            classification: None,
             extras: vec![("curvature".to_string(), vec![0.5])],
         };
         set.apply(&mut batch);
@@ -244,6 +263,7 @@ mod tests {
                 rgb: false,
                 intensity: false,
                 normals: false,
+                classification: false,
                 extras: Vec::new(),
             }
         );

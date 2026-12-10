@@ -605,3 +605,109 @@ fn force_rejects_partial_junction_inside_output_before_deletion() {
 
     std::fs::remove_dir(&partial).unwrap();
 }
+
+fn write_las_classes(path: &Path, classes: &[u8]) {
+    let mut builder = las::Builder::from((1, 4));
+    builder.point_format = las::point::Format::new(2).expect("las point format 2");
+    builder.transforms = las::Vector {
+        x: las::Transform {
+            scale: 0.001,
+            offset: UTM_MIN[0],
+        },
+        y: las::Transform {
+            scale: 0.001,
+            offset: UTM_MIN[1],
+        },
+        z: las::Transform {
+            scale: 0.001,
+            offset: UTM_MIN[2],
+        },
+    };
+    let header = builder.into_header().expect("las header");
+    let mut writer = las::Writer::from_path(path, header).expect("open las writer");
+    for (i, class) in classes.iter().enumerate() {
+        let point = las::Point {
+            x: UTM_MIN[0] + i as f64,
+            y: UTM_MIN[1] + i as f64 * 2.0,
+            z: UTM_MIN[2] + i as f64 * 3.0,
+            color: Some(las::Color::default()),
+            classification: las::point::Classification::new(*class).expect("classification"),
+            ..Default::default()
+        };
+        writer.write_point(point).expect("write las point");
+    }
+    writer.close().expect("close las writer");
+}
+
+fn convert_las_classes(classes: &[u8]) -> (tempfile::TempDir, Octree) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.las");
+    let output = dir.path().join("out.octree");
+    write_las_classes(&input, classes);
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    convert(&options(&input, output.clone()), &noop, &cancel).unwrap();
+    (dir, Octree::open(&output).unwrap())
+}
+
+fn class_histogram(octree: &Octree) -> Vec<i64> {
+    let attribute = octree
+        .metadata()
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name == "classification")
+        .expect("classification attribute");
+    attribute.histogram.clone()
+}
+
+#[test]
+fn las_classification_survives_conversion() {
+    let (_dir, octree) = convert_las_classes(&[2, 6, 6, 18]);
+    let histogram = class_histogram(&octree);
+    assert_eq!(histogram.len(), 256);
+    assert_eq!(
+        (histogram[2], histogram[6], histogram[18]),
+        (1, 2, 1),
+        "{histogram:?}"
+    );
+    assert_eq!(histogram.iter().sum::<i64>(), 4);
+
+    let mut ids = Vec::new();
+    octree.traverse(|node| {
+        ids.push(node.id);
+        Descend::Yes
+    });
+    let mut codes = Vec::new();
+    for id in ids {
+        codes.extend(octree.read_node(id).unwrap().classification.expect("codes"));
+    }
+    codes.sort_unstable();
+    assert_eq!(codes, vec![2, 6, 6, 18]);
+}
+
+#[test]
+fn all_zero_classification_has_one_bin() {
+    let (_dir, octree) = convert_las_classes(&[0, 0, 0]);
+    let histogram = class_histogram(&octree);
+    assert_eq!(histogram[0], 3);
+    assert_eq!(histogram.iter().sum::<i64>(), 3);
+}
+
+#[test]
+fn merge_with_ply_drops_classification() {
+    let dir = tempfile::tempdir().unwrap();
+    let las = dir.path().join("a.las");
+    let ply = dir.path().join("b.ply");
+    write_las_classes(&las, &[2, 6, 6, 18]);
+    write_ply_ascii(&ply, &cloud(100, 3));
+    let output = dir.path().join("out.octree");
+    let mut opts = options(&las, output.clone());
+    opts.inputs.push(ply);
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    convert(&opts, &noop, &cancel).unwrap();
+    let octree = Octree::open(&output).unwrap();
+    assert!(octree
+        .metadata()
+        .attributes
+        .iter()
+        .all(|attribute| attribute.name != "classification"));
+}

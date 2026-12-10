@@ -259,7 +259,8 @@ The converter keeps the source LAS classification as an octree attribute
 (`classification`, `uint8`). E57 and PLY sources without classification get
 0. Octrees converted before Round 03 have no classification attribute and are
 treated as all 0; Cirrus offers to reconvert but does not require it. The
-octree format version is bumped accordingly.
+metadata version stays "2.0": Potree 2.0 already allows a `classification`
+attribute, so its presence is the signal.
 
 ## 9. LAS export
 

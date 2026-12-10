@@ -10,6 +10,7 @@ pub struct NodeData {
     pub rgb: Option<Vec<[u16; 3]>>,
     pub intensity: Option<Vec<u16>>,
     pub normals: Option<Vec<[f32; 3]>>,
+    pub classification: Option<Vec<u8>>,
     pub extras: Vec<(String, Vec<f32>)>,
 }
 
@@ -35,6 +36,7 @@ impl NodeData {
         let mut rgb = layout.rgb.map(|_| Vec::with_capacity(count));
         let mut intensity = layout.intensity.map(|_| Vec::with_capacity(count));
         let mut normals = layout.normal.map(|_| Vec::with_capacity(count));
+        let mut classification = layout.classification.map(|_| Vec::with_capacity(count));
         let mut extras: Vec<(String, Vec<f32>)> = layout
             .extras
             .iter()
@@ -61,6 +63,9 @@ impl NodeData {
                     f32::from_le_bytes(record[o + 8..o + 12].try_into().unwrap()),
                 ]);
             }
+            if let (Some(o), Some(out)) = (layout.classification, classification.as_mut()) {
+                out.push(record[o]);
+            }
             for ((_, o), (_, out)) in layout.extras.iter().zip(extras.iter_mut()) {
                 out.push(f32::from_le_bytes(record[*o..*o + 4].try_into().unwrap()));
             }
@@ -71,6 +76,7 @@ impl NodeData {
             rgb,
             intensity,
             normals,
+            classification,
             extras,
         }
     }
@@ -172,5 +178,39 @@ mod tests {
         assert_eq!(data.len(), 0);
         assert!(data.is_empty());
         assert_eq!(data.rgb, Some(Vec::new()));
+    }
+
+    #[test]
+    fn decode_reads_classification() {
+        let mut attrs = RecordLayout::standard_attributes(false, true, false, &[]);
+        attrs.push(crate::format::metadata::Attribute::new(
+            "classification",
+            crate::format::metadata::AttributeType::Uint8,
+            1,
+        ));
+        let layout = RecordLayout::from_attributes(&attrs).unwrap();
+        let mut bytes = Vec::new();
+        for code in [2u8, 6, 18] {
+            let start = bytes.len();
+            layout.write_record(&mut bytes, [1, 2, 3], None, Some(9), None, &[]);
+            layout.set_classification(&mut bytes[start..], code);
+        }
+        let data = NodeData::decode(&bytes, &layout, &quantizer());
+        assert_eq!(data.classification, Some(vec![2, 6, 18]));
+        assert_eq!(data.intensity, Some(vec![9, 9, 9]));
+
+        let plain = RecordLayout::from_attributes(&RecordLayout::standard_attributes(
+            false,
+            true,
+            false,
+            &[],
+        ))
+        .unwrap();
+        let mut bytes = Vec::new();
+        plain.write_record(&mut bytes, [1, 2, 3], None, Some(9), None, &[]);
+        assert_eq!(
+            NodeData::decode(&bytes, &plain, &quantizer()).classification,
+            None
+        );
     }
 }

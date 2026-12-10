@@ -45,6 +45,7 @@ fn chunked(n: usize, level: u32) -> Fixture {
         rgb: true,
         intensity: true,
         normals: false,
+        classification: false,
         extras: Vec::new(),
     };
     let attributes = attrs.to_attributes();
@@ -94,6 +95,7 @@ fn manual_chunk(points: usize, record_size: usize) -> Fixture {
         rgb: None,
         intensity: None,
         normal: None,
+        classification: None,
         extras: Vec::new(),
     };
     let quantizer = Quantizer {
@@ -314,6 +316,7 @@ fn chunk_batch_limit_uses_widest_original_source_schema() {
         has_rgb: true,
         has_intensity: true,
         has_normals: true,
+        has_classification: false,
         extras: vec!["a".into(), "b".into(), "c".into(), "d".into()],
     }];
 

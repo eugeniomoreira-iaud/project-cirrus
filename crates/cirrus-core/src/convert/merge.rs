@@ -287,6 +287,7 @@ mod tests {
             rgb: false,
             intensity: false,
             normals: false,
+            classification: false,
             extras: Vec::new(),
         };
         let attributes = attrs.to_attributes();

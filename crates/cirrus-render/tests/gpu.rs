@@ -23,6 +23,7 @@ fn packing_preserves_record_indices_and_normalizes_rgb() {
         rgb: Some(vec![[0, 32_768, 65_535], [65_535, 0, 1]]),
         intensity: Some(vec![17, 65_535]),
         normals: None,
+        classification: None,
         extras: Vec::new(),
     };
 

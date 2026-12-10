@@ -145,6 +145,7 @@ mod tests {
                     has_rgb: false,
                     has_intensity: false,
                     has_normals: false,
+                    has_classification: false,
                     extras: Vec::new(),
                 },
             }

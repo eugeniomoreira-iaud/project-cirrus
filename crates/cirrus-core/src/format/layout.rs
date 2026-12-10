@@ -13,6 +13,8 @@ pub struct RecordLayout {
     pub intensity: Option<usize>,
     /// "normal", floatx3.
     pub normal: Option<usize>,
+    /// "classification", uint8.
+    pub classification: Option<usize>,
     /// Any other attribute of type float with numElements 1.
     pub extras: Vec<(String, usize)>,
 }
@@ -26,6 +28,7 @@ impl RecordLayout {
         let mut rgb = None;
         let mut intensity = None;
         let mut normal = None;
+        let mut classification = None;
         let mut extras = Vec::new();
 
         for a in attrs {
@@ -68,6 +71,9 @@ impl RecordLayout {
                 "normal" if a.attr_type == AttributeType::Float && a.num_elements == 3 => {
                     normal = Some(offset);
                 }
+                "classification" if a.attr_type == AttributeType::Uint8 && a.num_elements == 1 => {
+                    classification = Some(offset);
+                }
                 _ => {
                     if a.attr_type == AttributeType::Float && a.num_elements == 1 {
                         extras.push((a.name.clone(), offset));
@@ -93,6 +99,7 @@ impl RecordLayout {
             rgb,
             intensity,
             normal,
+            classification,
             extras,
         })
     }
@@ -119,6 +126,13 @@ impl RecordLayout {
             attrs.push(Attribute::new(name, AttributeType::Float, 1));
         }
         attrs
+    }
+
+    /// Sets the class code of one already-written record; no-op without the attribute.
+    pub fn set_classification(&self, record: &mut [u8], code: u8) {
+        if let Some(o) = self.classification {
+            record[o] = code;
+        }
     }
 
     pub fn position_of(&self, record: &[u8]) -> [i32; 3] {
@@ -192,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_attribute_shifts_later_offsets_and_is_not_an_extra() {
+    fn classification_attribute_gets_an_offset() {
         let attrs = vec![
             Attribute::new("position", AttributeType::Int32, 3),
             Attribute::new("rgb", AttributeType::Uint16, 3),
@@ -202,11 +216,23 @@ mod tests {
         let layout = RecordLayout::from_attributes(&attrs).unwrap();
         assert_eq!(layout.record_size, 21);
         assert_eq!(layout.rgb, Some(12));
-        assert_eq!(layout.intensity, Some(19), "shifted by the skipped uint8");
-        assert!(
-            layout.extras.is_empty(),
-            "uint8 attributes are skipped, not carried as extras"
-        );
+        assert_eq!(layout.classification, Some(18));
+        assert_eq!(layout.intensity, Some(19));
+        assert!(layout.extras.is_empty());
+    }
+
+    #[test]
+    fn other_uint8_attribute_is_still_skipped() {
+        let attrs = vec![
+            Attribute::new("position", AttributeType::Int32, 3),
+            Attribute::new("return_number", AttributeType::Uint8, 1),
+            Attribute::new("intensity", AttributeType::Uint16, 1),
+        ];
+        let layout = RecordLayout::from_attributes(&attrs).unwrap();
+        assert_eq!(layout.record_size, 15);
+        assert_eq!(layout.classification, None);
+        assert_eq!(layout.intensity, Some(13), "shifted by the skipped uint8");
+        assert!(layout.extras.is_empty());
     }
 
     #[test]

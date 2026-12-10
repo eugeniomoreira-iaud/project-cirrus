@@ -252,6 +252,8 @@ pub struct AttrStats {
     pub normal_max: [f32; 3],
     pub extras_min: Vec<f32>,
     pub extras_max: Vec<f32>,
+    /// Point count per ASPRS class code.
+    pub class_histogram: Vec<i64>,
     seen_rgb: bool,
     seen_intensity: bool,
     seen_normal: bool,
@@ -270,6 +272,7 @@ impl AttrStats {
             normal_max: [f32::NEG_INFINITY; 3],
             extras_min: vec![f32::INFINITY; num_extras],
             extras_max: vec![f32::NEG_INFINITY; num_extras],
+            class_histogram: vec![0; 256],
             seen_rgb: false,
             seen_intensity: false,
             seen_normal: false,
@@ -305,6 +308,10 @@ impl AttrStats {
         }
     }
 
+    pub fn add_classification(&mut self, code: u8) {
+        self.class_histogram[code as usize] += 1;
+    }
+
     pub fn add_extra(&mut self, index: usize, value: f32) {
         self.extras_min[index] = self.extras_min[index].min(value);
         self.extras_max[index] = self.extras_max[index].max(value);
@@ -324,6 +331,9 @@ impl AttrStats {
         for index in 0..self.extras_min.len().min(other.extras_min.len()) {
             self.extras_min[index] = self.extras_min[index].min(other.extras_min[index]);
             self.extras_max[index] = self.extras_max[index].max(other.extras_max[index]);
+        }
+        for (bin, count) in self.class_histogram.iter_mut().zip(&other.class_histogram) {
+            *bin += count;
         }
         self.seen_rgb |= other.seen_rgb;
         self.seen_intensity |= other.seen_intensity;
@@ -355,6 +365,15 @@ impl AttrStats {
                         attribute.min = self.normal_min.iter().map(|value| *value as f64).collect();
                         attribute.max = self.normal_max.iter().map(|value| *value as f64).collect();
                     }
+                }
+                "classification" => {
+                    let mut codes =
+                        (0..=255u8).filter(|code| self.class_histogram[*code as usize] > 0);
+                    if let Some(first) = codes.next() {
+                        attribute.min = vec![first as f64];
+                        attribute.max = vec![codes.next_back().unwrap_or(first) as f64];
+                    }
+                    attribute.histogram = self.class_histogram.clone();
                 }
                 _ => {
                     if extra < self.extras_min.len() && self.extras_min[extra].is_finite() {
@@ -526,6 +545,7 @@ fn chunk_one(
             let rgb = batch.rgb.as_ref().map(|values| values[index]);
             let intensity = batch.intensity.as_ref().map(|values| values[index]);
             let normal = batch.normals.as_ref().map(|values| values[index]);
+            let class = batch.classification.as_ref().map(|values| values[index]);
             for (extra, source_extra) in extra_map.iter().enumerate() {
                 extra_values[extra] = batch.extras[*source_extra].1[index];
             }
@@ -539,6 +559,9 @@ fn chunk_one(
                 normal,
                 &extra_values,
             );
+            if let Some(code) = class {
+                layout.set_classification(&mut scratch, code);
+            }
             buffers.push(files, cell, &scratch)?;
 
             stats.add_position(global);
@@ -550,6 +573,9 @@ fn chunk_one(
             }
             if let Some(value) = normal {
                 stats.add_normal(value);
+            }
+            if let Some(code) = class {
+                stats.add_classification(code);
             }
             for (extra, value) in extra_values.iter().enumerate() {
                 stats.add_extra(extra, *value);
@@ -580,6 +606,7 @@ mod tests {
             rgb: true,
             intensity: true,
             normals: false,
+            classification: false,
             extras: Vec::new(),
         };
         let attributes = attrs.to_attributes();
@@ -854,6 +881,7 @@ mod tests {
             rgb: false,
             intensity: false,
             normals: true,
+            classification: false,
             extras: Vec::new(),
         };
         let mut attributes = attrs.to_attributes();
@@ -871,11 +899,13 @@ mod tests {
                 has_rgb: false,
                 has_intensity: false,
                 has_normals: true,
+                has_classification: false,
                 extras: Vec::new(),
             },
             batch: PointBatch {
                 xyz: vec![[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]],
                 normals: Some(vec![[-0.75, 0.5, 0.125], [0.25, -0.5, 0.875]]),
+                classification: None,
                 ..PointBatch::default()
             },
         };

@@ -35,6 +35,7 @@ impl E57Source {
             has_rgb: pointclouds.iter().all(PointCloud::has_color),
             has_intensity: pointclouds.iter().all(PointCloud::has_intensity),
             has_normals: false,
+            has_classification: false,
             extras: Vec::new(),
         };
         Ok(Self { info })
@@ -46,6 +47,7 @@ impl E57Source {
             rgb: self.info.has_rgb.then(|| Vec::with_capacity(cap)),
             intensity: self.info.has_intensity.then(|| Vec::with_capacity(cap)),
             normals: None,
+            classification: None,
             extras: Vec::new(),
         }
     }
@@ -215,6 +217,7 @@ mod tests {
             rgb: None,
             intensity: None,
             normals: None,
+            classification: None,
             extras: Vec::new(),
         };
         let mut callback = |_: PointBatch| {
@@ -229,6 +232,7 @@ mod tests {
                 rgb: None,
                 intensity: None,
                 normals: None,
+                classification: None,
                 extras: Vec::new(),
             }
         })

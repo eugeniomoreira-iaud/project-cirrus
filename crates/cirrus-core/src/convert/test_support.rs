@@ -66,6 +66,7 @@ impl MemSource {
                 rgb: Some(chunk.iter().map(|p| p.rgb).collect()),
                 intensity: Some(chunk.iter().map(|p| p.intensity).collect()),
                 normals: None,
+                classification: None,
                 extras: Vec::new(),
             })
             .collect();
@@ -80,6 +81,7 @@ impl MemSource {
             has_rgb: true,
             has_intensity: true,
             has_normals: false,
+            has_classification: false,
             extras: Vec::new(),
         };
         MemSource { info, batches }

@@ -2224,6 +2224,7 @@ mod tests {
                 rgb: Some(vec![[65_535, 0, 0], [0, 65_535, 0]]),
                 intensity: Some(vec![0, 0]),
                 normals: None,
+                classification: None,
                 extras: Vec::new(),
             },
             test_metadata([0.0, 1.0]),
@@ -2249,6 +2250,7 @@ mod tests {
                 rgb: Some(vec![[0; 3], [32_768; 3], [65_535; 3]]),
                 intensity: Some(vec![0; 3]),
                 normals: None,
+                classification: None,
                 extras: Vec::new(),
             },
             test_metadata([0.0, 1.0]),
@@ -2267,6 +2269,7 @@ mod tests {
                 rgb: None,
                 intensity: Some(vec![42]),
                 normals: None,
+                classification: None,
                 extras: Vec::new(),
             },
             CloudMetadata {
