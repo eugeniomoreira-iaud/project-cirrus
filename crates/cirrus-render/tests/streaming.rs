@@ -33,7 +33,9 @@ fn set_test_view(engine: &mut ViewerEngine, cloud: u64) {
 }
 
 fn wait_until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Generous: the deepest traversal takes about 1 s on an M5 but timed out
+    // at 3 s on macOS CI runners. Only a real hang waits the full deadline.
+    let deadline = Instant::now() + Duration::from_secs(15);
     while !condition() {
         assert!(Instant::now() < deadline, "condition timed out");
         std::thread::sleep(Duration::from_millis(2));
