@@ -2,6 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::{Aabb, Octree};
@@ -239,10 +240,13 @@ impl Scene {
 
     /// Lists the classes a cloud's classification histogram contains.
     pub fn register_classes(&mut self, metadata: &Metadata) {
+        if !has_classification(&metadata.attributes) {
+            return;
+        }
         if let Some(attribute) = metadata
             .attributes
             .iter()
-            .find(|attribute| attribute.name.eq_ignore_ascii_case("classification"))
+            .find(|attribute| attribute.name == "classification")
         {
             self.classes.register_histogram(&attribute.histogram);
         }
@@ -631,6 +635,18 @@ pub fn rebuild_source(sources: &[SourceFingerprint]) -> Result<PathBuf, String> 
     }
 }
 
+/// True when the cache can be rebuilt from a LAS/LAZ source, the only format
+/// that carries classification.
+pub fn rebuilds_from_las(sources: &[SourceFingerprint]) -> bool {
+    rebuild_source(sources).is_ok_and(|path| {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("las") || extension.eq_ignore_ascii_case("laz")
+            })
+    })
+}
+
 pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
     let pivot = default_pivot(&result.metadata);
     let color = color_availability(&result.metadata.attributes).default_mode();
@@ -709,10 +725,13 @@ pub(crate) fn color_availability(
         intensity: attributes
             .iter()
             .any(|attribute| attribute.name.eq_ignore_ascii_case("intensity")),
-        classification: attributes
-            .iter()
-            .any(|attribute| attribute.name.eq_ignore_ascii_case("classification")),
+        classification: has_classification(attributes),
     }
+}
+
+/// True when the decoder will read a classification column from this schema.
+fn has_classification(attributes: &[cirrus_core::format::metadata::Attribute]) -> bool {
+    RecordLayout::from_attributes(attributes).is_ok_and(|layout| layout.classification.is_some())
 }
 
 #[cfg(test)]
@@ -727,8 +746,8 @@ pub(crate) mod tests {
 
     use super::{
         clip_edges, color_supported, default_clip, move_pivot, pivot_world, project_segment,
-        rebuild_source, rotation_degrees, rotation_from_degrees, transformed_bounds, CloudState,
-        Scene, SourceIdentity,
+        rebuild_source, rebuilds_from_las, rotation_degrees, rotation_from_degrees,
+        transformed_bounds, CloudState, Scene, SourceIdentity,
     };
     use crate::undo::UndoStack;
 
@@ -1185,6 +1204,15 @@ pub(crate) mod tests {
         assert!(merged.contains("2 sources"), "{merged}");
         let none = rebuild_source(&[]).unwrap_err();
         assert!(none.contains("no source"), "{none}");
+    }
+
+    #[test]
+    fn only_a_single_las_or_laz_source_rebuilds_from_las() {
+        assert!(rebuilds_from_las(&[recorded("C:/data/a.las")]));
+        assert!(rebuilds_from_las(&[recorded("C:/data/a.LAZ")]));
+        assert!(!rebuilds_from_las(&[recorded("C:/data/a.ply")]));
+        assert!(!rebuilds_from_las(&[recorded("a.las"), recorded("b.las")]));
+        assert!(!rebuilds_from_las(&[]));
     }
 
     #[test]

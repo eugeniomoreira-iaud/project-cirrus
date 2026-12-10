@@ -14,8 +14,8 @@ use super::{
 use crate::classes::ClassTable;
 use crate::performance::{Choice, Performance, Tier};
 use crate::scene::{
-    color_availability, default_clip, move_pivot, rebuild_source, rotation_degrees,
-    rotation_from_degrees, ColorAvailability,
+    color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
+    rotation_degrees, rotation_from_degrees, ColorAvailability,
 };
 
 const TOOLS: [(Tool, &str, &str); 5] = [
@@ -466,6 +466,7 @@ impl CirrusApp {
         };
         let key = cloud.key;
         let availability = color_availability(&cloud.metadata.attributes);
+        let las_source = rebuilds_from_las(&cloud.metadata.sources);
 
         let mut color = cloud.view.color;
         let mut classes = self.scene.classes.clone();
@@ -475,7 +476,7 @@ impl CirrusApp {
             .default_open(true)
             .show(ui, |ui| {
                 ui.label("Color");
-                color_choices(ui, &mut color, availability);
+                color_choices(ui, &mut color, availability, las_source);
                 ui.label("Point size (physical pixels)");
                 size_changed = ui
                     .add(
@@ -760,9 +761,10 @@ impl CirrusApp {
             (
                 cloud.view.color,
                 color_availability(&cloud.metadata.attributes),
+                rebuilds_from_las(&cloud.metadata.sources),
             )
         });
-        let before = color.map(|(mode, _)| mode);
+        let before = color.map(|(mode, ..)| mode);
         egui::Area::new(egui::Id::new("viewport_pill"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, 12.0))
@@ -801,8 +803,8 @@ impl CirrusApp {
                             }
                             ui.add_enabled_ui(color.is_some(), |ui| {
                                 ui.menu_button(icon_text(icons::PALETTE), |ui| {
-                                    if let Some((mode, availability)) = &mut color {
-                                        color_choices(ui, mode, *availability);
+                                    if let Some((mode, availability, las_source)) = &mut color {
+                                        color_choices(ui, mode, *availability, *las_source);
                                     }
                                 })
                                 .response
@@ -812,7 +814,7 @@ impl CirrusApp {
                         });
                     });
             });
-        if let Some((mode, _)) = color.filter(|(mode, _)| Some(*mode) != before) {
+        if let Some((mode, ..)) = color.filter(|(mode, ..)| Some(*mode) != before) {
             if let Err(error) = self.scene.set_color_mode(mode) {
                 self.transient_error = Some(error);
             }
@@ -885,7 +887,12 @@ fn edl_controls(ui: &mut egui::Ui, edl: &mut EdlSettings) {
 }
 
 /// Color mode choices; modes the cloud has no data for stay disabled.
-fn color_choices(ui: &mut egui::Ui, color: &mut ColorMode, availability: ColorAvailability) {
+fn color_choices(
+    ui: &mut egui::Ui,
+    color: &mut ColorMode,
+    availability: ColorAvailability,
+    las_source: bool,
+) {
     ui.add_enabled_ui(availability.rgb, |ui| {
         ui.radio_value(color, ColorMode::Rgb, "RGB");
     });
@@ -918,7 +925,11 @@ fn color_choices(ui: &mut egui::Ui, color: &mut ColorMode, availability: ColorAv
         ui.small("Intensity disabled: this cloud has no intensity attribute.");
     }
     if !availability.classification {
-        ui.small("No classification in this cloud. Rebuild cache to import it from a LAS source.");
+        ui.small(if las_source {
+            "No classification in this cloud. Rebuild cache to import it from a LAS source."
+        } else {
+            "No classification in this cloud."
+        });
     }
 }
 

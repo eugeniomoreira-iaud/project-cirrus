@@ -1516,6 +1516,7 @@ fn cirrus_core_bounds() -> Aabb {
 mod tests {
     use std::path::PathBuf;
 
+    use cirrus_core::format::layout::RecordLayout;
     use cirrus_core::format::metadata::{Attribute, AttributeType};
     use cirrus_render::ColorMode;
 
@@ -1617,8 +1618,15 @@ mod tests {
 
     #[test]
     fn color_availability_needs_classification_attribute() {
-        let classification = Attribute::new("classification", AttributeType::Uint8, 1);
+        let with = |name: &str, attr_type| {
+            let mut attributes = RecordLayout::standard_attributes(false, false, false, &[]);
+            attributes.push(Attribute::new(name, attr_type, 1));
+            color_availability(&attributes).classification
+        };
         assert!(!color_availability(&[]).classification);
-        assert!(color_availability(&[classification]).classification);
+        assert!(with("classification", AttributeType::Uint8));
+        // The decoder ignores other casings and types, so the picker must too.
+        assert!(!with("Classification", AttributeType::Uint8));
+        assert!(!with("classification", AttributeType::Float));
     }
 }
