@@ -25,6 +25,6 @@ File: [02-edit-layers.md](02-edit-layers.md)
 |---|---|---|---|
 | 1 | Layer model, file format, merge rule | done | `6ad7433` |
 | 2 | Wide class indices and deletion classes | done | 97c016b |
-| 3 | Selection job and class overlay | todo | — |
+| 3 | Selection job and class overlay | done | 680350c |
 | 4 | Edit state, jobs, undo, scene format 3 | todo | — |
 | 5 | Lasso and Plane tools | todo | — |
