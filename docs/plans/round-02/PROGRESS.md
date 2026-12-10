@@ -202,14 +202,14 @@ File: [06-uniform-density.md](06-uniform-density.md) · spec: [uniform-density-d
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
-| 1 | Whole nodes, nearest-point distance, Apple Silicon tier | done | — | 2026-12-10 |
-| 2 | Smooth blend at the budget cut | done | — | 2026-12-10 |
-| 3 | Even subsets in the packer | done | — | 2026-12-10 |
-| 4 | Splat size for partial nodes | done | — | 2026-12-10 |
-| 5 | Steady motion draw cap | done | — | 2026-12-10 |
-| 6 | Uploads at a full GPU budget | done | — | 2026-12-10 |
-| 7 | Evictions keep the cloud drawn | done | — | 2026-12-10 |
-| 8 | Upload only the drawn share | done | — | 2026-12-10 |
+| 1 | Whole nodes, nearest-point distance, Apple Silicon tier | done | `5c914f9` | 2026-12-10 |
+| 2 | Smooth blend at the budget cut | done | `5c914f9` | 2026-12-10 |
+| 3 | Even subsets in the packer | done | `5c914f9` | 2026-12-10 |
+| 4 | Splat size for partial nodes | done | `5c914f9` | 2026-12-10 |
+| 5 | Steady motion draw cap | done | `5c914f9` | 2026-12-10 |
+| 6 | Uploads at a full GPU budget | done | `5c914f9` | 2026-12-10 |
+| 7 | Evictions keep the cloud drawn | done | `5c914f9` | 2026-12-10 |
+| 8 | Upload only the drawn share | done | `5c914f9` | 2026-12-10 |
 
 ---
 
