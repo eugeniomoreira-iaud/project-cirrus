@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -813,6 +813,22 @@ impl GpuState {
         clouds.dedup();
         for cloud in clouds {
             self.remove_cloud(cloud);
+        }
+    }
+
+    /// Drops the buffers and queued uploads of `keys` so they upload again.
+    pub(crate) fn remove_nodes(&mut self, keys: &HashSet<NodeKey>) {
+        self.pending.retain(|node| !keys.contains(&node.key));
+        if self
+            .upload
+            .as_ref()
+            .is_some_and(|upload| keys.contains(&upload.decoded.key))
+        {
+            let upload = self.upload.take().unwrap();
+            self.retire_buffer(upload.buffer, upload.reservation, upload.bytes);
+        }
+        for key in keys {
+            self.retire_resident(*key);
         }
     }
 
@@ -2013,7 +2029,8 @@ pub struct GpuPoint {
     /// Gamma-encoded normalized RGB plus raw intensity. The shader converts
     /// display colors to linear before writing the sRGB render target.
     pub rgb_intensity: [f32; 4],
-    /// LAS classification code, 0 when the cloud has none.
+    /// Class index: the edit overlay's when set, else the LAS code, 0 when
+    /// the cloud has none.
     pub class_index: u32,
 }
 
@@ -2081,12 +2098,14 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                 .and_then(|values| values.get(index))
                 .copied()
                 .unwrap_or(0);
-            let class_index = data
-                .classification
-                .as_ref()
-                .and_then(|values| values.get(index))
-                .copied()
-                .unwrap_or(0);
+            let class_index = match &data.class_override {
+                Some(classes) => classes.get(index).copied().unwrap_or(0),
+                None => data
+                    .classification
+                    .as_ref()
+                    .and_then(|values| values.get(index))
+                    .map_or(0, |&code| u32::from(code)),
+            };
             GpuPoint {
                 position: *position,
                 record_index: u32::try_from(index).expect("node record index exceeds u32"),
@@ -2096,7 +2115,7 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     f32::from(rgb[2]) / 65_535.0,
                     f32::from(intensity),
                 ],
-                class_index: u32::from(class_index),
+                class_index,
             }
         })
         .collect()
@@ -2256,6 +2275,21 @@ mod tests {
             ..data
         };
         assert_eq!(classes(&unclassified), [0, 0]);
+    }
+
+    #[test]
+    fn pack_node_range_prefers_class_override() {
+        let data = NodeData {
+            positions: vec![[0.0; 3]; 2],
+            classification: Some(vec![2, 6]),
+            class_override: Some(vec![280, 2]),
+            ..NodeData::default()
+        };
+        let classes = super::pack_node_range(&data, 0, 2)
+            .iter()
+            .map(|point| point.class_index)
+            .collect::<Vec<_>>();
+        assert_eq!(classes, [280, 2]);
     }
 
     #[test]
@@ -2544,6 +2578,7 @@ mod tests {
                 normals: None,
                 classification: None,
                 extras: Vec::new(),
+                class_override: None,
             },
             test_metadata([0.0, 1.0]),
             test_view(ColorMode::Rgb, 24.0),
@@ -2570,6 +2605,7 @@ mod tests {
                 normals: None,
                 classification: None,
                 extras: Vec::new(),
+                class_override: None,
             },
             test_metadata([0.0, 1.0]),
             test_view(ColorMode::Rgb, 6.0),
@@ -2589,6 +2625,7 @@ mod tests {
                 normals: None,
                 classification: None,
                 extras: Vec::new(),
+                class_override: None,
             },
             CloudMetadata {
                 has_rgb: false,

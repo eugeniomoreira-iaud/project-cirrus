@@ -16,6 +16,9 @@ pub enum Error {
     },
     #[error("attribute '{name}': {detail}")]
     Attr { name: String, detail: String },
+    /// A user input that cannot be used; the text is shown as is.
+    #[error("{0}")]
+    Invalid(String),
     #[error("cancelled")]
     Cancelled,
     #[error("out of memory: chunk needs {needed} bytes, budget is {budget} bytes")]

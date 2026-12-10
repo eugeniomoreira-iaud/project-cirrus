@@ -1,0 +1,172 @@
+//! Selection jobs: the points of an octree a lasso or plane layer contains.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rayon::prelude::*;
+
+use super::layer::{ClassIndex, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry};
+use super::members::Members;
+use crate::convert::CancelToken;
+use crate::{Error, NodeData, NodeId, Octree, Result};
+
+type Vec3 = [f64; 3];
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The plane through three picked points, in the frame they are given in.
+pub fn plane_from_points(a: Vec3, b: Vec3, c: Vec3, tolerance: f64) -> Result<PlaneGeometry> {
+    let (ab, ac, bc) = (sub(b, a), sub(c, a), sub(c, b));
+    let normal = cross(ab, ac);
+    let length = dot(normal, normal).sqrt();
+    let longest = dot(ab, ab).max(dot(ac, ac)).max(dot(bc, bc));
+    if length < 1e-9 * longest || length == 0.0 {
+        return Err(Error::Invalid(
+            "The three points are in a line.".to_string(),
+        ));
+    }
+    Ok(PlaneGeometry {
+        point: a,
+        normal: normal.map(|value| value / length),
+        tolerance,
+    })
+}
+
+/// Even-odd rule.
+fn inside_polygon(polygon: &[[f64; 2]], [x, y]: [f64; 2]) -> bool {
+    let mut inside = false;
+    let mut previous = polygon.len().wrapping_sub(1);
+    for (index, &[xi, yi]) in polygon.iter().enumerate() {
+        let [xj, yj] = polygon[previous];
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        previous = index;
+    }
+    inside
+}
+
+fn in_lasso(lasso: &LassoGeometry, p: Vec3) -> bool {
+    // Column-major: column 3 holds the translation.
+    let m = &lasso.local_to_clip;
+    let row = |r: usize| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r];
+    let w = row(3);
+    if w <= 0.0 {
+        return false;
+    }
+    let [width, height] = lasso.viewport.map(f64::from);
+    let pixel = [
+        (row(0) / w + 1.0) * 0.5 * width,
+        (1.0 - row(1) / w) * 0.5 * height,
+    ];
+    inside_polygon(&lasso.polygon, pixel)
+}
+
+fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
+    dot(plane.normal, sub(p, plane.point)).abs() <= plane.tolerance
+}
+
+/// Indices of `data`'s points that `spec` selects: visible effective class,
+/// kept by the clip box, inside the lasso or the plane's slab.
+fn select_node(
+    spec: &LayerSpec,
+    visible: &HashSet<ClassIndex>,
+    data: &NodeData,
+    classes: &[ClassIndex],
+) -> Vec<u32> {
+    data.positions
+        .iter()
+        .zip(classes)
+        .enumerate()
+        .filter(|&(_, (position, class))| {
+            let p = position.map(f64::from);
+            visible.contains(class)
+                && spec.clip.is_none_or(|(min, max, keep_inside)| {
+                    let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
+                    inside == keep_inside
+                })
+                && match &spec.kind {
+                    LayerKind::Lasso(lasso) => in_lasso(lasso, p),
+                    LayerKind::Plane(plane) => in_plane(plane, p),
+                }
+        })
+        .map(|(index, _)| index as u32)
+        .collect()
+}
+
+/// Runs `spec` over every node of `octree`, the nodes named in `order` first
+/// (the loaded ones, so the view updates early), then the rest. `effective`
+/// gives each point's class after earlier layers; points whose class is not
+/// in `spec.visible` are skipped. Positions, clip box and geometry are all in
+/// the cloud's local frame. `publish` receives each node's members as it
+/// finishes and `progress` the points done out of the total.
+pub fn select(
+    octree: &Octree,
+    spec: &LayerSpec,
+    effective: &(dyn Fn(&str, &NodeData) -> Vec<ClassIndex> + Sync),
+    order: &[String],
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    publish: &(dyn Fn(&str, Vec<u32>) + Sync),
+) -> Result<Members> {
+    let mut nodes: Vec<(String, NodeId, u32)> = Vec::new();
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        let node = octree.node(id);
+        if node.num_points > 0 {
+            nodes.push((octree.node_name(id), id, node.num_points));
+        }
+        stack.extend(octree.try_children(id)?);
+    }
+    let (first, rest): (Vec<_>, Vec<_>) = nodes
+        .into_iter()
+        .partition(|(name, _, _)| order.contains(name));
+    let total = first
+        .iter()
+        .chain(&rest)
+        .map(|node| u64::from(node.2))
+        .sum();
+    let done = AtomicU64::new(0);
+    let visible = spec.visible.iter().copied().collect::<HashSet<_>>();
+    let mut members = Members::default();
+    for batch in [first, rest] {
+        let results = batch
+            .par_iter()
+            .map(|(name, id, points)| {
+                if cancel.load(Ordering::Acquire) {
+                    return Err(Error::Cancelled);
+                }
+                let data = octree.read_node(*id)?;
+                let classes = effective(name, &data);
+                let indices = select_node(spec, &visible, &data, &classes);
+                if cancel.load(Ordering::Acquire) {
+                    return Err(Error::Cancelled);
+                }
+                publish(name, indices.clone());
+                progress(
+                    done.fetch_add(u64::from(*points), Ordering::AcqRel) + u64::from(*points),
+                    total,
+                );
+                Ok((name, *points, indices))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (name, points, indices) in results {
+            members.insert(name, points, indices);
+        }
+    }
+    Ok(members)
+}

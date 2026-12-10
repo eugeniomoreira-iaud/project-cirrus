@@ -28,6 +28,7 @@ fn packing_preserves_record_indices_and_normalizes_rgb() {
         normals: None,
         classification: None,
         extras: Vec::new(),
+        class_override: None,
     };
 
     let packed = pack_node(&data);
@@ -463,6 +464,39 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     let (pixels, _) = frame(&mut engine)?;
     assert_eq!(at(&pixels, LEFT), background, "class 2 is hidden");
     assert_eq!(at(&pixels, RIGHT), [0, 255, 0], "class 6 is drawn");
+
+    // class_overlay_and_reload_recolour_resident_nodes: edit layers reach the
+    // GPU through the overlay, applied when a node is read again.
+    wide[2] = ClassStyle {
+        color: [255, 0, 0],
+        visible: true,
+    };
+    wide[280].color = [0, 0, 255];
+    engine.set_class_styles(&wide);
+    engine.set_class_overlay(
+        cloud.key,
+        Some(Arc::new(|name: &str, data: &NodeData| {
+            (name == "r").then(|| vec![280; data.len()])
+        })),
+    );
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(
+        at(&pixels, LEFT),
+        [255, 0, 0],
+        "resident nodes keep classes"
+    );
+    engine.reload_nodes(cloud.key, &["r".to_string()]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let (pixels, _) = frame(&mut engine)?;
+        if at(&pixels, LEFT) == [0, 0, 255] && at(&pixels, RIGHT) == [0, 0, 255] {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("overlay never applied: {:?}", engine.stats()));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
     Ok(())
 }
 

@@ -2,7 +2,7 @@ use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -59,6 +59,12 @@ pub struct DecodedNode {
     pub data: NodeData,
     pub reservation: Reservation,
 }
+
+/// Class index per point of a node, by node name, or `None` to keep the
+/// source classification. Runs on the read workers.
+pub type ClassOverlay = Arc<dyn Fn(&str, &NodeData) -> Option<Vec<u32>> + Send + Sync>;
+
+pub(crate) type Overlays = Arc<RwLock<HashMap<CloudKey, ClassOverlay>>>;
 
 pub(crate) enum WorkerMessage {
     Decoded(DecodedNode),
@@ -118,6 +124,7 @@ pub(crate) struct WorkerSystem {
     pub budget: Budget,
     pub pending_loads: Arc<AtomicU32>,
     pub pending_uploads: Arc<AtomicU32>,
+    pub overlays: Overlays,
     wake: WakeNotifier,
     #[cfg(test)]
     selection_gate: Arc<Mutex<Option<Arc<SelectionPublicationGate>>>>,
@@ -141,6 +148,7 @@ impl WorkerSystem {
         let pending_loads = Arc::new(AtomicU32::new(0));
         let pending_uploads = Arc::new(AtomicU32::new(0));
         let wake = WakeNotifier::default();
+        let overlays = Overlays::default();
         #[cfg(test)]
         let selection_gate = Arc::new(Mutex::new(None));
 
@@ -152,6 +160,7 @@ impl WorkerSystem {
             let loads = Arc::clone(&pending_loads);
             let uploads = Arc::clone(&pending_uploads);
             let worker_wake = wake.clone();
+            let worker_overlays = Arc::clone(&overlays);
             handles.push(
                 thread::Builder::new()
                     .name(format!("cirrus-read-{index}"))
@@ -163,6 +172,7 @@ impl WorkerSystem {
                             loads,
                             uploads,
                             worker_wake,
+                            worker_overlays,
                         )
                     })
                     .expect("failed to spawn point reader"),
@@ -216,6 +226,7 @@ impl WorkerSystem {
             budget,
             pending_loads,
             pending_uploads,
+            overlays,
             wake,
             #[cfg(test)]
             selection_gate,
@@ -1154,6 +1165,7 @@ fn read_worker(
     pending_loads: Arc<AtomicU32>,
     pending_uploads: Arc<AtomicU32>,
     wake: WakeNotifier,
+    overlays: Overlays,
 ) {
     while !shutdown.load(Ordering::Acquire) {
         let request = requests
@@ -1165,7 +1177,14 @@ fn read_worker(
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        execute_read(job, &messages, &shutdown, &pending_uploads, &wake);
+        execute_read(
+            job,
+            &messages,
+            &shutdown,
+            &pending_uploads,
+            &wake,
+            &overlays,
+        );
         pending_loads.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -1176,6 +1195,7 @@ fn execute_read(
     shutdown: &AtomicBool,
     pending_uploads: &AtomicU32,
     wake: &WakeNotifier,
+    overlays: &Overlays,
 ) {
     if job.cancelled.load(Ordering::Acquire) || shutdown.load(Ordering::Acquire) {
         return;
@@ -1228,6 +1248,15 @@ fn execute_read(
             wake,
         );
         return;
+    }
+    let overlay = overlays
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&job.key.cloud)
+        .cloned();
+    let mut data = data;
+    if let Some(overlay) = overlay {
+        data.class_override = overlay(&job.octree.node_name(job.key.node), &data);
     }
     let ReadJob {
         key,
@@ -1406,6 +1435,7 @@ mod tests {
                 &worker_shutdown,
                 &worker_pending,
                 &WakeNotifier::default(),
+                &Overlays::default(),
             );
         });
 

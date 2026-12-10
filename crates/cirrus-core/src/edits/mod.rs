@@ -4,9 +4,11 @@
 
 mod layer;
 mod members;
+mod select;
 
 pub use layer::{
     merge_classes, read_layer, write_layer, ClassIndex, LassoGeometry, Layer, LayerKind, LayerSpec,
     PlaneGeometry,
 };
 pub use members::{Members, NodeMembers};
+pub use select::{plane_from_points, select};
