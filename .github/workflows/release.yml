@@ -1,0 +1,90 @@
+name: release
+
+# Push a tag `v<version>` matching crates/cirrus-app's version to publish
+# unsigned installers to a GitHub Release. Asset names carry the Rust target
+# so a GitHub Releases updater can pick the right one.
+on:
+  push:
+    tags: ["v*"]
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Check tag matches crate version
+        run: |
+          pkgid=$(cargo pkgid -p cirrus-app)
+          version=${pkgid##*[#@]}
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: cargo build --release --locked -p cirrus-app
+      - name: Portable zip
+        run: |
+          mkdir -p dist
+          cd target/release
+          7z a "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip" cirrus-app.exe
+      - name: Installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" "/O$PWD\dist" `
+            "/Fcirrus-$env:VERSION-x86_64-pc-windows-msvc-setup" packaging\windows\cirrus.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
+  macos:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Check tag matches crate version
+        run: |
+          pkgid=$(cargo pkgid -p cirrus-app)
+          version=${pkgid##*[#@]}
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo build --release --locked -p cirrus-app --target aarch64-apple-darwin
+      - run: cargo build --release --locked -p cirrus-app --target x86_64-apple-darwin
+      - name: Universal app bundle and dmg
+        run: |
+          app=staging/Cirrus.app
+          mkdir -p "$app/Contents/MacOS" dist
+          lipo -create -output "$app/Contents/MacOS/cirrus-app" \
+            target/aarch64-apple-darwin/release/cirrus-app \
+            target/x86_64-apple-darwin/release/cirrus-app
+          sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+          # Ad-hoc signature only (no Developer ID): Apple Silicon refuses unsigned code.
+          codesign --force --deep --sign - "$app"
+          ln -s /Applications staging/Applications
+          hdiutil create -volname Cirrus -srcfolder staging -format UDZO \
+            "dist/cirrus-$VERSION-universal-apple-darwin.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Cirrus $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

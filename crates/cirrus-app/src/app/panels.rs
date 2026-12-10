@@ -748,8 +748,21 @@ impl CirrusApp {
                     .map(ViewerEngine::stats)
                     .unwrap_or_default();
                 ui.small(render_counters(stats, self.scene.limits));
-                if self.dev_log.is_some() {
-                    ui.small("dev log");
+                if icon_button(ui, true, icons::FOLDER_OPEN, "Open log folder").clicked() {
+                    if let Err(error) = crate::dev_log::open_log_dir() {
+                        self.transient_error = Some(format!("Open log folder failed: {error}"));
+                    }
+                }
+                let mut debug = self.dev_log.is_some();
+                if ui
+                    .checkbox(&mut debug, "Debug mode")
+                    .on_hover_text("Record a usage log for each session; kept across restarts")
+                    .changed()
+                {
+                    self.set_debug_mode(debug);
+                    if debug {
+                        self.log_startup();
+                    }
                 }
             });
         });

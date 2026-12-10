@@ -1,10 +1,11 @@
 //! `--dev-log`: a JSON Lines record of events and per-frame timings for
 //! finding bottlenecks. See section 11 of the performance tiers spec.
+//! Debug mode writes the same log to the per-user log folder instead.
 
-use std::fs::File;
-use std::io::{BufWriter, Write};
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -21,6 +22,73 @@ impl DevLog {
     pub fn create(path: &Path) -> std::io::Result<Self> {
         Ok(Self::new(BufWriter::new(File::create(path)?)))
     }
+
+    /// A new log in the log folder, named after the session's start time.
+    pub fn create_session() -> io::Result<Self> {
+        let dir = log_dir()?;
+        fs::create_dir_all(&dir)?;
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        Self::create(&dir.join(format!("cirrus-{millis}.jsonl")))
+    }
+}
+
+/// Per-user data folder: `%LOCALAPPDATA%\Cirrus`,
+/// `~/Library/Application Support/Cirrus` or `~/.local/share/Cirrus`.
+fn data_dir() -> io::Result<PathBuf> {
+    let var = |name| std::env::var_os(name).map(PathBuf::from);
+    let base = if cfg!(windows) {
+        var("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library/Application Support"))
+    } else {
+        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
+    };
+    base.map(|base| base.join("Cirrus"))
+        .ok_or_else(|| io::Error::other("no per-user data folder"))
+}
+
+pub fn log_dir() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("logs"))
+}
+
+/// Debug mode persists as the presence of this empty file.
+fn debug_marker() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("debug-mode"))
+}
+
+pub fn debug_mode() -> bool {
+    debug_marker().is_ok_and(|marker| marker.exists())
+}
+
+pub fn set_debug_mode(on: bool) -> io::Result<()> {
+    let marker = debug_marker()?;
+    if on {
+        fs::create_dir_all(data_dir()?)?;
+        return fs::write(marker, b"");
+    }
+    match fs::remove_file(marker) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+pub fn open_log_dir() -> io::Result<()> {
+    let dir = log_dir()?;
+    fs::create_dir_all(&dir)?;
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(dir)
+        .spawn()
+        .map(drop)
 }
 
 impl<W: Write> DevLog<W> {
@@ -34,13 +102,15 @@ impl<W: Write> DevLog<W> {
         }
     }
 
-    /// Writes `{"t": .., "event": kind, ..fields}`.
+    /// Writes `{"t": .., "event": kind, ..fields}` and flushes, so events
+    /// survive a crash.
     pub fn event(&mut self, kind: &str, fields: Value) -> std::io::Result<()> {
         let mut record = json!({ "t": self.elapsed(), "event": kind });
         if let (Value::Object(record), Value::Object(fields)) = (&mut record, fields) {
             record.extend(fields);
         }
-        self.write(&record)
+        self.write(&record)?;
+        self.out.flush()
     }
 
     /// Writes one frame record. `begin` is when the frame's update started;
