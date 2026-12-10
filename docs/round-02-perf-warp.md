@@ -129,10 +129,10 @@ Findings:
   nothing. Present pacing is ruled out.
 - The cost grows with window area and sits outside Cirrus code: egui's
   full-window composite and swapchain present on WARP.
-- This machine is used through Remote Desktop (session `RDP-Tcp#0`). Remote
-  Desktop hides the physical GPU and forces WARP, and every presented frame is
-  remoted. The Low-tier numbers in this report describe Remote Desktop, not
-  the laptop's hardware.
+- This machine is a QEMU virtual machine (512 GiB RAM) with no GPU, used
+  through Remote Desktop (session `RDP-Tcp#0`). WARP is the only adapter, and
+  every presented frame is remoted. The Low-tier numbers in this report
+  describe this VM, not the RTX 4050 laptop used for earlier GPU evidence.
 
 ## Suggested next steps
 
