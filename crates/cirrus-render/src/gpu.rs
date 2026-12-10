@@ -70,7 +70,7 @@ impl FrameUploadBudget {
     }
 
     fn charge_uniform(&mut self, bytes: u64) -> bool {
-        if !self.time_available() || bytes > self.bytes().saturating_sub(self.uploaded_bytes) {
+        if bytes > self.bytes().saturating_sub(self.uploaded_bytes) {
             return false;
         }
         self.uploaded_bytes += bytes;
@@ -2626,15 +2626,8 @@ mod tests {
                 continue;
             }
             if state.resident_keys() == vec![key] {
-                let pixels = submit_and_read_pixels(&device, &queue, &mut state, encoder)?;
-                // A 2 ms frame that spent its time uploading skips the uniform
-                // write and draws nothing; the next frame must draw the node.
-                if pixel(&pixels, 32, 32) != pixel(&pixels, 0, 0) || frames == 256 {
-                    final_pixels = pixels;
-                    break;
-                }
-                state.drain_completions();
-                continue;
+                final_pixels = submit_and_read_pixels(&device, &queue, &mut state, encoder)?;
+                break;
             }
             queue.submit([encoder.finish()]);
             state.after_submit(&queue);
