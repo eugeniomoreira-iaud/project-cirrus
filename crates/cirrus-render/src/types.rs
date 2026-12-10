@@ -66,6 +66,8 @@ pub struct ClassStyle {
     /// Gamma-encoded display/sRGB bytes.
     pub color: [u8; 3],
     pub visible: bool,
+    /// Drawn in its class colour in every colour mode. Ignored when hidden.
+    pub highlight: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -240,6 +240,7 @@ impl ClassTable {
             ClassStyle {
                 color: GREY,
                 visible: true,
+                highlight: false,
             };
             len
         ];
@@ -247,6 +248,7 @@ impl ClassTable {
             styles[entry.index as usize] = ClassStyle {
                 color: entry.color,
                 visible: entry.visible,
+                highlight: false,
             };
         }
         styles[0] = styles[usize::from(UNCLASSIFIED)];
@@ -315,7 +317,8 @@ mod tests {
             styles[200],
             ClassStyle {
                 color: GREY,
-                visible: true
+                visible: true,
+                highlight: false
             }
         );
     }

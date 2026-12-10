@@ -365,6 +365,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     let mut styles = [ClassStyle {
         color: [170; 3],
         visible: true,
+        highlight: false,
     }; 256];
     styles[2].color = [255, 0, 0];
     styles[6].color = [0, 255, 0];
@@ -419,6 +420,16 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     let (pixels, _) = frame(&mut engine)?;
     assert_ne!(at(&pixels, LEFT), background);
     assert_eq!(at(&pixels, RIGHT), background, "hidden in every mode");
+    let rgb_left = at(&pixels, LEFT);
+    styles[6].visible = true;
+    styles[6].highlight = true;
+    engine.set_class_styles(&styles);
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(at(&pixels, RIGHT), [0, 255, 0], "highlight overrides Rgb");
+    assert_eq!(at(&pixels, LEFT), rgb_left, "other classes keep Rgb");
+    styles[6].visible = false;
+    styles[6].highlight = false;
+    engine.set_class_styles(&styles);
 
     let pick = |engine: &mut ViewerEngine, request, world: [f64; 3]| {
         let index = pixel_of(world) / 4;
@@ -455,6 +466,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
         ClassStyle {
             color: [170; 3],
             visible: true,
+            highlight: false,
         };
         300
     ];
@@ -470,6 +482,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     wide[2] = ClassStyle {
         color: [255, 0, 0],
         visible: true,
+        highlight: false,
     };
     wide[280].color = [0, 0, 255];
     engine.set_class_styles(&wide);

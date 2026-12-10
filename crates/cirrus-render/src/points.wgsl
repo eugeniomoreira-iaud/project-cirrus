@@ -98,7 +98,7 @@ fn vertex_main(
         encoded_color = elevation_gradient(elevation);
     }
     let class_style = palette[class_index];
-    if uniforms.flags.x == 4u {
+    if uniforms.flags.x == 4u || (class_style >> 24u) == 2u {
         encoded_color = vec3<f32>(
             f32(class_style & 0xffu),
             f32((class_style >> 8u) & 0xffu),

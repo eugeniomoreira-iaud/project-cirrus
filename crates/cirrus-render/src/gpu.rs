@@ -2008,12 +2008,18 @@ fn create_uniform_bind_group(
 const DEFAULT_CLASS_STYLE: ClassStyle = ClassStyle {
     color: [170; 3],
     visible: true,
+    highlight: false,
 };
 
-/// `0xVVBBGGRR`: the visible flag sits in the top byte.
+/// `0xVVBBGGRR`: the top byte is 0 hidden, 1 visible, 2 visible and highlighted.
 fn pack_class_style(style: ClassStyle) -> u32 {
     let [r, g, b] = style.color;
-    u32::from(style.visible) << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
+    let top = if style.visible {
+        1 + u32::from(style.highlight)
+    } else {
+        0
+    };
+    top << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
 }
 
 fn align_up(value: u64, alignment: u64) -> u64 {
@@ -2157,20 +2163,35 @@ pub(crate) fn elevation_range_relative(
 #[cfg(test)]
 mod tests {
     use super::{
-        admit_node, elevation_range_relative, staging_records, AdmissionError, CloudMetadata,
-        GpuState, NodeAdmission,
+        admit_node, elevation_range_relative, pack_class_style, staging_records, AdmissionError,
+        CloudMetadata, GpuState, NodeAdmission,
     };
     use crate::budget::Budget;
     use crate::streaming::DecodedNode;
     use crate::{
-        Camera, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
-        RenderLimits, Transform,
+        Camera, ClassStyle, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey,
+        Projection, RenderLimits, Transform,
     };
     use cirrus_core::{NodeData, NodeId};
     use glam::{DQuat, DVec3};
     use std::collections::HashMap;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
+
+    #[test]
+    fn pack_class_style_marks_highlight() {
+        let top = |visible, highlight| {
+            let style = ClassStyle {
+                color: [1, 2, 3],
+                visible,
+                highlight,
+            };
+            pack_class_style(style) >> 24
+        };
+        assert_eq!(top(true, false), 1);
+        assert_eq!(top(true, true), 2);
+        assert_eq!(top(false, true), 0);
+    }
 
     #[test]
     fn elevation_range_keeps_local_gradient_at_large_global_offset() {
