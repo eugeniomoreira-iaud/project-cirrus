@@ -155,6 +155,9 @@ pub fn select_nodes(
         }
     }
 
+    // Nodes drawn whole by the greedy pass, as (key, error, points). Roots
+    // drawn by quota are fixed and stay out of the blend.
+    let mut explored = Vec::new();
     while remaining > 0 {
         let Some(candidate) = heap.pop() else {
             break;
@@ -167,11 +170,15 @@ pub fn select_nodes(
         };
 
         if candidate.drawn < node.points {
-            let count = u64::from(node.points - candidate.drawn).min(remaining) as u32;
-            *draws.entry(node.key).or_default() += count;
-            remaining -= u64::from(count);
-            if candidate.drawn + count < node.points {
-                continue;
+            let needed = u64::from(node.points - candidate.drawn);
+            if needed > remaining {
+                heap.push(candidate);
+                break;
+            }
+            *draws.entry(node.key).or_default() += needed as u32;
+            remaining -= needed;
+            if candidate.drawn == 0 {
+                explored.push((node.key, candidate.error, node.points));
             }
         }
 
@@ -192,6 +199,31 @@ pub fn select_nodes(
         }
     }
 
+    // The budget ran out with nodes still queued: trade the whole-node cut
+    // for a smooth blend over everything explored.
+    if !heap.is_empty() {
+        let pool = remaining
+            + explored
+                .iter()
+                .map(|&(_, _, points)| u64::from(points))
+                .sum::<u64>();
+        explored.extend(heap.into_iter().filter_map(|queued| {
+            let node = by_key.get(&queued.key)?;
+            (queued.drawn == 0 && node.points > 0).then_some((
+                queued.key,
+                queued.error,
+                node.points,
+            ))
+        }));
+        for (key, count) in blend_counts(&explored, pool) {
+            if count == 0 {
+                draws.remove(&key);
+            } else {
+                draws.insert(key, count);
+            }
+        }
+    }
+
     let mut selected = draws
         .into_iter()
         .map(|(key, count)| DrawNode { key, count })
@@ -204,6 +236,55 @@ pub fn select_nodes(
         )
     });
     selected
+}
+
+/// Share of a node's points drawn for a target on-screen spacing `target`
+/// (pixels), given the node's projected spacing `error`. A node at or above
+/// the target draws whole; below it, the fraction rises smoothly from 0 at
+/// half the target so that the node plus its whole parent give the target
+/// density: a level adds three times its parent's points on a surface.
+fn blend_fraction(error: f64, target: f64) -> f64 {
+    (((2.0 * error / target).powi(2) - 1.0) / 3.0).clamp(0.0, 1.0)
+}
+
+/// Per-node counts, as (key, count), for the smallest target spacing whose
+/// blended total fits `budget`. `nodes` are (key, error, points) and must hold
+/// every node within one level of the result: all whole-drawn nodes and their
+/// queued children. A child's error is at most half its parent's, so a node
+/// drawn in part always has a whole parent.
+pub(crate) fn blend_counts(nodes: &[(NodeKey, f64, u32)], budget: u64) -> Vec<(NodeKey, u32)> {
+    let counts = |target: f64| {
+        nodes.iter().map(move |&(key, error, points)| {
+            (
+                key,
+                (f64::from(points) * blend_fraction(error, target)) as u32,
+            )
+        })
+    };
+    let total = |target: f64| {
+        counts(target)
+            .map(|(_, count)| u64::from(count))
+            .sum::<u64>()
+    };
+    let largest = nodes.iter().map(|&(_, error, _)| error).fold(0.0, f64::max);
+    if largest <= 0.0 {
+        return counts(1.0).collect();
+    }
+    // Bisect on a log scale between a target that draws nothing and one so
+    // small that everything is whole.
+    let (mut fits, mut over) = (largest * 2.0, largest * 1e-12);
+    if total(over) <= budget {
+        return counts(over).collect();
+    }
+    for _ in 0..64 {
+        let middle = (fits * over).sqrt();
+        if total(middle) <= budget {
+            fits = middle;
+        } else {
+            over = middle;
+        }
+    }
+    counts(fits).collect()
 }
 
 fn allocate_quotas(clouds: &mut [VisibleCloud<'_>], budget: u64) {
@@ -281,10 +362,17 @@ fn projected_metrics(
     } else {
         f64::from(viewport[0]) * f64::from(viewport[1])
     };
-    let center = corners.iter().copied().sum::<DVec3>() / 8.0;
+    // Corners are camera relative, so the eye is the origin. Measure to the
+    // nearest point of the node's box, not its center, so a large node that
+    // reaches toward the eye refines as densely as small nodes beside it.
+    let low = corners.iter().copied().fold(DVec3::INFINITY, DVec3::min);
+    let high = corners
+        .iter()
+        .copied()
+        .fold(DVec3::NEG_INFINITY, DVec3::max);
     let error = match camera.projection {
         Projection::Perspective => {
-            let distance = center.length().max(1e-9);
+            let distance = DVec3::ZERO.clamp(low, high).length().max(1e-9);
             node.spacing.max(0.0) * f64::from(viewport[1])
                 / (2.0 * (camera.vertical_fov * 0.5).tan().abs().max(1e-9) * distance)
         }
@@ -341,4 +429,47 @@ fn outside_frustum(corners: &[DVec4; 8]) -> bool {
         |point: &DVec4| point.z > point.w,
     ];
     outside.iter().any(|plane| corners.iter().all(plane))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cirrus_core::NodeId;
+
+    fn key(node: u32) -> NodeKey {
+        NodeKey {
+            cloud: crate::CloudKey {
+                id: 1,
+                generation: 1,
+            },
+            node: NodeId(node),
+        }
+    }
+
+    #[test]
+    fn blend_fits_the_budget_and_never_favors_a_coarser_on_screen_node_less() {
+        let nodes = [
+            (key(1), 10.0, 100),
+            (key(2), 5.0, 100),
+            (key(3), 4.0, 100),
+            (key(4), 2.4, 100),
+        ];
+        for budget in [0, 50, 150, 250, 400] {
+            let counts = blend_counts(&nodes, budget);
+            let total = counts.iter().map(|&(_, c)| u64::from(c)).sum::<u64>();
+            assert!(total <= budget, "budget {budget}: {total}");
+            assert!(
+                counts.windows(2).all(|pair| pair[0].1 >= pair[1].1),
+                "budget {budget}: {counts:?}"
+            );
+        }
+        assert!(blend_counts(&nodes, 400).iter().all(|&(_, c)| c == 100));
+    }
+
+    #[test]
+    fn blend_fraction_is_whole_at_the_target_and_empty_at_half() {
+        assert_eq!(blend_fraction(8.0, 8.0), 1.0);
+        assert_eq!(blend_fraction(4.0, 8.0), 0.0);
+        assert!((blend_fraction(6.0, 8.0) - 5.0 / 12.0).abs() < 1e-12);
+    }
 }

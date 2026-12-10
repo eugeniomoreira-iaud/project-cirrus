@@ -12,9 +12,11 @@ pub const SETTLE: Duration = Duration::from_millis(250);
 pub const MOVING_TARGET: Duration = Duration::from_millis(33);
 /// The moving cap never drops below this many points.
 pub const MIN_MOVING_CAP: u64 = 20_000;
-/// GPU bytes allowed per budgeted point: a 36-byte point plus headroom for
-/// staging and uniforms, so the budget fits the tier's GPU memory.
-const GPU_BYTES_PER_POINT: u64 = 44;
+/// GPU bytes allowed per budgeted point. A point is 36 bytes, but nodes are
+/// resident whole while the blend draws only part of the next band, and the
+/// LRU keeps recent nodes plus staging: the --dev-log measured 90 to 124 bytes
+/// per selected point. 128 keeps the budget inside the tier's GPU memory.
+const GPU_BYTES_PER_POINT: u64 = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -24,6 +26,8 @@ pub enum Tier {
     Low,
 }
 
+const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
 impl Tier {
     pub const ALL: [Tier; 3] = [Tier::High, Tier::Medium, Tier::Low];
 
@@ -32,6 +36,9 @@ impl Tier {
     pub fn detect(device: wgpu::DeviceType) -> Self {
         match device {
             wgpu::DeviceType::DiscreteGpu => Tier::High,
+            // Apple Silicon GPUs report as integrated but share fast unified
+            // memory sized like a dedicated GPU's, so they start High.
+            wgpu::DeviceType::IntegratedGpu if APPLE_SILICON => Tier::High,
             wgpu::DeviceType::IntegratedGpu => Tier::Medium,
             wgpu::DeviceType::Cpu | wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Other => {
                 Tier::Low
@@ -110,6 +117,8 @@ pub struct Performance {
     last_motion: Option<Instant>,
     /// Begin of the previous frame and whether it was interacting.
     last_frame: Option<(Instant, bool)>,
+    /// Smoothed interval between interacting frames, in seconds.
+    interval: Option<f64>,
 }
 
 impl Performance {
@@ -134,6 +143,7 @@ impl Performance {
             moving: (budget as f64 * detected.motion_fraction()) as u64,
             last_motion: None,
             last_frame: None,
+            interval: None,
         }
     }
 
@@ -178,7 +188,10 @@ impl Performance {
 
     /// Records a frame that began at `begin`. Between two interacting frames
     /// the interval measures a frame drawn at the moving cap, so the cap grows
-    /// when that frame beat `MOVING_TARGET` and shrinks when it missed.
+    /// when frames beat `MOVING_TARGET` and shrinks when they miss. Intervals
+    /// also carry input-event timing (8 to 50 ms on macOS while orbiting), so
+    /// they are smoothed and a dead band ignores small misses: a cap that
+    /// jumped every frame made the drawn set flicker.
     pub fn record_frame(&mut self, begin: Instant, interacting: bool) {
         if interacting {
             self.last_motion = Some(begin);
@@ -186,9 +199,14 @@ impl Performance {
         if let Some((previous, true)) = self.last_frame {
             if interacting {
                 let interval = begin.saturating_duration_since(previous).as_secs_f64();
-                let ratio = (MOVING_TARGET.as_secs_f64() / interval.max(1e-6)).clamp(0.7, 1.2);
-                let cap = (self.moving_cap() as f64 * ratio) as u64;
-                self.moving = cap.clamp(MIN_MOVING_CAP, self.budget.max(MIN_MOVING_CAP));
+                let smoothed =
+                    0.8 * self.interval.unwrap_or(MOVING_TARGET.as_secs_f64()) + 0.2 * interval;
+                self.interval = Some(smoothed);
+                let ratio = MOVING_TARGET.as_secs_f64() / smoothed.max(1e-6);
+                if !(0.85..=1.15).contains(&ratio) {
+                    let cap = (self.moving_cap() as f64 * ratio.clamp(0.9, 1.1)) as u64;
+                    self.moving = cap.clamp(MIN_MOVING_CAP, self.budget.max(MIN_MOVING_CAP));
+                }
             }
         }
         self.last_frame = Some((begin, interacting));
@@ -221,7 +239,14 @@ mod tests {
         use wgpu::DeviceType::*;
         let cases = [
             (DiscreteGpu, Tier::High),
-            (IntegratedGpu, Tier::Medium),
+            (
+                IntegratedGpu,
+                if APPLE_SILICON {
+                    Tier::High
+                } else {
+                    Tier::Medium
+                },
+            ),
             (Cpu, Tier::Low),
             (VirtualGpu, Tier::Low),
             (Other, Tier::Low),
@@ -276,7 +301,7 @@ mod tests {
             "first frame has no interval"
         );
         drag(&mut performance, Duration::from_millis(100), 1);
-        assert_eq!(performance.moving_cap(), (start as f64 * 0.7) as u64);
+        assert_eq!(performance.moving_cap(), (start as f64 * 0.9) as u64);
         drag(&mut performance, Duration::from_millis(400), 50);
         assert_eq!(
             performance.moving_cap(),
@@ -302,7 +327,27 @@ mod tests {
             (performance.budget, performance.moving_cap()),
             (250_000, 62_500)
         );
-        assert_eq!(Tier::Low.max_budget(), 128 * MIB / 44);
+        assert_eq!(Tier::Low.max_budget(), 128 * MIB / 128);
+    }
+
+    #[test]
+    fn moving_cap_holds_steady_under_jittery_event_intervals() {
+        let mut performance = Performance::new(Some(wgpu::DeviceType::DiscreteGpu));
+        let start = performance.moving_cap();
+        let mut t = Instant::now();
+        let mut previous = start;
+        // Orbiting on macOS: intervals alternate 8 and 50 ms, mean 29 ms.
+        for frame in 0..200 {
+            t += Duration::from_millis(if frame % 2 == 0 { 8 } else { 50 });
+            performance.record_frame(t, true);
+            let cap = performance.moving_cap();
+            assert!(cap >= start, "frame {frame}: {cap} below {start}");
+            assert!(
+                cap as f64 <= previous as f64 * 1.1 + 1.0,
+                "frame {frame}: {previous} to {cap}"
+            );
+            previous = cap;
+        }
     }
 
     #[test]

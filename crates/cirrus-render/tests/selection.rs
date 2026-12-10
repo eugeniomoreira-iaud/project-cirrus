@@ -159,3 +159,89 @@ fn global_bounds_are_normalized_by_metadata_offset_before_transform() {
 
     assert_eq!(selected.iter().map(|node| node.count).sum::<u32>(), 4);
 }
+
+#[test]
+fn tiles_at_equal_on_screen_spacing_draw_the_same_share_at_the_budget_cut() {
+    let mut small = snapshot(1, 1, 40, Vec::new());
+    small.spacing = 0.5;
+    let mut large = snapshot(1, 2, 80, Vec::new());
+    large.spacing = 0.5;
+    let root = snapshot(1, 0, 1, vec![small.key, large.key]);
+    let camera = Camera::fit(
+        Aabb::new([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]),
+        1920.0 / 1080.0,
+    );
+
+    let selected = select_nodes(
+        &[root.clone(), small.clone(), large.clone()],
+        &[view(1)],
+        &camera,
+        [1920, 1080],
+        61,
+    );
+    let count = |key| {
+        selected
+            .iter()
+            .find(|node| node.key == key)
+            .map_or(0, |node| node.count)
+    };
+
+    assert_eq!(count(root.key), 1);
+    assert!(
+        selected
+            .iter()
+            .map(|node| u64::from(node.count))
+            .sum::<u64>()
+            <= 61
+    );
+    // Before the blend the cut drew one tile whole and the other not at all.
+    assert!(count(small.key) > 0 && count(small.key) < 40);
+    assert!(count(large.key) > 0 && count(large.key) < 80);
+    assert!(count(large.key).abs_diff(2 * count(small.key)) <= 1);
+}
+
+#[test]
+fn refinement_follows_the_nearest_part_of_a_node_not_its_center() {
+    let camera = Camera::fit(
+        Aabb::new([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]),
+        1920.0 / 1080.0,
+    );
+    let eye = camera.origin();
+    let forward = (camera.target - eye).normalize();
+    let d = camera.distance;
+    let cube = |center: DVec3, half: f64| {
+        Aabb::new(
+            (center - DVec3::splat(half)).to_array(),
+            (center + DVec3::splat(half)).to_array(),
+        )
+    };
+    // The large node reaches back to the eye, but its center is far away.
+    let large_bounds = cube(eye + forward * 5.0 * d, 4.5 * d);
+    // The small node is nearer by center, farther by nearest face.
+    let small_bounds = cube(eye + forward * 1.5 * d, 0.1 * d);
+
+    let mut large_child = snapshot(1, 3, 10, Vec::new());
+    large_child.bounds = large_bounds;
+    large_child.spacing = 0.5;
+    let mut small_child = snapshot(1, 4, 10, Vec::new());
+    small_child.bounds = small_bounds;
+    small_child.spacing = 0.5;
+    let mut large = snapshot(1, 1, 1, vec![large_child.key]);
+    large.bounds = large_bounds;
+    let mut small = snapshot(1, 2, 1, vec![small_child.key]);
+    small.bounds = small_bounds;
+    let mut root = snapshot(1, 0, 1, vec![large.key, small.key]);
+    root.bounds = cube(eye + forward * 5.0 * d, 5.0 * d);
+    root.spacing = 2.0;
+
+    let selected = select_nodes(
+        &[root, large, small, large_child.clone(), small_child.clone()],
+        &[view(1)],
+        &camera,
+        [1920, 1080],
+        13,
+    );
+
+    assert!(selected.iter().any(|node| node.key == large_child.key));
+    assert!(!selected.iter().any(|node| node.key == small_child.key));
+}

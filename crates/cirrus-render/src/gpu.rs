@@ -22,6 +22,9 @@ const PALETTE_BYTES: u64 = 256 * 4;
 const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
 const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const FRAME_UPLOAD_MILLIS: u128 = 2;
+/// Staging room kept free for an upload in flight: one full copy chunk.
+const UPLOAD_CHUNK_RECORDS: usize = 4_096;
+const UPLOAD_CHUNK_BYTES: u64 = UPLOAD_CHUNK_RECORDS as u64 * POINT_BYTES;
 const COMPLETION_DRAIN_RESOURCES: usize = 8;
 const COMPLETION_DRAIN_BYTES: u64 = 8 * 1024 * 1024;
 const PICKS_IN_FLIGHT: usize = 2;
@@ -194,6 +197,9 @@ const _: () = assert!(std::mem::size_of::<Uniforms>() == 256);
 struct ResidentNode {
     buffer: wgpu::Buffer,
     count: u32,
+    /// The decoded node while only a share of it is uploaded, so the share
+    /// can grow without a reload.
+    partial: Option<Arc<DecodedNode>>,
     bytes: u64,
     reservation: Reservation,
     last_used: u64,
@@ -203,6 +209,8 @@ struct UploadNode {
     decoded: Arc<DecodedNode>,
     buffer: wgpu::Buffer,
     reservation: Reservation,
+    /// Slots uploaded: the node's share, at most its record count.
+    len: usize,
     next_record: usize,
     bytes: u64,
     staging_reserve: u64,
@@ -252,6 +260,7 @@ impl Drop for CompletionCharge {
 enum SubmissionResource {
     Staging {
         _buffer: wgpu::Buffer,
+        _staged: CompletionCharge,
         _gpu: Reservation,
         _cpu: Reservation,
         _decoded: Arc<DecodedNode>,
@@ -421,12 +430,16 @@ pub(crate) struct GpuState {
     cpu_limit: u64,
     max_buffer_size: u64,
     residents: HashMap<NodeKey, ResidentNode>,
+    /// Points the selection wants drawn per node, set each frame.
+    wanted: HashMap<NodeKey, u32>,
     pending: VecDeque<Arc<DecodedNode>>,
     upload: Option<UploadNode>,
     metadata: HashMap<CloudKey, CloudMetadata>,
     metadata_revision: u64,
     submission_resources: Vec<SubmissionResource>,
     retired_bytes: Arc<AtomicU64>,
+    /// Point staging bytes still charged to the GPU budget.
+    staging_bytes: Arc<AtomicU64>,
     viewport_bytes: Arc<AtomicU64>,
     completion_callbacks: Arc<AtomicU32>,
     completion_queue: Arc<CompletionQueue>,
@@ -653,12 +666,14 @@ impl GpuState {
             cpu_limit: limits.cpu_bytes,
             max_buffer_size: device.limits().max_buffer_size,
             residents: HashMap::new(),
+            wanted: HashMap::new(),
             pending: VecDeque::new(),
             upload: None,
             metadata: HashMap::new(),
             metadata_revision: 0,
             submission_resources: Vec::new(),
             retired_bytes: Arc::new(AtomicU64::new(0)),
+            staging_bytes: Arc::new(AtomicU64::new(0)),
             viewport_bytes: Arc::new(AtomicU64::new(0)),
             completion_callbacks: Arc::new(AtomicU32::new(0)),
             completion_queue: Arc::new(CompletionQueue::default()),
@@ -693,10 +708,43 @@ impl GpuState {
         self.metadata_revision = self.metadata_revision.wrapping_add(1).max(1);
     }
 
+    /// Slots to upload for `key` with `len` records: its wanted share.
+    fn share(&self, key: NodeKey, len: usize) -> usize {
+        self.wanted
+            .get(&key)
+            .map_or(len, |&wanted| upload_share(wanted, len))
+    }
+
+    /// Whether `key` is missing, or resident in part with a share smaller
+    /// than the selection now wants.
+    fn needs_upload(&self, key: NodeKey) -> bool {
+        self.residents.get(&key).is_none_or(|resident| {
+            resident.partial.as_ref().is_some_and(|decoded| {
+                self.share(key, decoded.data.len()) > resident.count as usize
+            })
+        })
+    }
+
+    /// Records the selection's wanted counts and queues partial residents
+    /// whose share they outgrew; the old buffer draws until the new one lands.
+    pub(crate) fn set_wanted(&mut self, wanted: HashMap<NodeKey, u32>) {
+        self.wanted = wanted;
+        let outgrown = self
+            .residents
+            .iter()
+            .filter_map(|(key, resident)| {
+                resident.partial.clone().filter(|_| self.needs_upload(*key))
+            })
+            .collect::<Vec<_>>();
+        if !outgrown.is_empty() {
+            self.enqueue(outgrown);
+        }
+    }
+
     pub(crate) fn enqueue(&mut self, decoded: Vec<Arc<DecodedNode>>) {
         for node in decoded {
             let key = node.key;
-            if !self.residents.contains_key(&key)
+            if self.needs_upload(key)
                 && self
                     .upload
                     .as_ref()
@@ -789,12 +837,22 @@ impl GpuState {
         if self.upload.is_none() {
             self.start_next_upload(device, cpu_budget, reserved_staging, &mut result);
         }
+        if let Some(upload) = &self.upload {
+            // Residents can fill the budget after the destination buffer was
+            // admitted; the copies into it still need room of their own.
+            let remaining = (upload.len - upload.next_record) as u64 * POINT_BYTES;
+            let needed = upload
+                .staging_reserve
+                .max(reserved_staging)
+                .saturating_add(remaining.min(UPLOAD_CHUNK_BYTES));
+            self.make_room(needed, &mut result);
+        }
 
         while self.upload.is_some() && frame_budget.time_available() {
             let (remaining, decoded, staging_reserve) = {
                 let upload = self.upload.as_ref().unwrap();
                 (
-                    upload.decoded.data.len() - upload.next_record,
+                    upload.len - upload.next_record,
                     Arc::clone(&upload.decoded),
                     upload.staging_reserve.max(reserved_staging),
                 )
@@ -805,7 +863,7 @@ impl GpuState {
                 self.gpu_budget.available().saturating_sub(staging_reserve),
             )
             .min((frame_budget.point_bytes_available(staging_reserve) / POINT_BYTES) as usize)
-            .min(4_096);
+            .min(UPLOAD_CHUNK_RECORDS);
             if records == 0 {
                 if cpu_budget.available() < POINT_BYTES.saturating_add(staging_reserve) {
                     self.release_pending_for_cpu(&mut result);
@@ -846,20 +904,26 @@ impl GpuState {
             frame_budget.uploaded_bytes += bytes;
             self.submission_resources.push(SubmissionResource::Staging {
                 _buffer: staging,
+                _staged: CompletionCharge::new(&self.staging_bytes, bytes),
                 _gpu: gpu_reservation,
                 _cpu: cpu_reservation,
                 _decoded: decoded,
             });
 
-            if end == upload.decoded.data.len() {
+            if end == upload.len {
                 let upload = self.upload.take().unwrap();
                 let key = upload.decoded.key;
-                let count = u32::try_from(upload.decoded.data.len()).unwrap_or(u32::MAX);
+                let count = u32::try_from(upload.len).unwrap_or(u32::MAX);
+                let partial =
+                    (upload.len < upload.decoded.data.len()).then(|| Arc::clone(&upload.decoded));
+                // A grown share replaces the smaller buffer that drew meanwhile.
+                self.retire_resident(key);
                 self.residents.insert(
                     key,
                     ResidentNode {
                         buffer: upload.buffer,
                         count,
+                        partial,
                         bytes: upload.bytes,
                         reservation: upload.reservation,
                         last_used: self.use_counter,
@@ -887,7 +951,16 @@ impl GpuState {
                 return;
             };
             let key = decoded.key;
-            let Some(bytes) = u64::try_from(decoded.data.len())
+            if !self.needs_upload(key) {
+                continue;
+            }
+            // The view moved on: uploading would evict nodes it does draw.
+            if !self.wanted.is_empty() && !self.wanted.contains_key(&key) {
+                result.release_decoded.push(key);
+                continue;
+            }
+            let len = self.share(key, decoded.data.len());
+            let Some(bytes) = u64::try_from(len)
                 .ok()
                 .and_then(|count| count.checked_mul(POINT_BYTES))
             else {
@@ -965,10 +1038,12 @@ impl GpuState {
                     .saturating_add(staging_reserve)
             {
                 self.pending.push_front(decoded);
-                if let Some(key) = self.least_recent_resident() {
-                    self.retire_resident(key);
-                    result.resident_changed = true;
-                }
+                self.make_room(
+                    bytes
+                        .saturating_add(bytes.min(UPLOAD_CHUNK_BYTES))
+                        .saturating_add(staging_reserve),
+                    result,
+                );
                 return;
             }
             let Some(reservation) = self.gpu_budget.reserve(bytes) else {
@@ -985,6 +1060,7 @@ impl GpuState {
                 decoded,
                 buffer,
                 reservation,
+                len,
                 next_record: 0,
                 bytes,
                 staging_reserve,
@@ -1006,6 +1082,26 @@ impl GpuState {
                 self.use_counter = self.use_counter.wrapping_add(1);
                 resident.last_used = self.use_counter;
             }
+        }
+    }
+
+    /// Retires least recent residents until `needed` bytes are free or on
+    /// their way back through the completion queue, so one frame evicts what
+    /// an upload needs and no more.
+    fn make_room(&mut self, needed: u64, result: &mut UploadResult) {
+        // ponytail: linear scan per victim; keep an ordered index if profiles show it.
+        while self
+            .gpu_budget
+            .available()
+            .saturating_add(self.retired_bytes.load(Ordering::Acquire))
+            .saturating_add(self.staging_bytes.load(Ordering::Acquire))
+            < needed
+        {
+            let Some(key) = self.least_recent_resident() else {
+                break;
+            };
+            self.retire_resident(key);
+            result.resident_changed = true;
         }
     }
 
@@ -1898,12 +1994,54 @@ pub fn pack_node(data: &NodeData) -> Vec<GpuPoint> {
     pack_node_range(data, 0, data.len())
 }
 
+/// Slots to upload for a node of `len` records when `wanted` are drawn: the
+/// wanted count rounded up to 1/8, 1/4, 1/2 or all of the node, all from 3/4
+/// up, so a share grows at most three times while the view zooms in.
+fn upload_share(wanted: u32, len: usize) -> usize {
+    let wanted = wanted as usize;
+    if wanted * 4 >= len * 3 {
+        return len;
+    }
+    [8, 4, 2]
+        .into_iter()
+        .map(|divisor| len.div_ceil(divisor))
+        .find(|&share| share >= wanted)
+        .unwrap_or(len)
+        .max(1)
+        .min(len)
+}
+
+/// Golden-ratio stride, coprime with `len`, for `spread_record`.
+fn spread_stride(len: usize) -> usize {
+    let mut stride = ((len as f64 * 0.618_033_988_749_895).round() as usize).max(1);
+    while gcd(stride, len) != 1 {
+        stride += 1;
+    }
+    stride
+}
+
+fn gcd(mut a: usize, mut b: usize) -> usize {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// Record stored at buffer `slot` of a node of `len` points. Node records are
+/// in spatial order, and selection may draw only a prefix of a node's slots,
+/// so slots walk the records by a golden-ratio stride: any prefix is an even
+/// sample of the whole node. The map is a bijection on `0..len`.
+fn spread_record(slot: usize, len: usize, stride: usize) -> usize {
+    ((slot as u128 * stride as u128) % len as u128) as usize
+}
+
 pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<GpuPoint> {
-    data.positions[start..end]
-        .iter()
-        .enumerate()
-        .map(|(relative_index, position)| {
-            let index = start + relative_index;
+    let len = data.positions.len();
+    let stride = spread_stride(len);
+    (start..end)
+        .map(|slot| {
+            let index = spread_record(slot, len, stride);
+            let position = &data.positions[index];
             let rgb = data
                 .rgb
                 .as_ref()
@@ -2034,6 +2172,42 @@ mod tests {
 
         assert!((uniforms.elevation[0] + 5.0).abs() < 0.001);
         assert_eq!(uniforms.elevation[1], 2.0);
+    }
+
+    #[test]
+    fn upload_share_rounds_up_to_an_eighth_quarter_half_or_whole() {
+        use super::upload_share;
+        assert_eq!(upload_share(100, 1_000), 125);
+        assert_eq!(upload_share(125, 1_000), 125);
+        assert_eq!(upload_share(126, 1_000), 250);
+        assert_eq!(upload_share(400, 1_000), 500);
+        assert_eq!(upload_share(600, 1_000), 1_000);
+        assert_eq!(upload_share(749, 1_000), 1_000);
+        assert_eq!(upload_share(5_000, 1_000), 1_000);
+        assert_eq!(upload_share(0, 1_000), 125);
+        assert_eq!(upload_share(1, 3), 1);
+        assert_eq!(upload_share(0, 0), 0);
+    }
+
+    #[test]
+    fn spread_record_is_a_bijection_and_any_prefix_is_an_even_sample() {
+        for len in [1, 2, 3, 10, 97, 1_000, 4_096, 20_000] {
+            let stride = super::spread_stride(len);
+            let mut seen = vec![false; len];
+            for slot in 0..len {
+                let record = super::spread_record(slot, len, stride);
+                assert!(!seen[record], "len {len}: record {record} twice");
+                seen[record] = true;
+            }
+            if len >= 1_000 {
+                // A 10 % prefix touches every tenth of the record range.
+                let mut tenths = [false; 10];
+                for slot in 0..len / 10 {
+                    tenths[super::spread_record(slot, len, stride) * 10 / len] = true;
+                }
+                assert!(tenths.iter().all(|&hit| hit), "len {len}");
+            }
+        }
     }
 
     #[test]
@@ -2541,6 +2715,139 @@ mod tests {
         assert!(state.pending_uploads() > 0);
         assert_eq!(state.drain_completions(), 1);
         assert_eq!(state.pending_uploads(), 0);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a real graphics adapter"]
+    fn real_adapter_uploads_the_wanted_share_and_grows_it() -> Result<(), String> {
+        let (_, device, queue) = device()?;
+        let view = test_view(ColorMode::Uniform([1.0, 0.0, 0.0]), 8.0);
+        let limits = RenderLimits {
+            point_budget: 1,
+            cpu_bytes: 64 << 20,
+            gpu_bytes: 64 << 20,
+        };
+        let cpu = Budget::new(limits.cpu_bytes);
+        let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
+        state.set_metadata(view.key, test_metadata([0.0, 1.0]));
+        let key = NodeKey {
+            cloud: view.key,
+            node: NodeId(0),
+        };
+        let settle = |state: &mut GpuState| -> Result<(), String> {
+            for _ in 0..16 {
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("cirrus share upload"),
+                });
+                let mut frame_budget = super::FrameUploadBudget::scaled(25);
+                state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);
+                queue.submit([encoder.finish()]);
+                state.after_submit(&queue);
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|error| error.to_string())?;
+                while state.drain_completions() > 0 {}
+                if state.pending_uploads() == 0 {
+                    return Ok(());
+                }
+            }
+            Err("uploads did not drain".into())
+        };
+
+        state.set_wanted(HashMap::from([(key, 100)]));
+        state.enqueue(vec![Arc::new(DecodedNode {
+            key,
+            data: NodeData {
+                positions: vec![[0.0; 3]; 1_000],
+                ..NodeData::default()
+            },
+            reservation: cpu.reserve(32).unwrap(),
+        })]);
+        settle(&mut state)?;
+        assert_eq!(state.residents[&key].count, 125, "an eighth is uploaded");
+        assert!(state.residents[&key].partial.is_some());
+
+        state.set_wanted(HashMap::from([(key, 110)]));
+        assert_eq!(state.pending_uploads(), 0, "still inside the share");
+
+        state.set_wanted(HashMap::from([(key, 600)]));
+        assert_eq!(state.pending_uploads(), 1, "outgrown share is queued");
+        settle(&mut state)?;
+        assert_eq!(state.residents[&key].count, 1_000, "grown whole");
+        assert!(state.residents[&key].partial.is_none());
+
+        let stale = NodeKey {
+            cloud: view.key,
+            node: NodeId(1),
+        };
+        state.enqueue(vec![Arc::new(DecodedNode {
+            key: stale,
+            data: NodeData {
+                positions: vec![[0.0; 3]; 1_000],
+                ..NodeData::default()
+            },
+            reservation: cpu.reserve(32).unwrap(),
+        })]);
+        settle(&mut state)?;
+        assert!(
+            !state.residents.contains_key(&stale),
+            "a node the selection no longer wants is not uploaded"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a real graphics adapter"]
+    fn real_adapter_upload_at_a_full_gpu_budget_drains() -> Result<(), String> {
+        let (_, device, queue) = device()?;
+        let view = test_view(ColorMode::Uniform([1.0, 0.0, 0.0]), 8.0);
+        let points = 1_000usize;
+        // The uniform buffer, ten nodes and nine records of slack: the tenth
+        // node fits, with almost nothing left for its staging copies.
+        let limits = RenderLimits {
+            point_budget: 1,
+            cpu_bytes: 64 << 20,
+            gpu_bytes: 256 + 36 * (10 * points as u64 + 9),
+        };
+        let cpu = Budget::new(limits.cpu_bytes);
+        let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
+        assert_eq!(state.uniform_stride, 256);
+        state.set_metadata(view.key, test_metadata([0.0, 1.0]));
+        for node in 0..10 {
+            state.enqueue(vec![Arc::new(DecodedNode {
+                key: NodeKey {
+                    cloud: view.key,
+                    node: NodeId(node),
+                },
+                data: NodeData {
+                    positions: vec![[0.0; 3]; points],
+                    ..NodeData::default()
+                },
+                reservation: cpu.reserve(32).unwrap(),
+            })]);
+            let mut frames = 0;
+            while state.pending_uploads() > 0 {
+                frames += 1;
+                assert!(
+                    frames <= 16,
+                    "node {node} starved: {} residents, {} bytes free",
+                    state.resident_keys().len(),
+                    limits.gpu_bytes - state.gpu_bytes()
+                );
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("cirrus full budget upload"),
+                });
+                let mut frame_budget = super::FrameUploadBudget::scaled(25);
+                state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);
+                queue.submit([encoder.finish()]);
+                state.after_submit(&queue);
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|error| error.to_string())?;
+                while state.drain_completions() > 0 {}
+            }
+        }
         Ok(())
     }
 

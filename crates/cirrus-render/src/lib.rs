@@ -16,3 +16,7 @@ pub use types::{
     ClassStyle, ClipBox, CloudKey, CloudView, ColorMode, EdlSettings, NodeKey, PickHit, PointRef,
     RenderLimits, Transform,
 };
+
+// Lets unit tests share the integration-test fixtures in `tests/common`.
+#[cfg(test)]
+extern crate self as cirrus_render;

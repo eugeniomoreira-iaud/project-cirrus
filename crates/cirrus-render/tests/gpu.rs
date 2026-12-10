@@ -296,7 +296,11 @@ fn draw_cap_changes_leave_selection_and_residency_alone() -> Result<(), String> 
     engine.set_draw_cap(8);
     for _ in 0..5 {
         let stats = frame(&mut engine)?;
-        assert_eq!(stats.drawn_points, 8, "only the root is drawn");
+        assert!(
+            (1..=8).contains(&stats.drawn_points),
+            "every node is thinned to fit the cap: {}",
+            stats.drawn_points
+        );
         assert_eq!(
             (
                 stats.visible_points,
@@ -491,4 +495,49 @@ fn read_colors(
     drop(mapped);
     buffer.unmap();
     Ok(pixels)
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn refinement_loads_past_the_roots_when_the_budget_holds_the_whole_tree() -> Result<(), String> {
+    let (_, device, queue) = real_device()?;
+    // 1 + 8 + 64 nodes of 8 points: 584 in all.
+    let fixture = common::wide_test_octree(2, 8);
+    let cloud = view(1).key;
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+        RenderLimits {
+            point_budget: 10_000,
+            cpu_bytes: 16 << 20,
+            gpu_bytes: 16 << 20,
+        },
+    );
+    engine.attach(cloud, Arc::clone(&fixture.octree));
+    engine.set_view(
+        Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0),
+        [64, 64],
+        vec![view(1)],
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("cirrus refinement frame"),
+        });
+        engine.prepare_frame(&device, &queue, &mut encoder);
+        queue.submit([encoder.finish()]);
+        engine.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        let stats = engine.stats();
+        if stats.visible_points == 584 {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("refinement stalled: {stats:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }

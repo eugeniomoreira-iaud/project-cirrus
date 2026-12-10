@@ -222,8 +222,10 @@ window, so a cap taken from the previous frame never engaged. Changes:
 - **Point budget control.** The Display panel has a "Point budget" slider
   under Performance. It sets the selection budget: the points loaded and
   drawn at rest. A tier change resets it to the tier's budget. Its maximum is
-  the tier's GPU bytes divided by 40 (a 32-byte point plus headroom), so the
-  budget never forces GPU eviction: Low 3.3 M, Medium 6.7 M, High 13.4 M.
+  the tier's GPU bytes divided by 128 (a 36-byte point, whole resident nodes
+  behind the blended draw, LRU and staging; amended by
+  [uniform-density-design.md](uniform-density-design.md)), so the budget never
+  forces GPU eviction: Low 1 M, Medium 2 M, High 4.2 M.
   Raising it does not need an engine rebuild.
 - **Adaptive moving cap.** The cap while moving starts at budget × motion
   fraction and then adapts between two consecutive interacting frames: it is

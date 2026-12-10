@@ -196,7 +196,9 @@ fn real_adapter_picks_the_nearest_visible_unclipped_record() -> Result<(), Strin
 #[test]
 #[ignore = "requires a real graphics adapter"]
 fn real_adapter_picks_only_the_drawn_prefix_of_a_partial_node() -> Result<(), String> {
-    let fixture = point_octree(&[NEAR, FAR, SIDE]);
+    // The packer spreads a node's slots over its records: with three records
+    // a two-point prefix draws records 0 and 2, so SIDE (record 1) is left out.
+    let fixture = point_octree(&[NEAR, SIDE, FAR]);
     let mut harness = Harness::new(
         Arc::clone(&fixture.octree),
         RenderLimits {
@@ -206,7 +208,7 @@ fn real_adapter_picks_only_the_drawn_prefix_of_a_partial_node() -> Result<(), St
     )?;
     harness.settle(2)?;
     let side = harness.pixel_of(SIDE, VIEWPORT);
-    assert!(harness.pick(1, side)?.is_none(), "record 2 is not drawn");
+    assert!(harness.pick(1, side)?.is_none(), "record 1 is not drawn");
     assert_record(
         harness.pick(2, harness.pixel_of(NEAR, VIEWPORT))?,
         "r",

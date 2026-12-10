@@ -196,6 +196,21 @@ frame-scaled uploads. Gate and all ignored `cirrus-render` adapter tests
 passed. A 20 s High-tier run on the drone octree loaded 2,000,000 points in
 about 6 s with pending uploads draining to 0.
 
+## Plan 06 — Uniform on-screen density
+
+File: [06-uniform-density.md](06-uniform-density.md) · spec: [uniform-density-design.md](../../specs/round-02/uniform-density-design.md)
+
+| # | Task | Status | Commit | Completed |
+|---|---|---|---|---|
+| 1 | Whole nodes, nearest-point distance, Apple Silicon tier | done | — | 2026-12-10 |
+| 2 | Smooth blend at the budget cut | done | — | 2026-12-10 |
+| 3 | Even subsets in the packer | done | — | 2026-12-10 |
+| 4 | Splat size for partial nodes | done | — | 2026-12-10 |
+| 5 | Steady motion draw cap | done | — | 2026-12-10 |
+| 6 | Uploads at a full GPU budget | done | — | 2026-12-10 |
+| 7 | Evictions keep the cloud drawn | done | — | 2026-12-10 |
+| 8 | Upload only the drawn share | done | — | 2026-12-10 |
+
 ---
 
 ## Milestones

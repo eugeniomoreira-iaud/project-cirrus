@@ -12,7 +12,7 @@ use glam::DVec3;
 use crate::budget::{decoded_charge, Budget, Reservation};
 use crate::gpu::CloudMetadata;
 use crate::picking::resolve_hit;
-use crate::selection::node_priority;
+use crate::selection::{blend_counts, node_priority};
 use crate::{select_nodes, Camera, CloudKey, CloudView, DrawNode, NodeKey, NodeSnapshot, PickHit};
 
 const REQUEST_CAPACITY: usize = 32;
@@ -101,6 +101,10 @@ pub(crate) struct ViewUpdate {
 pub(crate) struct SelectionOutput {
     pub revision: u64,
     pub nodes: Vec<DrawNode>,
+    /// Every node the selection draws, resident or not, so uploads can size
+    /// each node's share before it first lands. `nodes` keeps only the
+    /// drawable ones.
+    pub wanted: Vec<DrawNode>,
 }
 
 pub(crate) struct WorkerSystem {
@@ -341,6 +345,11 @@ struct IncrementalSelection {
     complete: HashSet<NodeKey>,
     queued: HashSet<NodeKey>,
     candidates: BinaryHeap<ScanCandidate>,
+    /// Nodes drawn whole, as (key, error, points), for the blend at the cut.
+    /// Roots drawn by the coarse pass stay out of it.
+    explored: Vec<(NodeKey, f64, u32)>,
+    /// Queued nodes the blend drew in part, still to demand from the loader.
+    band: Vec<NodeSnapshot>,
     dirty: bool,
 }
 
@@ -368,6 +377,8 @@ impl IncrementalSelection {
             complete: HashSet::new(),
             queued: HashSet::new(),
             candidates: BinaryHeap::new(),
+            explored: Vec::new(),
+            band: Vec::new(),
             dirty: true,
         };
         for root in roots {
@@ -420,10 +431,12 @@ impl IncrementalSelection {
     }
 
     fn step(&mut self, clouds: &HashMap<CloudKey, CloudState>) -> Option<NodeSnapshot> {
+        if let Some(demanded) = self.band.pop() {
+            return Some(demanded);
+        }
         if self.remaining == 0 {
-            self.candidates.clear();
             self.queued.clear();
-            return None;
+            return self.blend(clouds);
         }
         let candidate = self.candidates.pop()?;
         self.queued.remove(&candidate.key);
@@ -432,7 +445,18 @@ impl IncrementalSelection {
             .and_then(|cloud| cloud.snapshots.get(&candidate.key.node))?;
         let snapshot = snapshot.clone();
         let drawn = self.draws.get(&snapshot.key).copied().unwrap_or(0);
-        let count = u64::from(snapshot.points.saturating_sub(drawn)).min(self.remaining) as u32;
+        let needed = u64::from(snapshot.points.saturating_sub(drawn));
+        if needed > self.remaining {
+            // Whole nodes only, as in `select_nodes`: at the cut, blend.
+            self.candidates.push(candidate);
+            self.queued.clear();
+            return self.blend(clouds);
+        }
+        if drawn == 0 && needed > 0 {
+            self.explored
+                .push((snapshot.key, candidate.priority, snapshot.points));
+        }
+        let count = needed as u32;
         if count > 0 {
             *self.draws.entry(snapshot.key).or_default() += count;
             self.remaining -= u64::from(count);
@@ -444,33 +468,84 @@ impl IncrementalSelection {
         Some(snapshot)
     }
 
-    fn take_output(&mut self, clouds: &HashMap<CloudKey, CloudState>) -> Option<Vec<DrawNode>> {
+    /// Trades the whole-node cut for `blend_counts` over every explored and
+    /// queued node, then demands the queued ones it draws, one per step.
+    fn blend(&mut self, clouds: &HashMap<CloudKey, CloudState>) -> Option<NodeSnapshot> {
+        let pool = self.remaining
+            + self
+                .explored
+                .iter()
+                .map(|&(_, _, points)| u64::from(points))
+                .sum::<u64>();
+        let mut queued = HashMap::new();
+        for candidate in std::mem::take(&mut self.candidates) {
+            let Some(snapshot) = clouds
+                .get(&candidate.key.cloud)
+                .and_then(|cloud| cloud.snapshots.get(&candidate.key.node))
+            else {
+                continue;
+            };
+            if snapshot.points > 0 && !self.draws.contains_key(&candidate.key) {
+                self.explored
+                    .push((candidate.key, candidate.priority, snapshot.points));
+                queued.insert(candidate.key, snapshot.clone());
+            }
+        }
+        self.remaining = 0;
+        if queued.is_empty() {
+            return None;
+        }
+        for (key, count) in blend_counts(&self.explored, pool) {
+            if count == 0 {
+                self.draws.remove(&key);
+                self.complete.remove(&key);
+            } else {
+                self.draws.insert(key, count);
+                if let Some(snapshot) = queued.remove(&key) {
+                    self.band.push(snapshot);
+                }
+            }
+        }
+        self.explored.clear();
+        self.dirty = true;
+        self.band.pop()
+    }
+
+    /// The drawable nodes (resident ancestor chain) and every wanted node.
+    fn take_output(
+        &mut self,
+        clouds: &HashMap<CloudKey, CloudState>,
+    ) -> Option<(Vec<DrawNode>, Vec<DrawNode>)> {
         if !self.dirty {
             return None;
         }
         self.dirty = false;
-        let mut nodes = self
+        let mut wanted = self
             .draws
             .iter()
-            .filter(|(key, count)| {
-                **count > 0
-                    && clouds
-                        .get(&key.cloud)
-                        .is_some_and(|cloud| resident_ancestor_chain(cloud, key.node))
-            })
+            .filter(|(_, count)| **count > 0)
             .map(|(key, count)| DrawNode {
                 key: *key,
                 count: *count,
             })
             .collect::<Vec<_>>();
-        nodes.sort_by_key(|node| {
+        wanted.sort_by_key(|node| {
             (
                 node.key.cloud.id,
                 node.key.cloud.generation,
                 node.key.node.0,
             )
         });
-        Some(nodes)
+        let nodes = wanted
+            .iter()
+            .copied()
+            .filter(|node| {
+                clouds
+                    .get(&node.key.cloud)
+                    .is_some_and(|cloud| resident_ancestor_chain(cloud, node.key.node))
+            })
+            .collect();
+        Some((nodes, wanted))
     }
 }
 
@@ -795,7 +870,7 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                 &wake,
             );
 
-            if let Some(selected) = incremental_selection
+            if let Some((selected, wanted)) = incremental_selection
                 .as_mut()
                 .and_then(|selection| selection.take_output(&clouds))
             {
@@ -817,6 +892,7 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                     if view_revision == view.revision {
                         output.revision = view.revision;
                         output.nodes = selected;
+                        output.wanted = wanted;
                         true
                     } else {
                         false

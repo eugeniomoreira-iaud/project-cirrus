@@ -319,7 +319,13 @@ impl ViewerEngine {
             self.workers
                 .resident_revision
                 .fetch_add(1, Ordering::AcqRel);
-            if !removed.is_empty() {
+            // With the octrees at hand, `selected_nodes` drops evicted nodes
+            // and their descendants and the rest of the cloud keeps drawing.
+            // Without them, the whole cloud waits for a fresh selection.
+            let scoped = removed_clouds
+                .iter()
+                .all(|cloud| self.octrees.contains_key(cloud));
+            if !removed.is_empty() && !scoped {
                 let mut output = self
                     .workers
                     .selection
@@ -341,11 +347,50 @@ impl ViewerEngine {
                 }
             }
             if let Some(revision) = self.publish_view() {
-                for cloud in removed_clouds {
-                    self.minimum_output_revisions.insert(cloud, revision);
+                if !scoped {
+                    for cloud in removed_clouds {
+                        self.minimum_output_revisions.insert(cloud, revision);
+                    }
                 }
             }
         }
+    }
+
+    /// False when an ancestor of `key` that holds points is not resident:
+    /// refinement is additive, so a child must not draw over the hole its
+    /// evicted parent left. None without the cloud's octree.
+    fn ancestors_resident(&self, key: NodeKey) -> Option<bool> {
+        let octree = self.octrees.get(&key.cloud)?;
+        let mut node = octree.node(key.node);
+        while let Some(parent) = node.parent {
+            node = octree.node(parent);
+            let parent = NodeKey {
+                cloud: key.cloud,
+                node: parent,
+            };
+            if node.num_points > 0 && !self.resident_nodes.contains(&parent) {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// Points the published selection wants per node, resident or not, so
+    /// uploads size each node's share to what is drawn.
+    fn wanted_counts(&self) -> HashMap<NodeKey, u32> {
+        let output = self
+            .workers
+            .selection
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        output
+            .wanted
+            .iter()
+            .filter(|node| {
+                self.current_generations.get(&node.key.cloud.id) == Some(&node.key.cloud.generation)
+            })
+            .map(|node| (node.key, node.count))
+            .collect()
     }
 
     pub fn selected_nodes(&mut self) -> Vec<DrawNode> {
@@ -362,6 +407,7 @@ impl ViewerEngine {
             .filter(|node| {
                 self.visible_clouds.contains(&node.key.cloud)
                     && self.resident_nodes.contains(&node.key)
+                    && self.ancestors_resident(node.key) != Some(false)
                     && self
                         .minimum_output_revisions
                         .get(&node.key.cloud)
@@ -443,6 +489,7 @@ impl ViewerEngine {
         let Some(mut gpu) = self.gpu.take() else {
             return;
         };
+        gpu.set_wanted(self.wanted_counts());
         gpu.enqueue(decoded);
         gpu.write_palette(queue);
         let current_spacing = self.adaptive_spacing(&current_draws);
@@ -529,7 +576,8 @@ impl ViewerEngine {
             .filter_map(|draw| {
                 let octree = self.octrees.get(&draw.key.cloud)?;
                 let node = octree.node(draw.key.node);
-                let own = octree.metadata().spacing / 2f64.powi(node.level as i32);
+                let full = octree.metadata().spacing / 2f64.powi(node.level as i32);
+                let own = drawn_spacing(full, draw.count, node.num_points);
                 Some((draw.key, node.level, node.parent, own))
             })
             .collect();
@@ -577,6 +625,7 @@ impl ViewerEngine {
                 .filter(|node| {
                     self.visible_clouds.contains(&node.key.cloud)
                         && self.resident_nodes.contains(&node.key)
+                        && self.ancestors_resident(node.key) != Some(false)
                         && self
                             .minimum_output_revisions
                             .get(&node.key.cloud)
@@ -721,6 +770,14 @@ impl ViewerEngine {
     }
 }
 
+/// Spacing of a node drawn with `count` of its `points`. A node drawn in part
+/// is sparser: its spacing grows by 1 / sqrt(fraction), up to its parent's
+/// (twice its own).
+fn drawn_spacing(full: f64, count: u32, points: u32) -> f64 {
+    let fraction = (f64::from(count) / f64::from(points.max(1))).min(1.0);
+    (full / fraction.sqrt()).min(2.0 * full)
+}
+
 /// Drawn nodes as (key, level, parent, own spacing) to the spacing each
 /// draws: its own, or the largest among its drawn children.
 fn propagate_spacing(
@@ -747,36 +804,27 @@ fn propagate_spacing(
     spacing
 }
 
-/// Keeps the coarsest draws whose point counts sum to at most `cap`, in their
-/// original order. Node ids grow from parent to child, so ascending id is
-/// coarse first. Every root (node 0) is kept so no visible cloud goes blank.
+/// Thins every draw by the same share so their counts sum to at most `cap`,
+/// in their original order. Node slots are an even sample of each node (see
+/// `pack_node_range`), so the view keeps its uniform density at a lower level
+/// instead of dropping whole tiles, which flickered as the cap moved. Every
+/// root (node 0) keeps at least one point so no visible cloud goes blank.
 fn cap_draws(draws: &[DrawNode], cap: u64) -> Vec<DrawNode> {
     let total = draws.iter().map(|node| u64::from(node.count)).sum::<u64>();
     if total <= cap {
         return draws.to_vec();
     }
-    let mut coarse_first = draws.iter().collect::<Vec<_>>();
-    coarse_first.sort_by_key(|node| {
-        (
-            node.key.node.0,
-            node.key.cloud.id,
-            node.key.cloud.generation,
-        )
-    });
-    let mut used = 0u64;
-    let mut kept = HashSet::new();
-    for node in coarse_first {
-        let count = u64::from(node.count);
-        if node.key.node.0 != 0 && used.saturating_add(count) > cap {
-            break;
-        }
-        used = used.saturating_add(count);
-        kept.insert(node.key);
-    }
     draws
         .iter()
-        .copied()
-        .filter(|node| kept.contains(&node.key))
+        .filter_map(|node| {
+            let share = (u128::from(node.count) * u128::from(cap) / u128::from(total)) as u32;
+            let count = if node.key.node.0 == 0 {
+                share.max(1)
+            } else {
+                share
+            };
+            (count > 0).then_some(DrawNode { count, ..*node })
+        })
         .collect()
 }
 
@@ -803,7 +851,12 @@ fn same_clouds(left: &[CloudView], right: &[CloudView]) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod test_common;
+
+#[cfg(test)]
 mod tests {
+    use super::test_common as common;
     use std::time::{Duration, Instant};
 
     use cirrus_core::{Aabb, NodeId};
@@ -863,6 +916,14 @@ mod tests {
     }
 
     #[test]
+    fn drawn_spacing_grows_for_a_partial_node_up_to_the_parent() {
+        assert_eq!(super::drawn_spacing(1.0, 100, 100), 1.0);
+        assert_eq!(super::drawn_spacing(1.0, 25, 100), 2.0);
+        assert!((super::drawn_spacing(1.0, 50, 100) - 2f64.sqrt()).abs() < 1e-12);
+        assert_eq!(super::drawn_spacing(1.0, 1, 100), 2.0);
+    }
+
+    #[test]
     fn spacing_follows_the_coarsest_drawn_child() {
         let key = |node| draw(1, node, 1).key;
         // Root 0 has children 1 and 2; 1 has child 3. Node 2 is not drawn.
@@ -888,37 +949,36 @@ mod tests {
     }
 
     #[test]
-    fn draw_cap_keeps_coarse_nodes_roots_and_order() {
+    fn draw_cap_thins_every_node_evenly_and_keeps_roots_and_order() {
         let draws = vec![
             draw(1, 0, 10),
             draw(1, 1, 10),
-            draw(1, 5, 10),
+            draw(1, 5, 20),
             draw(2, 0, 10),
             draw(2, 2, 10),
         ];
-        let total = 50;
-        assert_eq!(
-            cap_draws(&draws, total),
-            draws,
-            "cap at the total draws all"
-        );
+        assert_eq!(cap_draws(&draws, 60), draws, "cap at the total draws all");
         assert_eq!(cap_draws(&draws, u64::MAX), draws);
 
         let capped = cap_draws(&draws, 30);
-        assert_eq!(capped, vec![draw(1, 0, 10), draw(1, 1, 10), draw(2, 0, 10)]);
+        assert_eq!(
+            capped,
+            vec![
+                draw(1, 0, 5),
+                draw(1, 1, 5),
+                draw(1, 5, 10),
+                draw(2, 0, 5),
+                draw(2, 2, 5)
+            ]
+        );
 
-        let roots = cap_draws(&draws, 5);
-        assert_eq!(roots, vec![draw(1, 0, 10), draw(2, 0, 10)], "roots stay");
+        let roots = cap_draws(&draws, 0);
+        assert_eq!(roots, vec![draw(1, 0, 1), draw(2, 0, 1)], "roots stay");
 
-        for cap in 20..=50 {
+        for cap in 2..=60 {
             let kept = cap_draws(&draws, cap);
             let sum = kept.iter().map(|node| u64::from(node.count)).sum::<u64>();
-            assert!(sum <= cap, "cap {cap} drew {sum}");
-            let positions = kept
-                .iter()
-                .map(|node| draws.iter().position(|d| d == node).unwrap())
-                .collect::<Vec<_>>();
-            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(sum <= cap.max(2), "cap {cap} drew {sum}");
         }
     }
 
@@ -942,6 +1002,42 @@ mod tests {
                 count: 4
             }]
         );
+    }
+
+    #[test]
+    fn evicting_one_node_keeps_the_rest_of_its_cloud_drawn() {
+        let fixture = common::wide_test_octree(2, 8);
+        let (root, _) = keys();
+        let node = |id: u32| NodeKey {
+            cloud: root.cloud,
+            node: NodeId(id),
+        };
+        let (left, right) = (node(1), node(2));
+        for key in [left, right] {
+            assert_eq!(fixture.octree.node(key.node).parent, Some(NodeId(0)));
+        }
+        let grandchild = (0..fixture.octree.node_count_loaded() as u32)
+            .map(node)
+            .find(|key| fixture.octree.node(key.node).parent == Some(left.node))
+            .expect("left has children");
+        let draw = |key| DrawNode { key, count: 8 };
+        let mut engine = engine_with_output(
+            &[root, left, right, grandchild],
+            vec![draw(root), draw(left), draw(right), draw(grandchild)],
+        );
+        engine
+            .octrees
+            .insert(root.cloud, Arc::clone(&fixture.octree));
+
+        engine.set_resident_nodes(vec![root, right, grandchild]);
+        assert_eq!(
+            engine.selected_nodes(),
+            vec![draw(root), draw(right)],
+            "the evicted node and its descendants go, the cloud stays"
+        );
+
+        engine.set_resident_nodes(vec![right, grandchild]);
+        assert!(engine.selected_nodes().is_empty(), "no orphans of the root");
     }
 
     #[test]
