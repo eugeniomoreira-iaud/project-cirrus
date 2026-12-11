@@ -36,7 +36,7 @@ const TOOLS: [(Tool, &str, &str); 7] = [
     ),
     (
         Tool::Inspect,
-        icons::CROSSHAIR,
+        icons::INFO,
         "Inspect: click a displayed point to read its attributes",
     ),
     (
@@ -223,13 +223,13 @@ impl CirrusApp {
             })
             .on_hover_text(if dirty { "Unsaved changes" } else { "Saved" });
             ui.separator();
-            if icon_button(ui, true, icons::ARROW_COUNTER_CLOCKWISE, "Undo (Ctrl+Z)").clicked() {
+            if icon_button(ui, true, icons::ARROW_U_UP_LEFT, "Undo (Ctrl+Z)").clicked() {
                 self.undo();
             }
             if icon_button(
                 ui,
                 true,
-                icons::ARROW_CLOCKWISE,
+                icons::ARROW_U_UP_RIGHT,
                 "Redo (Ctrl+Y or Ctrl+Shift+Z)",
             )
             .clicked()
@@ -298,7 +298,7 @@ impl CirrusApp {
     }
 
     pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Scene");
+        ui.label(theme::label_caps("Scene"));
         let mut cancel = None;
         for (job, status) in &self.jobs {
             ui.horizontal(|ui| {
@@ -959,7 +959,7 @@ impl CirrusApp {
                             if icon_button(ui, true, icon, hint).clicked() {
                                 toggle_projection(projection);
                             }
-                            let sun = icon_text(icons::SUN, theme::ICON_CHROME);
+                            let sun = icon_text(icons::CIRCLE_HALF, theme::ICON_CHROME);
                             if ui
                                 .selectable_label(self.edl.enabled, sun)
                                 .on_hover_text("Eye-dome lighting (E)")
