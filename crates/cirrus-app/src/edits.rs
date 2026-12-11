@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 
 use cirrus_core::edits::{
-    merge_classes, run_filter, select, ClassIndex, FilterSpec, Layer, LayerKind, LayerSpec,
-    Members, SelectOp, TILE_POINTS,
+    eligible, merge_classes, run_filter, select, ClassIndex, FilterSpec, Layer, LayerKind,
+    LayerSpec, Members, SelectOp, TILE_POINTS,
 };
 use cirrus_core::{CancelToken, NodeData, Octree};
 use cirrus_render::ClassOverlay;
@@ -225,13 +225,13 @@ impl EditStack {
         merge_classes(base, node, &applied)
     }
 
-    /// States of `cloud`'s layers below layer `id`: with the spec, they
+    /// States and completeness of `cloud`'s layers below layer `id`: with the spec, they
     /// decide which points a job on `id` sees.
-    fn fingerprint(&self, cloud: u64, id: u64) -> Vec<(u64, LayerState)> {
+    fn fingerprint(&self, cloud: u64, id: u64) -> Vec<(u64, LayerState, bool)> {
         self.read()
             .iter()
             .filter(|edit| edit.cloud == cloud && edit.layer.spec.id < id)
-            .map(|edit| (edit.layer.spec.id, edit.state))
+            .map(|edit| (edit.layer.spec.id, edit.state, edit.layer.complete))
             .collect()
     }
 
@@ -300,7 +300,7 @@ type FilterKey = (
     FilterSpec,
     Vec<ClassIndex>,
     Option<([f64; 3], [f64; 3], bool)>,
-    Vec<(u64, LayerState)>,
+    Vec<(u64, LayerState, bool)>,
 );
 type FilterCache = Vec<(FilterKey, Arc<Members>)>;
 
@@ -472,6 +472,11 @@ impl EditJobs {
         for id in ids {
             self.stop(id);
         }
+        // Cloud IDs restart in a new scene, so old hits would match.
+        self.filters
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
     }
 
     pub fn is_busy(&self) -> bool {
@@ -583,12 +588,7 @@ impl EditJobs {
                             .iter()
                             .zip(effective(node, data))
                             .map(|(position, class)| {
-                                let p = position.map(f64::from);
-                                visible.contains(&class)
-                                    && spec.clip.is_none_or(|(min, max, keep_inside)| {
-                                        (0..3).all(|a| min[a] <= p[a] && p[a] <= max[a])
-                                            == keep_inside
-                                    })
+                                eligible(&visible, spec.clip, position.map(f64::from), class)
                             })
                             .collect()
                     };
@@ -626,7 +626,7 @@ impl EditJobs {
                         .iter()
                         .map(|((_, filter, ..), members)| (filter.clone(), Arc::clone(members)))
                         .collect::<Vec<_>>();
-                    if !entries.is_empty() {
+                    if !entries.is_empty() && !cancel.load(Ordering::Acquire) {
                         *cache.lock().unwrap_or_else(|p| p.into_inner()) = entries;
                     }
                     select(
@@ -1042,6 +1042,61 @@ mod tests {
         let mut events = Vec::new();
         poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
         assert!(filtering(&events, spec.id));
+    }
+
+    #[test]
+    fn cache_misses_when_clip_or_lower_layers_change() {
+        let (_directory, octree) = octree(8);
+        let mut scene = two_cloud_scene();
+        let lower = scene.select(KEY, plane(), true).unwrap();
+        scene.commit_selection(Some(6));
+        let spec = scene.select(KEY, ror(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        let stack = scene.edits.clone();
+        let run = |jobs: &mut EditJobs, spec: cirrus_core::edits::LayerSpec| {
+            jobs.restart(&stack, 1, octree.clone(), spec.clone(), Vec::new());
+            let mut events = Vec::new();
+            poll_until(jobs, &mut events, EditEvent::Finished { id: spec.id });
+            filtering(&events, spec.id)
+        };
+        assert!(run(&mut jobs, spec.clone()));
+        assert!(!run(&mut jobs, spec.clone()));
+
+        // A clip box that keeps every point still changes the key.
+        scene.edits.update(spec.id, |layer| {
+            layer.spec.clip = Some(([0.0; 3], [1.0; 3], true));
+        });
+        let spec = scene.edits.get(spec.id).unwrap().layer.spec;
+        assert!(run(&mut jobs, spec.clone()));
+
+        scene.restore_edit(lower.id);
+        assert!(run(&mut jobs, spec.clone()));
+        assert!(scene.undo());
+        assert!(run(&mut jobs, spec));
+    }
+
+    #[test]
+    fn invalid_filter_fails() {
+        let (_directory, octree) = octree(0);
+        let mut scene = two_cloud_scene();
+        let op = SelectOp::Add(LayerKind::Filter(FilterSpec::RadiusOutlier {
+            radius: 0.0,
+            min_neighbours: 4,
+        }));
+        let spec = scene.select(KEY, op, true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        jobs.submit(&scene.edits, 1, octree, spec.clone(), Vec::new());
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !events
+            .iter()
+            .any(|event| matches!(event, EditEvent::Failed { id, .. } if *id == spec.id))
+        {
+            assert!(Instant::now() < deadline, "no Failed in {events:?}");
+            events.extend(jobs.poll());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!jobs.is_busy());
     }
 
     #[test]

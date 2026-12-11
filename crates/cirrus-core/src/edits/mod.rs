@@ -14,5 +14,5 @@ pub use layer::{
     PlaneGeometry, SelectOp,
 };
 pub use members::{Members, NodeMembers};
-pub use select::{plane_from_points, select};
+pub use select::{eligible, plane_from_points, select};
 pub use tiles::{region, tiles, RegionPoint, Tile, TILE_POINTS};

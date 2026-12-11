@@ -99,6 +99,21 @@ fn hit(kind: &LayerKind, p: Vec3, hits: &NodeHits, index: u32) -> bool {
     }
 }
 
+/// Whether a point takes part in a selection or filter: its effective class
+/// is visible and the clip box keeps it.
+pub fn eligible(
+    visible: &HashSet<ClassIndex>,
+    clip: Option<([f64; 3], [f64; 3], bool)>,
+    p: [f64; 3],
+    class: ClassIndex,
+) -> bool {
+    visible.contains(&class)
+        && clip.is_none_or(|(min, max, keep_inside)| {
+            let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
+            inside == keep_inside
+        })
+}
+
 /// Indices of `data`'s points that `spec` selects: eligible points (visible
 /// effective class, kept by the clip box) that `spec.ops` leave in the set.
 fn select_node(
@@ -119,11 +134,7 @@ fn select_node(
         .enumerate()
         .filter(|&(index, (position, class))| {
             let p = position.map(f64::from);
-            visible.contains(class)
-                && spec.clip.is_none_or(|(min, max, keep_inside)| {
-                    let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
-                    inside == keep_inside
-                })
+            eligible(visible, spec.clip, p, *class)
                 && spec.ops.iter().fold(false, |selected, op| match op {
                     SelectOp::Add(kind) => selected || hit(kind, p, &hits, index as u32),
                     SelectOp::Subtract(kind) => selected && !hit(kind, p, &hits, index as u32),

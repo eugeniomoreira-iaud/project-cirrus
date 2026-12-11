@@ -896,6 +896,7 @@ impl CirrusApp {
             .unwrap_or_default();
         self.edit_jobs
             .restart(&self.scene.edits, id, octree, spec, loaded);
+        self.edit_tool.progress = None;
     }
 
     /// Clears the selection when the selected cloud changed and restarts its
