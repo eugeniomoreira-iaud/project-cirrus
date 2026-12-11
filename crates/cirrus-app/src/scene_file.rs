@@ -162,9 +162,9 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     }
     let mut indices = HashSet::new();
     for (index, entry) in file.classes.iter().enumerate() {
-        if entry.index == 0 || !indices.insert(entry.index) {
+        if !indices.insert(entry.index) {
             return Err(format!(
-                "classes[{index}].index: must be unique and not 0, not {}",
+                "classes[{index}].index: must be unique, not {}",
                 entry.index
             ));
         }
@@ -758,7 +758,11 @@ mod tests {
                 radius: edl.radius,
             },
             measurements: Vec::new(),
-            classes: ClassTable::standard().entries().cloned().collect(),
+            classes: {
+                let mut table = ClassTable::default();
+                table.register_histogram(&[1, 1, 1]);
+                table.entries().cloned().collect()
+            },
             layers: Vec::new(),
             layer_data: Vec::new(),
             layer_errors: Vec::new(),

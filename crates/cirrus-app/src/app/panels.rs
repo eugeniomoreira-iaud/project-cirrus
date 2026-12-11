@@ -11,7 +11,7 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
-use crate::classes::ClassTable;
+use crate::classes::{suggest_class, ClassTable};
 use crate::performance::{Choice, Performance, Tier};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
@@ -1088,7 +1088,9 @@ fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
         });
         match done {
             Some(true) => {
-                classes.add_user(name.trim(), *color);
+                if let Some((code, _)) = suggest_class(name, classes) {
+                    let _ = classes.add_class(name.trim(), code, *color);
+                }
                 draft = None;
             }
             Some(false) => draft = None,

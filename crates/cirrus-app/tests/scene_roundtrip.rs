@@ -92,7 +92,7 @@ fn new_scene() -> Scene {
         saved_revision: 0,
         measurements: Vec::new(),
         last_cloud_id: 0,
-        classes: ClassTable::standard(),
+        classes: ClassTable::default(),
         edits: Default::default(),
         pending_reloads: Vec::new(),
         selection: None,
@@ -142,6 +142,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         .set_color_mode(ColorMode::Uniform([0.2, 0.4, 0.6]))
         .unwrap();
     // A hidden class, a recoloured class and an unused user class.
+    scene.classes.register_histogram(&[1, 1, 1]);
     let mut entries: Vec<ClassEntry> = scene.classes.entries().cloned().collect();
     entries[1].visible = false;
     entries[2].color = [1, 2, 3];
@@ -349,7 +350,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     let v1_path = dir.path().join("scenes").join("v1.cirrus-scene");
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
     let old = open_from(&v1_path).unwrap();
-    assert_eq!(scene_from_file(&old).classes, ClassTable::standard());
+    assert_eq!(scene_from_file(&old).classes, ClassTable::default());
     v1["version"] = 4.into();
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
     assert!(open_from(&v1_path).unwrap_err().contains("version 4"));

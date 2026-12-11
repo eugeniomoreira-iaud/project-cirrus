@@ -246,9 +246,11 @@ impl Scene {
         self.revision += 1;
     }
 
-    /// Lists the classes a cloud's classification histogram contains.
+    /// Lists the classes a cloud's classification histogram contains; a cloud
+    /// with no classification attribute is all code 0.
     pub fn register_classes(&mut self, metadata: &Metadata) {
         if !has_classification(&metadata.attributes) {
+            self.classes.register_histogram(&[1]);
             return;
         }
         if let Some(attribute) = metadata
@@ -1114,7 +1116,7 @@ pub(crate) mod tests {
             saved_revision: 0,
             measurements: Vec::new(),
             last_cloud_id: 0,
-            classes: crate::classes::ClassTable::standard(),
+            classes: crate::classes::ClassTable::default(),
             edits: Default::default(),
             pending_reloads: Vec::new(),
             selection: None,
