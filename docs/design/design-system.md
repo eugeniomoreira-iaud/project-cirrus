@@ -257,7 +257,7 @@ App glyphs with no board counterpart stay as they are until a slice replaces the
 Rules:
 
 - A menu item shows an icon only where the same icon appears on the tool rail or a bar.
-- 12 px inline icons on the Icons board are not adopted. The app uses 16 and 20 only.
+- 12 px inline icons are not adopted (D-096). The app uses 16 and 20 only.
 - Collapsing headers and combo boxes keep egui's built-in triangle markers; Phosphor carets are used only in custom controls.
 
 ## 6. Layout regions
@@ -552,7 +552,7 @@ Notes:
 - Colour: `INK` on light backgrounds, `SURFACE` on dark. One-colour only.
 - The wordmark is identity only: window title bar, welcome card, About window, board titles. In the app it is set at 18 px.
 - Never build the name from the mark. The mark never stands in for a letter.
-- Dialog titles are Inter SemiBold 14, not Roboto Slab. The Curl board's Type panel lists dialog titles in Roboto Slab; this file overrides it.
+- Dialog titles are Inter SemiBold 14, not Roboto Slab (D-097).
 
 ### Lockups
 

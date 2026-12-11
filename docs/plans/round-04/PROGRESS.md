@@ -76,13 +76,13 @@ File: [05-reconciliation.md](05-reconciliation.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Divergence sweep | done | fd25afb |
-| 2 | Plan 02 leftovers in the menu bar, rail and options bar | done | 7f14576 |
-| 3 | Boards Main, Icons and Curl | done | 14e3f42 |
-| 4 | Boards Workspace, Menus and Selection | done | b3a1709 |
+| 1 | Divergence sweep | done | `fd25afb` |
+| 2 | Plan 02 leftovers in the menu bar, rail and options bar | done | `7f14576` |
+| 3 | Boards Main, Icons and Curl | done | `14e3f42` |
+| 4 | Boards Workspace, Menus and Selection | done | `b3a1709` |
 | 5 | Boards Tools, Dialogs and States | done | `35d380a` |
-| 6 | Check and acceptance record | done | b04eb75 |
-| 7 | Checkpoint | done | 7d07103 |
+| 6 | Check and acceptance record | done | `b04eb75` |
+| 7 | Checkpoint | done | `7d07103` |
 | 8 | Owner acceptance and round close (owner at the GPU laptop) | pending | |
 
 ### Round 04 acceptance
