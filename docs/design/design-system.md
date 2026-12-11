@@ -273,7 +273,7 @@ Window, top to bottom: menu bar (A), options bar (B), main row, status line (G).
 | C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure and Inspect (and later Register) form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
 | D. Left panel | 260 wide. Tabs: Scene, Measures (with count badge). "+" add-clouds button on the tab row. Scene (clouds) on top, resizable split (6 px drag handle), Classes below with a "+" New class button. |
 | E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
-| F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Color, Transform, Clip box. Transform and Clip box are always editable. Collapsible to an icon strip. |
+| F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box. Transform and Clip box are always editable. Collapsible to an icon strip. |
 | G. Status line | 28 high. Last message, then the Activity button ("1 job · 62%"), then the performance indicator. A compact readout holds two numbers (points, fps) and the health badge. |
 
 Left panel rows:
@@ -292,9 +292,9 @@ View bar (viewport bottom centre):
 Display popover (opens above the view bar):
 
 - 260 wide, `SURFACE`, radius 8, popover shadow, 12 px padding.
-- Contents: "Display · all clouds", colour mode grid (RGB, Intensity, Class, Elevation, Normals, Uniform), Point size slider, Adaptive size checkbox, EDL strength, EDL radius, link "Save as default for new scenes".
-- The popover changes the open scene only. "Save as default for new scenes" writes to Preferences > New scene defaults.
-- Uniform mode shows a colour field. Per-cloud colour override is in the Inspector.
+- Contents: "Display · <cloud name>" (with no cloud selected it reads "Select a cloud first"), colour mode grid (RGB, Intensity, Class, Elevation, Normals, Uniform), Point size slider, Adaptive size checkbox, EDL strength, EDL radius, link "Save as default for new scenes".
+- The popover edits the selected cloud, because colour mode and point size are per cloud. "Save as default for new scenes" writes to Preferences > New scene defaults.
+- Uniform mode shows a colour field. Uniform colour is set per cloud in the Display popover.
 - Adaptive size on: size follows point spacing and zoom, the slider sets the minimum. Off: a fixed-size slider.
 
 View cube:
@@ -349,7 +349,7 @@ Command palette:
 Board: Selection (02).
 
 - Lasso, Plane and filters build a pending selection. Nothing commits on mouse-up.
-- Pending points draw in `PENDING`. The lasso outline stays until the selection is applied or cleared.
+- Pending points draw in `PENDING`. The lasso outline clears on release; the `PENDING` points carry the selection, because a screen-space outline is wrong once the view orbits.
 - The pending selection survives orbit and tool switches.
 - Options bar (Lasso): mode radio group Replace, Add (Shift), Subtract (Alt). Mode is visible, not only held keys. Depth: "All points inside" or "Front surface only". Invert button (`Ctrl I`). Hint: "Draw with left drag · orbit with right drag · release to add the shape".
 - Selection bar (floating in the viewport): count, progress, then actions Delete, Assign to <last class>, a class chooser, New class…, Clear. The keys (`Del`, `Enter`, `Esc`) show in the tooltips, not on the buttons.
