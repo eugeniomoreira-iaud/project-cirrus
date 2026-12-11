@@ -38,3 +38,19 @@ File: [02-chrome.md](02-chrome.md)
 | 6 | Context menus (viewport context menu moves to plan 03) | done | `0750fde` |
 | 7 | Check | done | `e8f11bc` |
 | 8 | Owner checkpoint | done | `d60ad45` |
+
+## Plan 03 — Viewport and tools
+
+File: [03-viewport-tools.md](03-viewport-tools.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Viewport background and the capture flag | pending | |
+| 2 | Pending selection bar and class rows | pending | |
+| 3 | View bar and Display popover | pending | |
+| 4 | Lasso and Plane | pending | |
+| 5 | Transform and Clip box | pending | |
+| 6 | Measure label and inspect card | pending | |
+| 7 | View cube and viewport context menu | pending | |
+| 8 | Check | pending | |
+| 9 | Checkpoint | pending | |
