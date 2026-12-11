@@ -242,6 +242,14 @@ pub enum MenuItem {
     Separator,
 }
 
+/// The Filters menu's commands, shared by the menu and the palette.
+pub fn filter_commands() -> impl Iterator<Item = Command> {
+    (0..FILTERS.len()).map(Command::Filter)
+}
+
+/// The Help > Diagnostics commands, shared by the menu and the palette.
+pub const DIAGNOSTICS: [Command; 2] = [Command::ToggleDebugMode, Command::OpenLogFolder];
+
 pub struct Menu {
     pub title: &'static str,
     pub items: &'static [MenuItem],

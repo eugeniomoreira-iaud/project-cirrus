@@ -33,6 +33,8 @@ pub(super) struct Footer<'a> {
     pub primary: &'a str,
     /// `Err(reason)` disables the primary and shows the reason on hover.
     pub primary_state: Result<(), &'a str>,
+    /// Hover text of the enabled primary.
+    pub primary_hint: Option<&'a str>,
 }
 
 pub(super) fn dialog_title(ui: &mut egui::Ui, icon: &str, title: &str) {
@@ -65,12 +67,15 @@ pub(super) fn footer(ui: &mut egui::Ui, dialog: &str, footer: &Footer) -> Option
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let primary = ui
+            let mut primary = ui
                 .add_enabled(
                     footer.primary_state.is_ok(),
                     theme::primary_button(footer.primary),
                 )
                 .on_disabled_hover_text(footer.primary_state.err().unwrap_or_default());
+            if let Some(hint) = footer.primary_hint {
+                primary = primary.on_hover_text(hint);
+            }
             pick(primary, DialogChoice::Primary);
             if footer.cancel {
                 pick(ui.button("Cancel"), DialogChoice::Cancel);
@@ -151,6 +156,7 @@ impl CirrusApp {
                 cancel: true,
                 primary: "Save",
                 primary_state: Ok(()),
+                primary_hint: None,
             },
             |ui| {
                 ui.label(loss);
@@ -206,6 +212,7 @@ impl CirrusApp {
                 cancel: true,
                 primary: &label,
                 primary_state,
+                primary_hint: None,
             },
             |ui| {
                 egui::ScrollArea::vertical()

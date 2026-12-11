@@ -261,6 +261,7 @@ impl CirrusApp {
                 .add_class(form.name.trim(), form.code, form.color)
                 .err()
         });
+        let before = (form.name.clone(), form.code, form.color);
         let reason = if form.name.trim().is_empty() {
             Some("Enter a name".to_owned())
         } else {
@@ -282,6 +283,7 @@ impl CirrusApp {
                     "Create class"
                 },
                 primary_state: reason.as_deref().map_or(Ok(()), Err),
+                primary_hint: None,
             },
             |ui| {
                 egui::Grid::new("new_class_fields")
@@ -327,6 +329,10 @@ impl CirrusApp {
                 }
             },
         );
+        // The footer was drawn from the form as it was; show the edit's effect next frame.
+        if before != (form.name.clone(), form.code, form.color) {
+            ctx.request_repaint();
+        }
         match choice {
             Some(DialogChoice::Primary) => {
                 let added = self
@@ -666,5 +672,23 @@ mod dialog_tests {
         harness.key_press(eframe::egui::Key::Enter);
         harness.run();
         assert!(harness.state().class_form.is_some());
+    }
+
+    #[test]
+    fn typing_a_name_enables_the_primary() {
+        use egui_kittest::kittest::NodeT;
+        let mut harness = app_harness();
+        harness.state_mut().open_class_form(false);
+        harness.run();
+        assert!(harness
+            .get_by_label("Create class")
+            .accesskit_node()
+            .is_disabled());
+        harness.event(eframe::egui::Event::Text("Pylon".to_owned()));
+        harness.run();
+        assert!(!harness
+            .get_by_label("Create class")
+            .accesskit_node()
+            .is_disabled());
     }
 }

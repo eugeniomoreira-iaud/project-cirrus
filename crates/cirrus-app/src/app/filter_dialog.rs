@@ -62,10 +62,7 @@ impl CirrusApp {
                     );
                     dialog_title(ui, icons::FUNNEL, info.name);
                     ui.label(info.description);
-                    ui.columns(2, |columns| {
-                        card(&mut columns[0], "Removes", info.removes);
-                        card(&mut columns[1], "Misses", info.misses);
-                    });
+                    cards(ui, kind, info);
                     if let Some(spec) = &mut dialog.spec {
                         parameter_rows(ui, spec, edge);
                         if kind > 0 {
@@ -106,6 +103,7 @@ impl CirrusApp {
                                 .as_ref()
                                 .map(|_| ())
                                 .ok_or("Select a cloud first"),
+                            primary_hint: Some("Shift adds, Alt subtracts"),
                         },
                     ) {
                         Some(DialogChoice::Primary) => {
@@ -157,16 +155,44 @@ fn info_text(ui: &mut egui::Ui, info: &FilterInfo) {
     references(ui, info);
 }
 
-/// What a filter removes or misses, as a bordered card.
-fn card(ui: &mut egui::Ui, title: &str, text: &str) {
-    theme::popover_frame().show(ui, |ui| {
-        // `columns` justifies its children, which spreads wrapped words apart.
-        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(theme::label_caps(title));
-            ui.label(text);
-        });
+/// The Removes and Misses cards side by side, both as tall as the taller one.
+/// The height is measured one frame and applied the next.
+fn cards(ui: &mut egui::Ui, kind: usize, info: &FilterInfo) {
+    let id = egui::Id::new(("filter_card_height", kind));
+    let height = ui.data(|data| data.get_temp(id)).unwrap_or(0.0);
+    let mut natural = 0.0_f32;
+    ui.columns(2, |columns| {
+        natural = card(&mut columns[0], "Removes", info.removes, height).max(card(
+            &mut columns[1],
+            "Misses",
+            info.misses,
+            height,
+        ));
     });
+    if natural != height {
+        ui.data_mut(|data| data.insert_temp(id, natural));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// What a filter removes or misses, as a bordered card at least `min_height` tall;
+/// returns the height its text needs.
+fn card(ui: &mut egui::Ui, title: &str, text: &str, min_height: f32) -> f32 {
+    theme::popover_frame()
+        .show(ui, |ui| {
+            // `columns` justifies its children, which spreads wrapped words apart.
+            let natural = ui
+                .with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(theme::label_caps(title));
+                    ui.label(text);
+                    ui.min_rect().height()
+                })
+                .inner;
+            ui.add_space((min_height - natural).max(0.0));
+            natural
+        })
+        .inner
 }
 
 fn references(ui: &mut egui::Ui, info: &FilterInfo) {

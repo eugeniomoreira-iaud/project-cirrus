@@ -31,6 +31,9 @@ pub const AXIS_X: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
 pub const AXIS_Y: Color32 = Color32::from_rgb(0x4A, 0xDE, 0x80);
 pub const AXIS_Z: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
 
+/// Grey a cloud's uniform colour starts from (linear RGB, data not chrome).
+pub const UNIFORM_DEFAULT: [f32; 3] = [0.82; 3];
+
 /// Every token by name, in design-system order.
 pub const TOKENS: &[(&str, Color32)] = &[
     ("INK", INK),
@@ -117,7 +120,11 @@ pub const EDIT_PROGRESS_WIDTH: f32 = 160.0;
 pub const INDETERMINATE_PERIOD: f64 = 1.2;
 /// Welcome and first-conversion card, and its content width inside `popover_frame`.
 pub const CARD_WIDTH: f32 = 360.0;
-pub const CARD_CONTENT_WIDTH: f32 = CARD_WIDTH - 2.0 * POPOVER_PADDING as f32 - 2.0;
+pub const CARD_CONTENT_WIDTH: f32 = CARD_WIDTH - 2.0 * POPOVER_PADDING as f32 - BORDERS;
+/// A 1 px border on both sides of a frame.
+pub const BORDERS: f32 = 2.0;
+/// Menu bar inset from the window edge at both ends.
+pub const MENU_BAR_PADDING: f32 = 12.0;
 /// Wordmark size in the menu bar and the welcome card.
 pub const WORDMARK_TEXT: f32 = 18.0;
 /// Overlay inset from the viewport edge.

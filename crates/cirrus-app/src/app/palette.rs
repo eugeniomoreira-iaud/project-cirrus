@@ -5,9 +5,8 @@ use egui_phosphor::regular as icons;
 
 use super::dialogs::{modal, Footer};
 use super::CirrusApp;
-use crate::commands::{sheet_rows, Command, MenuItem, MENUS};
+use crate::commands::{filter_commands, sheet_rows, Command, MenuItem, DIAGNOSTICS, MENUS};
 use crate::theme;
-use cirrus_core::edits::FILTERS;
 use cirrus_render::ColorMode;
 
 pub(super) struct PaletteEntry {
@@ -68,7 +67,7 @@ impl CirrusApp {
     pub(super) fn color_choices(&self) -> [ColorMode; 5] {
         let uniform = match self.scene.selected().map(|cloud| cloud.view.color) {
             Some(ColorMode::Uniform(color)) => color,
-            _ => [0.82, 0.82, 0.82],
+            _ => theme::UNIFORM_DEFAULT,
         };
         [
             ColorMode::Rgb,
@@ -112,12 +111,12 @@ impl CirrusApp {
                         }
                     }
                     MenuItem::Filters => {
-                        for kind in 0..FILTERS.len() {
-                            add(Command::Filter(kind), Command::Filter(kind).label());
+                        for command in filter_commands() {
+                            add(command, command.label());
                         }
                     }
                     MenuItem::Diagnostics => {
-                        for command in [Command::ToggleDebugMode, Command::OpenLogFolder] {
+                        for command in DIAGNOSTICS {
                             add(command, command.label());
                         }
                     }
@@ -237,6 +236,7 @@ impl CirrusApp {
                 cancel: false,
                 primary: "Done",
                 primary_state: Ok(()),
+                primary_hint: None,
             },
             |ui| {
                 egui::ScrollArea::vertical()
@@ -406,11 +406,9 @@ mod tests {
             let command = Command::ColorBy(mode);
             assert!(has(command, &format!("Color by {}", command.label())));
         }
-        for kind in 0..FILTERS.len() {
-            assert!(has(Command::Filter(kind), &Command::Filter(kind).label()));
+        for command in filter_commands().chain(DIAGNOSTICS) {
+            assert!(has(command, &command.label()));
         }
-        assert!(has(Command::ToggleDebugMode, "Debug mode"));
-        assert!(has(Command::OpenLogFolder, "Open log folder"));
         // Assign entries sit under their menu, shortcut-less commands too.
         let rgb = entries.iter().find(|e| e.label == "Color by RGB").unwrap();
         assert_eq!(rgb.place, "View");
@@ -453,12 +451,13 @@ mod tests {
 
     #[test]
     fn palette_opens_from_a_text_field() {
-        // Ctrl K and Ctrl / bypass the text-focus gate; other keys do not.
+        // Ctrl K and Ctrl / bypass the text-focus gate; other keys, Ctrl Z and Ctrl A too, do not.
         let mut harness = app_harness();
         let ctx = harness.ctx.clone();
         let press = |harness: &mut egui_kittest::Harness<'_, crate::app::CirrusApp>,
                      modifiers: egui::Modifiers,
-                     key: Key| {
+                     key: Key,
+                     text_focus: bool| {
             let mut raw = egui::RawInput {
                 modifiers,
                 ..Default::default()
@@ -470,14 +469,23 @@ mod tests {
                 repeat: false,
                 modifiers,
             });
-            let _ = ctx.run(raw, |ctx| harness.state_mut().handle_shortcuts(ctx, true));
+            let _ = ctx.run(raw, |ctx| {
+                harness.state_mut().handle_shortcuts(ctx, text_focus)
+            });
         };
-        press(&mut harness, egui::Modifiers::NONE, Key::L);
+        press(&mut harness, egui::Modifiers::NONE, Key::L, true);
         assert_eq!(harness.state().tool, crate::app::Tool::Navigate);
-        press(&mut harness, egui::Modifiers::COMMAND, Key::Slash);
+        // Undo refuses with a message when it runs; in a text field it must not run.
+        for key in [Key::Z, Key::A] {
+            press(&mut harness, egui::Modifiers::COMMAND, key, true);
+            assert_eq!(harness.state().edit_tool.message, None, "{key:?}");
+        }
+        press(&mut harness, egui::Modifiers::COMMAND, Key::Z, false);
+        assert!(harness.state().edit_tool.message.is_some());
+        press(&mut harness, egui::Modifiers::COMMAND, Key::Slash, true);
         assert!(harness.state().shortcut_sheet);
         assert!(harness.state().palette.is_none());
-        press(&mut harness, egui::Modifiers::COMMAND, Key::K);
+        press(&mut harness, egui::Modifiers::COMMAND, Key::K, true);
         assert!(harness.state().palette.is_some());
     }
 
@@ -506,6 +514,19 @@ mod tests {
         // The list's height settles one frame after the first.
         harness.step();
         harness.get_by_label("Done").click();
+        harness.run();
+        assert!(!harness.state().shortcut_sheet);
+    }
+
+    #[test]
+    fn keyboard_sheet_closes_on_escape() {
+        let mut harness = app_harness();
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::KeyboardShortcuts);
+        harness.run();
+        harness.key_press(Key::Escape);
         harness.run();
         assert!(!harness.state().shortcut_sheet);
     }

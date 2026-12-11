@@ -77,12 +77,17 @@ impl CirrusApp {
             .is_some_and(|error| error.kind == OpenErrorKind::MemoryAdmission);
         let (mut destination, mut settings, mut dismiss) = (false, false, false);
         egui::Area::new(egui::Id::new("error_toast"))
+            .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(area.right_bottom() - egui::Vec2::splat(theme::VIEWPORT_INSET))
             .movable(false)
             .show(ctx, |ui| {
                 theme::banner_frame(theme::ERROR_FILL, theme::ERROR).show(ui, |ui| {
-                    ui.set_width(theme::TOAST_WIDTH - 2.0 * f32::from(theme::BANNER_PADDING) - 2.0);
+                    ui.set_width(
+                        theme::TOAST_WIDTH
+                            - 2.0 * f32::from(theme::BANNER_PADDING)
+                            - theme::BORDERS,
+                    );
                     ui.horizontal_top(|ui| {
                         ui.label(egui::RichText::new(icons::WARNING_OCTAGON).color(theme::ERROR));
                         ui.add(
@@ -137,16 +142,11 @@ impl CirrusApp {
                     .color(theme::INK_3),
             );
         });
-        ui.columns(2, |columns| {
-            for (column, command) in columns
-                .iter_mut()
-                .zip([Command::OpenCloud, Command::OpenScene])
-            {
+        ui.vertical_centered(|ui| {
+            for command in [Command::OpenCloud, Command::OpenScene] {
                 let state = self.command_state(command);
-                let button = egui::Button::new(command.label())
-                    .min_size(egui::vec2(column.available_width(), 0.0));
-                let response = column
-                    .add_enabled(state.is_ok(), button)
+                let response = ui
+                    .add_enabled(state.is_ok(), egui::Button::new(command.label()))
                     .on_disabled_hover_text(state.err().unwrap_or_default());
                 if response.clicked() {
                     run = Some(command);
@@ -186,7 +186,10 @@ fn conversion_card(ui: &mut egui::Ui, name: &str, fraction: Option<f32>, message
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::app_harness;
     use super::indeterminate_span;
+    use crate::scene::{CloudState, SourceIdentity};
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn indeterminate_span_sweeps() {
@@ -195,5 +198,54 @@ mod tests {
             |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 1e-6 && (b - d).abs() < 1e-6;
         assert!(near(indeterminate_span(0.6), (0.35, 0.65)));
         assert!(near(indeterminate_span(1.2), (0.0, 0.3)));
+    }
+
+    #[test]
+    fn no_welcome_once_a_cloud_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.octree");
+        crate::test_support::write_test_octree(&path, None);
+        let key = cirrus_render::CloudKey {
+            id: 1,
+            generation: 0,
+        };
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        harness.run();
+        harness.get_by_label("Drop scans here");
+        harness.state_mut().scene.clouds.push(CloudState {
+            key,
+            name: "a".to_owned(),
+            metadata: cirrus_core::format::metadata::Metadata::read(&path.join("metadata.json"))
+                .unwrap(),
+            original_input: path.clone(),
+            output_path: path,
+            source_identity: SourceIdentity { files: Vec::new() },
+            persistent_cloud_id: 1,
+            view: cirrus_render::CloudView {
+                key,
+                visible: true,
+                transform: cirrus_render::Transform::identity(glam::DVec3::ZERO),
+                clip: None,
+                color: cirrus_render::ColorMode::Rgb,
+                point_size: 2.0,
+            },
+        });
+        harness.run();
+        assert!(harness.query_by_label("Drop scans here").is_none());
+    }
+
+    #[test]
+    fn toast_works_above_a_modal() {
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.transient_error = Some("Disk full".to_owned());
+        app.unsaved_prompt = Some(crate::app::Proceed::OpenScene);
+        harness.run();
+        harness.get_by_label("Dismiss").click();
+        harness.run();
+        assert_eq!(harness.state().transient_error, None);
+        assert!(harness.state().unsaved_prompt.is_some());
     }
 }

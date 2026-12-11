@@ -410,12 +410,12 @@ Rules:
 - The primary button is rightmost and names the action: "Convert 3 files", not "OK".
 - Order of footer buttons: secondary actions, Cancel, primary. Destructive dialogs: "Don’t save", Cancel, Save.
 - Dialog radius 10, title 14 SemiBold with an icon, body 12 or 13, deeper shadow, dimmed backdrop.
-- Dialogs are sized to content. Max widths on the board: Preferences 760, Unsaved changes 360, New class 360. Other dialogs are sized to content.
+- Dialogs are sized to content. Max widths on the board: Preferences 760, Unsaved changes 360, New class 360. Other dialogs are sized to content, 420 at most. The command palette is 520 wide, to fit a label and its key cap on one row.
 
 | Dialog | Content |
 |---|---|
-| Open clouds ("Open N clouds") | File list with size and status ("needs convert", "cache ready"). Explanation of the cache: time and disk estimate, clouds appear as they are ready. Cache folder field (default "Next to each source") with Change…. Advanced section: Memory limit, Threads. Buttons: Cancel, "Convert 2 and open 3". |
-| Filter (e.g. Statistical outlier removal) | One-line description. Removes / Misses cards. Parameters: Neighbours, Std-dev multiplier, Applies to (Visible clouds, Current selection). Note on spacing-tuned defaults, Reset link. Reference and Filters guide link. Footer: "Result becomes a pending selection", Cancel, "Find outliers". |
+| Open clouds ("Open N clouds") | File list with each file's name (size and status need disk reads the UI thread avoids). Explanation of the cache: time and disk estimate, clouds appear as they are ready. Cache folder field (default "Next to each source") with Change…. Advanced section: Memory limit, Threads. Buttons: Cancel, "Open N clouds". |
+| Filter (e.g. Statistical outlier removal) | A non-modal window that stays open after a run, so parameters can be tuned and re-run against the visible result; Esc closes it. One-line description. Removes / Misses cards, equally tall. Parameters: Neighbours, Std-dev multiplier, Applies to (Visible clouds, Current selection). Note on spacing-tuned defaults, Reset link. Reference and Filters guide link. Footer: "Result becomes a pending selection", Cancel, "Find outliers" (tooltip "Shift adds, Alt subtracts"). |
 | Export LAS / LAZ | Clouds (N visible · change), Files (One per cloud, Merged), Format (LAS 1.4 PDRF 7 (RGB), PDRF 6) with LAZ checkbox. Classes to include (checkbox, swatch, code, name). Note: deleted layers are left out. Processing report checkbox. Folder with Choose…. Footer: size and file estimate, Cancel, "Export 4 files". |
 | Preferences | Page list left: General, Performance, Conversion, Navigation, New scene defaults, Keyboard, Diagnostics, Updates. Performance page: detected hardware line, Detail level radio group (Auto, High 2 M, Medium 1 M, Low 250 k no EDL), Point budget, GPU memory limit, CPU cache sliders, "Keep orbit smooth" checkbox. "Changes apply immediately." Buttons: Restore defaults, Done. |
 | Unsaved changes | Title "Save changes to <scene>?". Body counts the unsaved edits and says point data is never changed. Buttons: Don’t save, Cancel, Save. |
@@ -431,7 +431,7 @@ Rules: each state says what is happening, what it costs, and what to do next. Lo
 |---|---|
 | Welcome (empty scene) | Centred card: wordmark lockup, "Drop scans here", formats line ("LAS, LAZ, E57, PLY or a converted .octree folder"), buttons Open cloud… and Open scene…, then "Recent scenes" links (name · clouds · date). |
 | First conversion | Coarse preview draws early. Card: "<name> · building cache", Cancel (an icon button with a "Cancel opening" tooltip), progress bar, stage line ("✓ Read 2.8 GB", "● Sorting · 38%", "○ Index", "≈ 3 min"), note "Preview shows a coarse sample. Detail fills in when the cache is ready." |
-| Missing source | Warning banner: "<file> was moved or renamed", "Its cache and edits are kept.", buttons Relink…, Remove from scene. `WARNING` text and icon on `WARNING_FILL`. |
+| Missing source | Warning banner: "<cloud name> was moved or renamed" (the saved .octree path on hover), "Relink its .octree folder to keep its edits and measurements." (a saved scene points at caches, not source files), buttons Relink…, Remove from scene. `WARNING` text and icon on `WARNING_FILL`. |
 | Stale cache | Warning banner: "<name> source changed", the file is newer than its cache, "Showing the old cache.", buttons Rebuild cache, Keep old. |
 | Toast (info) | "Deleted 1,284,330 points into “Lasso #4”." with an Undo link. |
 | Toast (error) | `ERROR` text and icon on `ERROR_FILL`, a reason ("Can’t write the cache to D:\scans (read-only)."), and a fix action ("Choose folder…"). |
@@ -494,7 +494,7 @@ Board: Icons (Keyboard map).
 Rules:
 
 - Single-letter keys are ignored while a text field has focus.
-- `Ctrl /` opens the shortcut sheet. The sheet lists this table.
+- `Ctrl /` opens the shortcut sheet. The sheet lists every menu command that has a key, generated from the command registry, so it also shows the menu-only Quit Ctrl Q and Select all Ctrl A.
 - Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Scene panel Ctrl 1, Inspector Ctrl 2, Full screen F11, Show only selected Alt click.
 - Modifier keys while selecting: Shift adds, Alt subtracts.
 - Esc cancels the current tool operation, clears the pending selection and returns to Navigate. The boards do not define the order when several apply; open item for the owner.

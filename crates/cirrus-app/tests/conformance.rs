@@ -19,8 +19,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("class_tree.rs", "Color32::from_rgb("),
     ("classes.rs", "[170"),
     ("class_tree.rs", "[170"),
-    ("panels.rs", "[0.82"),
-    ("palette.rs", "[0.82"),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

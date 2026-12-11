@@ -11,7 +11,7 @@ use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab,
     SelectMode, Tool,
 };
-use crate::commands::{Command, MenuItem, KEYED, MENUS};
+use crate::commands::{filter_commands, Command, MenuItem, DIAGNOSTICS, KEYED, MENUS};
 use crate::health::Health;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
@@ -161,7 +161,7 @@ impl CirrusApp {
         let ctx = ui.ctx().clone();
         let bar = ui.max_rect();
         ui.horizontal_centered(|ui| {
-            ui.add_space(12.0);
+            ui.add_space(theme::MENU_BAR_PADDING);
             let widgets = &mut ui.style_mut().visuals.widgets;
             widgets.inactive.bg_stroke = egui::Stroke::NONE;
             widgets.inactive.weak_bg_fill = theme::NO_FILL;
@@ -176,7 +176,7 @@ impl CirrusApp {
                 });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(12.0);
+                ui.add_space(theme::MENU_BAR_PADDING);
                 theme::kbd(
                     ui,
                     Command::CommandPalette.shortcut_text().unwrap_or_default(),
@@ -268,18 +268,23 @@ impl CirrusApp {
                 });
             }
             MenuItem::Filters => {
-                for kind in 0..cirrus_core::edits::FILTERS.len() {
-                    self.menu_command(ui, ctx, Command::Filter(kind), false);
+                for command in filter_commands() {
+                    self.menu_command(ui, ctx, command, false);
                 }
             }
             MenuItem::Diagnostics => {
                 ui.menu_button("Diagnostics", |ui| {
                     theme::menu_items(ui);
-                    let mut on = self.dev_log.is_some();
-                    if ui.checkbox(&mut on, "Debug mode").changed() {
-                        self.run_command(ctx, Command::ToggleDebugMode);
+                    for command in DIAGNOSTICS {
+                        if command == Command::ToggleDebugMode {
+                            let mut on = self.dev_log.is_some();
+                            if ui.checkbox(&mut on, command.label()).changed() {
+                                self.run_command(ctx, command);
+                            }
+                        } else {
+                            self.menu_command(ui, ctx, command, false);
+                        }
                     }
-                    self.menu_command(ui, ctx, Command::OpenLogFolder, false);
                 });
             }
         }
@@ -1507,11 +1512,15 @@ fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_
         ui.small("Memory limits apply after the scene is closed or reopened");
     }
     let max = performance.max_budget(total_points);
-    ui.add(
-        egui::Slider::new(&mut performance.budget, MIN_BUDGET..=max)
-            .logarithmic(true)
-            .text("Point budget"),
-    )
+    ui.scope(|ui| {
+        ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
+        ui.add(
+            egui::Slider::new(&mut performance.budget, MIN_BUDGET..=max)
+                .logarithmic(true)
+                .text("Point budget"),
+        )
+    })
+    .inner
     .on_hover_text(
         "Points loaded and drawn while the view rests. Higher budgets refine \
          further when you stop moving. The maximum is what GPU memory holds, \
@@ -1547,7 +1556,7 @@ fn display_controls(
     }
     let uniform = match *color {
         ColorMode::Uniform(color) => color,
-        _ => [0.82, 0.82, 0.82],
+        _ => theme::UNIFORM_DEFAULT,
     };
     let width = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
     egui::Grid::new("color_modes")
@@ -1623,6 +1632,7 @@ fn display_controls(
         .on_hover_text("Size follows point spacing and zoom; the slider sets the minimum.");
     ui.separator();
     let hint = "Turn on eye-dome lighting  E";
+    ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
     ui.add_enabled(
         edl.enabled,
         egui::Slider::new(&mut edl.strength, 0.0..=5.0).text("EDL strength"),
