@@ -294,7 +294,7 @@ Display popover (opens above the view bar):
 - 260 wide, `SURFACE`, radius 8, popover shadow, 12 px padding.
 - Contents: "Display · <cloud name>" (with no cloud selected it reads "Select a cloud first"), colour mode grid (RGB, Intensity, Class, Elevation, Normals, Uniform), Point size slider, Adaptive size checkbox, EDL strength, EDL radius, link "Save as default for new scenes".
 - The popover edits the selected cloud, because colour mode and point size are per cloud. "Save as default for new scenes" writes to Preferences > New scene defaults.
-- Uniform mode shows a colour field. Uniform colour is set per cloud in the Display popover.
+- Uniform mode shows a colour field. Uniform colour is set per cloud.
 - Adaptive size on: size follows point spacing and zoom, the slider sets the minimum. Off: a fixed-size slider.
 
 View cube:

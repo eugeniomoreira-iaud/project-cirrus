@@ -120,6 +120,7 @@ Column values:
 | D-100 | 05 | Tools, Measure; States, Measure and inspect (design-system section 9) | The highlighted measure (selected in the Measures list) is drawn in `SKY`; other measures stay `MEASURE`. | Both boards draw every measure line in `MEASURE`, including the highlighted #3. | design error | | |
 | D-101 | 05 | States, Missing source and stale cache (design-system section 11) | The stale-cache banner is a warning banner: `WARNING` text and icon on `WARNING_FILL`. | The board fills it with `ERROR_FILL` and sets the text in `INK`. | design error | | |
 | D-102 | 05 | States, Toasts (design-system section 11) | The error toast sets `ERROR` text and icon on `ERROR_FILL`. | The board shows a white card with only the icon in `ERROR`. | design error | | |
+| D-103 | 05 | Tools, Measure labels; States, measure label (design-system section 9) | Overlay text on the viewport is light text on `VIEWPORT`, never `INK`. The app draws measure labels in light text on a dark backing plate. | The boards draw measure labels as white chips with `INK` text. | design error | | |
 
 ## Plan 03 rulings
 
@@ -164,8 +165,6 @@ Ruling: D-094 — fix app — equal card heights match the board. Controller, 20
 Ruling: D-095 — revise design — the Edit menu's wording keeps menu and palette consistent. Controller, 2026-12-11; owner review pending.
 
 ## Plan 05 rulings
-
-Owner autonomy, Task 1 sweep (2026-12-11).
 
 Ruling: D-028, D-029, D-031, D-032, D-033, D-034, D-036, D-037, D-038, D-039, D-040, D-042, D-043, D-053, D-054, D-057, D-059, D-060, D-062, D-063, D-064, D-066, D-067, D-068, D-072 — defer — each needs a feature round 04 does not build; Plan cell `later`. Controller, 2026-12-11; owner review pending.
 Ruling: D-041, D-065, D-073 — defer — the converter gives no time estimate and the cloud's unit is not known; Plan cell `later`. Controller, 2026-12-11; owner review pending.
