@@ -49,7 +49,7 @@ File: [03-viewport-tools.md](03-viewport-tools.md)
 | 2 | Pending selection bar and class rows | done | `40d3b82` |
 | 3 | View bar and Display popover | done | `6669732` |
 | 4 | Lasso and Plane | done | `30b5db9` |
-| 5 | Transform and Clip box | pending | |
+| 5 | Transform and Clip box | done | `d45dd11` |
 | 6 | Measure label and inspect card | pending | |
 | 7 | View cube and viewport context menu | pending | |
 | 8 | Check | pending | |
