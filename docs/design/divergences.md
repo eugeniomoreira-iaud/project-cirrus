@@ -18,7 +18,7 @@ Column values:
 
 | ID | Plan | Board / section | Design says | App does | Cause | Decision | Commit |
 |---|---|---|---|---|---|---|---|
-| D-001 | 02 | Workspace, menu bar (design-system section 6 and 7) | Menu bar 36 high with File, Edit, Select, View, Classes, Filters, Tools, Help, scene name and unsaved dot, and the Search commands button. | No menu bar. A title bar holds icon buttons for open, save, undo and redo. | missing feature | defer | |
+| D-001 | 02 | Workspace, menu bar (design-system section 6 and 7) | Menu bar 36 high with File, Edit, Select, View, Classes, Filters, Tools, Help, scene name and unsaved dot, and the Search commands button. | No menu bar. A title bar holds icon buttons for open, save, undo and redo. | missing feature | fix app | |
 | D-002 | 02 | Workspace, options bar (design-system section 6 and 9) | Options bar 40 high under the menu bar shows the active tool's settings and hints. | No options bar. Tool settings are in the Properties panel sections. | missing feature | defer | |
 | D-003 | 02 | Menus, command palette (design-system section 7) | Ctrl K opens a command palette that finds any command, with recent commands. | No command palette. | missing feature | defer | |
 | D-004 | 02 | Icons, keyboard map (design-system section 13) | `T` (Transform), `C` (Clip box) and `I` (Inspect) select tools. | Not bound. Tools are chosen from the rail. | missing feature | fix app | 848ff8f |
@@ -46,6 +46,13 @@ Column values:
 | D-026 | 02 | Layout regions, panels (design-system section 3 and 6) | Panel headings are label caps (Inter SemiBold 11, uppercase). | The Scene panel heading is "Scene" in 14 SemiBold sentence case, while "CLASSES" is label caps. | behaviour | fix app | 15c18ac |
 | D-027 | 05 | Type (design-system section 3) | "Fonts are SIL OFL 1.1." | Roboto Slab is Apache License 2.0, as shipped (`LICENSE-RobotoSlab.txt`). The spec and plan 01 wording is corrected; this file still carries the old sentence. | design error | revise design | b116794 |
 | D-028 | 02 | Icons, keyboard map (design-system section 13) | `R` selects the Register tool. | Not bound. The app has no Register feature. | missing feature | defer | |
+| D-029 | 02 | File menu (design-system section 7) | New scene (Ctrl N), Open recent ▸, Export LAS/LAZ… (Ctrl E), Export processing report…, Close scene (Ctrl W). | None of these items exist; the File menu holds Open cloud, Open scene, Save scene, Save scene as and Quit. | missing feature | defer | |
+| D-030 | 02 | Edit menu (design-system section 7) | Undo names its action ("Undo Delete “Lasso #3”"). Preferences… (Ctrl ,). | The undo stack holds no action names, so the item reads "Undo". No Preferences window. | missing feature | defer | |
+| D-031 | 02 | Select menu (design-system section 7) | Points of class ▸, Points of deleted layer ▸, By filter ▸. | Not present. Filters run from the Filters menu; classes select from the class row context menu only. | missing feature | defer | |
+| D-032 | 02 | View menu (design-system section 7) | Display options, Scene panel (Ctrl 1), Inspector (Ctrl 2), Full screen (F11). | Not present. Panels cannot be toggled and the display options live in the Inspector. | missing feature | defer | |
+| D-033 | 02 | Classes menu (design-system section 7) | Rename…, Recolour…, Remove class, Show all, Hide all, Show only selected. | Rename, Recolour and Remove class exist only in the class row context menu. Show all, Hide all and Show only selected have no command. | missing feature | defer | |
+| D-034 | 02 | Help menu (design-system section 7) | Keyboard shortcuts (Ctrl /), Check for updates…, About Cirrus. | Not present. Help holds Filters guide and Diagnostics. | missing feature | defer | |
+| D-035 | 02 | File menu (design-system section 7) | No "Open .octree folder…" item. | File menu keeps Open .octree folder…, the only way to open a converted cloud from the UI. | behaviour | revise design | |
 
 ## Owner real-app checklist
 

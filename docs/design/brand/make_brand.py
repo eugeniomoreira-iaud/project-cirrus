@@ -2,7 +2,7 @@
 
 Port of the Curl brand board's `ring()`. Run from the repo root:
     python -I docs/design/brand/make_brand.py
-Writes ring-<size>.svg, cirrus.ico and crates/cirrus-app/assets/icon-256.png.
+Writes ring-<size>.svg, cirrus.ico and crates/cirrus-app/assets/icon-256.png and ring-16@2x.png.
 """
 
 import math
@@ -123,3 +123,4 @@ if __name__ == "__main__":
         append_images=imgs[:-1],
     )
     raster(ring(P["p32"]), 256).save(root / "crates" / "cirrus-app" / "assets" / "icon-256.png")
+    raster(ring(P["p16"]), 32).save(root / "crates" / "cirrus-app" / "assets" / "ring-16@2x.png")

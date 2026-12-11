@@ -1,4 +1,4 @@
-//! Title bar, tool rail, scene and properties panels, status bar and the
+//! Menu bar, tool rail, scene and properties panels, status bar and the
 //! viewport pill.
 
 use cirrus_core::Aabb;
@@ -11,13 +11,16 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
-use crate::commands::{Command, KEYED};
+use crate::commands::{Command, MenuItem, KEYED, MENUS};
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
     rotation_degrees, rotation_from_degrees, ColorAvailability,
 };
 use crate::theme;
+
+/// The centred scene title never grows past this many points.
+const MAX_TITLE_WIDTH: f32 = 360.0;
 
 const TOOLS: [(Tool, &str, &str); 7] = [
     (
@@ -106,107 +109,161 @@ impl CirrusApp {
         }
     }
 
-    pub(super) fn title_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.strong("Cirrus");
-            ui.separator();
-            let ctx = ui.ctx().clone();
-            let can_pick = self.engine.is_some() && self.picker.is_none();
-            ui.add_enabled_ui(can_pick, |ui| {
-                ui.menu_button(icon_text(icons::FOLDER_OPEN, theme::ICON_CHROME), |ui| {
-                    if ui
-                        .button(format!("{} Open cloud...", icons::FILE))
-                        .on_hover_text("LAS, LAZ, E57, PLY, or metadata.json (Ctrl+O)")
-                        .clicked()
-                    {
-                        self.start_picker(&ctx, DialogKind::File);
+    pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let bar = ui.max_rect();
+        ui.horizontal_centered(|ui| {
+            ui.add_space(12.0);
+            let widgets = &mut ui.style_mut().visuals.widgets;
+            widgets.inactive.bg_stroke = egui::Stroke::NONE;
+            widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+            let size = egui::vec2(theme::ICON_CHROME, theme::ICON_CHROME);
+            ui.add(egui::Image::new((theme::mark_texture(&ctx).id(), size)));
+            ui.label(
+                egui::RichText::new("Cirrus")
+                    .family(egui::FontFamily::Name(theme::SLAB.into()))
+                    .size(18.0)
+                    .color(theme::INK),
+            );
+            ui.add_space(8.0);
+            for menu in MENUS {
+                ui.menu_button(menu.title, |ui| {
+                    theme::menu_items(ui);
+                    for item in menu.items {
+                        self.menu_item(ui, &ctx, item);
                     }
-                    if ui
-                        .button(format!("{} Open .octree folder...", icons::FOLDER))
-                        .clicked()
-                    {
-                        self.start_picker(&ctx, DialogKind::Directory);
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(
-                            !self.scene_busy(),
-                            egui::Button::new(format!("{} Open scene...", icons::FILE_CLOUD)),
-                        )
-                        .on_hover_text("Replace this scene with a saved .cirrus-scene file")
-                        .on_disabled_hover_text("Wait for the scene save or open to finish")
-                        .clicked()
-                    {
-                        self.proceed(&ctx, Proceed::OpenScene, None);
-                    }
+                });
+            }
+        });
+        let name = self
+            .scene_path
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map_or_else(|| "Untitled scene".into(), |stem| stem.to_string_lossy())
+            .into_owned();
+        let clouds = self.scene.clouds.len();
+        let suffix = format!(
+            "· {clouds} {}",
+            if clouds == 1 { "cloud" } else { "clouds" }
+        );
+        let dirty = self.scene.is_dirty();
+        let font = egui::FontId::proportional(12.0);
+        let painter = ui.painter().clone();
+        let width = |text: &str| {
+            painter
+                .layout_no_wrap(text.to_owned(), font.clone(), theme::INK)
+                .size()
+                .x
+        };
+        let gap = ui.spacing().item_spacing.x;
+        let suffix_width = width(&suffix) + gap + if dirty { width("●") + gap } else { 0.0 };
+        let name_width = width(&name).min(MAX_TITLE_WIDTH - suffix_width - gap);
+        let total = name_width + gap + suffix_width;
+        let rect = egui::Rect::from_center_size(bar.center(), egui::vec2(total, bar.height()));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                let shown = ui.add_sized(
+                    [name_width, bar.height()],
+                    egui::Label::new(egui::RichText::new(&name).color(theme::INK)).truncate(),
+                );
+                if name_width < width(&name) {
+                    shown.on_hover_text(&name);
+                }
+                ui.label(egui::RichText::new(&suffix).color(theme::INK_3));
+                if dirty {
+                    ui.label(egui::RichText::new("●").color(theme::ACCENT_TEXT))
+                        .on_hover_text("Unsaved changes");
+                }
+            },
+        );
+    }
+
+    fn menu_item(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, item: &MenuItem) {
+        match item {
+            MenuItem::Command(command) => self.menu_command(ui, ctx, *command, false),
+            MenuItem::Separator => {
+                ui.separator();
+            }
+            MenuItem::Classes => {
+                let enabled = self.scene.selection.is_some();
+                let classes: Vec<_> = self
+                    .scene
+                    .classes
+                    .entries()
+                    .filter(|entry| entry.index < 256)
+                    .map(|entry| (entry.index, entry.name.clone()))
+                    .collect();
+                ui.add_enabled_ui(enabled, |ui| {
+                    ui.menu_button("Assign to", |ui| {
+                        theme::menu_items(ui);
+                        for (index, name) in classes {
+                            if ui.button(format!("{index} {name}")).clicked() {
+                                self.run_command(ctx, Command::AssignClass(index));
+                                ui.close();
+                            }
+                        }
+                    });
                 })
                 .response
-                .on_hover_text("Open a cloud or .octree folder (Ctrl+O)")
-                .on_disabled_hover_text("Open is unavailable while a file picker is open");
-            });
-            let can_save = !self.scene_busy();
-            if icon_button(ui, can_save, icons::FLOPPY_DISK, "Save scene (Ctrl+S)").clicked() {
-                self.save_scene(&ctx, false);
+                .on_disabled_hover_text("Select points first");
             }
-            if icon_button(
-                ui,
-                can_save,
-                icons::FLOPPY_DISK_BACK,
-                "Save scene as... (Ctrl+Shift+S)",
-            )
-            .clicked()
-            {
-                self.save_scene(&ctx, true);
-            }
-            let name = self
-                .scene_path
-                .as_ref()
-                .and_then(|path| path.file_stem())
-                .map_or_else(|| "Untitled scene".into(), |stem| stem.to_string_lossy());
-            let dirty = self.scene.is_dirty();
-            ui.label(if dirty {
-                format!("{name} *")
-            } else {
-                name.into_owned()
-            })
-            .on_hover_text(if dirty { "Unsaved changes" } else { "Saved" });
-            ui.separator();
-            if icon_button(ui, true, icons::ARROW_U_UP_LEFT, "Undo (Ctrl+Z)").clicked() {
-                self.undo();
-            }
-            if icon_button(
-                ui,
-                true,
-                icons::ARROW_U_UP_RIGHT,
-                "Redo (Ctrl+Y or Ctrl+Shift+Z)",
-            )
-            .clicked()
-            {
-                self.redo();
-            }
-            ui.separator();
-            ui.menu_button("Filters", |ui| {
-                for (kind, info) in cirrus_core::edits::FILTERS.into_iter().enumerate() {
-                    if ui.button(format!("{}…", info.name)).clicked() {
-                        self.filter_dialog.open(kind);
+            MenuItem::ColorModes => {
+                let current = self.scene.selected().map(|cloud| cloud.view.color);
+                let uniform = match current {
+                    Some(ColorMode::Uniform(color)) => color,
+                    _ => [0.82, 0.82, 0.82],
+                };
+                ui.menu_button("Color by", |ui| {
+                    theme::menu_items(ui);
+                    for mode in [
+                        ColorMode::Rgb,
+                        ColorMode::Intensity,
+                        ColorMode::Classification,
+                        ColorMode::Elevation,
+                        ColorMode::Uniform(uniform),
+                    ] {
+                        let on = current.is_some_and(|c| {
+                            std::mem::discriminant(&c) == std::mem::discriminant(&mode)
+                        });
+                        self.menu_command(ui, ctx, Command::ColorBy(mode), on);
                     }
+                });
+            }
+            MenuItem::Filters => {
+                for kind in 0..cirrus_core::edits::FILTERS.len() {
+                    self.menu_command(ui, ctx, Command::Filter(kind), false);
                 }
-            });
-            ui.menu_button("Help", |ui| {
-                if ui.button("Filters…").clicked() {
-                    self.filter_dialog.help = true;
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(cloud) = self.scene.selected() {
-                    ui.label(format!(
-                        "{} - {} pts",
-                        cloud.name,
-                        format_points(cloud.metadata.points)
-                    ));
-                }
-            });
-        });
+            }
+            MenuItem::Diagnostics => {
+                ui.menu_button("Diagnostics", |ui| {
+                    theme::menu_items(ui);
+                    let mut on = self.dev_log.is_some();
+                    if ui.checkbox(&mut on, "Debug mode").changed() {
+                        self.run_command(ctx, Command::ToggleDebugMode);
+                    }
+                    self.menu_command(ui, ctx, Command::OpenLogFolder, false);
+                });
+            }
+        }
+    }
+
+    /// One menu row: label, right-aligned shortcut, the disabled reason on hover.
+    fn menu_command(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, command: Command, on: bool) {
+        let state = self.command_state(command);
+        let mut button = egui::Button::new(command.label()).selected(on);
+        if let Some(text) = command.shortcut_text() {
+            button = button.shortcut_text(egui::RichText::new(text).color(theme::INK_3));
+        }
+        let response = ui
+            .add_enabled(state.is_ok(), button)
+            .on_disabled_hover_text(state.err().unwrap_or_default());
+        if response.clicked() {
+            self.run_command(ctx, command);
+            ui.close();
+        }
     }
 
     /// Save / Discard / Cancel before closing or replacing a dirty scene.

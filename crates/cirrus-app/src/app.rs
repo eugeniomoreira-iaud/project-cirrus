@@ -1223,6 +1223,7 @@ impl CirrusApp {
                 Err("Select points first")
             }
             Command::ResetTransform
+            | Command::SelectAll
             | Command::InvertSelection
             | Command::FitSelected
             | Command::ColorBy(_)
@@ -1288,6 +1289,11 @@ impl CirrusApp {
             Command::NewClass => self.open_class_form(false),
             Command::ResetTransform => edit = self.scene.reset_transform(key.expect("checked")),
             Command::ResetClip => edit = self.scene.reset_clip(key.expect("checked")),
+            Command::SelectAll => {
+                // Invert of an empty selection takes every eligible point.
+                self.clear_pending();
+                self.select(cirrus_core::edits::SelectOp::Invert, false);
+            }
             Command::InvertSelection => self.select(cirrus_core::edits::SelectOp::Invert, false),
             Command::ClearSelection => {
                 if self.measure.pending.is_some() {
@@ -1875,7 +1881,9 @@ impl eframe::App for CirrusApp {
             self.handle_shortcuts(ctx);
         }
 
-        egui::TopBottomPanel::top("title_bar").show(ctx, |ui| self.title_bar(ui));
+        egui::TopBottomPanel::top("menu_bar")
+            .exact_height(36.0)
+            .show(ctx, |ui| self.menu_bar(ui));
         let status = self.status_text();
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui, &status));
         egui::SidePanel::left("tool_rail")
@@ -2453,5 +2461,18 @@ mod tests {
         harness.key_press(egui::Key::L);
         harness.run();
         assert_eq!(harness.state().tool, super::Tool::Navigate);
+    }
+
+    #[test]
+    fn long_scene_name_truncates() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = app_harness();
+        let name = "n".repeat(60);
+        harness.state_mut().scene_path =
+            Some(std::path::PathBuf::from(format!("{name}.cirrus-scene")));
+        harness.run();
+        let rect = harness.get_by_label_contains("nnnn").rect();
+        assert!(rect.width() <= 360.0, "title is {} wide", rect.width());
+        assert!(rect.width() > 100.0);
     }
 }

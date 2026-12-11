@@ -31,7 +31,7 @@ File: [02-chrome.md](02-chrome.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Command registry, dispatcher and shortcuts | done | `848ff8f` |
-| 2 | Menu bar | todo | |
+| 2 | Menu bar | done | |
 | 3 | Tool rail and options bar | todo | |
 | 4 | Left panel and Inspector | todo | |
 | 5 | Status line, performance indicator and popovers | todo | |

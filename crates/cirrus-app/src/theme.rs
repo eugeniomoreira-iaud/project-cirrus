@@ -85,6 +85,36 @@ pub fn label_caps(text: &str) -> egui::RichText {
         .color(INK_3)
 }
 
+/// The 16 px ring cut drawn at 32 px, decoded once and cached in `ctx`.
+pub fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = egui::Id::new("cirrus_mark");
+    if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+    let png = image::load_from_memory(include_bytes!("../assets/ring-16@2x.png"))
+        .expect("bundled mark decodes")
+        .to_rgba8();
+    let size = [png.width() as usize, png.height() as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, png.as_raw());
+    let texture = ctx.load_texture("cirrus_mark", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    texture
+}
+
+/// Menu item metrics: egui resets the padding inside menus, so each menu body calls this.
+pub fn menu_items(ui: &mut egui::Ui) {
+    ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+    let widgets = &mut ui.style_mut().visuals.widgets;
+    for widget in [
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        widget.corner_radius = CornerRadius::same(4);
+    }
+}
+
 fn font_definitions() -> egui::FontDefinitions {
     use egui::{FontData, FontFamily};
     let mut fonts = egui::FontDefinitions::default();
@@ -271,7 +301,7 @@ mod tests {
         // Fonts only exist after the first pass.
         let _ = ctx.run(egui::RawInput::default(), |_| {});
         let proportional = egui::FontId::proportional(12.0);
-        let symbols = "—…≥⌄×·";
+        let symbols = "—…≥⌄×·●";
         // Every phosphor constant used by panels.rs and class_tree.rs.
         let used = [
             icons::HAND,

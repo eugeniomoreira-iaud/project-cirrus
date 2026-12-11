@@ -27,6 +27,8 @@ pub enum Command {
     NewClassFromSelection,
     ResetTransform,
     ResetClip,
+    /// Selects every eligible point: clears the pending selection, then inverts nothing.
+    SelectAll,
     InvertSelection,
     /// Esc: cancels a measure endpoint, drops the pending selection or plane
     /// picks, else returns to Navigate.
@@ -66,7 +68,8 @@ impl Command {
             Self::ResetTransform => "Reset transform".into(),
             Self::ResetClip => "Reset clip box".into(),
             Self::InvertSelection => "Invert selection".into(),
-            Self::ClearSelection => "Clear selection".into(),
+            Self::SelectAll => "Select all".into(),
+            Self::ClearSelection => "Clear".into(),
             Self::FitSelected => "Fit selected".into(),
             Self::FitAll => "Fit all".into(),
             Self::ViewFront => "Front view".into(),
@@ -113,6 +116,7 @@ impl Command {
             Self::Redo => (Modifiers::COMMAND, Key::Y),
             Self::DeleteSelection => (Modifiers::NONE, Key::Delete),
             Self::AssignLastClass => (Modifiers::NONE, Key::Enter),
+            Self::SelectAll => (Modifiers::COMMAND, Key::A),
             Self::InvertSelection => (Modifiers::COMMAND, Key::I),
             Self::FitSelected => (Modifiers::NONE, Key::F),
             Self::FitAll => (Modifiers::SHIFT, Key::F),
@@ -143,6 +147,7 @@ impl Command {
             Self::Redo => "Ctrl Y",
             Self::DeleteSelection => "Del",
             Self::AssignLastClass => "Enter",
+            Self::SelectAll => "Ctrl A",
             Self::InvertSelection => "Ctrl I",
             Self::ClearSelection | Self::Tool(Tool::Navigate) => "Esc",
             Self::FitSelected => "F",
@@ -194,6 +199,7 @@ pub const KEYED: &[Command] = &[
     Command::Redo,
     Command::DeleteSelection,
     Command::AssignLastClass,
+    Command::SelectAll,
     Command::InvertSelection,
     Command::FitSelected,
     Command::FitAll,
@@ -251,19 +257,19 @@ pub const MENUS: &[Menu] = &[
             I(C::Undo),
             I(C::Redo),
             S,
-            I(C::InvertSelection),
-            I(C::ClearSelection),
             I(C::DeleteSelection),
             S,
             I(C::AssignLastClass),
             MenuItem::Classes,
             I(C::NewClassFromSelection),
-            I(C::NewClass),
-            I(C::RestoreAllDeleted),
             S,
             I(C::ResetTransform),
             I(C::ResetClip),
         ],
+    },
+    Menu {
+        title: "Select",
+        items: &[I(C::SelectAll), I(C::InvertSelection), I(C::ClearSelection)],
     },
     Menu {
         title: "View",
@@ -281,20 +287,27 @@ pub const MENUS: &[Menu] = &[
         ],
     },
     Menu {
-        title: "Tools",
-        items: &[
-            I(C::Tool(Tool::Navigate)),
-            I(C::Tool(Tool::Transform)),
-            I(C::Tool(Tool::Clip)),
-            I(C::Tool(Tool::Inspect)),
-            I(C::Tool(Tool::Measure)),
-            I(C::Tool(Tool::Lasso)),
-            I(C::Tool(Tool::Plane)),
-        ],
+        title: "Classes",
+        items: &[I(C::NewClass), I(C::RestoreAllDeleted)],
     },
     Menu {
         title: "Filters",
         items: &[MenuItem::Filters],
+    },
+    Menu {
+        title: "Tools",
+        items: &[
+            I(C::Tool(Tool::Navigate)),
+            S,
+            I(C::Tool(Tool::Lasso)),
+            I(C::Tool(Tool::Plane)),
+            S,
+            I(C::Tool(Tool::Transform)),
+            I(C::Tool(Tool::Clip)),
+            S,
+            I(C::Tool(Tool::Measure)),
+            I(C::Tool(Tool::Inspect)),
+        ],
     },
     Menu {
         title: "Help",
@@ -361,6 +374,7 @@ mod tests {
             C::NewClassFromSelection,
             C::ResetTransform,
             C::ResetClip,
+            C::SelectAll,
             C::InvertSelection,
             C::ClearSelection,
             C::FitSelected,
@@ -381,7 +395,7 @@ mod tests {
             C::Tool(Tool::Lasso),
             C::Tool(Tool::Plane),
         ];
-        let listed: Vec<Command> = MENUS
+        let mut listed: Vec<Command> = MENUS
             .iter()
             .flat_map(|menu| menu.items)
             .filter_map(|item| match item {
@@ -389,7 +403,18 @@ mod tests {
                 _ => None,
             })
             .collect();
-        for command in all {
+        let diagnostics = MENUS
+            .iter()
+            .flat_map(|menu| menu.items)
+            .filter(|item| matches!(item, MenuItem::Diagnostics))
+            .count();
+        assert_eq!(diagnostics, 1);
+        listed.extend([C::ToggleDebugMode, C::OpenLogFolder]);
+        let all: Vec<Command> = all
+            .into_iter()
+            .chain([C::ToggleDebugMode, C::OpenLogFolder])
+            .collect();
+        for &command in &all {
             assert_eq!(
                 listed.iter().filter(|c| **c == command).count(),
                 1,

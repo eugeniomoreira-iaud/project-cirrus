@@ -21,3 +21,13 @@ fn empty_workspace() {
 fn empty_workspace_150() {
     harness(1.5).snapshot("empty_workspace_150");
 }
+
+#[test]
+#[ignore]
+fn menu_file_open() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("File").click();
+    h.run();
+    h.snapshot("menu_file_open");
+}
