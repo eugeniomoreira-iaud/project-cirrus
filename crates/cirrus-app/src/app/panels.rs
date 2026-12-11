@@ -511,8 +511,7 @@ impl CirrusApp {
         }
     }
 
-    /// The selection's count and actions, shared by the Selection section
-    /// and the floating bar.
+    /// The selection's count and actions, shown in the floating bar.
     fn selection_actions(&mut self, ui: &mut egui::Ui) {
         if let Some(count) = self.selection_count() {
             ui.label(count);
@@ -578,11 +577,6 @@ impl CirrusApp {
             open_with(Tool::Clip),
             open_with(Tool::Measure),
         );
-        if self.scene.selection.is_some() {
-            egui::CollapsingHeader::new("Selection")
-                .default_open(true)
-                .show(ui, |ui| self.selection_actions(ui));
-        }
         if matches!(tool, Tool::Lasso | Tool::Plane) {
             self.edit_section(ui);
         }

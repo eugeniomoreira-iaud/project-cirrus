@@ -104,38 +104,43 @@ fn row(
     menu: impl FnOnce(&mut egui::Ui),
 ) -> RowOut {
     let mut out = RowOut::default();
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        out.export = toggle(ui, Some(entry.export), EXPORT, "Export").clicked();
-        if let Some(count) = count {
-            ui.small(format_points(count))
-                .on_hover_text(count.to_string());
-        }
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            let eye = toggle(
-                ui,
-                Some(entry.visible),
-                EYE,
-                "Visible (Alt-click: only this)",
-            );
-            out.eye = eye.clicked();
-            out.solo = out.eye && ui.input(|input| input.modifiers.alt);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-            let [r, g, b] = entry.color;
-            ui.painter()
-                .rect_filled(rect, 2.0, egui::Color32::from_rgb(r, g, b));
-            let code = entry
-                .code
-                .map_or(String::new(), |code| format!("{code:>3}"));
-            ui.monospace(code);
-            let mut name = ui.add(
-                egui::Label::new(&entry.name)
-                    .truncate()
-                    .sense(egui::Sense::click()),
-            );
-            if let Some(hint) = hint {
-                name = name.on_hover_text(hint);
+    // `horizontal` bounds the row to one line; a bare right-to-left layout
+    // takes the whole height left in the panel.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            out.export = toggle(ui, Some(entry.export), EXPORT, "Export").clicked();
+            if let Some(count) = count {
+                ui.small(format_points(count))
+                    .on_hover_text(count.to_string());
             }
-            name.context_menu(menu);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let eye = toggle(
+                    ui,
+                    Some(entry.visible),
+                    EYE,
+                    "Visible (Alt-click: only this)",
+                );
+                out.eye = eye.clicked();
+                out.solo = out.eye && ui.input(|input| input.modifiers.alt);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                let [r, g, b] = entry.color;
+                ui.painter()
+                    .rect_filled(rect, 2.0, egui::Color32::from_rgb(r, g, b));
+                let code = entry
+                    .code
+                    .map_or(String::new(), |code| format!("{code:>3}"));
+                ui.monospace(code);
+                let mut name = ui.add(
+                    egui::Label::new(&entry.name)
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                );
+                if let Some(hint) = hint {
+                    name = name.on_hover_text(hint);
+                }
+                name.context_menu(menu);
+            });
         });
     });
     out
