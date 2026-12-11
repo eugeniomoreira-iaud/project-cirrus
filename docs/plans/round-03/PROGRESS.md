@@ -42,7 +42,7 @@ File: [03-select-first-editing.md](03-select-first-editing.md)
 | 3 | Pending selection, commit, restore, files | done | `da69f46` |
 | 4 | Classes on the fly | done | `b3f69c5` |
 | 5 | Class tree | done | `445da8b` |
-| 6 | Select-first tools, navigation, shortcuts | smoke pending | `8f9470c` |
+| 6 | Select-first tools, navigation, shortcuts | done | `8f9470c` |
 
 ## Plan 03b — Adaptive render memory
 
