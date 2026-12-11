@@ -1,0 +1,6 @@
+# Citations verified by the controller (2026-12-11, Crossref API + AAAI PDF)
+
+1. SOR: R. B. Rusu, Z. C. Marton, N. Blodow, M. Dolha, M. Beetz, "Towards 3D Point Cloud Based Object Maps for Household Environments", Robotics and Autonomous Systems 56(11), 927–941, 2008. https://doi.org/10.1016/j.robot.2008.08.005 — OK (adds pages).
+2. ROR: R. B. Rusu, S. Cousins, "3D is here: Point Cloud Library (PCL)", IEEE International Conference on Robotics and Automation (ICRA), 1–4, 2011. https://doi.org/10.1109/ICRA.2011.5980567 — OK.
+3. Small cluster: M. Ester, H.-P. Kriegel, J. Sander, X. Xu, "A Density-Based Algorithm for Discovering Clusters in Large Spatial Databases with Noise", Proceedings of KDD-96, AAAI, 226–231, 1996. https://cdn.aaai.org/KDD/1996/KDD96-037.pdf — OK (PDF first page 226, 6 pages).
+4. Small cluster: the TU München thesis page (mediaTUM) and dblp sit behind bot checks, so the thesis record could not be verified. Use instead Rusu's verified dissertation abstract: R. B. Rusu, "Semantic 3D Object Maps for Everyday Manipulation in Human Living Environments", KI – Künstliche Intelligenz 24(4), 345–348, 2010. https://doi.org/10.1007/s13218-010-0059-6 — OK via Crossref (venue/year differ from the spec's thesis entry; spec §6.4 allowed correction).
