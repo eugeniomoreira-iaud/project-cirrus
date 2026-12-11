@@ -35,14 +35,6 @@ const TOOLS: [Tool; 7] = [
 ];
 const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
 
-/// An item of the viewport's right-click menu.
-#[derive(Clone, Copy)]
-pub(super) enum ViewportAction {
-    InspectPoint,
-    MeasureFrom,
-    ClearSelection,
-}
-
 enum RowAction {
     Select,
     Fit,
@@ -55,7 +47,7 @@ impl CirrusApp {
         if tool == self.tool {
             return;
         }
-        // Editing needs its tool, so a pending edit ends with it.
+        // A pending clip or transform edit ends when the tool changes.
         self.scene.commit_preview();
         self.edit_cancelled = false;
         self.inspector.invalidate();
@@ -74,24 +66,18 @@ impl CirrusApp {
     /// The viewport's right-click menu, in design order.
     pub(super) fn viewport_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let pixel = self.context_pixel;
-        for (label, command, action) in [
-            (
-                "Inspect point",
-                Command::Tool(Tool::Inspect),
-                ViewportAction::InspectPoint,
-            ),
-            (
-                "Measure from here",
-                Command::Tool(Tool::Measure),
-                ViewportAction::MeasureFrom,
-            ),
-            (
-                "Clear selection",
-                Command::ClearSelection,
-                ViewportAction::ClearSelection,
-            ),
+        for (label, command) in [
+            ("Inspect point", Command::Tool(Tool::Inspect)),
+            ("Measure from here", Command::Tool(Tool::Measure)),
+            ("Clear selection", Command::ClearSelection),
         ] {
-            let state = self.command_state(command);
+            // The command is Esc's layered cancel; this item only drops the pending selection.
+            let state = match command {
+                Command::ClearSelection if self.scene.selection.is_none() => {
+                    Err("No pending selection")
+                }
+                _ => self.command_state(command),
+            };
             let mut button = egui::Button::new(label);
             if let Some(text) = command.shortcut_text() {
                 button = button.shortcut_text(egui::RichText::new(text).color(theme::INK_3));
@@ -100,32 +86,32 @@ impl CirrusApp {
                 .add_enabled(state.is_ok(), button)
                 .on_disabled_hover_text(state.err().unwrap_or_default());
             if response.clicked() {
-                self.viewport_action(ctx, action, pixel);
+                self.viewport_action(ctx, command, pixel);
                 self.context_pixel = None;
                 ui.close();
             }
         }
     }
 
-    /// Runs a viewport menu item; the pick items request the point under the click.
+    /// Runs a viewport menu item; the tool items request the point under the click.
     pub(super) fn viewport_action(
         &mut self,
         ctx: &egui::Context,
-        action: ViewportAction,
+        command: Command,
         pixel: Option<[u32; 2]>,
     ) {
-        match action {
-            ViewportAction::InspectPoint => self.run_command(ctx, Command::Tool(Tool::Inspect)),
-            ViewportAction::MeasureFrom => {
-                self.run_command(ctx, Command::Tool(Tool::Measure));
+        match command {
+            Command::ClearSelection => {
+                self.clear_pending();
+                return;
+            }
+            Command::Tool(Tool::Measure) => {
+                self.run_command(ctx, command);
                 // `set_tool` returns early when already measuring, so a pending endpoint stays.
                 self.measure.cancel();
                 self.measure_missed = false;
             }
-            ViewportAction::ClearSelection => {
-                self.run_command(ctx, Command::ClearSelection);
-                return;
-            }
+            _ => self.run_command(ctx, command),
         }
         if let (Some(engine), Some(pixel)) = (self.engine.as_mut(), pixel) {
             self.inspector.request(engine, pixel);
@@ -845,7 +831,11 @@ impl CirrusApp {
             ui.label(theme::mono(count, theme::CHROME_TEXT));
             if let (Some(refining), Some(id)) = (refining, self.scene.selection) {
                 ui.label(egui::RichText::new(refining).color(theme::INK_3));
-                progress_bar(ui, self.refining_percent(id) as f32 / 100.0);
+                let fraction = self.refining_percent(id) as f32 / 100.0;
+                ui.allocate_ui(
+                    egui::vec2(theme::SELECTION_PROGRESS_WIDTH, theme::PROGRESS_HEIGHT),
+                    |ui| progress_bar(ui, fraction),
+                );
             }
         }
         let last = self.edit_tool.last_class.and_then(|class| {
@@ -1621,7 +1611,7 @@ fn display_controls(
     if !selected {
         ui.small("Select a cloud first");
     }
-    let mut uniform = match *color {
+    let uniform = match *color {
         ColorMode::Uniform(color) => color,
         _ => [0.82, 0.82, 0.82],
     };
@@ -1656,10 +1646,19 @@ fn display_controls(
             if ui.add_enabled(selected, button).clicked() {
                 *color = ColorMode::Uniform(uniform);
             }
-            if is_uniform && ui.color_edit_button_rgb(&mut uniform).changed() {
-                *color = ColorMode::Uniform(uniform);
-            }
         });
+    // Inline: a colour button's popup would replace this popover's popup.
+    if selected && matches!(*color, ColorMode::Uniform(_)) {
+        let mut rgb = egui::Color32::from_rgb(
+            (uniform[0] * 255.0).round() as u8,
+            (uniform[1] * 255.0).round() as u8,
+            (uniform[2] * 255.0).round() as u8,
+        );
+        if egui::color_picker::color_picker_color32(ui, &mut rgb, egui::color_picker::Alpha::Opaque)
+        {
+            *color = ColorMode::Uniform([rgb.r(), rgb.g(), rgb.b()].map(|c| f32::from(c) / 255.0));
+        }
+    }
     if selected {
         if availability.rgb_all_zero {
             ui.small("RGB disabled: this cloud's recorded RGB range is all zero.");
@@ -1748,6 +1747,23 @@ mod tests {
             .get_by_label("Adaptive size")
             .accesskit_node()
             .is_disabled());
+    }
+
+    #[test]
+    fn uniform_colour_picker_is_inline() {
+        let height = |mut mode: ColorMode| {
+            let mut height = 0.0;
+            let (mut size, mut edl, mut adaptive) = (2.0, EdlSettings::default(), true);
+            let mut harness = egui_kittest::Harness::new_ui(|ui| {
+                let cloud = Some((&mut mode, &mut size, ColorAvailability::default(), false));
+                display_controls(ui, cloud, &mut edl, &mut adaptive);
+                height = ui.min_rect().height();
+            });
+            harness.run();
+            drop(harness);
+            height
+        };
+        assert!(height(ColorMode::Uniform([0.5; 3])) > height(ColorMode::Rgb) + 80.0);
     }
 
     #[test]

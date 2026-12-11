@@ -159,7 +159,7 @@ fn inspect_card(
     classes: &crate::classes::ClassTable,
 ) {
     use crate::theme;
-    ui.set_width(theme::POPOVER_WIDTH);
+    ui.set_width(theme::POPOVER_CONTENT_WIDTH);
     let footer = |ui: &mut egui::Ui, text: String| {
         ui.label(egui::RichText::new(text).small().color(theme::INK_3));
     };

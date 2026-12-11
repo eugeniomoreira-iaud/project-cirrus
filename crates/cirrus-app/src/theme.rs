@@ -89,6 +89,8 @@ pub const STATUS_LINE_HEIGHT: f32 = 28.0;
 pub const POPOVER_WIDTH: f32 = 260.0;
 pub const POPOVER_RADIUS: u8 = 8;
 pub const POPOVER_PADDING: i8 = 12;
+/// Content width that makes a `popover_frame` card `POPOVER_WIDTH` outside (1 px stroke each side).
+pub const POPOVER_CONTENT_WIDTH: f32 = POPOVER_WIDTH - 2.0 * POPOVER_PADDING as f32 - 2.0;
 pub const BADGE_SIZE: f32 = 12.0;
 pub const OPTIONS_BAR_PADDING: i8 = 12;
 pub const RAIL_WIDTH: f32 = 48.0;
@@ -107,6 +109,8 @@ pub const COUNT_TEXT: f32 = 11.0;
 pub const NAME_TEXT: f32 = 13.0;
 pub const PROGRESS_HEIGHT: f32 = 4.0;
 pub const PROGRESS_RADIUS: f32 = 2.0;
+/// Refining progress bar width in the selection bar.
+pub const SELECTION_PROGRESS_WIDTH: f32 = 120.0;
 /// Overlay inset from the viewport edge.
 pub const VIEWPORT_INSET: f32 = 12.0;
 /// View cube size and its inset from the viewport's top-right corner.

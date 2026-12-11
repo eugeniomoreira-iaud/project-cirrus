@@ -127,6 +127,17 @@ pub fn hit(faces: &[FaceOutline], point: egui::Pos2) -> Option<Face> {
         .map(|(face, _, _)| *face)
 }
 
+/// The cube's square in the viewport's top-right corner.
+pub fn rect(viewport: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(
+        egui::pos2(
+            viewport.right() - crate::theme::VIEW_CUBE_SIZE - crate::theme::VIEW_CUBE_INSET,
+            viewport.top() + crate::theme::VIEW_CUBE_INSET,
+        ),
+        egui::Vec2::splat(crate::theme::VIEW_CUBE_SIZE),
+    )
+}
+
 /// Paints the cube over the viewport's top-right corner and returns the face
 /// under `click`, a viewport click position. The cube owns no input: drags
 /// and clicks on its empty corners stay with the viewport.
@@ -136,13 +147,7 @@ pub fn show(
     camera: &Camera,
     click: Option<egui::Pos2>,
 ) -> Option<Face> {
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(
-            viewport.right() - crate::theme::VIEW_CUBE_SIZE - crate::theme::VIEW_CUBE_INSET,
-            viewport.top() + crate::theme::VIEW_CUBE_INSET,
-        ),
-        egui::Vec2::splat(crate::theme::VIEW_CUBE_SIZE),
-    );
+    let rect = rect(viewport);
     let scale = SCALE;
     let faces = visible_faces(camera, rect.center(), scale);
     let hovered = ctx.pointer_hover_pos().and_then(|point| hit(&faces, point));

@@ -2214,10 +2214,16 @@ impl eframe::App for CirrusApp {
         }
         if let Some(response) = &viewport_frame.response {
             // egui reports a secondary click only without a drag, so right-drag orbit never opens it.
-            if response.secondary_clicked() {
+            // A right click over the cube is not the viewport's: no menu, no pick.
+            let over_cube = ctx
+                .pointer_hover_pos()
+                .is_some_and(|point| crate::view_cube::rect(viewport_frame.rect).contains(point));
+            if response.secondary_clicked() && !over_cube {
                 self.context_pixel = viewport_frame.pointer_pixel;
             }
-            response.context_menu(|ui| self.viewport_menu(ui, ctx));
+            if !over_cube || response.context_menu_opened() {
+                response.context_menu(|ui| self.viewport_menu(ui, ctx));
+            }
         }
         if viewport_frame.rect.is_positive() {
             self.view_bar(ctx, viewport_frame.rect);
@@ -2459,7 +2465,7 @@ mod tests {
 
     #[test]
     fn measure_from_here_starts_fresh() {
-        use super::panels::ViewportAction;
+        use crate::commands::Command;
         let mut harness = app_harness();
         let ctx = harness.ctx.clone();
         let app = harness.state_mut();
@@ -2471,9 +2477,19 @@ mod tests {
             record_index: 0,
             local_position: glam::DVec3::ZERO,
         });
-        app.viewport_action(&ctx, ViewportAction::MeasureFrom, Some([10, 10]));
+        app.viewport_action(&ctx, Command::Tool(Tool::Measure), Some([10, 10]));
         assert!(app.measure.pending.is_none());
         assert_eq!(app.tool, Tool::Measure);
+        // The menu's Clear selection drops the selection, not a pending endpoint.
+        app.measure.pending = Some(crate::measurements::MeasurementEndpoint {
+            persistent_cloud_id: 1,
+            source_identity: crate::scene::SourceIdentity { files: Vec::new() },
+            node_name: String::new(),
+            record_index: 0,
+            local_position: glam::DVec3::ZERO,
+        });
+        app.viewport_action(&ctx, Command::ClearSelection, None);
+        assert!(app.measure.pending.is_some());
     }
 
     #[test]
