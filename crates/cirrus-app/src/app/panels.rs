@@ -73,7 +73,7 @@ impl CirrusApp {
 
     /// The viewport's right-click menu, in design order.
     pub(super) fn viewport_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let pixel = self.context_pixel.unwrap_or_default();
+        let pixel = self.context_pixel;
         for (label, command, action) in [
             (
                 "Inspect point",
@@ -101,6 +101,7 @@ impl CirrusApp {
                 .on_disabled_hover_text(state.err().unwrap_or_default());
             if response.clicked() {
                 self.viewport_action(ctx, action, pixel);
+                self.context_pixel = None;
                 ui.close();
             }
         }
@@ -111,7 +112,7 @@ impl CirrusApp {
         &mut self,
         ctx: &egui::Context,
         action: ViewportAction,
-        pixel: [u32; 2],
+        pixel: Option<[u32; 2]>,
     ) {
         match action {
             ViewportAction::InspectPoint => self.run_command(ctx, Command::Tool(Tool::Inspect)),
@@ -122,10 +123,11 @@ impl CirrusApp {
                 self.measure_missed = false;
             }
             ViewportAction::ClearSelection => {
-                return self.run_command(ctx, Command::ClearSelection);
+                self.run_command(ctx, Command::ClearSelection);
+                return;
             }
         }
-        if let Some(engine) = self.engine.as_mut() {
+        if let (Some(engine), Some(pixel)) = (self.engine.as_mut(), pixel) {
             self.inspector.request(engine, pixel);
         }
     }
@@ -511,10 +513,9 @@ impl CirrusApp {
                 clip.keep_inside = keep;
                 clip
             });
-            let edit = self.scene.preview_clip(key, clip);
-            self.scene.commit_preview();
-            if let Err(error) = edit {
-                self.transient_error = Some(error);
+            match self.scene.preview_clip(key, clip) {
+                Ok(()) => self.scene.commit_preview(),
+                Err(error) => self.transient_error = Some(error),
             }
         }
     }
@@ -842,9 +843,8 @@ impl CirrusApp {
         let ctx = ui.ctx().clone();
         if let Some((count, refining)) = self.selection_count() {
             ui.label(theme::mono(count, theme::CHROME_TEXT));
-            if let Some(refining) = refining {
+            if let (Some(refining), Some(id)) = (refining, self.scene.selection) {
                 ui.label(egui::RichText::new(refining).color(theme::INK_3));
-                let id = self.scene.selection.expect("count implies selection");
                 progress_bar(ui, self.refining_percent(id) as f32 / 100.0);
             }
         }
@@ -1388,6 +1388,7 @@ impl CirrusApp {
                     .inner
             })
             .inner;
+        let adaptive_before = self.performance.adaptive_points;
         Popup::from_toggle_button_response(&display)
             .align(egui::RectAlign::TOP)
             .width(theme::POPOVER_WIDTH)
@@ -1409,6 +1410,9 @@ impl CirrusApp {
                     &mut self.performance.adaptive_points,
                 );
             });
+        if self.performance.adaptive_points != adaptive_before {
+            ctx.request_repaint();
+        }
         if let (Some((key, _, mode, size, ..)), Some((new_mode, new_size))) = (&cloud, edited) {
             let mode_edit = if new_mode != *mode {
                 self.scene.set_color_mode(new_mode)
@@ -1673,23 +1677,28 @@ fn display_controls(
             });
         }
     }
-    ui.add_enabled(
-        selected,
-        egui::Slider::new(size, 1.0..=20.0).text("Point size"),
-    )
-    .on_disabled_hover_text("Select a cloud first");
+    ui.scope(|ui| {
+        ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
+        ui.add_enabled(
+            selected,
+            egui::Slider::new(size, 1.0..=20.0)
+                .step_by(0.25)
+                .text("Point size"),
+        )
+        .on_disabled_hover_text("Select a cloud first")
+    });
     ui.checkbox(adaptive, "Adaptive size")
         .on_hover_text("Size follows point spacing and zoom; the slider sets the minimum.");
     ui.separator();
     let hint = "Turn on eye-dome lighting  E";
     ui.add_enabled(
         edl.enabled,
-        egui::Slider::new(&mut edl.strength, 0.0..=5.0).text("Strength"),
+        egui::Slider::new(&mut edl.strength, 0.0..=5.0).text("EDL strength"),
     )
     .on_disabled_hover_text(hint);
     ui.add_enabled(
         edl.enabled,
-        egui::Slider::new(&mut edl.radius, 1.0..=3.0).text("Radius (px)"),
+        egui::Slider::new(&mut edl.radius, 1.0..=3.0).text("EDL radius (px)"),
     )
     .on_disabled_hover_text(hint);
 }
@@ -1731,6 +1740,10 @@ mod tests {
         harness.run();
         harness.get_by_label("Select a cloud first");
         assert!(harness.get_by_label("RGB").accesskit_node().is_disabled());
+        assert!(harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Point size")
+            .accesskit_node()
+            .is_disabled());
         assert!(!harness
             .get_by_label("Adaptive size")
             .accesskit_node()

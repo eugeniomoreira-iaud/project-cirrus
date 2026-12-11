@@ -187,7 +187,7 @@ fn inspect_card(
     let rows = inspect_rows(hit, &cloud.name, world, classes);
     egui::Grid::new("inspect_rows")
         .num_columns(2)
-        .spacing([12.0, 4.0])
+        .spacing(theme::INSPECT_GRID_SPACING)
         .show(ui, |ui| {
             for (name, value) in rows {
                 ui.label(egui::RichText::new(name).color(theme::INK_3));
@@ -195,7 +195,7 @@ fn inspect_card(
                 ui.end_row();
             }
         });
-    ui.add_space(4.0);
+    ui.add_space(theme::INSPECT_FOOTER_GAP);
     footer(
         ui,
         format!(
@@ -493,7 +493,10 @@ fn paint_measurements(
                 crate::theme::viewport_text(),
             );
             let plate = egui::Align2::CENTER_BOTTOM
-                .anchor_size(middle - egui::vec2(0.0, 4.0), galley.size())
+                .anchor_size(
+                    middle - egui::vec2(0.0, crate::theme::LABEL_GAP),
+                    galley.size(),
+                )
                 .expand2(crate::theme::LABEL_PAD);
             painter.rect_filled(plate, crate::theme::LABEL_RADIUS, crate::theme::VIEWPORT);
             painter.galley(

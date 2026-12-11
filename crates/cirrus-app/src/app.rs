@@ -1817,7 +1817,12 @@ impl CirrusApp {
                 "Left or right drag orbits · middle drag pans · wheel zooms".to_owned()
             }
             Tool::Lasso => {
-                "Draw with left drag · orbit with right drag · release to add the shape".to_owned()
+                let verb = match self.edit_tool.select_mode {
+                    SelectMode::Replace => "select",
+                    SelectMode::Add => "add",
+                    SelectMode::Subtract => "subtract",
+                };
+                format!("Draw with left drag · orbit with right drag · release to {verb}")
             }
             Tool::Plane => match self.edit_tool.picks.len() {
                 0 => "Click the first point",
@@ -2466,13 +2471,14 @@ mod tests {
             record_index: 0,
             local_position: glam::DVec3::ZERO,
         });
-        app.viewport_action(&ctx, ViewportAction::MeasureFrom, [10, 10]);
+        app.viewport_action(&ctx, ViewportAction::MeasureFrom, Some([10, 10]));
         assert!(app.measure.pending.is_none());
         assert_eq!(app.tool, Tool::Measure);
     }
 
     #[test]
     fn tool_hints_are_short_and_unprefixed() {
+        use super::SelectMode;
         use crate::commands::Command;
         let mut harness = app_harness();
         let app = harness.state_mut();
@@ -2491,9 +2497,12 @@ mod tests {
                 app.edit_tool.picks = vec![glam::DVec3::ZERO; picks];
                 for missed in [false, true] {
                     app.measure_missed = missed;
-                    let hint = app.tool_hint().expect("every tool has a hint");
-                    assert!(hint.chars().count() <= 70, "{hint}");
-                    assert!(!hint.starts_with(&*label), "{hint}");
+                    for mode in [SelectMode::Replace, SelectMode::Add, SelectMode::Subtract] {
+                        app.edit_tool.select_mode = mode;
+                        let hint = app.tool_hint().expect("every tool has a hint");
+                        assert!(hint.chars().count() <= 70, "{hint}");
+                        assert!(!hint.starts_with(&*label), "{hint}");
+                    }
                 }
             }
         }
@@ -2559,7 +2568,7 @@ mod tests {
 
     #[test]
     fn selection_text_formats() {
-        let text = |count, refining| selection_text(count, refining);
+        let text = selection_text;
         assert_eq!(
             text(1_284_330, Some((74, 2))),
             (

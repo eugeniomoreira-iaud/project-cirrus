@@ -87,14 +87,28 @@ Column values:
 | D-067 | 03 | Inspect card (design-system section 9) | The card has a Pin button and follows the picked point. | No Pin button; the card stays pinned at the viewport's bottom left. | missing feature | defer | |
 | D-068 | 03 | Viewport context menu (design-system section 1) | The menu also offers "Set pivot here" and "Fit to this area". | Neither item exists; the menu has Inspect point, Measure from here and Clear selection. | missing feature | defer | |
 | D-069 | 03 | View cube (design-system section 6) | The cube has faces TOP, FRONT, L, R and BTM. | The cube also draws a BACK face, which shows when the camera looks from behind; a cube has six faces. Found by reading `view_cube.rs`; not seen over a cloud. | design error | revise design | `635067a` |
-| D-070 | 03 | View cube (plan 01 checklist, design-system section 2) | Cube outlines are `INK_2` with `SURFACE` labels. | Faces fill from `INK` to `INK_3` by how squarely they face the eye, outlines are `INK` (nearly the viewport colour), labels are `SURFACE`, the hovered face is `ACCENT`. Legibility over a cloud unchecked. | behaviour | | |
+| D-070 | 03 | View cube (plan 01 checklist, design-system section 2) | Cube outlines are `INK_2` with `SURFACE` labels. | Faces fill from `INK` to `INK_3` by how squarely they face the eye, outlines are `INK` (nearly the viewport colour), labels are `SURFACE`, the hovered face is `ACCENT`. Legibility over a cloud unchecked. | behaviour | revise design | |
 | D-071 | 03 | Display popover (design-system section 6) | The sliders are named "EDL strength" and "EDL radius". | The sliders are named "Strength" and "Radius (px)" under a rule, with no EDL caption (parked minor from task 3). | behaviour | fix app | |
 | D-072 | 03 | Display popover (design-system section 9) | Uniform colour shows a swatch row and a hex field. | Uniform shows egui's colour button beside the mode button; no hex field. | missing feature | defer | |
 | D-073 | 03 | Plane and Clip box tools (design-system section 9) | Values carry a unit: "0.05 m" thickness, "+X face · 0.84 m". | The Plane thickness field reads "0.010" and Clip and Transform fields show bare numbers, because the cloud's unit is the source's and is not known (see D-065). | data | defer | |
-| D-074 | 03 | Measure label (design-system section 11) | The viewport label shows "#3 · 8.412 m" and the "Δx · Δy · Δz" line together. | The delta line shows only under the highlighted measure; other labels show "#n · length". Chosen in task 6 to keep the viewport quiet. | behaviour | | |
-| D-075 | 03 | Inspect card (design-system section 9) | The card lists X Y Z, RGB, Intensity, Class, Cloud. | The card also lists Normal and every other attribute the hit has, a "Node r0 record 7" line and a note that picks use the loaded detail, not a full-resolution search. | behaviour | | |
-| D-076 | 03 | View bar (design-system section 6) | Buttons are named Fit all, Persp, Ortho, EDL, Display. | Buttons are 32 px icon buttons (corners-out, perspective, square, circle-half, palette) with the name and key in a tooltip. | behaviour | | |
-| D-077 | 03 | Selection bar (design-system section 8) | Actions are written with their keys: Delete (`Del`), Assign to <class> (`Enter`), Clear (`Esc`). | Buttons read "Delete", "Assign to <class>", "New class…", "Clear"; the keys show in tooltips only. | behaviour | | |
+| D-074 | 03 | Measure label (design-system section 11) | The viewport label shows "#3 · 8.412 m" and the "Δx · Δy · Δz" line together. | The delta line shows only under the highlighted measure; other labels show "#n · length". Chosen in task 6 to keep the viewport quiet. | behaviour | revise design | |
+| D-075 | 03 | Inspect card (design-system section 9) | The card lists X Y Z, RGB, Intensity, Class, Cloud. | The card also lists Normal and every other attribute the hit has, a "Node r0 record 7" line and a note that picks use the loaded detail, not a full-resolution search. | behaviour | revise design | |
+| D-076 | 03 | View bar (design-system section 6) | Buttons are named Fit all, Persp, Ortho, EDL, Display. | Buttons are 32 px icon buttons (corners-out, perspective, square, circle-half, palette) with the name and key in a tooltip. | behaviour | revise design | |
+| D-077 | 03 | Selection bar (design-system section 8) | Actions are written with their keys: Delete (`Del`), Assign to <class> (`Enter`), Clear (`Esc`). | Buttons read "Delete", "Assign to <class>", "New class…", "Clear"; the keys show in tooltips only. | behaviour | revise design | |
+
+## Plan 03 rulings
+
+Owner autonomy, Task 9 checkpoint (2026-12-11).
+
+Ruling: D-069 revise design (already edited) — six faces need six labels.
+Ruling: D-070 revise design — shaded 3D cube with INK outlines was the owner's request (2026-12-11) — cost: none.
+Ruling: D-071 fix app — rename sliders "EDL strength" / "EDL radius (px)" — cheapest match to design — cost: none.
+Ruling: D-074 revise design — delta line only under the highlighted measure keeps the viewport readable — cost: none.
+Ruling: D-075 revise design — extra attributes are useful; node line and disclaimer explain provenance — cost: none.
+Ruling: D-076 revise design — icon buttons with name+shortcut tooltips, view bar too narrow for words — cost: none.
+Ruling: D-077 revise design — keys live in tooltips, matching rail and view bar — cost: none.
+Ruling: D-050 stays plan 04 defer (Open dialog Advanced arrives there).
+Ruling: parked minors from tasks 1-7 fixed in task 9 along with D-071, before the final review.
 
 ## Owner real-app checklist
 

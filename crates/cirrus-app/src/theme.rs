@@ -115,6 +115,11 @@ pub const VIEW_CUBE_INSET: f32 = 14.0;
 /// Measure label background radius and padding (x, y).
 pub const LABEL_RADIUS: f32 = 4.0;
 pub const LABEL_PAD: egui::Vec2 = egui::vec2(4.0, 2.0);
+/// Gap between a measure label and its line's midpoint.
+pub const LABEL_GAP: f32 = 4.0;
+/// Inspect card grid spacing (x, y) and the gap above its footer.
+pub const INSPECT_GRID_SPACING: egui::Vec2 = egui::vec2(12.0, 4.0);
+pub const INSPECT_FOOTER_GAP: f32 = 4.0;
 /// Plane pick disc radius, its number's size, and the dashed guide's width, dash and gap.
 pub const PICK_RADIUS: f32 = 7.0;
 pub const PICK_TEXT: f32 = 11.0;

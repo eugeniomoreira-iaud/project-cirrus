@@ -513,7 +513,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     Ok(())
 }
 
-/// RGBA bytes of the viewport target, rows unpadded.
+/// The clear colour fills empty space with EDL on or off.
 #[test]
 #[ignore = "needs a real GPU adapter"]
 fn background_uses_the_set_clear_colour() -> Result<(), String> {
@@ -562,6 +562,7 @@ fn background_uses_the_set_clear_colour() -> Result<(), String> {
     Ok(())
 }
 
+/// RGBA bytes of the viewport target, rows unpadded.
 fn read_colors(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

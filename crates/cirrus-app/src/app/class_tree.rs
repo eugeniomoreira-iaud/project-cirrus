@@ -445,51 +445,52 @@ impl CirrusApp {
                 deletions.len(),
                 if deletions.len() == 1 { "" } else { "s" }
             );
-            let (head, title) =
-                group(
-                    ui,
-                    "deleted_group",
-                    &title_text,
-                    Some(states),
-                    false,
-                    |ui| {
-                        for (layer, index, count) in &deletions {
-                            let Some(entry) = classes
-                                .entries()
-                                .find(|entry| entry.index == *index)
-                                .cloned()
-                            else {
-                                continue;
-                            };
-                            let out = row(
-                    ui,
-                    &entry,
-                    Some(*count),
-                    Some("Points this edit removed; later edits may have reclassified some."),
-                    false,
-                    |ui| {
-                        if item(ui, true, "Show", None) {
-                            if let Some(entry) = classes.entry_mut(*index) {
-                                entry.visible = true;
-                            }
+            let (head, title) = group(
+                ui,
+                "deleted_group",
+                &title_text,
+                Some(states),
+                false,
+                |ui| {
+                    for (layer, index, count) in &deletions {
+                        let Some(entry) = classes
+                            .entries()
+                            .find(|entry| entry.index == *index)
+                            .cloned()
+                        else {
+                            continue;
+                        };
+                        let out = row(
+                            ui,
+                            &entry,
+                            Some(*count),
+                            Some(
+                                "Points this edit removed; later edits may have reclassified some.",
+                            ),
+                            false,
+                            |ui| {
+                                if item(ui, true, "Show", None) {
+                                    if let Some(entry) = classes.entry_mut(*index) {
+                                        entry.visible = true;
+                                    }
+                                }
+                                if item(ui, true, "Restore to source class", None) {
+                                    action = Some(Action::Restore(*layer));
+                                }
+                                if item(ui, !deletions.is_empty(), "Restore all deleted", None) {
+                                    action = Some(Action::RestoreAll);
+                                }
+                            },
+                        );
+                        if out.solo {
+                            solo(&mut classes, *index);
+                        } else if let Some(entry) = classes.entry_mut(*index) {
+                            entry.visible ^= out.eye;
+                            entry.export ^= out.export;
                         }
-                        if item(ui, true, "Restore to source class", None) {
-                            action = Some(Action::Restore(*layer));
-                        }
-                        if item(ui, !deletions.is_empty(), "Restore all deleted", None) {
-                            action = Some(Action::RestoreAll);
-                        }
-                    },
-                );
-                            if out.solo {
-                                solo(&mut classes, *index);
-                            } else if let Some(entry) = classes.entry_mut(*index) {
-                                entry.visible ^= out.eye;
-                                entry.export ^= out.export;
-                            }
-                        }
-                    },
-                );
+                    }
+                },
+            );
             set_group(&mut classes, &deleted_rows, &head, states);
             title.context_menu(|ui| {
                 if ui.button("Restore all").clicked() {

@@ -285,7 +285,7 @@ Left panel rows:
 
 View bar (viewport bottom centre):
 
-- Buttons: Fit all (`Shift F`), Persp, Ortho, EDL, Display (colour mode).
+- Buttons: 32 px icon buttons for Fit all, Perspective, Orthographic, EDL and Display (colour mode). The name and key show in a tooltip ("Fit all  Shift F", "Perspective  5").
 - Container: dark neutral, 1 px border, radius 8, 3 px padding.
 - View-only toggles only. Nothing else lives here.
 
@@ -300,6 +300,7 @@ Display popover (opens above the view bar):
 View cube:
 
 - Faces TOP, BTM, FRONT, BACK, L, R. BACK shows when the camera looks from behind. Click a face to set the view. `1`, `3`, `7` still work.
+- The cube is shaded: each face fills from `INK` to `INK_3` by how squarely it faces the eye, with `INK` outlines and `SURFACE` labels. The hovered face turns `ACCENT`.
 - Labels sit on `VIEWPORT` and use light text, not `INK`.
 
 ## 7. Menus and context menus
@@ -351,7 +352,7 @@ Board: Selection (02).
 - Pending points draw in `PENDING`. The lasso outline stays until the selection is applied or cleared.
 - The pending selection survives orbit and tool switches.
 - Options bar (Lasso): mode radio group Replace, Add (Shift), Subtract (Alt). Mode is visible, not only held keys. Depth: "All points inside" or "Front surface only". Invert button (`Ctrl I`). Hint: "Draw with left drag · orbit with right drag · release to add the shape".
-- Selection bar (floating in the viewport): count, progress, then actions Delete (`Del`), Assign to <last class> (`Enter`), a class chooser, New class…, Clear (`Esc`).
+- Selection bar (floating in the viewport): count, progress, then actions Delete, Assign to <last class>, a class chooser, New class…, Clear. The keys (`Del`, `Enter`, `Esc`) show in the tooltips, not on the buttons.
 - Count is a lower bound while refining: "≥ 1,284,330 selected" with "refining · 74% · 2 shapes". It keeps its lower bound until the pass ends.
 - Assign menu is searchable. Typing an ASPRS name suggests its code. The last used class is marked "last used". Enter assigns to it.
 - Inspector shows "Pending selection · Not applied yet · survives orbit and tool switches". It lists shapes (remove one without redrawing) and a breakdown by class and by cloud, each as a lower bound.
@@ -390,8 +391,8 @@ Per tool (options bar contents, on-canvas behaviour):
 | Plane | "N of 3 points", thickness ± (field, "0.05 m"). | Numbered picks, live dashed preview line, then the slab. Hint: "Click a third point off this line". Picks in a straight line are refused with the reason in the status line. |
 | Transform | Move / Rotate segmented control, Space (World, Cloud), Snap checkbox ("Snap 0.01 m"). | Axis gizmo with letters. Delta label ("Δx +0.250 m"). One undo step per drag. Typed values in the Inspector are the same transform. |
 | Clip box | Keep inside / Keep outside, Fit to selection, Reset. | Face handles. Drag a face to move it. Label "+X face · 0.84 m". Clipped points dim instead of vanishing while the tool is open. Min and Max fields in the Inspector. |
-| Measure | Snap to (Nearest point, Plane), "Esc cancels". | Picks and lines in `MEASURE`. Live length follows the cursor (dashed). Labels "#3 · 8.412 m". Click a row in Measures to select and frame that measure. Delete removes it. |
-| Inspect | | Inspect card: X Y Z, RGB, Intensity, Class, Cloud. Pin button. |
+| Measure | Snap to (Nearest point, Plane), "Esc cancels". | Picks and lines in `MEASURE`. Live length follows the cursor (dashed). Labels "#3 · 8.412 m"; the "Δx · Δy · Δz" line shows only under the highlighted measure. Click a row in Measures to select and frame that measure. Delete removes it. |
+| Inspect | | Inspect card: X Y Z, RGB, Intensity, Class, Cloud, then Normal and any other attribute the hit has, a footer "Node r0 record 7" and a note that picks use the loaded detail. Pin button. |
 | Register | Out of scope this round (board 07). | |
 
 Measures list (left panel, Measures tab): rows "#1 3.210 m", mono. Footer links "Copy as CSV" and "Delete all".
@@ -437,7 +438,7 @@ Rules: each state says what is happening, what it costs, and what to do next. Lo
 | Status-line reasons | A refused action always says why: "Plane needs 3 points that are not on one line.", "Lasso needs at least 3 corners. Drag further.", "Select a cloud first to transform it." |
 | Activity popover | Opens from the status line. Rows: job name, percent, bar. Counting passes use an indeterminate bar (`SKY` segment) and "no estimate yet". Finished rows: tick, name, "instant" or a Show link. "Clear finished" link. |
 | Performance popover | Opens from the status line. Header "Performance" and "Auto · High". Bars: Points drawn (1.84 M of 2 M), GPU memory (1.1 of 3.6 GB). Rows: Frame time p95, "Moving: detail lowered to keep 30 fps". Tier select and "Open Preferences". |
-| Measure label and Inspect card | Measure label: "#3 · 8.412 m", "Δx 4.10 · Δy 0.22 · Δz 7.34", "± 4 mm at this zoom · zoom in to refine". Inspect card: see section 9. |
+| Measure label and Inspect card | Measure label: "#3 · 8.412 m"; under the highlighted measure also "Δx 4.10 · Δy 0.22 · Δz 7.34"; "± 4 mm at this zoom · zoom in to refine". Inspect card: see section 9. |
 
 ## 12. Status indicators
 
