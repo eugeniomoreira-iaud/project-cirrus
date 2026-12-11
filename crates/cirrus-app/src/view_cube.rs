@@ -6,6 +6,8 @@ use crate::scene::Scene;
 
 const SIZE: f32 = 64.0;
 const MARGIN: f32 = 12.0;
+/// Points per face unit (half a face width): fits the cube in `SIZE`.
+const SCALE: f32 = SIZE / (2.0 * 1.732_050_8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
@@ -50,6 +52,19 @@ impl Face {
         }
     }
 
+    /// The face's own right and up directions, as seen from its preset, so
+    /// its label reads upright and unmirrored when the face is head-on.
+    fn text_axes(self) -> (DVec3, DVec3) {
+        match self {
+            Self::Top => (DVec3::X, DVec3::Y),
+            Self::Bottom => (DVec3::X, DVec3::NEG_Y),
+            Self::Front => (DVec3::X, DVec3::Z),
+            Self::Back => (DVec3::NEG_X, DVec3::Z),
+            Self::Left => (DVec3::NEG_Y, DVec3::Z),
+            Self::Right => (DVec3::Y, DVec3::Z),
+        }
+    }
+
     /// Snaps the camera to the preset that looks at this face.
     pub fn apply(self, scene: &mut Scene) {
         match self {
@@ -71,13 +86,8 @@ type FaceOutline = (Face, [egui::Pos2; 4], f64);
 /// centered at `center` whose unit half-size spans `scale` points. Uses the
 /// same yaw/pitch basis as `Camera`, drawn orthographically.
 pub fn visible_faces(camera: &Camera, center: egui::Pos2, scale: f32) -> Vec<FaceOutline> {
-    let (sin_yaw, cos_yaw) = camera.yaw.sin_cos();
-    let (sin_pitch, cos_pitch) = camera.pitch.sin_cos();
-    let eye = DVec3::new(cos_pitch * cos_yaw, cos_pitch * sin_yaw, sin_pitch);
-    let right = DVec3::new(-sin_yaw, cos_yaw, 0.0);
-    let up = eye.cross(right);
-    let project =
-        |point: DVec3| center + egui::vec2(point.dot(right) as f32, -point.dot(up) as f32) * scale;
+    let (eye, screen) = basis(camera);
+    let project = |point: DVec3| center + screen(point) * scale;
     Face::ALL
         .into_iter()
         .map(|face| (face, face.normal().dot(eye)))
@@ -90,6 +100,19 @@ pub fn visible_faces(camera: &Camera, center: egui::Pos2, scale: f32) -> Vec<Fac
             (face, corners, facing)
         })
         .collect()
+}
+
+/// The camera's eye direction and the orthographic map from a world vector
+/// to its screen offset (y down) per world unit.
+fn basis(camera: &Camera) -> (DVec3, impl Fn(DVec3) -> egui::Vec2) {
+    let (sin_yaw, cos_yaw) = camera.yaw.sin_cos();
+    let (sin_pitch, cos_pitch) = camera.pitch.sin_cos();
+    let eye = DVec3::new(cos_pitch * cos_yaw, cos_pitch * sin_yaw, sin_pitch);
+    let right = DVec3::new(-sin_yaw, cos_yaw, 0.0);
+    let up = eye.cross(right);
+    (eye, move |vector: DVec3| {
+        egui::vec2(vector.dot(right) as f32, -vector.dot(up) as f32)
+    })
 }
 
 /// The visible face under `point`, if any.
@@ -119,7 +142,8 @@ pub fn show(
         egui::pos2(viewport.right() - SIZE - MARGIN, viewport.top() + MARGIN),
         egui::Vec2::splat(SIZE),
     );
-    let faces = visible_faces(camera, rect.center(), SIZE / (2.0 * 3_f32.sqrt()));
+    let scale = SCALE;
+    let faces = visible_faces(camera, rect.center(), scale);
     let hovered = ctx.pointer_hover_pos().and_then(|point| hit(&faces, point));
     if hovered.is_some() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -127,51 +151,74 @@ pub fn show(
     let painter = ctx
         .layer_painter(egui::LayerId::background())
         .with_clip_rect(viewport);
+    let (_, screen) = basis(camera);
     for (face, quad, facing) in &faces {
+        // Faces turned away from the eye are darker, so the cube reads as a
+        // solid lit from the viewer.
         let fill = if hovered == Some(*face) {
             crate::theme::ACCENT
         } else {
-            crate::theme::INK_2
+            crate::theme::INK.lerp_to_gamma(crate::theme::INK_3, *facing as f32)
         };
         painter.add(egui::Shape::convex_polygon(
             quad.to_vec(),
             fill,
-            egui::Stroke::new(1.0_f32, crate::theme::INK_3),
+            egui::Stroke::new(1.0_f32, crate::theme::INK),
         ));
-        if *facing > 0.35 {
+        if *facing > 0.2 {
             let center = quad.iter().fold(egui::Vec2::ZERO, |sum, corner| {
                 sum + corner.to_vec2() * 0.25
             });
-            // Shrink the label to fit the face's on-screen width so two
-            // oblique faces never run their labels into each other.
-            let (min_x, max_x) = quad.iter().fold((f32::MAX, f32::MIN), |(lo, hi), corner| {
-                (lo.min(corner.x), hi.max(corner.x))
-            });
-            let size = label_size(painter.ctx(), face.label(), (max_x - min_x) * 0.8);
-            if size >= 7.0 {
-                painter.text(
-                    center.to_pos2(),
-                    egui::Align2::CENTER_CENTER,
-                    face.label(),
-                    egui::FontId::proportional(size),
-                    crate::theme::viewport_text(),
-                );
-            }
+            let (right, up) = face.text_axes();
+            painter.add(label_on_face(
+                &painter,
+                face.label(),
+                center.to_pos2(),
+                screen(right) * scale,
+                screen(up) * scale,
+            ));
         }
     }
     click.and_then(|point| hit(&faces, point))
 }
 
-/// Font size, at most 11 points, at which `label` fits in `width` points.
-fn label_size(ctx: &egui::Context, label: &str, width: f32) -> f32 {
-    let font = egui::FontId::proportional(11.0);
-    let natural = ctx.fonts_mut(|fonts| {
-        fonts
-            .layout_no_wrap(label.to_owned(), font, crate::theme::viewport_text())
-            .size()
-            .x
-    });
-    11.0 * (width / natural).min(1.0)
+/// The face label as a mesh lying in the face's plane. `right` and `up` are
+/// the screen offsets of one face unit (half the face width) along the
+/// face's text axes; the label spans at most 80 % of the face width and is
+/// never larger than 11 points head-on.
+fn label_on_face(
+    painter: &egui::Painter,
+    label: &str,
+    center: egui::Pos2,
+    right: egui::Vec2,
+    up: egui::Vec2,
+) -> egui::Mesh {
+    let galley = painter.layout_no_wrap(
+        label.to_owned(),
+        egui::FontId::proportional(11.0),
+        crate::theme::viewport_text(),
+    );
+    let size = galley.size();
+    // Face units per text point: 1 / face scale keeps 11 pt head-on.
+    let unit = (1.0 / SCALE).min(1.6 / size.x);
+    let [width, height] = painter.ctx().fonts(|fonts| fonts.font_image_size());
+    let texel = egui::vec2(1.0 / width as f32, 1.0 / height as f32);
+    let mut mesh = egui::Mesh::default();
+    for row in &galley.rows {
+        let offset = mesh.vertices.len() as u32;
+        mesh.indices
+            .extend(row.visuals.mesh.indices.iter().map(|index| index + offset));
+        mesh.vertices
+            .extend(row.visuals.mesh.vertices.iter().map(|vertex| {
+                let local = row.pos.to_vec2() + vertex.pos.to_vec2() - size / 2.0;
+                egui::epaint::Vertex {
+                    pos: center + right * (local.x * unit) - up * (local.y * unit),
+                    uv: (vertex.uv.to_vec2() * texel).to_pos2(),
+                    color: vertex.color,
+                }
+            }));
+    }
+    mesh
 }
 
 #[cfg(test)]
