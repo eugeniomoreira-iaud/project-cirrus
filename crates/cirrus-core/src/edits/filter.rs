@@ -62,8 +62,15 @@ type Hits = Vec<(Arc<str>, Vec<u32>)>;
 type Mean = (Arc<str>, u32, Option<f64>);
 type Grid = HashMap<[i64; 3], Vec<u32>>;
 
+/// Tiles filtered at once. Each holds up to `TILE_POINTS` owned points plus
+/// its margin (roughly 300 MB), so the peak stays near 1.2 GB whatever the
+/// core count.
+// ponytail: fixed cap; size it from the memory probe's CPU budget if 4 is
+// too slow on big machines or too much on small ones.
+const FILTER_THREADS: usize = 4;
+
 /// Finds the hits of `filter` over the full-resolution cloud, tile by tile on
-/// rayon's pool. Only points `eligible` keeps take part, as hits and as
+/// a pool of at most `FILTER_THREADS` threads. Only points `eligible` keeps take part, as hits and as
 /// neighbours. `progress` counts owned points processed; SOR's two passes
 /// each count once.
 pub fn run_filter(
@@ -114,70 +121,78 @@ pub fn run_filter(
             by_node.entry(node).or_default().extend(indices);
         }
     };
-    match *filter {
-        FilterSpec::RadiusOutlier {
-            radius,
-            min_neighbours,
-        } => tiles.par_iter().try_for_each(|tile| -> Result<()> {
-            let (hits, owned) =
-                radius_tile(octree, tile, radius, min_neighbours, eligible, cancel)?;
-            step(owned, eligible_points);
-            merge(hits);
-            Ok(())
-        })?,
-        FilterSpec::StatisticalOutlier { k, n } => {
-            let total = 2 * eligible_points;
-            let start = 2.0
-                * octree
-                    .metadata()
-                    .level_spacing(octree.metadata().hierarchy.depth);
-            let k = k as usize;
-            let first = tiles
-                .par_iter()
-                .map(|tile| {
-                    let (margin, means) = mean_distances(octree, tile, k, start, eligible, cancel)?;
-                    step(means.len(), total);
-                    let mut sums = (0u64, 0.0, 0.0);
-                    for mean in means.iter().filter_map(|m| m.2) {
-                        sums = (sums.0 + 1, sums.1 + mean, sums.2 + mean * mean);
-                    }
-                    Ok((margin, sums))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let (mut count, mut sum, mut squares) = (0u64, 0.0, 0.0);
-            for (_, tile) in &first {
-                (count, sum, squares) = (count + tile.0, sum + tile.1, squares + tile.2);
-            }
-            // No mean at all leaves NaN here, which no mean is compared with.
-            let mu = sum / count as f64;
-            let sigma = (squares / count as f64 - mu * mu).max(0.0).sqrt();
-            let threshold = mu + n * sigma;
-            tiles
-                .par_iter()
-                .zip(&first)
-                .try_for_each(|(tile, &(margin, _))| -> Result<()> {
-                    let (_, means) = mean_distances(octree, tile, k, margin, eligible, cancel)?;
-                    step(means.len(), total);
-                    let mut hits = Hits::new();
-                    for (node, index, mean) in means {
-                        if mean.is_none_or(|mean| mean > threshold) {
-                            push(&mut hits, node, index);
-                        }
-                    }
-                    merge(hits);
-                    Ok(())
-                })?
-        }
-        FilterSpec::SmallCluster { voxel, min_points } => {
-            tiles.par_iter().try_for_each(|tile| -> Result<()> {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(FILTER_THREADS.min(rayon::current_num_threads()))
+        .build()
+        .map_err(std::io::Error::other)?;
+    pool.install(|| -> Result<()> {
+        match *filter {
+            FilterSpec::RadiusOutlier {
+                radius,
+                min_neighbours,
+            } => tiles.par_iter().try_for_each(|tile| -> Result<()> {
                 let (hits, owned) =
-                    cluster_tile(octree, tile, voxel, min_points, eligible, cancel)?;
+                    radius_tile(octree, tile, radius, min_neighbours, eligible, cancel)?;
                 step(owned, eligible_points);
                 merge(hits);
                 Ok(())
-            })?
+            })?,
+            FilterSpec::StatisticalOutlier { k, n } => {
+                let total = 2 * eligible_points;
+                let start = 2.0
+                    * octree
+                        .metadata()
+                        .level_spacing(octree.metadata().hierarchy.depth);
+                let k = k as usize;
+                let first = tiles
+                    .par_iter()
+                    .map(|tile| {
+                        let (margin, means) =
+                            mean_distances(octree, tile, k, start, eligible, cancel)?;
+                        step(means.len(), total);
+                        let mut sums = (0u64, 0.0, 0.0);
+                        for mean in means.iter().filter_map(|m| m.2) {
+                            sums = (sums.0 + 1, sums.1 + mean, sums.2 + mean * mean);
+                        }
+                        Ok((margin, sums))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let (mut count, mut sum, mut squares) = (0u64, 0.0, 0.0);
+                for (_, tile) in &first {
+                    (count, sum, squares) = (count + tile.0, sum + tile.1, squares + tile.2);
+                }
+                // No mean at all leaves NaN here, which no mean is compared with.
+                let mu = sum / count as f64;
+                let sigma = (squares / count as f64 - mu * mu).max(0.0).sqrt();
+                let threshold = mu + n * sigma;
+                tiles
+                    .par_iter()
+                    .zip(&first)
+                    .try_for_each(|(tile, &(margin, _))| -> Result<()> {
+                        let (_, means) = mean_distances(octree, tile, k, margin, eligible, cancel)?;
+                        step(means.len(), total);
+                        let mut hits = Hits::new();
+                        for (node, index, mean) in means {
+                            if mean.is_none_or(|mean| mean > threshold) {
+                                push(&mut hits, node, index);
+                            }
+                        }
+                        merge(hits);
+                        Ok(())
+                    })?
+            }
+            FilterSpec::SmallCluster { voxel, min_points } => {
+                tiles.par_iter().try_for_each(|tile| -> Result<()> {
+                    let (hits, owned) =
+                        cluster_tile(octree, tile, voxel, min_points, eligible, cancel)?;
+                    step(owned, eligible_points);
+                    merge(hits);
+                    Ok(())
+                })?
+            }
         }
-    }
+        Ok(())
+    })?;
     let points: HashMap<String, u32> = nodes
         .iter()
         .map(|&id| (octree.node_name(id), octree.node(id).num_points))
