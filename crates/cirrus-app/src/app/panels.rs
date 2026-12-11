@@ -235,6 +235,19 @@ impl CirrusApp {
             {
                 self.redo();
             }
+            ui.separator();
+            ui.menu_button("Filters", |ui| {
+                for (kind, info) in cirrus_core::edits::FILTERS.into_iter().enumerate() {
+                    if ui.button(format!("{}…", info.name)).clicked() {
+                        self.filter_dialog.open(kind);
+                    }
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if ui.button("Filters…").clicked() {
+                    self.filter_dialog.help = true;
+                }
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(cloud) = self.scene.selected() {
                     ui.label(format!(

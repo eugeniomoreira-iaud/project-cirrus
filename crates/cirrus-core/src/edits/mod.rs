@@ -3,12 +3,16 @@
 //! contains it. Points are identified by node name and index within the node.
 
 mod filter;
+mod filter_info;
 mod layer;
 mod members;
 mod select;
 mod tiles;
 
-pub use filter::{run_filter, FilterHits, FilterSpec};
+pub use filter::{
+    run_filter, FilterHits, FilterSpec, K_RANGE, MIN_NEIGHBOURS_RANGE, MIN_POINTS_RANGE, N_RANGE,
+};
+pub use filter_info::{default_filter, filter_info, Citation, FilterInfo, ParameterInfo, FILTERS};
 pub use layer::{
     merge_classes, read_layer, write_layer, ClassIndex, LassoGeometry, Layer, LayerKind, LayerSpec,
     PlaneGeometry, SelectOp,

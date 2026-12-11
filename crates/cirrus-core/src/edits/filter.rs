@@ -20,6 +20,12 @@ pub enum FilterSpec {
     SmallCluster { voxel: f64, min_points: u32 },
 }
 
+/// Parameter limits, shared with the filter dialog.
+pub const K_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
+pub const N_RANGE: std::ops::RangeInclusive<f64> = 0.1..=10.0;
+pub const MIN_NEIGHBOURS_RANGE: std::ops::RangeInclusive<u32> = 1..=1000;
+pub const MIN_POINTS_RANGE: std::ops::RangeInclusive<u32> = 2..=1_000_000;
+
 impl FilterSpec {
     pub fn name(&self) -> &'static str {
         match self {
@@ -55,15 +61,13 @@ pub fn run_filter(
     let edge = octree.metadata().cube_edge();
     let length = |v: f64| v.is_finite() && v > 0.0 && v <= edge;
     let valid = match *filter {
-        FilterSpec::StatisticalOutlier { k, n } => {
-            (1..=100).contains(&k) && (0.1..=10.0).contains(&n)
-        }
+        FilterSpec::StatisticalOutlier { k, n } => K_RANGE.contains(&k) && N_RANGE.contains(&n),
         FilterSpec::RadiusOutlier {
             radius,
             min_neighbours,
-        } => length(radius) && (1..=1000).contains(&min_neighbours),
+        } => length(radius) && MIN_NEIGHBOURS_RANGE.contains(&min_neighbours),
         FilterSpec::SmallCluster { voxel, min_points } => {
-            length(voxel) && (2..=1_000_000).contains(&min_points)
+            length(voxel) && MIN_POINTS_RANGE.contains(&min_points)
         }
     };
     if !valid {
