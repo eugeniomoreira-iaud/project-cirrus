@@ -104,7 +104,7 @@ pub fn install(ctx: &egui::Context) {
         widgets.active.weak_bg_fill = SELECTED;
         widgets.active.bg_fill = SELECTED;
         widgets.active.bg_stroke = Stroke::new(1.0_f32, SELECTED_LINE);
-        widgets.active.fg_stroke = Stroke::new(1.0_f32, ACCENT_TEXT);
+        widgets.active.fg_stroke = Stroke::new(1.0_f32, INK);
         widgets.open = widgets.hovered;
         for widget in [
             &mut widgets.noninteractive,
@@ -184,6 +184,13 @@ mod tests {
         let style = ctx.style();
         assert_eq!(style.visuals.selection.bg_fill, SELECTED);
         assert_eq!(style.visuals.selection.stroke.color, ACCENT_TEXT);
+    }
+
+    #[test]
+    fn strong_text_is_ink() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        assert_eq!(ctx.style().visuals.strong_text_color(), INK);
     }
 
     #[test]

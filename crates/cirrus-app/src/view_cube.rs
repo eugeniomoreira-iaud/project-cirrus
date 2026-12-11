@@ -127,17 +127,16 @@ pub fn show(
     let painter = ctx
         .layer_painter(egui::LayerId::background())
         .with_clip_rect(viewport);
-    let visuals = ctx.style().visuals.clone();
     for (face, quad, facing) in &faces {
         let fill = if hovered == Some(*face) {
-            visuals.selection.bg_fill
+            crate::theme::ACCENT
         } else {
-            visuals.widgets.inactive.weak_bg_fill
+            crate::theme::INK_2
         };
         painter.add(egui::Shape::convex_polygon(
             quad.to_vec(),
             fill,
-            visuals.widgets.noninteractive.bg_stroke,
+            egui::Stroke::new(1.0_f32, crate::theme::INK_3),
         ));
         if *facing > 0.35 {
             let center = quad.iter().fold(egui::Vec2::ZERO, |sum, corner| {
