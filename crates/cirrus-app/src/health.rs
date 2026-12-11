@@ -46,17 +46,25 @@ impl HealthTracker {
         Self::default()
     }
 
-    /// Drops the window and any pending change: the viewport stopped
-    /// repainting continuously, so the next interval would measure idle time.
-    pub fn idle(&mut self) {
-        self.samples.clear();
-        self.pending = None;
-    }
-
-    /// Records a frame interval of a continuously repainting viewport and
-    /// returns the state. A state changes only after its condition held 2 s.
-    pub fn update(&mut self, now: Instant, frame_ms: f64, cache: CacheUse) -> Health {
-        self.samples.push_back((now, frame_ms));
+    /// Evaluates one frame. `frame_ms` is the interval of a continuously
+    /// repainting viewport, or `None` at rest: the window is dropped and Slow
+    /// ends, since idle time is not a frame. The cache is checked either way.
+    /// A state changes only after its condition held 2 s.
+    pub fn update(&mut self, now: Instant, frame_ms: Option<f64>, cache: CacheUse) -> Health {
+        if let Some(ms) = frame_ms {
+            self.samples.push_back((now, ms));
+        } else {
+            self.samples.clear();
+            if self.state == Health::Slow {
+                self.state = Health::Ok;
+            }
+            if self
+                .pending
+                .is_some_and(|(pending, _)| pending == Health::Slow)
+            {
+                self.pending = None;
+            }
+        }
         while self
             .samples
             .front()
@@ -118,7 +126,7 @@ mod tests {
         let end = *now + Duration::from_secs_f64(secs);
         while *now < end {
             *now += Duration::from_secs_f64(frame_ms / 1000.0);
-            state = tracker.update(*now, frame_ms, cache);
+            state = tracker.update(*now, Some(frame_ms), cache);
         }
         state
     }
@@ -139,9 +147,10 @@ mod tests {
         let (mut t, mut now) = (HealthTracker::new(), Instant::now());
         let idle = CacheUse::default();
         assert_eq!(run(&mut t, &mut now, 40.0, 1.5, idle), Health::Ok);
-        t.idle();
         now += Duration::from_secs(10);
-        assert_eq!(t.update(now, 40.0, idle), Health::Ok);
+        assert_eq!(t.update(now, None, idle), Health::Ok);
+        now += Duration::from_millis(40);
+        assert_eq!(t.update(now, Some(40.0), idle), Health::Ok);
     }
 
     #[test]
@@ -163,6 +172,23 @@ mod tests {
             ..CacheUse::default()
         };
         assert_eq!(run(&mut t, &mut now, 40.0, 2.2, full), Health::MemoryLow);
+    }
+
+    #[test]
+    fn memory_low_fires_at_rest() {
+        let (mut t, mut now) = (HealthTracker::new(), Instant::now());
+        let full = CacheUse {
+            gpu_used: 96,
+            gpu_cap: 100,
+            loading: true,
+            ..CacheUse::default()
+        };
+        let mut state = Health::Ok;
+        for _ in 0..25 {
+            now += Duration::from_millis(100);
+            state = t.update(now, None, full);
+        }
+        assert_eq!(state, Health::MemoryLow);
     }
 
     #[test]

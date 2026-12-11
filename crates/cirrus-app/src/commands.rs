@@ -97,7 +97,7 @@ impl Command {
                 Tool::Inspect => "Inspect",
                 Tool::Measure => "Measure",
                 Tool::Lasso => "Lasso select",
-                Tool::Plane => "Plane select",
+                Tool::Plane => "Plane",
             }
             .into(),
             Self::ToggleDebugMode => "Debug mode".into(),

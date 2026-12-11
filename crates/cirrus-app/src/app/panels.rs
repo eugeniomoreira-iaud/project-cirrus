@@ -1101,7 +1101,9 @@ impl CirrusApp {
                 let badge = health_badge(ui, health);
                 self.performance_popover(&badge, stats);
                 ui.label(theme::mono(
-                    format!("{:.0} fps", self.health.fps()),
+                    self.health.p95_ms().map_or("-- fps".to_owned(), |_| {
+                        format!("{:.0} fps", self.health.fps())
+                    }),
                     theme::CHROME_TEXT,
                 ));
                 ui.label(theme::mono(

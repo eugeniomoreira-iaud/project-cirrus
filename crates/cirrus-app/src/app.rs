@@ -1880,18 +1880,17 @@ impl CirrusApp {
 }
 
 impl CirrusApp {
-    /// Feeds the interval since the previous frame to the health badge, only
-    /// while the viewport repaints continuously.
+    /// Feeds the interval since the previous frame to the health badge, as a
+    /// frame sample only while the viewport repaints continuously.
     fn record_health(&mut self, now: Instant, interacting: bool) {
-        if !interacting {
+        let frame_ms = if interacting {
+            self.last_update
+                .replace(now)
+                .map(|last| now.duration_since(last).as_secs_f64() * 1000.0)
+        } else {
             self.last_update = None;
-            self.health.idle();
-            return;
-        }
-        let Some(last) = self.last_update.replace(now) else {
-            return;
+            None
         };
-        let gap = now.duration_since(last);
         let stats = self
             .engine
             .as_ref()
@@ -1900,7 +1899,7 @@ impl CirrusApp {
         let limits = self.scene.limits;
         self.health_state = self.health.update(
             now,
-            gap.as_secs_f64() * 1000.0,
+            frame_ms,
             crate::health::CacheUse {
                 cpu_used: stats.cpu_bytes,
                 cpu_cap: limits.cpu_bytes,
