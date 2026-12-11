@@ -32,6 +32,7 @@ use crate::scene_file::{
 mod class_tree;
 mod dialogs;
 mod filter_dialog;
+mod palette;
 mod panels;
 mod states;
 
@@ -247,6 +248,8 @@ pub struct CirrusApp {
     edit_tool: EditTool,
     class_form: Option<class_tree::ClassForm>,
     open_dialog: Option<dialogs::OpenDialog>,
+    palette: Option<palette::Palette>,
+    shortcut_sheet: bool,
     edit_jobs: EditJobs,
     /// Readers of the open clouds, for selection jobs.
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
@@ -411,6 +414,8 @@ impl CirrusApp {
             edit_tool: EditTool::default(),
             class_form: None,
             open_dialog: None,
+            palette: None,
+            shortcut_sheet: false,
             edit_jobs: {
                 let repaint = cc.egui_ctx.clone();
                 EditJobs::new(move || repaint.request_repaint())
@@ -1410,6 +1415,8 @@ impl CirrusApp {
             }
             Command::Filter(kind) => self.filter_dialog.open(kind),
             Command::FiltersGuide => self.filter_dialog.help = true,
+            Command::CommandPalette => self.palette = Some(Default::default()),
+            Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
             Command::ToggleDebugMode => {
                 let on = self.dev_log.is_none();
@@ -1438,7 +1445,11 @@ impl CirrusApp {
 
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
     fn modal_open(&self) -> bool {
-        self.unsaved_prompt.is_some() || self.class_form.is_some() || self.open_dialog.is_some()
+        self.unsaved_prompt.is_some()
+            || self.class_form.is_some()
+            || self.open_dialog.is_some()
+            || self.palette.is_some()
+            || self.shortcut_sheet
     }
 
     /// The scene file's name, for the menu bar and dialogs.
@@ -2017,16 +2028,18 @@ impl eframe::App for CirrusApp {
         let edl_before = self.edl;
         let choice_before = self.performance.choice;
         self.tool_changed = false;
-        // Shortcuts never fire while a text field has focus.
-        let keyboard_free = !ctx.wants_keyboard_input() && !self.modal_open();
+        // Shortcuts never fire while a text field has focus, but Ctrl K and Ctrl / do.
+        let modal = self.modal_open();
+        let text_focus = ctx.wants_keyboard_input();
+        let keyboard_free = !text_focus && !modal;
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         // Escape first closes a popup, cancels an edit or drops a pending
         // measure endpoint; only an otherwise idle Escape leaves the tool.
         let escape_idle = !egui::Popup::is_any_open(ctx)
             && self.scene.preview.is_none()
             && self.filter_dialog.kind.is_none();
-        if keyboard_free {
-            self.handle_shortcuts(ctx);
+        if !modal {
+            self.handle_shortcuts(ctx, text_focus);
         }
 
         egui::TopBottomPanel::top("menu_bar")
@@ -2059,6 +2072,8 @@ impl eframe::App for CirrusApp {
         self.unsaved_dialog(ctx);
         self.class_dialog(ctx);
         self.open_dialog_ui(ctx);
+        self.palette_ui(ctx);
+        self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {

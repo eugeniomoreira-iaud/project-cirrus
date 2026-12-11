@@ -101,3 +101,25 @@ fn new_class_dialog() {
     h.run();
     snap(&mut h, "new_class_dialog");
 }
+
+#[test]
+#[ignore]
+fn command_palette() {
+    use eframe::egui::{Key, Modifiers};
+    let mut h = harness(1.0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run();
+    h.event(eframe::egui::Event::Text("fi".to_owned()));
+    h.run();
+    snap(&mut h, "command_palette");
+}
+
+#[test]
+#[ignore]
+fn keyboard_sheet() {
+    use eframe::egui::{Key, Modifiers};
+    let mut h = harness(1.0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
+    h.run();
+    snap(&mut h, "keyboard_sheet");
+}

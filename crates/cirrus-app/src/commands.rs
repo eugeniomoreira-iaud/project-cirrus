@@ -45,6 +45,8 @@ pub enum Command {
     RestoreAllDeleted,
     Filter(FilterKind),
     FiltersGuide,
+    CommandPalette,
+    KeyboardShortcuts,
     Tool(Tool),
     ToggleDebugMode,
     OpenLogFolder,
@@ -90,6 +92,8 @@ impl Command {
             Self::RestoreAllDeleted => "Restore all deleted".into(),
             Self::Filter(kind) => format!("{}…", FILTERS[kind].name),
             Self::FiltersGuide => "Filters guide…".into(),
+            Self::CommandPalette => "Command palette".into(),
+            Self::KeyboardShortcuts => "Keyboard shortcuts".into(),
             Self::Tool(tool) => match tool {
                 Tool::Navigate => "Navigate",
                 Tool::Transform => "Transform",
@@ -113,6 +117,8 @@ impl Command {
             Self::SaveScene => (Modifiers::COMMAND, Key::S),
             Self::SaveSceneAs => (Modifiers::COMMAND | Modifiers::SHIFT, Key::S),
             Self::Quit => (Modifiers::COMMAND, Key::Q),
+            Self::CommandPalette => (Modifiers::COMMAND, Key::K),
+            Self::KeyboardShortcuts => (Modifiers::COMMAND, Key::Slash),
             Self::Undo => (Modifiers::COMMAND, Key::Z),
             Self::Redo => (Modifiers::COMMAND, Key::Y),
             Self::DeleteSelection => (Modifiers::NONE, Key::Delete),
@@ -144,6 +150,8 @@ impl Command {
             Self::SaveScene => "Ctrl S",
             Self::SaveSceneAs => "Ctrl Shift S",
             Self::Quit => "Ctrl Q",
+            Self::CommandPalette => "Ctrl K",
+            Self::KeyboardShortcuts => "Ctrl /",
             Self::Undo => "Ctrl Z",
             Self::Redo => "Ctrl Y",
             Self::DeleteSelection => "Del",
@@ -178,6 +186,8 @@ impl Command {
             Self::Undo => icons::ARROW_U_UP_LEFT,
             Self::Redo => icons::ARROW_U_UP_RIGHT,
             Self::OpenLogFolder => icons::FOLDER_OPEN,
+            Self::CommandPalette => icons::MAGNIFYING_GLASS,
+            Self::KeyboardShortcuts => icons::KEYBOARD,
             Self::Tool(Tool::Navigate) => icons::HAND,
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
             Self::Tool(Tool::Clip) => icons::BOUNDING_BOX,
@@ -196,6 +206,8 @@ pub const KEYED: &[Command] = &[
     Command::SaveScene,
     Command::SaveSceneAs,
     Command::Quit,
+    Command::CommandPalette,
+    Command::KeyboardShortcuts,
     Command::Undo,
     Command::Redo,
     Command::DeleteSelection,
@@ -312,9 +324,28 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         title: "Help",
-        items: &[I(C::FiltersGuide), S, MenuItem::Diagnostics],
+        items: &[
+            I(C::CommandPalette),
+            I(C::KeyboardShortcuts),
+            S,
+            I(C::FiltersGuide),
+            S,
+            MenuItem::Diagnostics,
+        ],
     },
 ];
+
+/// The keyboard sheet: label and key of every menu command that has a key, in menu order.
+pub fn sheet_rows() -> Vec<(String, &'static str)> {
+    MENUS
+        .iter()
+        .flat_map(|menu| menu.items)
+        .filter_map(|item| match item {
+            MenuItem::Command(command) => Some((command.label(), command.shortcut_text()?)),
+            _ => None,
+        })
+        .collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -393,6 +424,8 @@ mod tests {
             C::Tool(_) => 29,
             C::ToggleDebugMode => 30,
             C::OpenLogFolder => 31,
+            C::CommandPalette => 32,
+            C::KeyboardShortcuts => 33,
         }
     }
 
@@ -428,6 +461,8 @@ mod tests {
             C::RestoreAllDeleted,
             C::Filter(0),
             C::FiltersGuide,
+            C::CommandPalette,
+            C::KeyboardShortcuts,
             C::ToggleDebugMode,
             C::OpenLogFolder,
         ];
@@ -447,7 +482,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 32);
+        assert_eq!(seen.len(), 34);
     }
 
     #[test]
@@ -481,6 +516,8 @@ mod tests {
             C::NewClass,
             C::RestoreAllDeleted,
             C::FiltersGuide,
+            C::CommandPalette,
+            C::KeyboardShortcuts,
             C::Tool(Tool::Navigate),
             C::Tool(Tool::Transform),
             C::Tool(Tool::Clip),
@@ -516,5 +553,18 @@ mod tests {
             );
         }
         assert_eq!(listed.len(), all.len());
+    }
+
+    #[test]
+    fn sheet_lists_every_shortcut() {
+        let rows = sheet_rows();
+        for &command in KEYED {
+            let key = command.shortcut_text().unwrap();
+            assert!(
+                rows.contains(&(command.label(), key)),
+                "{command:?} missing from the sheet"
+            );
+        }
+        assert!(rows.iter().any(|(_, key)| *key == "Esc"));
     }
 }

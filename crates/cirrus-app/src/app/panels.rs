@@ -118,9 +118,10 @@ impl CirrusApp {
         }
     }
 
-    /// Keyboard shortcuts other than Escape; the caller skips this while a
-    /// text field has focus.
-    pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+    /// Keyboard shortcuts other than Escape; the caller skips this while a modal
+    /// is open. With `text_focus` only the palette and the sheet run, so text
+    /// fields keep Ctrl A, Z, C, V and X.
+    pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context, text_focus: bool) {
         // Exact modifiers: Shift+E, Alt+F or Shift+1 never fire E, F or 1.
         let pressed = |modifiers: Modifiers, key| {
             ctx.input_mut(|input| {
@@ -128,6 +129,14 @@ impl CirrusApp {
             })
         };
         for &command in KEYED {
+            if text_focus
+                && !matches!(
+                    command,
+                    Command::CommandPalette | Command::KeyboardShortcuts
+                )
+            {
+                continue;
+            }
             if let Some(shortcut) = command.shortcut() {
                 if pressed(shortcut.modifiers, shortcut.logical_key) {
                     match self.command_state(command) {
@@ -136,6 +145,9 @@ impl CirrusApp {
                     }
                 }
             }
+        }
+        if text_focus {
+            return;
         }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
             self.run_command(ctx, Command::Redo);
@@ -163,6 +175,21 @@ impl CirrusApp {
                     }
                 });
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(12.0);
+                theme::kbd(
+                    ui,
+                    Command::CommandPalette.shortcut_text().unwrap_or_default(),
+                );
+                let search = Command::CommandPalette;
+                let button = egui::Button::new(theme::icon_label(
+                    icons::MAGNIFYING_GLASS,
+                    "Search commands",
+                ));
+                if ui.add(button).clicked() {
+                    self.run_command(&ctx, search);
+                }
+            });
         });
         let name = self.scene_name();
         let clouds = self.scene.clouds.len();
@@ -213,13 +240,7 @@ impl CirrusApp {
             }
             MenuItem::Classes => {
                 let enabled = self.scene.selection.is_some();
-                let classes: Vec<_> = self
-                    .scene
-                    .classes
-                    .entries()
-                    .filter(|entry| entry.index < 256)
-                    .map(|entry| (entry.index, entry.name.clone()))
-                    .collect();
+                let classes = self.class_choices();
                 ui.add_enabled_ui(enabled, |ui| {
                     ui.menu_button("Assign to", |ui| {
                         theme::menu_items(ui);
@@ -236,19 +257,9 @@ impl CirrusApp {
             }
             MenuItem::ColorModes => {
                 let current = self.scene.selected().map(|cloud| cloud.view.color);
-                let uniform = match current {
-                    Some(ColorMode::Uniform(color)) => color,
-                    _ => [0.82, 0.82, 0.82],
-                };
                 ui.menu_button("Color by", |ui| {
                     theme::menu_items(ui);
-                    for mode in [
-                        ColorMode::Rgb,
-                        ColorMode::Intensity,
-                        ColorMode::Classification,
-                        ColorMode::Elevation,
-                        ColorMode::Uniform(uniform),
-                    ] {
+                    for mode in self.color_choices() {
                         let on = current.is_some_and(|c| {
                             std::mem::discriminant(&c) == std::mem::discriminant(&mode)
                         });

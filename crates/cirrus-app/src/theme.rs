@@ -186,6 +186,18 @@ pub const DIALOG_NARROW: f32 = 360.0;
 pub const DIALOG_WIDE: f32 = 420.0;
 /// Tallest the Open dialog's file list grows before it scrolls.
 pub const OPEN_LIST_HEIGHT: f32 = 160.0;
+/// Command palette width, its distance from the window top, results height, row height and row padding.
+pub const PALETTE_WIDTH: f32 = 520.0;
+pub const PALETTE_TOP: f32 = 96.0;
+pub const PALETTE_LIST_HEIGHT: f32 = 360.0;
+pub const PALETTE_ROW_HEIGHT: f32 = 28.0;
+pub const PALETTE_ROW_PADDING: f32 = 8.0;
+/// Tallest the keyboard sheet grows before it scrolls.
+pub const SHEET_HEIGHT: f32 = 420.0;
+/// Key cap text size, radius and padding (x, y).
+pub const KBD_TEXT: f32 = 10.0;
+pub const KBD_RADIUS: u8 = 4;
+pub const KBD_PADDING: Margin = Margin::symmetric(5, 1);
 /// `INK` at 25 % behind a dialog.
 pub const BACKDROP: Color32 = Color32::from_rgba_premultiplied(8, 9, 10, 64);
 /// Deeper than a popover: `INK` at 20 %, premultiplied.
@@ -232,6 +244,26 @@ pub fn icon_label(icon: &str, text: &str) -> egui::WidgetText {
     job.append(icon, 0.0, format(ICON_CHROME));
     job.append(&format!(" {text}"), 0.0, format(CHROME_TEXT));
     job.into()
+}
+
+/// A key cap: `text` in mono 10 on a bordered `SURFACE` chip. Painted by hand so its height
+/// is the text's plus padding, also in a row that centres vertically.
+pub fn kbd(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), egui::FontId::monospace(KBD_TEXT), INK_3);
+    let padding = KBD_PADDING.sum();
+    let (rect, response) = ui.allocate_exact_size(galley.size() + padding, egui::Sense::hover());
+    ui.painter().rect(
+        rect,
+        KBD_RADIUS,
+        SURFACE,
+        Stroke::new(1.0_f32, LINE),
+        egui::StrokeKind::Inside,
+    );
+    let corner = rect.min + egui::vec2(KBD_PADDING.left.into(), KBD_PADDING.top.into());
+    ui.painter().galley(corner, galley, INK_3);
+    response
 }
 
 /// Numbers, counts and coordinates: JetBrains Mono.
@@ -501,6 +533,8 @@ mod tests {
             icons::PLUS,
             icons::FUNNEL,
             icons::WARNING_OCTAGON,
+            icons::MAGNIFYING_GLASS,
+            icons::KEYBOARD,
         ];
         ctx.fonts_mut(|fonts| {
             // Inter ships private-use alternates over phosphor's codepoints; they are stripped
