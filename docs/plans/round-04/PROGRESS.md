@@ -18,7 +18,7 @@ File: [01-foundation.md](01-foundation.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Snapshot harness and the "before" record | done | ae94fe7 |
-| 2 | Canonical design system and divergence log | done | |
+| 2 | Canonical design system and divergence log | done | `53d8d2c` |
 | 3 | Tokens, light visuals, conformance tests | pending | |
 | 4 | Bundled fonts, type scale, icon sizes | pending | |
 | 5 | Ring mark assets and the window icon | pending | |
