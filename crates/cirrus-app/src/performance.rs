@@ -12,6 +12,8 @@ pub const SETTLE: Duration = Duration::from_millis(250);
 pub const MOVING_TARGET: Duration = Duration::from_millis(33);
 /// The moving cap never drops below this many points.
 pub const MIN_MOVING_CAP: u64 = 20_000;
+/// Lowest point budget the user can pick.
+pub const MIN_BUDGET: u64 = 50_000;
 /// GPU bytes allowed per budgeted point. A point is 36 bytes, but nodes are
 /// resident whole while the blend draws only part of the next band, and the
 /// LRU keeps recent nodes plus staging: the --dev-log measured 90 to 124 bytes
@@ -27,6 +29,32 @@ pub enum Tier {
 }
 
 const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
+/// Total system memory, read once.
+fn total_memory() -> u64 {
+    static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *TOTAL.get_or_init(|| {
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
+        system.total_memory()
+    })
+}
+
+/// High-tier CPU and GPU memory for a machine with `total` bytes of RAM.
+/// With unified memory the GPU shares RAM, so a quarter goes to GPU nodes and
+/// 15 % to the decoded-node cache, never below the 512 MiB defaults.
+/// ponytail: a dedicated GPU keeps the defaults, since wgpu does not report
+/// VRAM; size from the adapter's memory once wgpu exposes it.
+fn high_memory(total: u64, unified: bool) -> (u64, u64) {
+    let default = RenderLimits::default();
+    if !unified {
+        return (default.cpu_bytes, default.gpu_bytes);
+    }
+    (
+        (total * 15 / 100).max(default.cpu_bytes),
+        (total / 4).max(default.gpu_bytes),
+    )
+}
 
 impl Tier {
     pub const ALL: [Tier; 3] = [Tier::High, Tier::Medium, Tier::Low];
@@ -48,7 +76,14 @@ impl Tier {
 
     pub fn limits(self) -> RenderLimits {
         match self {
-            Tier::High => RenderLimits::default(),
+            Tier::High => {
+                let (cpu_bytes, gpu_bytes) = high_memory(total_memory(), APPLE_SILICON);
+                RenderLimits {
+                    cpu_bytes,
+                    gpu_bytes,
+                    ..RenderLimits::default()
+                }
+            }
             Tier::Medium => RenderLimits {
                 point_budget: 1_000_000,
                 cpu_bytes: 256 * MIB,
@@ -166,24 +201,26 @@ impl Performance {
     }
 
     /// Limits for a scene saved with `saved`. The saved point budget stays,
-    /// up to what the tier's GPU memory holds. Memory limits are, under Auto,
-    /// the minimum of the saved and tier limits, so a workstation scene stays
-    /// usable on a laptop; under a fixed tier, that tier's limits.
+    /// up to what the tier's GPU memory holds; memory limits are this
+    /// machine's tier limits, so a laptop scene uses a workstation's memory
+    /// and a workstation scene fits a laptop.
     pub fn scene_limits(&self, saved: RenderLimits) -> RenderLimits {
         let tier = self.tier();
-        let limits = tier.limits();
-        let point_budget = saved.point_budget.min(tier.max_budget());
-        match self.choice {
-            Choice::Auto => RenderLimits {
-                point_budget,
-                cpu_bytes: saved.cpu_bytes.min(limits.cpu_bytes),
-                gpu_bytes: saved.gpu_bytes.min(limits.gpu_bytes),
-            },
-            Choice::Fixed(_) => RenderLimits {
-                point_budget,
-                ..limits
-            },
+        RenderLimits {
+            point_budget: saved.point_budget.min(tier.max_budget()),
+            ..tier.limits()
         }
+    }
+
+    /// Slider maximum: what the tier's GPU memory holds, and no more than the
+    /// open clouds' points (`total`, 0 when none is open).
+    pub fn max_budget(&self, total: u64) -> u64 {
+        let memory = self.tier().max_budget();
+        match total {
+            0 => memory,
+            total => memory.min(total),
+        }
+        .max(MIN_BUDGET)
     }
 
     /// Records a frame that began at `begin`. Between two interacting frames
@@ -258,12 +295,28 @@ mod tests {
             Performance::new(Some(Cpu)).auto_label(),
             "Auto (Low: software renderer)"
         );
-        let high = Tier::High.limits();
-        let default = RenderLimits::default();
         assert_eq!(
-            (high.point_budget, high.cpu_bytes, high.gpu_bytes),
-            (default.point_budget, default.cpu_bytes, default.gpu_bytes)
+            Tier::High.limits().point_budget,
+            RenderLimits::default().point_budget
         );
+    }
+
+    #[test]
+    fn high_memory_scales_with_unified_ram_only() {
+        const GIB: u64 = 1024 * MIB;
+        assert_eq!(high_memory(24 * GIB, true), (24 * GIB * 15 / 100, 6 * GIB));
+        assert_eq!(high_memory(24 * GIB, false), (512 * MIB, 512 * MIB));
+        assert_eq!(high_memory(GIB, true), (512 * MIB, 512 * MIB), "floor");
+    }
+
+    #[test]
+    fn max_budget_stops_at_the_open_points() {
+        let performance = Performance::new(Some(wgpu::DeviceType::Cpu));
+        let memory = Tier::Low.max_budget();
+        assert_eq!(performance.max_budget(0), memory);
+        assert_eq!(performance.max_budget(300_000), 300_000);
+        assert_eq!(performance.max_budget(u64::MAX), memory);
+        assert_eq!(performance.max_budget(10), MIN_BUDGET);
     }
 
     #[test]
@@ -351,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_limits_take_minimums_under_auto_and_the_tier_when_fixed() {
+    fn scene_limits_use_the_tier_memory_and_clamp_the_budget() {
         let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu));
         let saved = RenderLimits {
             point_budget: 100_000,
@@ -361,13 +414,14 @@ mod tests {
         let auto = performance.scene_limits(saved);
         assert_eq!(
             (auto.point_budget, auto.cpu_bytes, auto.gpu_bytes),
-            (100_000, 256 * MIB, 64 * MIB)
+            (100_000, 256 * MIB, 128 * MIB)
         );
         performance.choice = Choice::Fixed(Tier::High);
         let fixed = performance.scene_limits(saved);
+        let high = Tier::High.limits();
         assert_eq!(
             (fixed.point_budget, fixed.cpu_bytes, fixed.gpu_bytes),
-            (100_000, 512 * MIB, 512 * MIB)
+            (100_000, high.cpu_bytes, high.gpu_bytes)
         );
         performance.choice = Choice::Auto;
         let huge = performance.scene_limits(RenderLimits {

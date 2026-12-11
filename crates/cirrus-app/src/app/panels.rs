@@ -11,7 +11,7 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
-use crate::performance::{Choice, Performance, Tier};
+use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
     rotation_degrees, rotation_from_degrees, ColorAvailability,
@@ -585,7 +585,11 @@ impl CirrusApp {
                 .default_open(true)
                 .show(ui, |ui| {
                     edl_controls(ui, &mut self.edl);
-                    performance_controls(ui, &mut self.performance);
+                    performance_controls(
+                        ui,
+                        &mut self.performance,
+                        self.scene.clouds.iter().map(|c| c.metadata.points).sum(),
+                    );
                 });
             self.measurements_section(ui, open_measure);
             self.conversion_section(ui);
@@ -614,7 +618,11 @@ impl CirrusApp {
                     .changed();
                 ui.separator();
                 edl_controls(ui, &mut self.edl);
-                performance_controls(ui, &mut self.performance);
+                performance_controls(
+                    ui,
+                    &mut self.performance,
+                    self.scene.clouds.iter().map(|c| c.metadata.points).sum(),
+                );
             });
 
         let speed = cloud.metadata.spacing.max(1e-3);
@@ -996,7 +1004,7 @@ fn toggle_projection(projection: &mut Projection) {
     };
 }
 
-fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance) {
+fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_points: u64) {
     let auto = performance.auto_label();
     let selected = match performance.choice {
         Choice::Auto => auto.clone(),
@@ -1013,15 +1021,16 @@ fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance) {
     if performance.pending.is_some() {
         ui.small("Memory limits apply after the scene is closed or reopened");
     }
-    let max = performance.tier().max_budget();
+    let max = performance.max_budget(total_points);
     ui.add(
-        egui::Slider::new(&mut performance.budget, 50_000..=max)
+        egui::Slider::new(&mut performance.budget, MIN_BUDGET..=max)
             .logarithmic(true)
             .text("Point budget"),
     )
     .on_hover_text(
         "Points loaded and drawn while the view rests. Higher budgets refine \
-         further when you stop moving; the tier's GPU memory sets the maximum.",
+         further when you stop moving. The maximum is what GPU memory holds, \
+         up to every point of the open clouds.",
     );
     ui.small(format!(
         "While moving: {} pts (auto, aims for 30 fps)",
