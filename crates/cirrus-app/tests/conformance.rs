@@ -113,7 +113,7 @@ fn icon_buttons_have_tooltips() {
             if let Some(start) = line.find("selectable_label(") {
                 let call = call_text(&lines, index, start);
                 if call.contains("icon_text(") || call.contains("icons::") {
-                    let end = lines.len().min(index + 4);
+                    let end = lines.len().min(index + 6);
                     if !lines[index..end]
                         .iter()
                         .any(|l| l.contains("on_hover_text"))

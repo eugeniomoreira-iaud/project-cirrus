@@ -1676,7 +1676,7 @@ impl eframe::App for CirrusApp {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui, &status));
         egui::SidePanel::left("tool_rail")
             .resizable(false)
-            .exact_width(40.0)
+            .exact_width(48.0)
             .show(ctx, |ui| self.tool_rail(ui));
         egui::SidePanel::left("scene")
             .default_width(200.0)

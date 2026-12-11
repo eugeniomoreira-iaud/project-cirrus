@@ -497,7 +497,7 @@ Rules:
 - Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Scene panel Ctrl 1, Inspector Ctrl 2, Full screen F11, Show only selected Alt click.
 - Modifier keys while selecting: Shift adds, Alt subtracts.
 - Esc cancels the current tool operation, clears the pending selection and returns to Navigate. The boards do not define the order when several apply; open item for the owner.
-- Every shortcut in this table is bound in the app, or listed as an open divergence. A conformance test checks it.
+- Every shortcut in this table is bound in the app, or listed as an open divergence. Plan 02 adds a conformance test for this.
 
 ## 14. Brand
 
@@ -566,7 +566,7 @@ Notes:
 | Colour | Hex | Role |
 |---|---|---|
 | Cirrus blue (`CIRRUS_BLUE`) | #163C8C | Icon tile. App icon only. |
-| Point blue (`ACCENT`) | #2F6FED | App accent. Active tool, primary button, focus ring. Icon tile on dark. |
+| Point blue (`ACCENT`) | #2F6FED | App accent. Focus ring, progress fill, on-canvas handles. Icon tile on dark. |
 | Deep point (`ACCENT_TEXT`) | #1D4FB8 | Accent text and links on light backgrounds. |
 | Sky (`SKY`) | #8FB3FF | Accent on the dark viewport. |
 | Ink (`INK`) | #1F2328 | Text, one-colour wordmark. |

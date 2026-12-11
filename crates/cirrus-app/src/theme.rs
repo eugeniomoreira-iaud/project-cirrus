@@ -80,6 +80,7 @@ pub const ICON_EMPTY: f32 = 32.0;
 pub fn label_caps(text: &str) -> egui::RichText {
     egui::RichText::new(text.to_uppercase())
         .size(11.0)
+        .extra_letter_spacing(11.0 * 0.06)
         .family(egui::FontFamily::Name(SEMIBOLD.into()))
         .color(INK_3)
 }
@@ -121,14 +122,16 @@ fn font_definitions() -> egui::FontDefinitions {
         .or_default()
         .insert(0, "jetbrains-mono".to_owned());
     fonts.families.insert(
-        FontFamily::Name(SEMIBOLD.into()),
-        vec!["inter-semibold".to_owned(), "inter".to_owned()],
-    );
-    fonts.families.insert(
         FontFamily::Name(SLAB.into()),
         vec!["roboto-slab".to_owned()],
     );
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    let semibold: Vec<String> = std::iter::once("inter-semibold".to_owned())
+        .chain(fonts.families[&FontFamily::Proportional].iter().cloned())
+        .collect();
+    fonts
+        .families
+        .insert(FontFamily::Name(SEMIBOLD.into()), semibold);
     fonts
 }
 
@@ -308,21 +311,16 @@ mod tests {
         ctx.fonts_mut(|fonts| {
             // Inter ships private-use alternates over phosphor's codepoints; they are stripped
             // from the bundled files, else icons render as accented letters.
-            let inter = egui::FontId::new(12.0, egui::FontFamily::Name(SEMIBOLD.into()));
-            assert!(
-                !fonts.has_glyphs(&inter, icons::HAND),
-                "Inter shadows phosphor"
-            );
+            let semibold = egui::FontId::new(12.0, egui::FontFamily::Name(SEMIBOLD.into()));
+            for icon in used {
+                for font in [&proportional, &semibold] {
+                    assert!(fonts.has_glyphs(font, icon), "missing icon {icon:?}");
+                }
+            }
             for c in symbols.chars() {
                 assert!(
                     fonts.has_glyphs(&proportional, &c.to_string()),
                     "missing {c}"
-                );
-            }
-            for icon in used {
-                assert!(
-                    fonts.has_glyphs(&proportional, icon),
-                    "missing icon {icon:?}"
                 );
             }
         });
@@ -353,6 +351,12 @@ mod tests {
     fn label_caps_is_small_uppercase_semibold() {
         let text = label_caps("Classes");
         assert_eq!(text.text(), "CLASSES");
+        let job = egui::WidgetText::from(text).into_layout_job(
+            &egui::Style::default(),
+            egui::FontSelection::Default,
+            egui::Align::Min,
+        );
+        assert!((job.sections[0].format.extra_letter_spacing - 0.66).abs() < 1e-6);
     }
 
     #[test]

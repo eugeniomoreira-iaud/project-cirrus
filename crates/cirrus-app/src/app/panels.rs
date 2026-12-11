@@ -959,9 +959,11 @@ impl CirrusApp {
                             if icon_button(ui, true, icon, hint).clicked() {
                                 toggle_projection(projection);
                             }
-                            let sun = icon_text(icons::CIRCLE_HALF, theme::ICON_CHROME);
                             if ui
-                                .selectable_label(self.edl.enabled, sun)
+                                .selectable_label(
+                                    self.edl.enabled,
+                                    icon_text(icons::CIRCLE_HALF, theme::ICON_CHROME),
+                                )
                                 .on_hover_text("Eye-dome lighting (E)")
                                 .clicked()
                             {
