@@ -384,7 +384,7 @@ fn paint_measurements(
                 middle - egui::vec2(0.0, 4.0),
                 egui::Align2::CENTER_BOTTOM,
                 &mark.label,
-                egui::FontId::proportional(13.0),
+                egui::FontId::monospace(12.0),
                 color,
             );
         }

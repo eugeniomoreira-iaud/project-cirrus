@@ -293,7 +293,7 @@ impl CirrusApp {
         ui.separator();
         let mut open_form = false;
         ui.horizontal(|ui| {
-            ui.strong("CLASSES");
+            ui.label(crate::theme::label_caps("Classes"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 open_form = ui
                     .add(egui::Button::new(icons::PLUS).frame(false))

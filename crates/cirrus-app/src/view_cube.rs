@@ -146,7 +146,7 @@ pub fn show(
                 center.to_pos2(),
                 egui::Align2::CENTER_CENTER,
                 face.label(),
-                egui::FontId::proportional(9.0),
+                egui::FontId::proportional(11.0),
                 crate::theme::viewport_text(),
             );
         }

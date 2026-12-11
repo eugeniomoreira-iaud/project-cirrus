@@ -125,3 +125,7 @@ publishes them to a GitHub Release named after the tag.
 ## License
 
 To be decided before first release.
+
+## Third-party fonts
+
+The app bundles Inter and JetBrains Mono (SIL Open Font License 1.1) and Roboto Slab (Apache License 2.0). Font files and their licence texts live in `crates/cirrus-app/assets/fonts/`.

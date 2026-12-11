@@ -1,6 +1,6 @@
 //! The one place that sets colors, spacing and fonts for the viewer.
 
-use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
+use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, TextStyle};
 
 // Colour tokens mirror the tables in docs/design/design-system.md; a unit test keeps them equal.
 pub const INK: Color32 = Color32::from_rgb(0x1F, 0x23, 0x28);
@@ -67,11 +67,74 @@ pub fn viewport_text() -> Color32 {
     SURFACE
 }
 
-/// Installs the phosphor icon font and the light style. Call once at startup.
-pub fn install(ctx: &egui::Context) {
+/// `FontFamily::Name` keys for the extra faces.
+pub const SEMIBOLD: &str = "inter-semibold";
+pub const SLAB: &str = "roboto-slab";
+
+/// Icon sizes in points.
+pub const ICON_CHROME: f32 = 16.0;
+pub const ICON_RAIL: f32 = 20.0;
+pub const ICON_EMPTY: f32 = 32.0;
+
+/// Section label: 11 px semibold caps in `INK_3`.
+pub fn label_caps(text: &str) -> egui::RichText {
+    egui::RichText::new(text.to_uppercase())
+        .size(11.0)
+        .family(egui::FontFamily::Name(SEMIBOLD.into()))
+        .color(INK_3)
+}
+
+fn font_definitions() -> egui::FontDefinitions {
+    use egui::{FontData, FontFamily};
     let mut fonts = egui::FontDefinitions::default();
+    for (name, bytes) in [
+        (
+            "inter",
+            &include_bytes!("../assets/fonts/Inter-Regular.ttf")[..],
+        ),
+        (
+            "inter-semibold",
+            &include_bytes!("../assets/fonts/Inter-SemiBold.ttf")[..],
+        ),
+        (
+            "jetbrains-mono",
+            &include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")[..],
+        ),
+        (
+            "roboto-slab",
+            &include_bytes!("../assets/fonts/RobotoSlab-Bold.ttf")[..],
+        ),
+    ] {
+        fonts.font_data.insert(
+            name.to_owned(),
+            std::sync::Arc::new(FontData::from_static(bytes)),
+        );
+    }
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter".to_owned());
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "jetbrains-mono".to_owned());
+    fonts.families.insert(
+        FontFamily::Name(SEMIBOLD.into()),
+        vec!["inter-semibold".to_owned(), "inter".to_owned()],
+    );
+    fonts.families.insert(
+        FontFamily::Name(SLAB.into()),
+        vec!["roboto-slab".to_owned()],
+    );
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-    ctx.set_fonts(fonts);
+    fonts
+}
+
+/// Installs the bundled fonts, phosphor icons and the light style. Call once at startup.
+pub fn install(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
     ctx.set_theme(egui::Theme::Light);
     ctx.style_mut_of(egui::Theme::Light, |style| {
         let visuals = &mut style.visuals;
@@ -115,6 +178,17 @@ pub fn install(ctx: &egui::Context) {
         ] {
             widget.corner_radius = CornerRadius::same(6);
         }
+        style.text_styles = [
+            (TextStyle::Small, egui::FontId::proportional(11.0)),
+            (TextStyle::Body, egui::FontId::proportional(12.0)),
+            (TextStyle::Button, egui::FontId::proportional(12.0)),
+            (TextStyle::Monospace, egui::FontId::monospace(12.0)),
+            (
+                TextStyle::Heading,
+                egui::FontId::new(14.0, egui::FontFamily::Name(SEMIBOLD.into())),
+            ),
+        ]
+        .into();
         let spacing = &mut style.spacing;
         spacing.item_spacing = egui::vec2(8.0, 6.0);
         spacing.button_padding = egui::vec2(6.0, 4.0);
@@ -184,6 +258,101 @@ mod tests {
         let style = ctx.style();
         assert_eq!(style.visuals.selection.bg_fill, SELECTED);
         assert_eq!(style.visuals.selection.stroke.color, ACCENT_TEXT);
+    }
+
+    #[test]
+    fn fonts_cover_app_symbols() {
+        use egui_phosphor::regular as icons;
+        let ctx = egui::Context::default();
+        install(&ctx);
+        // Fonts only exist after the first pass.
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let proportional = egui::FontId::proportional(12.0);
+        let symbols = "—…≥⌄×·";
+        // Every phosphor constant used by panels.rs and class_tree.rs.
+        let used = [
+            icons::HAND,
+            icons::ARROWS_OUT_CARDINAL,
+            icons::BOUNDING_BOX,
+            icons::CROSSHAIR,
+            icons::RULER,
+            icons::LASSO,
+            icons::POLYGON,
+            icons::FOLDER_OPEN,
+            icons::FILE,
+            icons::FOLDER,
+            icons::FILE_CLOUD,
+            icons::FLOPPY_DISK,
+            icons::FLOPPY_DISK_BACK,
+            icons::ARROW_COUNTER_CLOCKWISE,
+            icons::ARROW_CLOCKWISE,
+            icons::X,
+            icons::DOWNLOAD_SIMPLE,
+            icons::EYE,
+            icons::EYE_SLASH,
+            icons::CORNERS_OUT,
+            icons::ARROWS_CLOCKWISE,
+            icons::WARNING,
+            icons::LINK_BREAK,
+            icons::LINK_SIMPLE,
+            icons::CARET_DOWN,
+            icons::TRASH,
+            icons::PERSPECTIVE,
+            icons::SQUARE,
+            icons::SUN,
+            icons::PALETTE,
+            icons::MINUS,
+            icons::EXPORT,
+            icons::PLUS,
+        ];
+        ctx.fonts_mut(|fonts| {
+            // Inter ships private-use alternates over phosphor's codepoints; they are stripped
+            // from the bundled files, else icons render as accented letters.
+            let inter = egui::FontId::new(12.0, egui::FontFamily::Name(SEMIBOLD.into()));
+            assert!(
+                !fonts.has_glyphs(&inter, icons::HAND),
+                "Inter shadows phosphor"
+            );
+            for c in symbols.chars() {
+                assert!(
+                    fonts.has_glyphs(&proportional, &c.to_string()),
+                    "missing {c}"
+                );
+            }
+            for icon in used {
+                assert!(
+                    fonts.has_glyphs(&proportional, icon),
+                    "missing icon {icon:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn type_scale_matches() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let styles = ctx.style().text_styles.clone();
+        let size = |style: &TextStyle| styles[style].size;
+        assert_eq!(size(&TextStyle::Small), 11.0);
+        assert_eq!(size(&TextStyle::Body), 12.0);
+        assert_eq!(size(&TextStyle::Button), 12.0);
+        assert_eq!(size(&TextStyle::Monospace), 12.0);
+        assert_eq!(size(&TextStyle::Heading), 14.0);
+        assert_eq!(
+            styles[&TextStyle::Heading].family,
+            egui::FontFamily::Name(SEMIBOLD.into())
+        );
+        assert_eq!(
+            styles[&TextStyle::Monospace].family,
+            egui::FontFamily::Monospace
+        );
+    }
+
+    #[test]
+    fn label_caps_is_small_uppercase_semibold() {
+        let text = label_caps("Classes");
+        assert_eq!(text.text(), "CLASSES");
     }
 
     #[test]

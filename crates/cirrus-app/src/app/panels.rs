@@ -16,6 +16,7 @@ use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
     rotation_degrees, rotation_from_degrees, ColorAvailability,
 };
+use crate::theme;
 
 const TOOLS: [(Tool, &str, &str); 7] = [
     (
@@ -164,7 +165,7 @@ impl CirrusApp {
             let ctx = ui.ctx().clone();
             let can_pick = self.engine.is_some() && self.picker.is_none();
             ui.add_enabled_ui(can_pick, |ui| {
-                ui.menu_button(icon_text(icons::FOLDER_OPEN), |ui| {
+                ui.menu_button(icon_text(icons::FOLDER_OPEN, theme::ICON_CHROME), |ui| {
                     if ui
                         .button(format!("{} Open cloud...", icons::FILE))
                         .on_hover_text("LAS, LAZ, E57, PLY, or metadata.json (Ctrl+O)")
@@ -286,7 +287,7 @@ impl CirrusApp {
         ui.vertical_centered(|ui| {
             for (tool, icon, hint) in TOOLS {
                 if ui
-                    .selectable_label(self.tool == tool, icon_text(icon))
+                    .selectable_label(self.tool == tool, icon_text(icon, theme::ICON_RAIL))
                     .on_hover_text(hint)
                     .clicked()
                 {
@@ -320,7 +321,7 @@ impl CirrusApp {
         {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new(icons::DOWNLOAD_SIMPLE).size(32.0));
+                ui.label(icon_text(icons::DOWNLOAD_SIMPLE, theme::ICON_EMPTY));
                 ui.label("Drop LAS, LAZ, E57 or PLY files or .octree folders here");
                 ui.small("or open one with Ctrl+O");
             });
@@ -958,19 +959,23 @@ impl CirrusApp {
                             if icon_button(ui, true, icon, hint).clicked() {
                                 toggle_projection(projection);
                             }
+                            let sun = icon_text(icons::SUN, theme::ICON_CHROME);
                             if ui
-                                .selectable_label(self.edl.enabled, icon_text(icons::SUN))
+                                .selectable_label(self.edl.enabled, sun)
                                 .on_hover_text("Eye-dome lighting (E)")
                                 .clicked()
                             {
                                 self.edl.enabled = !self.edl.enabled;
                             }
                             ui.add_enabled_ui(color.is_some(), |ui| {
-                                ui.menu_button(icon_text(icons::PALETTE), |ui| {
-                                    if let Some((mode, availability, las_source)) = &mut color {
-                                        color_choices(ui, mode, *availability, *las_source);
-                                    }
-                                })
+                                ui.menu_button(
+                                    icon_text(icons::PALETTE, theme::ICON_CHROME),
+                                    |ui| {
+                                        if let Some((mode, availability, las_source)) = &mut color {
+                                            color_choices(ui, mode, *availability, *las_source);
+                                        }
+                                    },
+                                )
                                 .response
                                 .on_hover_text("Color mode")
                                 .on_disabled_hover_text("Color mode: select a cloud first");
@@ -986,15 +991,18 @@ impl CirrusApp {
     }
 }
 
-fn icon_text(icon: &str) -> egui::RichText {
-    egui::RichText::new(icon).size(18.0)
+fn icon_text(icon: &str, size: f32) -> egui::RichText {
+    egui::RichText::new(icon).size(size)
 }
 
 /// Icon-only button; the tooltip names it and its shortcut.
 fn icon_button(ui: &mut egui::Ui, enabled: bool, icon: &str, hint: &str) -> egui::Response {
-    ui.add_enabled(enabled, egui::Button::new(icon_text(icon)))
-        .on_hover_text(hint)
-        .on_disabled_hover_text(hint)
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(icon_text(icon, theme::ICON_CHROME)),
+    )
+    .on_hover_text(hint)
+    .on_disabled_hover_text(hint)
 }
 
 fn toggle_projection(projection: &mut Projection) {
