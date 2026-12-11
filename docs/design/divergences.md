@@ -116,6 +116,7 @@ Column values:
 | D-096 | 05 | Icons, Grid and sizes (design-system section 5 rules) | Icons are 16 px in chrome and 20 px on the tool rail. 12 px inline icons are not adopted. | The board shows a 12 px inline size with a 2 px stroke. | design error | | |
 | D-097 | 05 | Curl, Type (design-system section 14) | Dialog titles are Inter SemiBold 14, not Roboto Slab. | The Type panel lists "board and dialog titles" in Roboto Slab 700. | design error | | |
 | D-098 | 05 | Curl, Parameters (design-system section 14) | The Points column is the target N (520, 330, 170) and "rows" for the row layouts. | The table shows the drawn count, loose points included. | design error | | |
+| D-099 | 05 | Curl, Colour; Icons, Colour roles (design-system sections 2 and 14) | Point blue fills the focus ring, progress fill and handles. The primary button uses ACCENT_TEXT; the active tool is a SELECTED fill with an ACCENT_TEXT icon. | Both panels list Point blue for the active tool, the primary button or action, and focus. | design error | | |
 
 ## Plan 03 rulings
 
@@ -173,7 +174,7 @@ Ruling: D-061 — revise design — a screen-space outline is wrong once the vie
 
 Main: applied D-055, D-056, D-045; already on board none; new rows none; artifact version 1797030981-b914. Also matched design-system sections 1 and 6 (nine principles, options bar Navigate note).
 Icons: applied D-020, D-017; already on board D-010, D-014; new rows D-096; artifact version 1797030981-b914. D-023 and D-027 have no element on the board. Also matched section 2 (Surface token) and section 4 (radius list).
-Curl: applied D-016; already on board none; new rows D-097, D-098; artifact version 1797030981-b914. D-027: the board states no font licences.
+Curl: applied D-016; already on board none; new rows D-097, D-098, D-099 (also Icons); artifact version 1797030981-b914. D-027: the board states no font licences.
 Workspace: applied D-055, D-056, D-045, D-069, D-070, D-076; already on board D-049; new rows none; artifact version 1797031216-c524. Also dropped the extra divider before Register (section 6 row C, last group).
 Menus: applied D-035, D-091, D-095; already on board D-090 menu-only keys (Quit Ctrl Q, Select all Ctrl A); new rows none; artifact version 1797031222-31c7. D-090: the board has no keyboard sheet, so the Help menu note says the sheet lists every keyed command. Also matched section 7 item padding 6 x 10.
 Selection: applied D-061, D-077; already on board none; new rows none; artifact version 1797031236-465a. Also dropped the extra divider before Register.
