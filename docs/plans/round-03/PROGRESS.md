@@ -43,3 +43,12 @@ File: [03-select-first-editing.md](03-select-first-editing.md)
 | 4 | Classes on the fly | done | `b3f69c5` |
 | 5 | Class tree | done | `445da8b` |
 | 6 | Select-first tools, navigation, shortcuts | smoke pending | `8f9470c` |
+
+## Plan 03b — Adaptive render memory
+
+File: [03b-adaptive-memory.md](03b-adaptive-memory.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Memory probe | todo | |
+| 2 | Limits and Auto tier from memory | todo | |
