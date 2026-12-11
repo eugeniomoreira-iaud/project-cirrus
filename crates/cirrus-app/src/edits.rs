@@ -115,6 +115,14 @@ impl EditStack {
             .cloned()
     }
 
+    /// A layer's cloud and spec, without copying its members.
+    pub fn spec(&self, id: u64) -> Option<(u64, LayerSpec)> {
+        self.read()
+            .iter()
+            .find(|edit| edit.layer.spec.id == id)
+            .map(|edit| (edit.cloud, edit.layer.spec.clone()))
+    }
+
     /// Node names the layer has members in.
     pub fn node_names(&self, id: u64) -> Vec<String> {
         self.read()
@@ -356,7 +364,8 @@ impl EditJobs {
         }
     }
 
-    /// Cancels the jobs of a closing cloud.
+    /// Stops the jobs of a closing cloud without events: its layers are gone,
+    /// and a late event could hit a layer reusing an ID.
     pub fn cancel_cloud(&mut self, cloud: u64) {
         let ids = self
             .live
@@ -365,14 +374,15 @@ impl EditJobs {
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         for id in ids {
-            self.cancel(id);
+            self.stop(id);
         }
     }
 
+    /// Stops every job without events, for a scene replacement.
     pub fn cancel_all(&mut self) {
         let ids = self.live.keys().copied().collect::<Vec<_>>();
         for id in ids {
-            self.cancel(id);
+            self.stop(id);
         }
     }
 
@@ -675,5 +685,28 @@ mod tests {
         assert!(events.contains(&EditEvent::Finished { id: first.id }));
         assert!(!jobs.is_busy());
         assert!(scene.edits.layers().iter().all(|edit| edit.layer.complete));
+    }
+
+    #[test]
+    fn cancel_all_and_cancel_cloud_emit_no_events() {
+        let (_directory, octree) = octree(8);
+        let mut scene = two_cloud_scene();
+        let first = scene.select(KEY, plane(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        let hold = Arc::clone(&jobs.hold);
+        let held = hold.write().unwrap();
+        jobs.submit(&scene.edits, 1, octree.clone(), first.clone(), Vec::new());
+        jobs.cancel_cloud(1);
+        assert!(!jobs.is_busy());
+        jobs.submit(&scene.edits, 1, octree, first, Vec::new());
+        jobs.cancel_all();
+        assert!(!jobs.is_busy());
+        drop(held);
+        // Stale events of the stopped passes are dropped, not reported.
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            assert!(jobs.poll().is_empty());
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

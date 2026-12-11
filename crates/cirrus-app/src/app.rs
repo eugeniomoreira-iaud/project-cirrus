@@ -736,6 +736,7 @@ impl CirrusApp {
             self.octrees.remove(&key);
             if let Some(cloud) = self.scene.clouds.iter().find(|cloud| cloud.key == key) {
                 self.edit_jobs.cancel_cloud(cloud.persistent_cloud_id);
+                self.edit_tool.progress = None;
             }
             self.scene.remove_cloud(key);
             self.cloud_errors.remove(&key);
@@ -855,9 +856,10 @@ impl CirrusApp {
             return;
         };
         let selected = self.scene.selected().map(|cloud| cloud.persistent_cloud_id);
-        if self.scene.edits.get(id).map(|edit| edit.cloud) != selected {
+        if self.scene.edits.spec(id).map(|(cloud, _)| cloud) != selected {
             // Silent: a late Cancelled event could hit a reused layer ID.
             self.edit_jobs.stop(id);
+            self.edit_tool.progress = None;
             self.scene.clear_selection();
         } else if let Some(spec) = self.scene.refresh_selection() {
             self.restart_selection(spec);
@@ -1185,6 +1187,7 @@ impl CirrusApp {
         );
         self.scene_epoch += 1;
         self.edit_jobs.cancel_all();
+        self.edit_tool.progress = None;
         self.scene = scene;
         if !file.layer_errors.is_empty() {
             self.transient_error = Some(file.layer_errors.join(" "));

@@ -543,11 +543,11 @@ impl Scene {
     /// selection; returns its spec when either changed, to restart its job.
     pub fn refresh_selection(&mut self) -> Option<LayerSpec> {
         let id = self.selection?;
-        let edit = self.edits.get(id)?;
+        let (edit_cloud, spec) = self.edits.spec(id)?;
         let cloud = self
             .clouds
             .iter()
-            .find(|cloud| cloud.persistent_cloud_id == edit.cloud)?;
+            .find(|cloud| cloud.persistent_cloud_id == edit_cloud)?;
         let visible = (0..)
             .zip(self.classes.styles())
             .filter(|(_, style)| style.visible)
@@ -557,7 +557,6 @@ impl Scene {
             .view
             .clip
             .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside));
-        let spec = &edit.layer.spec;
         if spec.visible == visible && spec.clip == clip {
             return None;
         }
@@ -565,7 +564,7 @@ impl Scene {
             layer.spec.visible = visible;
             layer.spec.clip = clip;
         });
-        self.edits.get(id).map(|edit| edit.layer.spec)
+        self.edits.spec(id).map(|(_, spec)| spec)
     }
 
     /// Removes the last op of the selection; `None` once none is left and
