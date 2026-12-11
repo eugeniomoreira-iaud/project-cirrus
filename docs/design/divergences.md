@@ -96,6 +96,9 @@ Column values:
 | D-076 | 03 | View bar (design-system section 6) | Buttons are named Fit all, Persp, Ortho, EDL, Display. | Buttons are 32 px icon buttons (corners-out, perspective, square, circle-half, palette) with the name and key in a tooltip. | behaviour | revise design | `3374e59` |
 | D-077 | 03 | Selection bar (design-system section 8) | Actions are written with their keys: Delete (`Del`), Assign to <class> (`Enter`), Clear (`Esc`). | Buttons read "Delete", "Assign to <class>", "New class…", "Clear"; the keys show in tooltips only. | behaviour | revise design | `3374e59` |
 | D-078 | 04 | Dialogs, Unsaved changes (design-system section 10) | The body counts the unsaved edits. | The body does not count them; the scene tracks a revision, not an edit count. | missing feature | defer | |
+| D-079 | 04 | Dialogs, New class (design-system section 10) | Colours are picked from a swatch row. | The Colour field is egui's colour button and popup, not a swatch row. | missing feature | defer | |
+| D-080 | 04 | Dialogs, Filters (design-system section 10) | An "Applies to" choice: Visible clouds or Current selection. | There is no choice; filters run on the selected cloud. | missing feature | defer | |
+| D-081 | 04 | Dialogs, Filters (design-system section 10) | A modal with a dimmed backdrop; the primary applies the result. | The dialog is a non-modal window with no backdrop and stays open after "Find outliers" or "Find small clusters", so parameters can be tuned and re-run against the visible result. Enter keeps its global meaning (Assign last class) because the window is not modal. Esc closes the window first; a second Esc clears the pending selection. Shift and Alt still add and subtract, but the primary no longer shows that hint in a tooltip. | behaviour | revise design | |
 
 ## Plan 03 rulings
 

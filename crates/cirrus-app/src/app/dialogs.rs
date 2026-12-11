@@ -30,12 +30,12 @@ pub(super) fn dialog_title(ui: &mut egui::Ui, icon: &str, title: &str) {
     });
 }
 
-fn footer_focus_id() -> egui::Id {
-    egui::Id::new("dialog_footer_focus")
+fn footer_focus_id(dialog: &str) -> egui::Id {
+    egui::Id::new(("dialog_footer_focus", dialog))
 }
 
-/// Draws the footer; also records whether one of its buttons has keyboard focus.
-pub(super) fn footer(ui: &mut egui::Ui, footer: &Footer) -> Option<DialogChoice> {
+/// Draws the footer of `dialog`; also records whether one of its buttons has keyboard focus.
+pub(super) fn footer(ui: &mut egui::Ui, dialog: &str, footer: &Footer) -> Option<DialogChoice> {
     let mut choice = None;
     let mut focused = false;
     let mut pick = |response: egui::Response, pick| {
@@ -68,7 +68,7 @@ pub(super) fn footer(ui: &mut egui::Ui, footer: &Footer) -> Option<DialogChoice>
             }
         });
     });
-    ui.data_mut(|data| data.insert_temp(footer_focus_id(), focused));
+    ui.data_mut(|data| data.insert_temp(footer_focus_id(dialog), focused));
     choice
 }
 
@@ -94,10 +94,10 @@ pub(super) fn modal(
             dialog_title(ui, icon, title);
             body(ui);
             ui.add_space(theme::DIALOG_PADDING.into());
-            choice = footer(ui, &footer_row);
+            choice = footer(ui, id, &footer_row);
         });
     let button_focused = ctx
-        .data(|data| data.get_temp(footer_focus_id()))
+        .data(|data| data.get_temp(footer_focus_id(id)))
         .unwrap_or(false);
     if choice.is_none()
         && response.is_top_modal
@@ -223,6 +223,18 @@ mod tests {
         harness.run();
         harness.snapshot_options(
             "unsaved_changes",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_filter_dialog() {
+        let mut harness = app_harness();
+        harness.state_mut().filter_dialog.open(0);
+        harness.run();
+        harness.snapshot_options(
+            "filter_dialog",
             &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
         );
     }

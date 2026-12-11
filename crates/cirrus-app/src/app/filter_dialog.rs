@@ -7,7 +7,9 @@ use cirrus_core::edits::{
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
+use super::dialogs::{dialog_title, footer, DialogChoice, Footer};
 use super::{op_for, CirrusApp, SelectMode};
+use crate::theme;
 
 #[derive(Default)]
 pub(super) struct FilterDialog {
@@ -35,42 +37,88 @@ impl CirrusApp {
         if let Some(kind) = dialog.kind {
             let selected = self.scene.selected();
             let key = selected.map(|cloud| cloud.key);
+            let defaults = selected.map(|cloud| default_filter(kind, &cloud.metadata));
             if dialog.cloud != key {
                 dialog.cloud = key;
-                dialog.spec = selected.map(|cloud| default_filter(kind, &cloud.metadata));
+                dialog.spec = defaults.clone();
             }
             let edge = selected.map_or(1.0, |cloud| cloud.metadata.cube_edge());
-            let mut open = true;
             let mut run = None;
-            egui::Window::new(FILTERS[kind].name)
+            // Esc closes the window unless it only ends a text edit or a popup.
+            let mut close = !self.modal_open()
+                && !ctx.wants_keyboard_input()
+                && !egui::Popup::is_any_open(ctx)
+                && ctx.input(|input| input.key_pressed(egui::Key::Escape));
+            let info = FILTERS[kind];
+            egui::Window::new(info.name)
                 .id(egui::Id::new("filter_dialog"))
-                .open(&mut open)
+                .frame(theme::dialog_frame())
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.set_max_width(380.0);
-                    info_text(ui, FILTERS[kind]);
+                    ui.set_max_width(
+                        theme::DIALOG_WIDE - 2.0 * f32::from(theme::DIALOG_PADDING) - 2.0,
+                    );
+                    dialog_title(ui, icons::FUNNEL, info.name);
+                    ui.label(info.description);
+                    ui.columns(2, |columns| {
+                        card(&mut columns[0], "Removes", info.removes);
+                        card(&mut columns[1], "Misses", info.misses);
+                    });
                     if let Some(spec) = &mut dialog.spec {
-                        ui.separator();
                         parameter_rows(ui, spec, edge);
+                        if kind > 0 {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Length defaults follow this cloud's point spacing.",
+                                    )
+                                    .size(theme::COUNT_TEXT)
+                                    .color(theme::INK_3),
+                                );
+                                if ui.link("Reset").clicked() {
+                                    dialog.spec = defaults.clone();
+                                }
+                            });
+                        }
                     }
-                    ui.separator();
-                    let enabled = dialog.spec.is_some();
-                    if !enabled {
-                        ui.weak("Select a cloud to edit.");
+                    references(ui, info);
+                    if ui.link("Filters guide").clicked() {
+                        dialog.help = true;
                     }
-                    let response = ui
-                        .add_enabled(enabled, egui::Button::new(format!("{} Run", icons::PLAY)))
-                        .on_hover_text("Shift adds to the selection, Alt subtracts")
-                        .on_disabled_hover_text("Select a cloud to edit.");
-                    if response.clicked() {
-                        run = dialog
-                            .spec
-                            .clone()
-                            .map(|spec| (spec, ui.input(|input| input.modifiers)));
+                    ui.add_space(theme::DIALOG_PADDING.into());
+                    let primary = if kind == 2 {
+                        "Find small clusters"
+                    } else {
+                        "Find outliers"
+                    };
+                    match footer(
+                        ui,
+                        "filter_dialog",
+                        &Footer {
+                            note: Some("Result becomes a pending selection"),
+                            secondary: &[],
+                            cancel: true,
+                            primary,
+                            primary_state: dialog
+                                .spec
+                                .as_ref()
+                                .map(|_| ())
+                                .ok_or("Select a cloud first"),
+                        },
+                    ) {
+                        Some(DialogChoice::Primary) => {
+                            run = dialog
+                                .spec
+                                .clone()
+                                .map(|spec| (spec, ui.input(|input| input.modifiers)));
+                        }
+                        Some(_) => close = true,
+                        None => {}
                     }
                 });
-            if !open {
+            if close {
                 dialog.kind = None;
             }
             if let Some((spec, modifiers)) = run {
@@ -106,6 +154,22 @@ fn info_text(ui: &mut egui::Ui, info: &FilterInfo) {
     ui.label(info.removes);
     ui.label(egui::RichText::new("Misses").strong());
     ui.label(info.misses);
+    references(ui, info);
+}
+
+/// What a filter removes or misses, as a bordered card.
+fn card(ui: &mut egui::Ui, title: &str, text: &str) {
+    theme::popover_frame().show(ui, |ui| {
+        // `columns` justifies its children, which spreads wrapped words apart.
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(theme::label_caps(title));
+            ui.label(text);
+        });
+    });
+}
+
+fn references(ui: &mut egui::Ui, info: &FilterInfo) {
     ui.label(egui::RichText::new("References").strong());
     for citation in info.citations {
         ui.label(format!(
@@ -154,4 +218,26 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::app_harness;
+    use eframe::egui;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    #[test]
+    fn filter_dialog_footer() {
+        let mut harness = app_harness();
+        harness.state_mut().filter_dialog.open(0);
+        harness.run();
+        harness.get_by_label("Result becomes a pending selection");
+        assert!(harness
+            .get_by_label("Find outliers")
+            .accesskit_node()
+            .is_disabled());
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().filter_dialog.kind, None);
+    }
 }

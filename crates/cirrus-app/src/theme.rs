@@ -476,6 +476,7 @@ mod tests {
             icons::MINUS,
             icons::EXPORT,
             icons::PLUS,
+            icons::FUNNEL,
         ];
         ctx.fonts_mut(|fonts| {
             // Inter ships private-use alternates over phosphor's codepoints; they are stripped

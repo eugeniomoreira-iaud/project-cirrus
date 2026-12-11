@@ -87,3 +87,17 @@ fn clip_tool() {
     h.run();
     snap(&mut h, "clip_tool");
 }
+
+#[test]
+#[ignore]
+fn new_class_dialog() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    // The first plus adds clouds; the class tree's sits below it.
+    h.get_all_by_label(egui_phosphor::regular::PLUS)
+        .last()
+        .unwrap()
+        .click();
+    h.run();
+    snap(&mut h, "new_class_dialog");
+}

@@ -4,9 +4,11 @@
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
+use super::dialogs::{modal, DialogChoice, Footer};
 use super::{format_points, CirrusApp};
 use crate::classes::{suggest_class, ClassEntry, ClassTable, FIRST_DELETION_INDEX};
 use crate::commands::Command;
+use crate::theme;
 
 /// The create-class form: name, code and colour.
 pub(super) struct ClassForm {
@@ -17,6 +19,8 @@ pub(super) struct ClassForm {
     follow: bool,
     /// Assign the pending selection to the new class.
     assign_after: bool,
+    /// Focus the name field on the first frame.
+    fresh: bool,
     error: Option<String>,
 }
 
@@ -240,56 +244,91 @@ impl CirrusApp {
             color,
             follow: true,
             assign_after,
+            fresh: true,
             error,
         });
     }
 
-    /// Draws the create-class form while one is open and applies it.
-    fn class_form_ui(&mut self, ui: &mut egui::Ui) {
+    /// The modal create-class dialog while one is open; applies it on the primary.
+    pub(super) fn class_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut form) = self.class_form.take() else {
             return;
         };
         let classes = &self.scene.classes;
-        let mut done = None;
-        ui.horizontal(|ui| {
-            let name = ui.add(
-                egui::TextEdit::singleline(&mut form.name)
-                    .hint_text("Name")
-                    .desired_width(120.0),
-            );
-            if name.changed() && form.follow {
-                match suggestion(&form.name, classes) {
-                    Ok((code, color)) => (form.code, form.color, form.error) = (code, color, None),
-                    Err(error) => form.error = Some(error),
-                }
-            }
-        });
         let taken = duplicate_name(&form.name, classes).or_else(|| {
             classes
                 .clone()
                 .add_class(form.name.trim(), form.code, form.color)
                 .err()
         });
-        ui.horizontal(|ui| {
-            let code = ui.add(egui::DragValue::new(&mut form.code).range(0..=255));
-            let color = ui.color_edit_button_srgb(&mut form.color);
-            if code.changed() || color.changed() {
-                form.follow = false;
-                form.error = None;
-            }
-            let ready = !form.name.trim().is_empty() && taken.is_none();
-            if ui.add_enabled(ready, egui::Button::new("Add")).clicked() {
-                done = Some(true);
-            }
-            if ui.button("Cancel").clicked() {
-                done = Some(false);
-            }
-        });
-        if let Some(error) = form.error.clone().or(taken) {
-            ui.colored_label(ui.visuals().warn_fg_color, error);
-        }
-        match done {
-            Some(true) => {
+        let reason = if form.name.trim().is_empty() {
+            Some("Enter a name".to_owned())
+        } else {
+            taken.clone()
+        };
+        let choice = modal(
+            ctx,
+            "new_class",
+            theme::DIALOG_NARROW,
+            icons::PLUS,
+            "New class",
+            Footer {
+                note: None,
+                secondary: &[],
+                cancel: true,
+                primary: if form.assign_after {
+                    "Create and assign"
+                } else {
+                    "Create class"
+                },
+                primary_state: reason.as_deref().map_or(Ok(()), Err),
+            },
+            |ui| {
+                egui::Grid::new("new_class_fields")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("Name");
+                        let name = ui.add(egui::TextEdit::singleline(&mut form.name));
+                        if std::mem::take(&mut form.fresh) {
+                            name.request_focus();
+                        }
+                        if name.changed() && form.follow {
+                            match suggestion(&form.name, classes) {
+                                Ok((code, color)) => {
+                                    (form.code, form.color, form.error) = (code, color, None);
+                                }
+                                Err(error) => form.error = Some(error),
+                            }
+                        }
+                        ui.end_row();
+                        ui.label("Code");
+                        ui.horizontal(|ui| {
+                            let code = ui.add(egui::DragValue::new(&mut form.code).range(0..=255));
+                            ui.label(
+                                egui::RichText::new("ASPRS standard code")
+                                    .size(theme::COUNT_TEXT)
+                                    .color(theme::INK_3),
+                            );
+                            if code.changed() {
+                                form.follow = false;
+                                form.error = None;
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("Colour");
+                        if ui.color_edit_button_srgb(&mut form.color).changed() {
+                            form.follow = false;
+                            form.error = None;
+                        }
+                        ui.end_row();
+                    });
+                if let Some(error) = form.error.clone().or(taken) {
+                    ui.colored_label(ui.visuals().warn_fg_color, error);
+                }
+            },
+        );
+        match choice {
+            Some(DialogChoice::Primary) => {
                 let added = self
                     .scene
                     .classes
@@ -307,7 +346,7 @@ impl CirrusApp {
                     }
                 }
             }
-            Some(false) => {}
+            Some(_) => {}
             None => self.class_form = Some(form),
         }
     }
@@ -334,7 +373,6 @@ impl CirrusApp {
         if open_form {
             self.open_class_form(false);
         }
-        self.class_form_ui(ui);
 
         let mut classes = self.scene.classes.clone();
         let class_rows: Vec<u32> = classes
@@ -602,5 +640,31 @@ mod tests {
         solo(&mut classes, 2);
         let visible: Vec<_> = classes.entries().map(|entry| entry.visible).collect();
         assert_eq!(visible, [true, false, true]);
+    }
+}
+
+#[cfg(test)]
+mod dialog_tests {
+    use super::super::tests::app_harness;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn new_class_dialog_names_its_action() {
+        for (assign, label) in [(true, "Create and assign"), (false, "Create class")] {
+            let mut harness = app_harness();
+            harness.state_mut().open_class_form(assign);
+            harness.run();
+            harness.get_by_label(label);
+        }
+    }
+
+    #[test]
+    fn disabled_primary_ignores_enter() {
+        let mut harness = app_harness();
+        harness.state_mut().open_class_form(false);
+        harness.run();
+        harness.key_press(eframe::egui::Key::Enter);
+        harness.run();
+        assert!(harness.state().class_form.is_some());
     }
 }

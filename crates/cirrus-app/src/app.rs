@@ -1420,7 +1420,7 @@ impl CirrusApp {
 
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
     fn modal_open(&self) -> bool {
-        self.unsaved_prompt.is_some()
+        self.unsaved_prompt.is_some() || self.class_form.is_some()
     }
 
     /// The scene file's name, for the menu bar and dialogs.
@@ -2005,7 +2005,9 @@ impl eframe::App for CirrusApp {
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         // Escape first closes a popup, cancels an edit or drops a pending
         // measure endpoint; only an otherwise idle Escape leaves the tool.
-        let escape_idle = !egui::Popup::is_any_open(ctx) && self.scene.preview.is_none();
+        let escape_idle = !egui::Popup::is_any_open(ctx)
+            && self.scene.preview.is_none()
+            && self.filter_dialog.kind.is_none();
         if keyboard_free {
             self.handle_shortcuts(ctx);
         }
@@ -2038,6 +2040,7 @@ impl eframe::App for CirrusApp {
                 egui::ScrollArea::vertical().show(ui, |ui| self.inspector(ui));
             });
         self.unsaved_dialog(ctx);
+        self.class_dialog(ctx);
         self.filter_dialogs(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
