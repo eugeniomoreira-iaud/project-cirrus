@@ -64,4 +64,4 @@ File: [04-filters.md](04-filters.md)
 | 3 | Radius and statistical outlier removal | done | `121b4ab` |
 | 4 | Small-cluster removal | done | `21fa71a` |
 | 5 | Filter jobs in the app | done | `11c0e4c` |
-| 6 | Filters menu, dialog and declared science | todo | |
+| 6 | Filters menu, dialog and declared science | done, smoke pending | `e9b6809` |
