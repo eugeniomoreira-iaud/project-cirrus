@@ -1073,6 +1073,10 @@ impl CirrusApp {
             Some((job, done, total)) if job == id => done * 100 / total.max(1),
             _ => 0,
         };
+        let (_, spec) = self.scene.edits.spec(id)?;
+        if !crate::edits::filter_specs(&spec).is_empty() {
+            return Some(format!("Filtering — {percent} %"));
+        }
         Some(format!("≥ {count} selected — refining {percent} %"))
     }
 

@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use super::filter::{FilterHits, FilterSpec};
 use super::layer::{ClassIndex, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry, SelectOp};
-use super::members::Members;
+use super::members::{Members, NodeMembers};
 use crate::convert::CancelToken;
 use crate::{Error, NodeData, NodeId, Octree, Result};
 
@@ -81,18 +81,21 @@ fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
     dot(plane.normal, sub(p, plane.point)).abs() <= plane.tolerance
 }
 
-/// A point hits a filter when its node and index are in the filter's members.
-fn in_filter(filters: &FilterHits, filter: &FilterSpec, node: &str, index: u32) -> bool {
-    filters.iter().any(|(spec, members)| {
-        spec == filter && members.get(node).is_some_and(|node| node.contains(index))
+/// Each filter's members in one node, looked up once per node.
+type NodeHits<'a> = [(&'a FilterSpec, Option<NodeMembers<'a>>)];
+
+/// A point hits a filter when its index is in the filter's node members.
+fn in_filter(hits: &NodeHits, filter: &FilterSpec, index: u32) -> bool {
+    hits.iter().any(|(spec, members)| {
+        *spec == filter && members.is_some_and(|members| members.contains(index))
     })
 }
 
-fn hit(kind: &LayerKind, p: Vec3, filters: &FilterHits, node: &str, index: u32) -> bool {
+fn hit(kind: &LayerKind, p: Vec3, hits: &NodeHits, index: u32) -> bool {
     match kind {
         LayerKind::Lasso(lasso) => in_lasso(lasso, p),
         LayerKind::Plane(plane) => in_plane(plane, p),
-        LayerKind::Filter(filter) => in_filter(filters, filter, node, index),
+        LayerKind::Filter(filter) => in_filter(hits, filter, index),
     }
 }
 
@@ -106,6 +109,10 @@ fn select_node(
     data: &NodeData,
     classes: &[ClassIndex],
 ) -> Vec<u32> {
+    let hits = filters
+        .iter()
+        .map(|(spec, members)| (spec, members.get(node)))
+        .collect::<Vec<_>>();
     data.positions
         .iter()
         .zip(classes)
@@ -118,10 +125,8 @@ fn select_node(
                     inside == keep_inside
                 })
                 && spec.ops.iter().fold(false, |selected, op| match op {
-                    SelectOp::Add(kind) => selected || hit(kind, p, filters, node, index as u32),
-                    SelectOp::Subtract(kind) => {
-                        selected && !hit(kind, p, filters, node, index as u32)
-                    }
+                    SelectOp::Add(kind) => selected || hit(kind, p, &hits, index as u32),
+                    SelectOp::Subtract(kind) => selected && !hit(kind, p, &hits, index as u32),
                     SelectOp::Invert => !selected,
                 })
         })

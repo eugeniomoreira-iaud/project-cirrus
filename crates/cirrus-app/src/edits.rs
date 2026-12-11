@@ -3,10 +3,13 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 
-use cirrus_core::edits::{merge_classes, select, ClassIndex, Layer, LayerSpec, Members};
+use cirrus_core::edits::{
+    merge_classes, run_filter, select, ClassIndex, FilterSpec, Layer, LayerKind, LayerSpec,
+    Members, SelectOp, TILE_POINTS,
+};
 use cirrus_core::{CancelToken, NodeData, Octree};
 use cirrus_render::ClassOverlay;
 
@@ -222,6 +225,16 @@ impl EditStack {
         merge_classes(base, node, &applied)
     }
 
+    /// States of `cloud`'s layers below layer `id`: with the spec, they
+    /// decide which points a job on `id` sees.
+    fn fingerprint(&self, cloud: u64, id: u64) -> Vec<(u64, LayerState)> {
+        self.read()
+            .iter()
+            .filter(|edit| edit.cloud == cloud && edit.layer.spec.id < id)
+            .map(|edit| (edit.layer.spec.id, edit.state))
+            .collect()
+    }
+
     pub fn effective(&self, cloud: u64, node: &str, base: &[u8]) -> Vec<ClassIndex> {
         self.merged(cloud, node, base, None)
     }
@@ -264,6 +277,36 @@ pub enum EditEvent {
         id: u64,
     },
 }
+
+/// The distinct filters a selection uses, in op order.
+pub(crate) fn filter_specs(spec: &LayerSpec) -> Vec<FilterSpec> {
+    let mut filters = Vec::new();
+    for op in &spec.ops {
+        if let SelectOp::Add(LayerKind::Filter(filter))
+        | SelectOp::Subtract(LayerKind::Filter(filter)) = op
+        {
+            if !filters.contains(filter) {
+                filters.push(filter.clone());
+            }
+        }
+    }
+    filters
+}
+
+/// What a filter's hits depend on: cloud, filter, visible classes, clip box
+/// and the states of the layers below.
+type FilterKey = (
+    u64,
+    FilterSpec,
+    Vec<ClassIndex>,
+    Option<([f64; 3], [f64; 3], bool)>,
+    Vec<(u64, LayerState)>,
+);
+type FilterCache = Vec<(FilterKey, Arc<Members>)>;
+
+/// Filter jobs report their filters' progress in the first 800 of this
+/// total and the selection's in the rest.
+const FILTER_TOTAL: u64 = 1000;
 
 /// One pass of a job: over the loaded nodes, or over the whole cloud.
 #[derive(Clone)]
@@ -308,6 +351,9 @@ pub struct EditJobs {
     /// Events produced on this thread (cancelled jobs).
     local: Vec<EditEvent>,
     wake: Arc<dyn Fn() + Send + Sync>,
+    /// The last filter job's hits, one entry per distinct filter, so adding
+    /// a lasso to a filter selection does not recompute the filter.
+    filters: Arc<Mutex<FilterCache>>,
     /// Passes over the rest wait while a test holds this for writing.
     #[cfg(test)]
     pub(crate) hold: Arc<RwLock<()>>,
@@ -326,13 +372,15 @@ impl EditJobs {
             receiver,
             local: Vec::new(),
             wake: Arc::new(wake),
+            filters: Arc::default(),
             #[cfg(test)]
             hold: Arc::default(),
         }
     }
 
     /// Fills layer `spec.id` of `stack`: the nodes named in `loaded` at once,
-    /// then the rest behind earlier jobs.
+    /// then the rest behind earlier jobs. A filter selection skips the
+    /// loaded nodes, as its hits need the whole cloud.
     pub fn submit(
         &mut self,
         stack: &EditStack,
@@ -345,6 +393,7 @@ impl EditJobs {
         self.next_serial += 1;
         let cancel: CancelToken = Arc::new(AtomicBool::new(false));
         stack.update(id, |layer| layer.complete = false);
+        let filtered = !filter_specs(&spec).is_empty();
         let pass = Pass {
             serial: self.next_serial,
             stack: stack.clone(),
@@ -362,11 +411,13 @@ impl EditJobs {
                 cloud,
                 cancel,
                 stack: stack.clone(),
-                left: 2,
+                left: if filtered { 1 } else { 2 },
             },
         );
-        self.loaded
-            .push((pass.serial, self.spawn(pass.clone(), false)));
+        if !filtered {
+            self.loaded
+                .push((pass.serial, self.spawn(pass.clone(), false)));
+        }
         self.queue.push_back(pass);
         self.start_next();
         id
@@ -485,6 +536,7 @@ impl EditJobs {
     fn spawn(&self, pass: Pass, rest: bool) -> JoinHandle<()> {
         let sender = self.sender.clone();
         let wake = Arc::clone(&self.wake);
+        let cache = Arc::clone(&self.filters);
         #[cfg(test)]
         let hold = Arc::clone(&self.hold);
         std::thread::Builder::new()
@@ -513,42 +565,112 @@ impl EditJobs {
                 let effective = |node: &str, data: &NodeData| {
                     stack.merged(cloud, node, &base_classes(data), Some(id))
                 };
-                let result = select(
-                    &octree,
-                    &spec,
-                    &[],
-                    &effective,
-                    &|name| rest || loaded.contains(name),
-                    &cancel,
-                    // Only the pass over every node knows the job's total.
-                    &|done, total| {
-                        if rest {
-                            send(EditEvent::Progress { id, done, total });
-                        }
-                    },
-                    &|node, points, indices| {
-                        // Checked under the stack's lock, so a cancelled pass
-                        // never overwrites the pass that replaced it, nor the
-                        // loaded pass the pass over every node.
-                        // Only a changed node is reloaded: a reload evicts
-                        // the node from the renderer, and a pass visits
-                        // every node.
-                        let mut changed = false;
-                        stack.update(id, |layer| {
-                            if !cancel.load(Ordering::Acquire)
-                                && (rest || !rest_started.load(Ordering::Acquire))
-                            {
-                                changed = layer.members.insert(node, points, indices);
-                            }
-                        });
-                        if changed {
-                            send(EditEvent::Node {
+                let wanted = filter_specs(&spec);
+                let fraction = |done: u64, total: u64| {
+                    if total == 0 {
+                        1.0
+                    } else {
+                        done as f64 / total as f64
+                    }
+                };
+                let result = (|| {
+                    // Only the pass over every node runs filters.
+                    let below = stack.fingerprint(cloud, id);
+                    let cached = cache.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    let visible = spec.visible.iter().copied().collect::<HashSet<_>>();
+                    let eligible = |node: &str, data: &NodeData| {
+                        data.positions
+                            .iter()
+                            .zip(effective(node, data))
+                            .map(|(position, class)| {
+                                let p = position.map(f64::from);
+                                visible.contains(&class)
+                                    && spec.clip.is_none_or(|(min, max, keep_inside)| {
+                                        (0..3).all(|a| min[a] <= p[a] && p[a] <= max[a])
+                                            == keep_inside
+                                    })
+                            })
+                            .collect()
+                    };
+                    let mut entries = Vec::new();
+                    for (index, filter) in wanted.iter().enumerate() {
+                        let key = (
+                            cloud,
+                            filter.clone(),
+                            spec.visible.clone(),
+                            spec.clip,
+                            below.clone(),
+                        );
+                        let members = match cached.iter().find(|(known, _)| *known == key) {
+                            Some((_, members)) => Arc::clone(members),
+                            None => Arc::new(run_filter(
+                                &octree,
+                                filter,
+                                &eligible,
+                                TILE_POINTS,
+                                &cancel,
+                                &|done, total| {
+                                    let part = (index as f64 + fraction(done, total))
+                                        / wanted.len() as f64;
+                                    send(EditEvent::Progress {
+                                        id,
+                                        done: (part * 0.8 * FILTER_TOTAL as f64) as u64,
+                                        total: FILTER_TOTAL,
+                                    });
+                                },
+                            )?),
+                        };
+                        entries.push((key, members));
+                    }
+                    let hits = entries
+                        .iter()
+                        .map(|((_, filter, ..), members)| (filter.clone(), Arc::clone(members)))
+                        .collect::<Vec<_>>();
+                    if !entries.is_empty() {
+                        *cache.lock().unwrap_or_else(|p| p.into_inner()) = entries;
+                    }
+                    select(
+                        &octree,
+                        &spec,
+                        &hits,
+                        &effective,
+                        &|name| rest || loaded.contains(name),
+                        &cancel,
+                        // Only the pass over every node knows the job's total.
+                        &|done, total| match (rest, hits.is_empty()) {
+                            (false, _) => {}
+                            (true, true) => send(EditEvent::Progress { id, done, total }),
+                            (true, false) => send(EditEvent::Progress {
                                 id,
-                                name: node.to_owned(),
+                                done: ((0.8 + 0.2 * fraction(done, total)) * FILTER_TOTAL as f64)
+                                    as u64,
+                                total: FILTER_TOTAL,
+                            }),
+                        },
+                        &|node, points, indices| {
+                            // Checked under the stack's lock, so a cancelled pass
+                            // never overwrites the pass that replaced it, nor the
+                            // loaded pass the pass over every node.
+                            // Only a changed node is reloaded: a reload evicts
+                            // the node from the renderer, and a pass visits
+                            // every node.
+                            let mut changed = false;
+                            stack.update(id, |layer| {
+                                if !cancel.load(Ordering::Acquire)
+                                    && (rest || !rest_started.load(Ordering::Acquire))
+                                {
+                                    changed = layer.members.insert(node, points, indices);
+                                }
                             });
-                        }
-                    },
-                );
+                            if changed {
+                                send(EditEvent::Node {
+                                    id,
+                                    name: node.to_owned(),
+                                });
+                            }
+                        },
+                    )
+                })();
                 send(match result {
                     Ok(_) => EditEvent::Finished { id },
                     Err(cirrus_core::Error::Cancelled) => EditEvent::Cancelled { id },
@@ -583,7 +705,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use cirrus_core::edits::{LayerKind, PlaneGeometry, SelectOp};
+    use cirrus_core::edits::{FilterSpec, LassoGeometry, LayerKind, PlaneGeometry, SelectOp};
     use cirrus_core::Octree;
     use cirrus_render::CloudKey;
 
@@ -601,6 +723,24 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
             tolerance: 10.0,
         }))
+    }
+
+    /// Every test point lies within 0.5 of the others, so each has fewer than
+    /// 100 neighbours and hits.
+    fn ror() -> SelectOp {
+        SelectOp::Add(LayerKind::Filter(FilterSpec::RadiusOutlier {
+            radius: 0.5,
+            min_neighbours: 100,
+        }))
+    }
+
+    /// Whether `events` hold progress of job `id`'s filter phase (the first
+    /// 80 % of its total).
+    fn filtering(events: &[EditEvent], job: u64) -> bool {
+        events.iter().any(|event| {
+            matches!(event, EditEvent::Progress { id, done, total }
+                if *id == job && *done * 5 <= *total * 4)
+        })
     }
 
     /// A one-point root with `children` one-point children `r0`, `r1`, ….
@@ -835,5 +975,85 @@ mod tests {
             assert!(jobs.poll().is_empty());
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn filter_selection_skips_the_loaded_pass() {
+        let (_directory, octree) = octree(8);
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, ror(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        let hold = Arc::clone(&jobs.hold);
+        let held = hold.write().unwrap();
+        jobs.submit(&scene.edits, 1, octree, spec.clone(), vec!["r3".to_owned()]);
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            assert!(!jobs
+                .poll()
+                .iter()
+                .any(|event| matches!(event, EditEvent::Node { .. })));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(held);
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+        assert!(filtering(&events, spec.id));
+        assert_eq!(scene.edits.count(spec.id), Some((9, true)));
+    }
+
+    #[test]
+    fn adding_a_lasso_reuses_the_filter() {
+        let (_directory, octree) = octree(8);
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, ror(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        jobs.submit(&scene.edits, 1, octree.clone(), spec.clone(), Vec::new());
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+        assert!(filtering(&events, spec.id));
+
+        let lasso = SelectOp::Subtract(LayerKind::Lasso(LassoGeometry {
+            polygon: Vec::new(),
+            local_to_clip: [[0.0; 4]; 4],
+            viewport: [1, 1],
+        }));
+        let spec = scene.select(KEY, lasso, false).unwrap();
+        jobs.restart(&scene.edits, 1, octree, spec.clone(), Vec::new());
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+        assert!(!filtering(&events, spec.id));
+        assert_eq!(scene.edits.count(spec.id), Some((9, true)));
+    }
+
+    #[test]
+    fn cache_misses_when_visibility_changes() {
+        let (_directory, octree) = octree(8);
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, ror(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        jobs.submit(&scene.edits, 1, octree.clone(), spec.clone(), Vec::new());
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+
+        scene.classes.add_class("Hidden", 20, [0; 3]).unwrap();
+        scene.classes.entry_mut(20).unwrap().visible = false;
+        let spec = scene.refresh_selection().unwrap();
+        jobs.restart(&scene.edits, 1, octree, spec.clone(), Vec::new());
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+        assert!(filtering(&events, spec.id));
+    }
+
+    #[test]
+    fn filter_delete_names_the_filter() {
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, ror(), true).unwrap();
+        assert_eq!(scene.commit_selection(None), Some(spec.id));
+        let entry = scene
+            .classes
+            .entries()
+            .find(|entry| entry.index == spec.target)
+            .unwrap();
+        assert_eq!(entry.name, "Deleted — Radius outlier #1");
     }
 }
