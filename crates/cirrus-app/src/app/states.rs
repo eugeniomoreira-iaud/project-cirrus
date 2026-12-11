@@ -4,8 +4,9 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::panels::{icon_button, lockup, progress_bar};
-use super::CirrusApp;
+use super::{CirrusApp, DialogKind};
 use crate::commands::Command;
+use crate::open_jobs::OpenErrorKind;
 use crate::theme;
 
 /// Start and end (0 to 1) of the sliding segment of an indeterminate bar.
@@ -15,10 +16,12 @@ pub(super) fn indeterminate_span(time: f64) -> (f32, f32) {
 }
 
 impl CirrusApp {
-    /// The card centred in the viewport `area`: Welcome when nothing is open or
-    /// loading, first-conversion progress while the first cloud builds its cache.
+    /// The error toast, then the card centred in the viewport `area`: Welcome when
+    /// nothing is open or loading, first-conversion progress while the first cloud
+    /// builds its cache. A startup error shows in the viewport instead of a card.
     pub(super) fn state_cards(&mut self, ctx: &egui::Context, area: egui::Rect) {
-        if !self.scene.clouds.is_empty() {
+        self.error_toast(ctx, area);
+        if !self.scene.clouds.is_empty() || self.startup_error.is_some() {
             return;
         }
         let job = self.jobs.iter().next().map(|(id, status)| {
@@ -60,6 +63,67 @@ impl CirrusApp {
         }
         if let Some(command) = run {
             self.run_command(ctx, command);
+        }
+    }
+
+    /// The error toast at the viewport's bottom right, with the fix action its error has.
+    fn error_toast(&mut self, ctx: &egui::Context, area: egui::Rect) {
+        let Some(error) = self.current_error() else {
+            return;
+        };
+        let memory = self
+            .last_open_error
+            .as_ref()
+            .is_some_and(|error| error.kind == OpenErrorKind::MemoryAdmission);
+        let (mut destination, mut settings, mut dismiss) = (false, false, false);
+        egui::Area::new(egui::Id::new("error_toast"))
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(area.right_bottom() - egui::Vec2::splat(theme::VIEWPORT_INSET))
+            .movable(false)
+            .show(ctx, |ui| {
+                theme::banner_frame(theme::ERROR_FILL, theme::ERROR).show(ui, |ui| {
+                    ui.set_width(theme::TOAST_WIDTH - 2.0 * f32::from(theme::BANNER_PADDING) - 2.0);
+                    ui.horizontal_top(|ui| {
+                        ui.label(egui::RichText::new(icons::WARNING_OCTAGON).color(theme::ERROR));
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&error).color(theme::ERROR))
+                                .wrap(),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if self.failed_destination.is_some() {
+                            destination = ui
+                                .add_enabled(
+                                    self.picker.is_none(),
+                                    egui::Button::new("Choose destination…"),
+                                )
+                                .clicked();
+                        }
+                        if memory {
+                            settings = ui.button("Conversion settings…").clicked();
+                        }
+                        dismiss = ui.button("Dismiss").clicked();
+                    });
+                });
+            });
+        if destination {
+            if let Some((job, request)) = self.failed_destination.clone() {
+                self.start_picker(ctx, DialogKind::Destination { job, request });
+            }
+        }
+        if settings {
+            self.open_conversion_settings();
+        }
+        if dismiss {
+            if let (Some(key), Some(error)) = (
+                self.scene.selected_cloud,
+                self.selected_cloud_error().cloned(),
+            ) {
+                self.dismissed_cloud_errors.insert(key, error);
+            }
+            self.transient_error = None;
+            self.last_open_error = None;
+            self.failed_destination = None;
         }
     }
 

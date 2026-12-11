@@ -689,27 +689,27 @@ impl CirrusApp {
                 });
                 continue;
             }
-            ui.horizontal(|ui| {
-                ui.colored_label(ui.visuals().error_fg_color, icons::LINK_BREAK)
-                    .on_hover_text("Missing source: right-click the name to relink or remove it");
-                let row = ui
-                    .selectable_label(false, egui::RichText::new(&saved.name).weak())
-                    .on_hover_text(format!(
-                        "Not found or unreadable: {}\nRight-click to relink or remove",
-                        saved.output_path
-                    ));
-                row.context_menu(|ui| {
-                    if ui
-                        .button(theme::icon_label(icons::LINK_SIMPLE, "Relink..."))
-                        .on_hover_text("Choose the moved .octree folder")
-                        .clicked()
-                    {
+            theme::banner_frame(theme::WARNING_FILL, theme::WARNING).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    let warning = |text: &str| egui::RichText::new(text).color(theme::WARNING);
+                    ui.label(warning(icons::WARNING));
+                    ui.label(warning(&format!("{} was moved or renamed", saved.name)))
+                        .on_hover_text(&saved.output_path);
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "Relink its .octree folder to keep its edits and measurements.",
+                    )
+                    .small()
+                    .color(theme::INK_2),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Relink…").clicked() {
                         missing_action = Some((saved.id, true));
                     }
                     if ui
-                        .button(
-                            theme::icon_label(icons::X, "Remove from scene").color(theme::ERROR),
-                        )
+                        .button(egui::RichText::new("Remove from scene").color(theme::ERROR))
                         .on_hover_text("Also removes its measurements")
                         .clicked()
                     {
@@ -1057,31 +1057,6 @@ impl CirrusApp {
                     } else {
                         self.edit_jobs.cancel(id);
                     }
-                }
-            }
-            if let Some((job, request)) = self.failed_destination.clone() {
-                if ui
-                    .add_enabled(
-                        self.picker.is_none(),
-                        egui::Button::new("Choose destination..."),
-                    )
-                    .clicked()
-                {
-                    let ctx = ui.ctx().clone();
-                    self.start_picker(&ctx, DialogKind::Destination { job, request });
-                }
-            }
-            let cloud_error = self.selected_cloud_error().cloned();
-            if (self.transient_error.is_some()
-                || self.last_open_error.is_some()
-                || cloud_error.is_some())
-                && icon_button(ui, true, icons::X, "Dismiss").clicked()
-            {
-                self.transient_error = None;
-                self.last_open_error = None;
-                self.failed_destination = None;
-                if let (Some(key), Some(error)) = (self.scene.selected_cloud, cloud_error) {
-                    self.dismissed_cloud_errors.insert(key, error);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

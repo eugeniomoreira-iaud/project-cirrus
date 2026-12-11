@@ -175,7 +175,6 @@ impl CirrusApp {
 
 impl CirrusApp {
     /// Opens the Open dialog, empty if nothing is queued, to reach the conversion settings.
-    #[allow(dead_code)] // The error toast's action calls it (plan 04 task 5).
     pub(super) fn open_conversion_settings(&mut self) {
         self.open_dialog.get_or_insert_with(Default::default);
     }
@@ -458,8 +457,65 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn snapshot_welcome() {
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        harness.run();
+        harness.snapshot_options(
+            "welcome_card",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_error_toast() {
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        harness.state_mut().transient_error =
+            Some("Can’t write the cache to D:\\scans (read-only).".to_owned());
+        harness.run();
+        harness.snapshot_options(
+            "error_toast",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_missing_source() {
+        use crate::scene::SourceIdentity;
+        use crate::scene_file::{CloudDto, ColorDto, TransformDto};
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        harness.state_mut().unresolved_clouds.push(CloudDto {
+            id: 7,
+            name: "north".to_owned(),
+            original_input: "C:/data/north.las".to_owned(),
+            output_path: "C:/data/north.octree".to_owned(),
+            source_identity: SourceIdentity { files: Vec::new() },
+            visible: true,
+            point_size: 2.0,
+            color: ColorDto::Rgb,
+            transform: TransformDto {
+                translation: [0.0; 3],
+                pivot: [0.0; 3],
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            },
+            clip: None,
+        });
+        harness.run();
+        harness.snapshot_options(
+            "missing_source",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
     fn snapshot_first_conversion() {
         let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
         harness.state_mut().jobs.insert(
             1,
             crate::app::JobStatus {

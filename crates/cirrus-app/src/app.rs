@@ -1843,6 +1843,14 @@ impl CirrusApp {
             .filter(|error| self.dismissed_cloud_errors.get(&key) != Some(*error))
     }
 
+    /// The error the toast shows: a transient one, the last open error, or the selected cloud's.
+    pub(super) fn current_error(&self) -> Option<String> {
+        self.transient_error
+            .clone()
+            .or_else(|| self.last_open_error.as_ref().map(|e| e.message.clone()))
+            .or_else(|| self.selected_cloud_error().cloned())
+    }
+
     /// What the active tool wants next; shown in the status line and options bar.
     pub(crate) fn tool_hint(&self) -> Option<String> {
         Some(match self.tool {
@@ -1901,15 +1909,6 @@ impl CirrusApp {
         }
         if self.scene_load.is_some() || self.replacing.is_some() {
             return "Opening scene".to_owned();
-        }
-        if let Some(error) = &self.transient_error {
-            return error.clone();
-        }
-        if let Some(error) = &self.last_open_error {
-            return format!("Open error: {}", error.message);
-        }
-        if let Some(error) = self.selected_cloud_error() {
-            return error.clone();
         }
         if let Some((_, status)) = self.jobs.iter().next() {
             return match status.fraction {
@@ -2699,6 +2698,108 @@ mod tests {
             .build_eframe(|cc| super::CirrusApp::new(cc));
         harness.run();
         harness
+    }
+
+    /// The harness has no wgpu state, so it starts with a startup error; clear it.
+    fn error_harness() -> egui_kittest::Harness<'static, super::CirrusApp> {
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        harness
+    }
+
+    #[test]
+    fn errors_leave_the_status_line() {
+        let mut harness = error_harness();
+        let app = harness.state_mut();
+        app.transient_error = Some("Disk full".into());
+        assert!(!app.status_text().contains("Disk full"));
+        assert_eq!(app.current_error().as_deref(), Some("Disk full"));
+    }
+
+    #[test]
+    fn startup_error_hides_the_welcome_card() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = app_harness();
+        assert!(harness.state().startup_error.is_some());
+        assert!(harness.query_by_label("Drop scans here").is_none());
+        harness.state_mut().startup_error = None;
+        harness.run();
+        assert!(harness.query_by_label("Drop scans here").is_some());
+    }
+
+    #[test]
+    fn error_toast_offers_destination() {
+        use crate::open_jobs::{OpenError, OpenErrorKind};
+        use egui_kittest::kittest::Queryable;
+        let mut harness = error_harness();
+        let app = harness.state_mut();
+        app.last_open_error = Some(OpenError {
+            cloud: None,
+            kind: OpenErrorKind::MemoryAdmission,
+            message: "Not enough conversion memory".into(),
+            retryable: true,
+        });
+        app.failed_destination = Some((
+            1,
+            OpenRequest::Source {
+                input: "a.las".into(),
+                output: None,
+            },
+        ));
+        harness.run();
+        harness.get_by_label("Choose destination…");
+        harness.get_by_label("Conversion settings…");
+        harness.get_by_label("Dismiss").click();
+        harness.run();
+        assert!(harness.state().current_error().is_none());
+        assert!(harness.state().failed_destination.is_none());
+    }
+
+    #[test]
+    fn memory_error_toast_opens_conversion_settings() {
+        use crate::open_jobs::{OpenError, OpenErrorKind};
+        use egui_kittest::kittest::Queryable;
+        let mut harness = error_harness();
+        harness.state_mut().last_open_error = Some(OpenError {
+            cloud: None,
+            kind: OpenErrorKind::MemoryAdmission,
+            message: "Not enough conversion memory".into(),
+            retryable: true,
+        });
+        harness.run();
+        harness.get_by_label("Conversion settings…").click();
+        harness.run();
+        assert!(harness.state().open_dialog.is_some());
+    }
+
+    #[test]
+    fn missing_source_banner_offers_relink() {
+        use crate::scene::SourceIdentity;
+        use crate::scene_file::{CloudDto, ColorDto, TransformDto};
+        use egui_kittest::kittest::Queryable;
+        let mut harness = error_harness();
+        harness.state_mut().unresolved_clouds.push(CloudDto {
+            id: 7,
+            name: "north".into(),
+            original_input: "C:/data/north.las".into(),
+            output_path: "C:/data/north.octree".into(),
+            source_identity: SourceIdentity { files: Vec::new() },
+            visible: true,
+            point_size: 2.0,
+            color: ColorDto::Rgb,
+            transform: TransformDto {
+                translation: [0.0; 3],
+                pivot: [0.0; 3],
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            },
+            clip: None,
+        });
+        harness.run();
+        harness.get_by_label("north was moved or renamed");
+        harness.get_by_label("Relink…");
+        harness.get_by_label("Remove from scene").click();
+        harness.run();
+        assert!(harness.state().unresolved_clouds.is_empty());
     }
 
     #[test]

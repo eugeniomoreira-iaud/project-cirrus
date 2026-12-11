@@ -166,6 +166,19 @@ pub fn popover_frame() -> egui::Frame {
         .inner_margin(POPOVER_PADDING)
 }
 
+/// Error toast width, and the padding inside it and the missing-source banner.
+pub const TOAST_WIDTH: f32 = 360.0;
+pub const BANNER_PADDING: i8 = 12;
+
+/// Status banner: `fill` with a 1 px `stroke` border, radius 8, 12 px padding.
+pub fn banner_frame(fill: Color32, stroke: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, stroke))
+        .corner_radius(POPOVER_RADIUS)
+        .inner_margin(BANNER_PADDING)
+}
+
 /// Dialog radius, padding and the board's maximum widths (design-system section 10).
 pub const DIALOG_RADIUS: u8 = 10;
 pub const DIALOG_PADDING: i8 = 16;
@@ -487,6 +500,7 @@ mod tests {
             icons::EXPORT,
             icons::PLUS,
             icons::FUNNEL,
+            icons::WARNING_OCTAGON,
         ];
         ctx.fonts_mut(|fonts| {
             // Inter ships private-use alternates over phosphor's codepoints; they are stripped
