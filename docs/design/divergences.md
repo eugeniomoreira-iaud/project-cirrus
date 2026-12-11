@@ -18,7 +18,7 @@ Column values:
 
 | ID | Plan | Board / section | Design says | App does | Cause | Decision | Commit |
 |---|---|---|---|---|---|---|---|
-| D-001 | 02 | Workspace, menu bar (design-system section 6 and 7) | Menu bar 36 high with File, Edit, Select, View, Classes, Filters, Tools, Help, scene name and unsaved dot, and the Search commands button. | No menu bar. A title bar holds icon buttons for open, save, undo and redo. | missing feature | fix app | |
+| D-001 | 02 | Workspace, menu bar (design-system section 6 and 7) | Menu bar 36 high with File, Edit, Select, View, Classes, Filters, Tools, Help, scene name and unsaved dot, and the Search commands button. | No menu bar. A title bar holds icon buttons for open, save, undo and redo. | missing feature | fix app | ab50e82 |
 | D-002 | 02 | Workspace, options bar (design-system section 6 and 9) | Options bar 40 high under the menu bar shows the active tool's settings and hints. | No options bar. Tool settings are in the Properties panel sections. | missing feature | defer | |
 | D-003 | 02 | Menus, command palette (design-system section 7) | Ctrl K opens a command palette that finds any command, with recent commands. | No command palette. | missing feature | defer | |
 | D-004 | 02 | Icons, keyboard map (design-system section 13) | `T` (Transform), `C` (Clip box) and `I` (Inspect) select tools. | Not bound. Tools are chosen from the rail. | missing feature | fix app | 848ff8f |
