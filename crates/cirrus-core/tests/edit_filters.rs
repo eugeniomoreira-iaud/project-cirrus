@@ -7,8 +7,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use cirrus_core::convert::{convert, ConvertOptions};
-use cirrus_core::edits::{region, tiles, Tile};
-use cirrus_core::{Aabb, CancelToken, Octree};
+use cirrus_core::edits::{region, run_filter, tiles, FilterSpec, Members, Tile, TILE_POINTS};
+use cirrus_core::{Aabb, CancelToken, Error, Octree};
 use common::{random_cloud, write_las, TestPoint};
 
 fn cancel() -> CancelToken {
@@ -117,5 +117,196 @@ fn region_holds_the_margin() {
             !near || have.contains(&(node, index)),
             "margin point missing"
         );
+    }
+}
+
+type Key = (Arc<str>, u32);
+
+/// Every point of the octree, positions local.
+fn everything(octree: &Octree) -> Vec<(Key, [f64; 3])> {
+    let mut out = Vec::new();
+    octree.traverse(|node| {
+        let name: Arc<str> = octree.node_name(node.id).into();
+        let data = octree.read_node(node.id).unwrap();
+        for (index, position) in data.positions.iter().enumerate() {
+            out.push(((name.clone(), index as u32), position.map(f64::from)));
+        }
+        cirrus_core::Descend::Yes
+    });
+    out
+}
+
+fn keys(members: &Members) -> HashSet<Key> {
+    let mut out = HashSet::new();
+    for node in members.nodes() {
+        for index in members.get(node).unwrap().iter() {
+            out.insert((Arc::from(node), index));
+        }
+    }
+    out
+}
+
+fn distance2(p: [f64; 3], q: [f64; 3]) -> f64 {
+    let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+}
+
+/// 2 000 points in a 10 m cube plus 20 outliers scattered 10 to 30 m away.
+fn noisy_cloud() -> Vec<TestPoint> {
+    let mut points = random_cloud(2_000, 21, cube(10.0));
+    points.extend(random_cloud(20, 22, Aabb::new([20.0; 3], [40.0; 3])));
+    points
+}
+
+fn filter(octree: &Octree, spec: &FilterSpec, tile_points: u64) -> HashSet<Key> {
+    keys(&run_filter(octree, spec, &all, tile_points, &cancel(), &|_, _| {}).unwrap())
+}
+
+fn brute_ror(points: &[(Key, [f64; 3])], radius: f64, min: u32) -> HashSet<Key> {
+    points
+        .iter()
+        .enumerate()
+        .filter(|&(i, (_, p))| {
+            let near = points
+                .iter()
+                .enumerate()
+                .filter(|&(j, (_, q))| j != i && distance2(*p, *q) <= radius * radius)
+                .count();
+            near < min as usize
+        })
+        .map(|(_, (key, _))| key.clone())
+        .collect()
+}
+
+fn brute_sor(points: &[(Key, [f64; 3])], k: usize, n: f64) -> HashSet<Key> {
+    let means: Vec<Option<f64>> = (0..points.len())
+        .map(|i| {
+            let mut d: Vec<f64> = (0..points.len())
+                .filter(|&j| j != i)
+                .map(|j| distance2(points[i].1, points[j].1).sqrt())
+                .collect();
+            if d.len() > k {
+                d.select_nth_unstable_by(k, f64::total_cmp);
+                d.truncate(k);
+            }
+            d.sort_by(f64::total_cmp);
+            (!d.is_empty()).then(|| d.iter().sum::<f64>() / d.len() as f64)
+        })
+        .collect();
+    let known: Vec<f64> = means.iter().flatten().copied().collect();
+    let count = known.len() as f64;
+    let mu = known.iter().sum::<f64>() / count;
+    let sigma = (known.iter().map(|m| m * m).sum::<f64>() / count - mu * mu)
+        .max(0.0)
+        .sqrt();
+    points
+        .iter()
+        .zip(&means)
+        .filter(|(_, mean)| mean.is_none_or(|m| m > mu + n * sigma))
+        .map(|((key, _), _)| key.clone())
+        .collect()
+}
+
+const ROR: FilterSpec = FilterSpec::RadiusOutlier {
+    radius: 0.8,
+    min_neighbours: 4,
+};
+const SOR: FilterSpec = FilterSpec::StatisticalOutlier { k: 6, n: 1.0 };
+
+#[test]
+fn ror_matches_brute_force() {
+    let (_dir, octree) = fixture(&noisy_cloud(), 4.0);
+    let expected = brute_ror(&everything(&octree), 0.8, 4);
+    assert!(expected.len() > 20 && expected.len() < 1_000);
+    assert_eq!(filter(&octree, &ROR, 200), expected);
+}
+
+#[test]
+fn sor_matches_brute_force() {
+    let (_dir, octree) = fixture(&noisy_cloud(), 4.0);
+    let expected = brute_sor(&everything(&octree), 6, 1.0);
+    assert!(expected.len() >= 20 && expected.len() < 1_000);
+    assert_eq!(filter(&octree, &SOR, 200), expected);
+}
+
+#[test]
+fn results_do_not_depend_on_tile_size() {
+    // Over 10 000 points, so the root splits and tile faces cut the cloud;
+    // three outliers far from it need a grown SOR margin.
+    let mut points = random_cloud(11_000, 23, Aabb::new([0.0; 3], [5.0, 20.0, 20.0]));
+    for xyz in [[19.5, 10.5, 10.5], [19.5, 9.5, 10.5], [19.5, 10.5, 9.5]] {
+        points.push(TestPoint { xyz, ..points[0] });
+    }
+    let (_dir, octree) = fixture(&points, 4.0);
+    assert!(tiles(&octree, 100).unwrap().len() >= 8);
+    for spec in [ROR, SOR] {
+        assert_eq!(
+            filter(&octree, &spec, 100),
+            filter(&octree, &spec, TILE_POINTS)
+        );
+    }
+}
+
+#[test]
+fn hidden_points_are_not_neighbours() {
+    let mut points = random_cloud(500, 5, cube(10.0));
+    for point in &mut points {
+        point.intensity = 1;
+    }
+    let outlier = TestPoint {
+        xyz: [30.0; 3],
+        ..points[0]
+    };
+    let hidden = TestPoint {
+        xyz: [30.1, 30.0, 30.0],
+        intensity: 0,
+        ..points[0]
+    };
+    points.extend([outlier, hidden]);
+    let (_dir, octree) = fixture(&points, 4.0);
+    let spec = FilterSpec::RadiusOutlier {
+        radius: 0.5,
+        min_neighbours: 1,
+    };
+    let visible = |_: &str, data: &cirrus_core::NodeData| {
+        data.intensity
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|&i| i != 0)
+            .collect()
+    };
+    let hits = keys(&run_filter(&octree, &spec, &visible, 100, &cancel(), &|_, _| {}).unwrap());
+    let offset = octree.metadata().offset;
+    let at = |xyz: [f64; 3]| {
+        let local = [xyz[0] - offset[0], xyz[1] - offset[1], xyz[2] - offset[2]];
+        everything(&octree)
+            .into_iter()
+            .find(|(_, p)| distance2(*p, local) < 1e-6)
+            .unwrap()
+            .0
+    };
+    assert!(hits.contains(&at(outlier.xyz)), "outlier not hit");
+    assert!(!hits.contains(&at(hidden.xyz)), "hidden point hit");
+    assert!(!filter(&octree, &spec, 100).contains(&at(outlier.xyz)));
+}
+
+#[test]
+fn tiny_clouds_finish() {
+    let one = random_cloud(1, 8, cube(10.0));
+    let (_dir, octree) = fixture(&one, 4.0);
+    assert_eq!(filter(&octree, &SOR, TILE_POINTS).len(), 1);
+    let three = random_cloud(3, 9, cube(10.0));
+    let (_dir, octree) = fixture(&three, 4.0);
+    filter(&octree, &SOR, TILE_POINTS);
+}
+
+#[test]
+fn cancel_stops_the_filter() {
+    let (_dir, octree) = fixture(&noisy_cloud(), 4.0);
+    let cancelled = Arc::new(AtomicBool::new(true));
+    for spec in [ROR, SOR] {
+        let error = run_filter(&octree, &spec, &all, 200, &cancelled, &|_, _| {}).unwrap_err();
+        assert!(matches!(error, Error::Cancelled));
     }
 }

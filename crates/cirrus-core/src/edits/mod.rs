@@ -8,7 +8,7 @@ mod members;
 mod select;
 mod tiles;
 
-pub use filter::{FilterHits, FilterSpec};
+pub use filter::{run_filter, FilterHits, FilterSpec};
 pub use layer::{
     merge_classes, read_layer, write_layer, ClassIndex, LassoGeometry, Layer, LayerKind, LayerSpec,
     PlaneGeometry, SelectOp,
