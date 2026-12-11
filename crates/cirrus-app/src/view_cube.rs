@@ -142,16 +142,36 @@ pub fn show(
             let center = quad.iter().fold(egui::Vec2::ZERO, |sum, corner| {
                 sum + corner.to_vec2() * 0.25
             });
-            painter.text(
-                center.to_pos2(),
-                egui::Align2::CENTER_CENTER,
-                face.label(),
-                egui::FontId::proportional(11.0),
-                crate::theme::viewport_text(),
-            );
+            // Shrink the label to fit the face's on-screen width so two
+            // oblique faces never run their labels into each other.
+            let (min_x, max_x) = quad.iter().fold((f32::MAX, f32::MIN), |(lo, hi), corner| {
+                (lo.min(corner.x), hi.max(corner.x))
+            });
+            let size = label_size(painter.ctx(), face.label(), (max_x - min_x) * 0.8);
+            if size >= 7.0 {
+                painter.text(
+                    center.to_pos2(),
+                    egui::Align2::CENTER_CENTER,
+                    face.label(),
+                    egui::FontId::proportional(size),
+                    crate::theme::viewport_text(),
+                );
+            }
         }
     }
     click.and_then(|point| hit(&faces, point))
+}
+
+/// Font size, at most 11 points, at which `label` fits in `width` points.
+fn label_size(ctx: &egui::Context, label: &str, width: f32) -> f32 {
+    let font = egui::FontId::proportional(11.0);
+    let natural = ctx.fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap(label.to_owned(), font, crate::theme::viewport_text())
+            .size()
+            .x
+    });
+    11.0 * (width / natural).min(1.0)
 }
 
 #[cfg(test)]
