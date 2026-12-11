@@ -1649,14 +1649,13 @@ fn display_controls(
         });
     // Inline: a colour button's popup would replace this popover's popup.
     if selected && matches!(*color, ColorMode::Uniform(_)) {
-        let mut rgb = egui::Color32::from_rgb(
-            (uniform[0] * 255.0).round() as u8,
-            (uniform[1] * 255.0).round() as u8,
-            (uniform[2] * 255.0).round() as u8,
-        );
-        if egui::color_picker::color_picker_color32(ui, &mut rgb, egui::color_picker::Alpha::Opaque)
-        {
-            *color = ColorMode::Uniform([rgb.r(), rgb.g(), rgb.b()].map(|c| f32::from(c) / 255.0));
+        let mut hsva = egui::ecolor::Hsva::from_srgb(uniform.map(|c| (c * 255.0).round() as u8));
+        if egui::color_picker::color_picker_hsva_2d(
+            ui,
+            &mut hsva,
+            egui::color_picker::Alpha::Opaque,
+        ) {
+            *color = ColorMode::Uniform(hsva.to_srgb().map(|c| f32::from(c) / 255.0));
         }
     }
     if selected {

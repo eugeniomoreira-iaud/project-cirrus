@@ -2221,7 +2221,7 @@ impl eframe::App for CirrusApp {
             if response.secondary_clicked() && !over_cube {
                 self.context_pixel = viewport_frame.pointer_pixel;
             }
-            if !over_cube || response.context_menu_opened() {
+            if !(over_cube && response.secondary_clicked()) {
                 response.context_menu(|ui| self.viewport_menu(ui, ctx));
             }
         }
