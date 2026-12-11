@@ -27,6 +27,22 @@ pub const MIN_NEIGHBOURS_RANGE: std::ops::RangeInclusive<u32> = 1..=1000;
 pub const MIN_POINTS_RANGE: std::ops::RangeInclusive<u32> = 2..=1_000_000;
 
 impl FilterSpec {
+    /// Whether the parameters are within the limits, for a cloud of cube
+    /// edge `edge`.
+    pub fn is_valid(&self, edge: f64) -> bool {
+        let length = |v: f64| v.is_finite() && v > 0.0 && v <= edge;
+        match *self {
+            FilterSpec::StatisticalOutlier { k, n } => K_RANGE.contains(&k) && N_RANGE.contains(&n),
+            FilterSpec::RadiusOutlier {
+                radius,
+                min_neighbours,
+            } => length(radius) && MIN_NEIGHBOURS_RANGE.contains(&min_neighbours),
+            FilterSpec::SmallCluster { voxel, min_points } => {
+                length(voxel) && MIN_POINTS_RANGE.contains(&min_points)
+            }
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             FilterSpec::StatisticalOutlier { .. } => "Statistical outlier",
@@ -58,18 +74,7 @@ pub fn run_filter(
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Members> {
-    let edge = octree.metadata().cube_edge();
-    let length = |v: f64| v.is_finite() && v > 0.0 && v <= edge;
-    let valid = match *filter {
-        FilterSpec::StatisticalOutlier { k, n } => K_RANGE.contains(&k) && N_RANGE.contains(&n),
-        FilterSpec::RadiusOutlier {
-            radius,
-            min_neighbours,
-        } => length(radius) && MIN_NEIGHBOURS_RANGE.contains(&min_neighbours),
-        FilterSpec::SmallCluster { voxel, min_points } => {
-            length(voxel) && MIN_POINTS_RANGE.contains(&min_points)
-        }
-    };
+    let valid = filter.is_valid(octree.metadata().cube_edge());
     if !valid {
         return Err(Error::Invalid(format!(
             "filter parameters out of range: {filter:?}"

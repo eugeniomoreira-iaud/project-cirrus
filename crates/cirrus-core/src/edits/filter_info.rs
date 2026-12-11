@@ -28,11 +28,10 @@ pub struct FilterInfo {
     pub citations: &'static [Citation],
 }
 
-/// Statistical, radius, small cluster: the order of the Filters menu.
 const RUSU_2008: Citation = Citation {
     authors: "R. B. Rusu, Z. C. Marton, N. Blodow, M. Dolha, M. Beetz",
     title: "Towards 3D Point Cloud Based Object Maps for Household Environments",
-    venue: "Robotics and Autonomous Systems 56(11), 927-941",
+    venue: "Robotics and Autonomous Systems 56(11), 927–941",
     year: 2008,
     link: "https://doi.org/10.1016/j.robot.2008.08.005",
 };
@@ -40,7 +39,7 @@ const RUSU_2008: Citation = Citation {
 const RUSU_2011: Citation = Citation {
     authors: "R. B. Rusu, S. Cousins",
     title: "3D is here: Point Cloud Library (PCL)",
-    venue: "IEEE International Conference on Robotics and Automation (ICRA), 1-4",
+    venue: "IEEE International Conference on Robotics and Automation (ICRA), 1–4",
     year: 2011,
     link: "https://doi.org/10.1109/ICRA.2011.5980567",
 };
@@ -49,7 +48,7 @@ const ESTER_1996: Citation = Citation {
     authors: "M. Ester, H.-P. Kriegel, J. Sander, X. Xu",
     title:
         "A Density-Based Algorithm for Discovering Clusters in Large Spatial Databases with Noise",
-    venue: "Proceedings of KDD-96, AAAI, 226-231",
+    venue: "Proceedings of KDD-96, AAAI, 226–231",
     year: 1996,
     link: "https://cdn.aaai.org/KDD/1996/KDD96-037.pdf",
 };
@@ -57,7 +56,7 @@ const ESTER_1996: Citation = Citation {
 const RUSU_2010: Citation = Citation {
     authors: "R. B. Rusu",
     title: "Semantic 3D Object Maps for Everyday Manipulation in Human Living Environments",
-    venue: "KI - Künstliche Intelligenz 24(4), 345-348",
+    venue: "KI – Künstliche Intelligenz 24(4), 345–348",
     year: 2010,
     link: "https://doi.org/10.1007/s13218-010-0059-6",
 };
@@ -66,12 +65,14 @@ static STATISTICAL: FilterInfo = FilterInfo {
     name: "Statistical outlier removal",
     description: "For each point, averages the distance to its k nearest neighbours. \
         Points whose average is more than n standard deviations above the mean \
-        of all points are selected.",
+        of all points are selected, as is a point with no neighbours. Hidden and \
+        deleted points are ignored.",
     removes: "Isolated points and thin sparse haze that sit farther from their \
         neighbours than the cloud typically does.",
     misses: "Dense clusters of noise, because their points have close neighbours. \
         Sparse but real areas, such as thin vegetation or far scan edges, can be \
-        selected by mistake.",
+        selected by mistake; at low n, such as the default 1.0 (about 16 % of a \
+        normal distribution), real points are selected too.",
     parameters: &[
         ParameterInfo {
             name: "Neighbours (k)",
@@ -91,7 +92,8 @@ static STATISTICAL: FilterInfo = FilterInfo {
 static RADIUS: FilterInfo = FilterInfo {
     name: "Radius outlier removal",
     description: "Selects every point with fewer than N other points within a \
-        fixed radius.",
+        fixed radius, which includes points exactly at that distance. Hidden and \
+        deleted points are ignored.",
     removes: "Isolated points and small sparse groups with too few neighbours \
         nearby.",
     misses: "Noise that is dense enough to meet the neighbour count. The result \
@@ -116,7 +118,8 @@ static RADIUS: FilterInfo = FilterInfo {
 static SMALL_CLUSTER: FilterInfo = FilterInfo {
     name: "Small-cluster removal",
     description: "Groups the points into connected components of occupied voxels \
-        (26-connected) and selects the components that hold fewer than M points.",
+        (26-connected) and selects the components that hold fewer than M points. \
+        Hidden and deleted points are ignored.",
     removes: "Small detached groups of points, such as floating debris, birds or \
         reflections away from the main scan.",
     misses: "Noise attached to larger structures, and noise groups of M points or \
@@ -185,22 +188,47 @@ mod tests {
     #[test]
     fn every_filter_has_a_record() {
         let m = metadata(8.0);
-        let names = [
-            "Statistical outlier removal",
-            "Radius outlier removal",
-            "Small-cluster removal",
+        // Parameter count is the number of fields of the variant.
+        let cases = [
+            (
+                "Statistical outlier removal",
+                2,
+                vec!["10.1016/j.robot.2008.08.005"],
+            ),
+            (
+                "Radius outlier removal",
+                2,
+                vec!["10.1109/ICRA.2011.5980567"],
+            ),
+            (
+                "Small-cluster removal",
+                2,
+                vec!["KDD96-037", "10.1007/s13218-010-0059-6"],
+            ),
         ];
-        let counts = [2, 2, 2];
-        for kind in 0..3 {
-            let info = filter_info(&default_filter(kind, &m));
-            assert_eq!(info.name, names[kind]);
+        for (kind, (name, fields, links)) in cases.into_iter().enumerate() {
+            let spec = default_filter(kind, &m);
+            let info = filter_info(&spec);
+            assert_eq!(info.name, name);
             assert!(std::ptr::eq(info, FILTERS[kind]));
-            assert_eq!(info.parameters.len(), counts[kind]);
+            let fields_of_variant = format!("{spec:?}").matches(": ").count();
+            assert_eq!(fields_of_variant, fields);
+            assert_eq!(info.parameters.len(), fields_of_variant);
             assert!(!info.description.is_empty());
             assert!(!info.removes.is_empty());
             assert!(!info.misses.is_empty());
-            assert!(!info.citations.is_empty());
-            assert!(info.citations.iter().all(|c| !c.link.is_empty()));
+            assert_eq!(info.citations.len(), links.len());
+            for (citation, link) in info.citations.iter().zip(links) {
+                assert!(citation.link.contains(link), "{name}: {}", citation.link);
+            }
+        }
+    }
+
+    #[test]
+    fn defaults_are_valid() {
+        let m = metadata(8.0);
+        for kind in 0..3 {
+            assert!(default_filter(kind, &m).is_valid(m.cube_edge()));
         }
     }
 

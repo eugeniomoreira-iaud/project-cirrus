@@ -33,17 +33,13 @@ impl CirrusApp {
     pub(super) fn filter_dialogs(&mut self, ctx: &egui::Context) {
         let mut dialog = std::mem::take(&mut self.filter_dialog);
         if let Some(kind) = dialog.kind {
-            let cloud = self
-                .scene
-                .selected()
-                .map(|cloud| (cloud.key, cloud.metadata.clone()));
-            if dialog.cloud != cloud.as_ref().map(|(key, _)| *key) {
-                dialog.cloud = cloud.as_ref().map(|(key, _)| *key);
-                dialog.spec = cloud
-                    .as_ref()
-                    .map(|(_, metadata)| default_filter(kind, metadata));
+            let selected = self.scene.selected();
+            let key = selected.map(|cloud| cloud.key);
+            if dialog.cloud != key {
+                dialog.cloud = key;
+                dialog.spec = selected.map(|cloud| default_filter(kind, &cloud.metadata));
             }
-            let edge = cloud.as_ref().map_or(1.0, |(_, m)| m.cube_edge());
+            let edge = selected.map_or(1.0, |cloud| cloud.metadata.cube_edge());
             let mut open = true;
             let mut run = None;
             egui::Window::new(FILTERS[kind].name)
@@ -60,6 +56,9 @@ impl CirrusApp {
                     }
                     ui.separator();
                     let enabled = dialog.spec.is_some();
+                    if !enabled {
+                        ui.weak("Select a cloud to edit.");
+                    }
                     let response = ui
                         .add_enabled(enabled, egui::Button::new(format!("{} Run", icons::PLAY)))
                         .on_hover_text("Shift adds to the selection, Alt subtracts")
