@@ -81,8 +81,8 @@ File: [05-reconciliation.md](05-reconciliation.md)
 | 3 | Boards Main, Icons and Curl | done | 14e3f42 |
 | 4 | Boards Workspace, Menus and Selection | done | b3a1709 |
 | 5 | Boards Tools, Dialogs and States | done | `35d380a` |
-| 6 | Check and acceptance record | done | see Task 7 commit |
-| 7 | Checkpoint | pending | |
+| 6 | Check and acceptance record | done | b04eb75 |
+| 7 | Checkpoint | done | see git log |
 | 8 | Owner acceptance and round close (owner at the GPU laptop) | pending | |
 
 ### Round 04 acceptance
@@ -90,7 +90,7 @@ File: [05-reconciliation.md](05-reconciliation.md)
 | Criterion | Evidence | Status |
 |---|---|---|
 | Every board in scope has a snapshot or a recorded real-app check | Main and Icons: `empty_workspace`, `empty_workspace_150`, conformance tests. Workspace: `empty_workspace`, `long_names`, `performance_popover`. Menus: `menu_file_open`, `command_palette`, `keyboard_sheet`. Selection: `lasso_tool` plus the checklist's selection-bar items. Tools: `plane_tool`, `clip_tool` plus the checklist's measure, inspect and view-cube items. Dialogs: `unsaved_changes`, `new_class_dialog`, `filter_dialog`, `open_dialog`. States: `welcome_card`, `first_conversion`, `error_toast`, `missing_source`. Curl: the window and taskbar icon checklist item. Gate and all three snapshot suites pass. The real-app `--screenshot` capture timed out here (exit 124, no PNG). | pending owner |
-| `divergences.md` has no row without a decision | Rows without a decision: D-096 to D-103 (board-side rows from Tasks 3 to 5). Task 7 rules them. | pending Task 7 |
+| `divergences.md` has no row without a decision | Both Task 6 Step 4 commands print nothing. D-096 to D-103 were ruled `revise design` at Task 7 and the boards edited (artifact `1797031711-6539`). | done |
 | No "fix app" or "revise design" row is open | None open. | done |
 | `design-system.md` and the artifact boards agree | Board updates section: nine boards, one line each. No D-018 off-token chrome hex on any board. | done |
 | Frame time on the acceptance project is unchanged within noise | Task 8. | pending owner |

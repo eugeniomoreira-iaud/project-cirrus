@@ -113,14 +113,14 @@ Column values:
 | D-093 | 04 | First conversion (design-system section 11) | The card has a "Cancel" button. | The card has an icon-only X button with the tooltip "Cancel opening". | behaviour | revise design | `7dc2187` |
 | D-094 | 04 | Dialogs, Filters (design-system section 10) | The Removes and Misses cards sit side by side. | They do, and both are as tall as the taller one (measured one frame, applied the next). | egui | fix app | `7dc2187` |
 | D-095 | 04 | Command palette (design-system section 7) | Typing a class name or ASPRS code suggests "Assign selection to <class>". | The entry reads "Assign to <code> <name>", the Edit menu's wording, and matches on either. | behaviour | revise design | `7dc2187` |
-| D-096 | 05 | Icons, Grid and sizes (design-system section 5 rules) | Icons are 16 px in chrome and 20 px on the tool rail. 12 px inline icons are not adopted. | The board shows a 12 px inline size with a 2 px stroke. | design error | | |
-| D-097 | 05 | Curl, Type (design-system section 14) | Dialog titles are Inter SemiBold 14, not Roboto Slab. | The Type panel lists "board and dialog titles" in Roboto Slab 700. | design error | | |
-| D-098 | 05 | Curl, Parameters (design-system section 14) | The Points column is the target N (520, 330, 170) and "rows" for the row layouts. | The table shows the drawn count, loose points included. | design error | | |
-| D-099 | 05 | Curl, Colour; Icons, Colour roles (design-system sections 2 and 14) | Point blue fills the focus ring, progress fill and handles. The primary button uses ACCENT_TEXT; the active tool is a SELECTED fill with an ACCENT_TEXT icon. | Both panels list Point blue for the active tool, the primary button or action, and focus. | design error | | |
-| D-100 | 05 | Tools, Measure; States, Measure and inspect (design-system section 9) | The highlighted measure (selected in the Measures list) is drawn in `SKY`; other measures stay `MEASURE`. | Both boards draw every measure line in `MEASURE`, including the highlighted #3. | design error | | |
-| D-101 | 05 | States, Missing source and stale cache (design-system section 11) | The stale-cache banner is a warning banner: `WARNING` text and icon on `WARNING_FILL`. | The board fills it with `ERROR_FILL` and sets the text in `INK`. | design error | | |
-| D-102 | 05 | States, Toasts (design-system section 11) | The error toast sets `ERROR` text and icon on `ERROR_FILL`. | The board shows a white card with only the icon in `ERROR`. | design error | | |
-| D-103 | 05 | Tools, Measure labels; States, measure label (design-system section 9) | Overlay text on the viewport is light text on `VIEWPORT`, never `INK`. The app draws measure labels in light text on a dark backing plate. | The boards draw measure labels as white chips with `INK` text. | design error | | |
+| D-096 | 05 | Icons, Grid and sizes (design-system section 5 rules) | Icons are 16 px in chrome and 20 px on the tool rail. 12 px inline icons are not adopted. | The board shows a 12 px inline size with a 2 px stroke. | design error | revise design | artifact `1797031711-6539` |
+| D-097 | 05 | Curl, Type (design-system section 14) | Dialog titles are Inter SemiBold 14, not Roboto Slab. | The Type panel lists "board and dialog titles" in Roboto Slab 700. | design error | revise design | artifact `1797031711-6539` |
+| D-098 | 05 | Curl, Parameters (design-system section 14) | The Points column is the target N (520, 330, 170) and "rows" for the row layouts. | The table shows the drawn count, loose points included. | design error | revise design | artifact `1797031711-6539` |
+| D-099 | 05 | Curl, Colour; Icons, Colour roles (design-system sections 2 and 14) | Point blue fills the focus ring, progress fill and handles. The primary button uses ACCENT_TEXT; the active tool is a SELECTED fill with an ACCENT_TEXT icon. | Both panels list Point blue for the active tool, the primary button or action, and focus. | design error | revise design | artifact `1797031711-6539` |
+| D-100 | 05 | Tools, Measure; States, Measure and inspect (design-system section 9) | The highlighted measure (selected in the Measures list) is drawn in `SKY`; other measures stay `MEASURE`. | Both boards draw every measure line in `MEASURE`, including the highlighted #3. | design error | revise design | artifact `1797031711-6539` |
+| D-101 | 05 | States, Missing source and stale cache (design-system section 11) | The stale-cache banner is a warning banner: `WARNING` text and icon on `WARNING_FILL`. | The board fills it with `ERROR_FILL` and sets the text in `INK`. | design error | revise design | artifact `1797031711-6539` |
+| D-102 | 05 | States, Toasts (design-system section 11) | The error toast sets `ERROR` text and icon on `ERROR_FILL`. | The board shows a white card with only the icon in `ERROR`. | design error | revise design | artifact `1797031711-6539` |
+| D-103 | 05 | Tools, Measure labels; States, measure label (design-system section 9) | Overlay text on the viewport is light text on `VIEWPORT`, never `INK`. The app draws measure labels in light text on a dark backing plate. | The boards draw measure labels as white chips with `INK` text. | design error | revise design | artifact `1797031711-6539` |
 
 ## Plan 03 rulings
 
@@ -166,11 +166,21 @@ Ruling: D-095 — revise design — the Edit menu's wording keeps menu and palet
 
 ## Plan 05 rulings
 
+Task 1 rulings confirmed at the Task 7 checkpoint.
+
 Ruling: D-028, D-029, D-031, D-032, D-033, D-034, D-036, D-037, D-038, D-039, D-040, D-042, D-043, D-053, D-054, D-057, D-059, D-060, D-062, D-063, D-064, D-066, D-067, D-068, D-072 — defer — each needs a feature round 04 does not build; Plan cell `later`. Controller, 2026-12-11; owner review pending.
 Ruling: D-041, D-065, D-073 — defer — the converter gives no time estimate and the cloud's unit is not known; Plan cell `later`. Controller, 2026-12-11; owner review pending.
 Ruling: D-055 — revise design — colour mode and point size are per cloud, so the popover edits the selected cloud and reads "Display · <cloud name>". Controller, 2026-12-11; owner review pending.
 Ruling: D-056 — revise design — uniform colour is set per cloud in the Display popover, so the Inspector has no Color section. Controller, 2026-12-11; owner review pending.
 Ruling: D-061 — revise design — a screen-space outline is wrong once the view orbits; the `PENDING` points carry the selection. Controller, 2026-12-11; owner review pending.
+Ruling: D-096 — revise design — the board drops the 12 px inline size; section 5 keeps 16 and 20; board edited. Controller, 2026-12-11; owner review pending.
+Ruling: D-097 — revise design — the Type panel keeps Roboto Slab for the wordmark and board titles; dialog titles are Inter SemiBold 14; board edited. Controller, 2026-12-11; owner review pending.
+Ruling: D-098 — revise design — the Parameters table shows the target N; board edited. Controller, 2026-12-11; owner review pending.
+Ruling: D-099 — revise design — the Curl and Icons colour panels give Point blue the roles in sections 2 and 14; board edited. Controller, 2026-12-11; owner review pending.
+Ruling: D-100 — revise design — the highlighted measure is SKY on Tools and States, as the app draws it; board edited. Controller, 2026-12-11; owner review pending.
+Ruling: D-101 — revise design — the stale-cache banner is a warning banner; board edited. Controller, 2026-12-11; owner review pending.
+Ruling: D-102 — revise design — the error toast is ERROR on ERROR_FILL; board edited. Controller, 2026-12-11; owner review pending.
+Ruling: D-103 — revise design — measure labels are light text on a dark plate, as the app draws them; board edited. Controller, 2026-12-11; owner review pending.
 
 ## Board updates (plan 05)
 
