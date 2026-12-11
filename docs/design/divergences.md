@@ -33,3 +33,31 @@ Column values:
 | D-013 | 02 | Icons, icon map (design-system section 5) | Undo icon is `ARROW_U_UP_LEFT` and redo icon is `ARROW_U_UP_RIGHT`. | Undo uses `ARROW_COUNTER_CLOCKWISE` and redo uses `ARROW_CLOCKWISE`. | behaviour | | |
 | D-014 | 02 | Icons, icon map (design-system section 5) | Perspective icon is `CUBE`. | Perspective toggle uses `PERSPECTIVE`. | behaviour | | |
 | D-015 | release | 08 Brand (design-system section 14) | The mark is the app icon everywhere: window, taskbar, Windows .exe resource and installer. | Only the window icon is set (from the 256 px PNG). The .exe resource icon and installer icons are not embedded. | missing feature | defer | |
+| D-016 | release | 08 Brand (design-system section 14) | The window and taskbar icon uses the 48 px cut. | The window icon is the p32 variant at 256 px (plan 01 reasoning: the OS shows window icons at 16 to 32 px, so the denser 48 px cut is not used). | design error | | |
+| D-017 | 02 | Status indicators (design-system section 12 and 11) | Section 12 says clicking the performance indicator opens Preferences > Performance. Section 11 says it opens the Performance popover in the status line. | Not built. The design contradicts itself; one behaviour must be chosen before the status line is built. | design error | | |
+| D-018 | 05 | All boards | Boards use only the token colours in design-system section 2. | The boards use off-token colours #DDE1E6, #F6F7F9, #B4BCC6, #6B737C, #2E343B, #59626C and #FDE68A, which are not in the token set. The artifact boards need revision. | design error | | |
+| D-019 | 02 | Icons, icon rules (design-system section 4) | Icons are 16 px in chrome and 20 px on the tool rail. | Icons inside text buttons (`format!("{icon} Fit")` labels, class tree MINUS and PLUS) are drawn at the body size, 12 px. Icon-only buttons use 16 px. | egui | | |
+| D-020 | 05 | Icons, keyboard map (design-system section 13) | Every shortcut in the table must be bound in the app, and a conformance test checks it. | Several shortcuts are deferred (D-004, D-005, D-009), so the rule cannot hold. Suggested wording: bound or listed as an open divergence. | design error | | |
+| D-021 | 02 | 08 Brand, wordmark (design-system section 14) | The title bar and menu bar show the ring mark (16 px cut) and the wordmark in Roboto Slab Bold 18. | The title bar shows "Cirrus" in Inter 12 (`ui.strong`). No ring mark. Roboto Slab is bundled but unused. | missing feature | | |
+| D-022 | 02 | Workspace, chrome sizes (design-system section 4) | Tool rail 48 wide, left panel 260, Inspector 280, status line 28 high, top bar 36 high. | In the 1440 by 900 snapshot: tool rail about 44, left panel about 200, Inspector about 345, status line about 30, title bar about 30. | behaviour | | |
+| D-023 | 02 | Icons, icon map (design-system section 5) | Dropdown and expanded use `CARET_DOWN`; collapsed uses `CARET_RIGHT`. | Collapsing headers and combo boxes use egui's built-in filled triangle glyphs. | egui | | |
+| D-024 | 02 | Type (design-system section 3) | Numbers, coordinates, counts and measurements use JetBrains Mono 12. | Drag value fields, the point budget, the status line counters and other numbers render in Inter. egui drag values use the Button style, which is proportional. | behaviour | | |
+| D-025 | 02 | Status indicators (design-system section 12 and 1) | Compact status line: message, Activity button, performance indicator with points, fps and a health badge. Debug mode and log folder live in Help > Diagnostics. | The status line shows a Debug mode toggle, a log folder button and the long readout "0 / 2.0 M pts, CPU 0 / 78640 MiB, GPU 0 / 131067 MiB". No Activity button, no health badge. | missing feature | | |
+| D-026 | 02 | Layout regions, panels (design-system section 3 and 6) | Panel headings are label caps (Inter SemiBold 11, uppercase). | The Scene panel heading is "Scene" in 14 SemiBold sentence case, while "CLASSES" is label caps. | behaviour | | |
+| D-027 | 05 | Type (design-system section 3) | "Fonts are SIL OFL 1.1." | Roboto Slab is Apache License 2.0, as shipped (`LICENSE-RobotoSlab.txt`). The spec and plan 01 wording is corrected; this file still carries the old sentence. | design error | | |
+
+## Owner real-app checklist
+
+Plan 01 check could not launch the GUI. Check these in the real app on a fixture cloud at 100 % and 150 % scaling (plan 01 task 7), and add a row for each difference:
+
+- Viewport background is `VIEWPORT` #20252B (expected to differ, see D-006).
+- View cube faces: `INK_2` outlines and `SURFACE` labels are readable.
+- Measure, lasso, plane, clip box and pivot overlay colours on real data against the design-system section 2 and 9 colours.
+- Warning and error rows are visible on white.
+- Icons are crisp at 150 %.
+- Window title-bar icon and taskbar icon show the ring mark.
+
+Test tooling notes (not divergences):
+
+- The snapshots contain machine-specific numbers (RAM in the performance combo, MiB counters in the status line). Regenerate with `UPDATE_SNAPSHOTS=1` on a new machine.
+- The headless snapshot shows the central panel white with the renderer error text, because there is no wgpu adapter in the test. The viewport cannot be checked from snapshots.

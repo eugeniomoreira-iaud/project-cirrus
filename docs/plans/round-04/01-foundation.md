@@ -22,7 +22,7 @@
 - Type: Inter Regular and Inter SemiBold (UI), JetBrains Mono Regular (numbers, coordinates), Roboto Slab Bold (wordmark only). Sizes: 11 small and label caps, 12 chrome (body, buttons, monospace), 13 help text, 14 dialog and section titles (SemiBold), 18 identity (Roboto Slab).
 - Icon sizes: 16 px in chrome, 20 px on the tool rail.
 - Radius: 4 fields, chips, keys; 6 buttons and tool buttons; 8 menus and popovers; 10 dialogs. Spacing grid 4 px.
-- Fonts are SIL OFL 1.1; each font file ships with its `OFL.txt`.
+- Inter and JetBrains Mono are SIL OFL 1.1, Roboto Slab is Apache License 2.0; each font file ships with its licence text.
 - Downloads (font files) need the owner's yes in chat before they happen; state file names, source URL and sizes when asking.
 - No colour literal in `crates/cirrus-app/src` outside `theme.rs` except the allow-list in Task 3.
 - Divergence log row format: `| ID | Plan | Board / section | Design says | App does | Cause | Decision | Commit |`; causes `egui`, `behaviour`, `performance`, `data`, `design error`, `missing feature`; decisions `fix app`, `revise design`, `defer`, `won't fix`, or empty until the owner decides.

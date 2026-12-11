@@ -55,7 +55,7 @@ the design changes. The design is a hypothesis; the app is the test.
   required glyph with no acceptable phosphor equivalent (logged, owner
   decides).
 - Fonts are bundled into the binary: Inter (UI), JetBrains Mono (numbers),
-  Roboto Slab Bold (wordmark only). All three are SIL OFL 1.1; their licence
+  Roboto Slab Bold (wordmark only). Inter and JetBrains Mono are SIL OFL 1.1 and Roboto Slab is Apache License 2.0; their licence
   texts ship next to the font files. egui has no font-weight axis, so each
   weight used is its own named family; the design system keeps the number of
   weights to what egui can carry (expected: Inter Regular, Inter SemiBold,
