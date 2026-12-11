@@ -1,0 +1,26 @@
+# Round 04 Progress
+
+Spec: [design-system-adoption-design.md](../../specs/round-04/design-system-adoption-design.md).
+Canonical design system: `docs/design/design-system.md` (created by plan 01
+task 2); divergence log: `docs/design/divergences.md`.
+
+Plans are written one at a time, each after the previous plan's owner
+checkpoint: 01 foundation, 02 chrome, 03 viewport and tools, 04 dialogs and
+states, 05 reconciliation. Plans 02 and later start after `feat/filters`
+merges to `main`.
+
+Update the row's status and short SHA in the same commit as the task.
+
+## Plan 01 — Design foundation and the check harness
+
+File: [01-foundation.md](01-foundation.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Snapshot harness and the "before" record | pending | |
+| 2 | Canonical design system and divergence log | pending | |
+| 3 | Tokens, light visuals, conformance tests | pending | |
+| 4 | Bundled fonts, type scale, icon sizes | pending | |
+| 5 | Ring mark assets and the window icon | pending | |
+| 6 | Check | pending | |
+| 7 | Owner checkpoint and revision | pending | |
