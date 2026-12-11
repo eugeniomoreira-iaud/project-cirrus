@@ -109,6 +109,10 @@ Column values:
 | D-089 | 04 | Command palette (design-system section 7) | A footer line lists recent commands. | No footer; the app keeps no command history. | missing feature | defer | |
 | D-090 | 04 | Keyboard sheet (design-system section 7) | Not specified. | The sheet lists every menu command that has a key, including the menu-only Ctrl Q and Ctrl A, because it is generated from the command registry. | behaviour | revise design | |
 | D-091 | 04 | Command palette (design-system section 10) | Dialogs are 420 wide at most; the palette has no stated width. | The palette is 520 wide, to fit a label and its key cap on one row. | behaviour | revise design | |
+| D-092 | 04 | Dialogs, New class (design-system section 10) | The dialog is "New class from selection" and its primary reads "Create and assign". | The title is always "New class". The primary reads "Create and assign" only with a pending selection and "Create class" otherwise, because the class list's + button opens the same dialog. | behaviour | revise design | |
+| D-093 | 04 | First conversion (design-system section 11) | The card has a "Cancel" button. | The card has an icon-only X button with the tooltip "Cancel opening". | behaviour | revise design | |
+| D-094 | 04 | Dialogs, Filters (design-system section 10) | The Removes and Misses cards sit side by side. | They do, but each sizes to its text, so Removes is shorter than Misses (snapshot `filter_dialog`). | egui | fix app | |
+| D-095 | 04 | Command palette (design-system section 7) | Typing a class name or ASPRS code suggests "Assign selection to <class>". | The entry reads "Assign to <code> <name>", the Edit menu's wording, and matches on either. | behaviour | revise design | |
 
 ## Plan 03 rulings
 
@@ -153,7 +157,17 @@ Plan 03, needs a person at the mouse:
 - Hover on the view cube: hovered face turns `ACCENT`, pointer becomes a hand; cube is 74 × 74, 14 px from the top right, labels TOP, FRONT, L, R, BTM, BACK upright.
 - 150 % scaling: the view bar, selection bar, popover, inspect card and cube keep their sizes and stay inside the viewport.
 
+Plan 04, needs a person at the mouse (snapshots cannot show these; `--screenshot` saves nothing without a display):
+
+- Dropping files onto the window: the Open dialog appears for sources, `.octree` folders open at once, and a second drop joins the list.
+- The first-conversion card over the dark viewport, its indeterminate bar, and the card giving way to the cloud.
+- The error toast over a cloud, beside the view bar, and its "Choose destination…" retry.
+- Ctrl K and Ctrl / from the viewport and from a focused text field; Enter and Esc in every dialog; the backdrop over the viewport.
+- 150 % scaling of every dialog and card.
+- Filter dialog with a cloud selected: Parameters rows, the spacing note and Reset link (kinds 2 and 3), cards at equal height (D-094), the primary enabled; the filter window stays above the Welcome card if the last cloud is removed while it is open (the `filter_dialog` snapshot shows the card painted over the window).
+- Missing-source banner and Open dialog with real files; the palette's matched-letter emphasis and disabled rows on a cloud.
+
 Test tooling notes (not divergences):
 
 - The snapshots contain machine-specific numbers (RAM in the performance combo, MiB counters in the status line). Regenerate with `UPDATE_SNAPSHOTS=1` on a new machine.
-- The headless snapshot shows the central panel white with the renderer error text, because there is no wgpu adapter in the test. The viewport cannot be checked from snapshots.
+- The headless harness has no wgpu adapter, so snapshots clear `startup_error` (`CirrusApp::clear_startup_error`) to show the workspace, and the viewport is the flat `VIEWPORT` fill. The viewport cannot be checked from snapshots.

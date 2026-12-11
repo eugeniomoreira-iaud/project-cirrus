@@ -342,7 +342,7 @@ Command palette:
 - Opens with `Ctrl K` from anywhere. Search field with a magnifier icon.
 - Results highlight the matched prefix in bold. Each result shows its shortcut or menu on the right.
 - Footer line lists recent commands.
-- Typing a class name or ASPRS code suggests "Assign selection to <class>".
+- Typing a class name or ASPRS code lists "Assign to <code> <name>", the Edit menu's wording.
 
 ## 8. Select-first flow
 
@@ -419,7 +419,7 @@ Rules:
 | Export LAS / LAZ | Clouds (N visible · change), Files (One per cloud, Merged), Format (LAS 1.4 PDRF 7 (RGB), PDRF 6) with LAZ checkbox. Classes to include (checkbox, swatch, code, name). Note: deleted layers are left out. Processing report checkbox. Folder with Choose…. Footer: size and file estimate, Cancel, "Export 4 files". |
 | Preferences | Page list left: General, Performance, Conversion, Navigation, New scene defaults, Keyboard, Diagnostics, Updates. Performance page: detected hardware line, Detail level radio group (Auto, High 2 M, Medium 1 M, Low 250 k no EDL), Point budget, GPU memory limit, CPU cache sliders, "Keep orbit smooth" checkbox. "Changes apply immediately." Buttons: Restore defaults, Done. |
 | Unsaved changes | Title "Save changes to <scene>?". Body counts the unsaved edits and says point data is never changed. Buttons: Don’t save, Cancel, Save. |
-| New class from selection | Name, Code (ASPRS standard hint), Colour swatches. Buttons: Cancel, "Create and assign". |
+| New class from selection | Name, Code (ASPRS standard hint), Colour swatches. Buttons: Cancel, "Create and assign". The title is "New class" and the primary reads "Create class" when the dialog opens from the class list with no pending selection. |
 
 ## 11. Empty, progress and error states
 
@@ -430,7 +430,7 @@ Rules: each state says what is happening, what it costs, and what to do next. Lo
 | State | Rules |
 |---|---|
 | Welcome (empty scene) | Centred card: wordmark lockup, "Drop scans here", formats line ("LAS, LAZ, E57, PLY or a converted .octree folder"), buttons Open cloud… and Open scene…, then "Recent scenes" links (name · clouds · date). |
-| First conversion | Coarse preview draws early. Card: "<name> · building cache", Cancel, progress bar, stage line ("✓ Read 2.8 GB", "● Sorting · 38%", "○ Index", "≈ 3 min"), note "Preview shows a coarse sample. Detail fills in when the cache is ready." |
+| First conversion | Coarse preview draws early. Card: "<name> · building cache", Cancel (an icon button with a "Cancel opening" tooltip), progress bar, stage line ("✓ Read 2.8 GB", "● Sorting · 38%", "○ Index", "≈ 3 min"), note "Preview shows a coarse sample. Detail fills in when the cache is ready." |
 | Missing source | Warning banner: "<file> was moved or renamed", "Its cache and edits are kept.", buttons Relink…, Remove from scene. `WARNING` text and icon on `WARNING_FILL`. |
 | Stale cache | Warning banner: "<name> source changed", the file is newer than its cache, "Showing the old cache.", buttons Rebuild cache, Keep old. |
 | Toast (info) | "Deleted 1,284,330 points into “Lasso #4”." with an Undo link. |

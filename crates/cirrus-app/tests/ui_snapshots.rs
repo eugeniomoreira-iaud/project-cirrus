@@ -6,6 +6,7 @@ fn harness(ppp: f32) -> egui_kittest::Harness<'static, CirrusApp> {
         .with_pixels_per_point(ppp)
         .with_theme(eframe::egui::Theme::Light)
         .build_eframe(|cc| CirrusApp::new(cc));
+    h.state_mut().clear_startup_error();
     h.run();
     h
 }

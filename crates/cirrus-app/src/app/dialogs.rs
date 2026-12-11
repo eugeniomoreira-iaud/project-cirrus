@@ -423,6 +423,7 @@ mod tests {
             Path::new("C:/scans/survey-north.laz"),
             Path::new("C:/scans/yard.e57"),
         ]);
+        harness.state_mut().startup_error = None;
         harness.get_by_label("Advanced").click();
         harness.run();
         harness.snapshot_options(
@@ -435,6 +436,7 @@ mod tests {
     #[ignore]
     fn snapshot_unsaved_changes() {
         let mut harness = open_prompt();
+        harness.state_mut().startup_error = None;
         harness.state_mut().unsaved_prompt = Some(Proceed::Close);
         harness.run();
         harness.snapshot_options(
@@ -447,6 +449,7 @@ mod tests {
     #[ignore]
     fn snapshot_filter_dialog() {
         let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
         harness.state_mut().filter_dialog.open(0);
         harness.run();
         harness.snapshot_options(

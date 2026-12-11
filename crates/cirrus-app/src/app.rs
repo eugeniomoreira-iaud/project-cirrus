@@ -317,6 +317,12 @@ impl PickerJob {
 }
 
 impl CirrusApp {
+    /// Headless test harnesses have no wgpu adapter; this drops that error so
+    /// snapshots show the normal workspace.
+    pub fn clear_startup_error(&mut self) {
+        self.startup_error = None;
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let memory = cc.wgpu_render_state.as_ref().map_or_else(
             || GpuMemory {
@@ -2886,6 +2892,7 @@ mod tests {
             .with_size(egui::vec2(1440.0, 900.0))
             .with_theme(egui::Theme::Light)
             .build_eframe(|cc| super::CirrusApp::new(cc));
+        harness.state_mut().clear_startup_error();
         harness.run();
         let name = "n".repeat(60);
         harness.state_mut().scene_path =
