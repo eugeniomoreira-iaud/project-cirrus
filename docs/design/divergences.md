@@ -27,3 +27,8 @@ Column values:
 | D-007 | 03 | Colour tokens, Viewport (design-system section 2 and 9) | Pending selection points are drawn in `PENDING` #FB923C. | The pending-selection highlight colour is hard-coded in `points.wgsl`, not taken from the app's tokens. | behaviour | defer | |
 | D-008 | 04 | Dialogs, Preferences (design-system section 10) | A Preferences dialog with pages General, Performance, Conversion, Navigation, New scene defaults, Keyboard, Diagnostics, Updates. | No preferences dialog. Settings live in the Properties panel. | missing feature | defer | |
 | D-009 | 04 | Icons, keyboard map (design-system section 13) | Ctrl E opens the Export LAS/LAZ dialog and Ctrl , opens Preferences. | Not bound. | missing feature | defer | |
+| D-010 | 02 | Icons, icon map (design-system section 5) | Navigate tool icon is `GLOBE`. | Navigate tool uses `HAND`. | behaviour | | |
+| D-011 | 02 | Icons, icon map (design-system section 5) | Inspect tool icon is `INFO`. | Inspect tool uses `CROSSHAIR`. | behaviour | | |
+| D-012 | 02 | Icons, icon map (design-system section 5) | Eye-dome lighting toggle icon is `CIRCLE_HALF`. | EDL toggle uses `SUN`. | behaviour | | |
+| D-013 | 02 | Icons, icon map (design-system section 5) | Undo icon is `ARROW_U_UP_LEFT` and redo icon is `ARROW_U_UP_RIGHT`. | Undo uses `ARROW_COUNTER_CLOCKWISE` and redo uses `ARROW_CLOCKWISE`. | behaviour | | |
+| D-014 | 02 | Icons, icon map (design-system section 5) | Perspective icon is `CUBE`. | Perspective toggle uses `PERSPECTIVE`. | behaviour | | |

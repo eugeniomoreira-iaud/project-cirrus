@@ -178,13 +178,13 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 
 | Design glyph id | Label | Phosphor constant | Shortcut | Note |
 |---|---|---|---|---|
-| `nav` | Navigate | `egui_phosphor::regular::HAND` | Esc | Globe glyph on the board. App keeps HAND. |
+| `nav` | Navigate | `egui_phosphor::regular::GLOBE` | Esc | Board glyph is a globe. |
 | `lasso` | Lasso | `egui_phosphor::regular::LASSO` | L | |
-| `plane` | Plane | `egui_phosphor::regular::POLYGON` | P | App uses POLYGON. Board glyph is a slab. |
+| `plane` | Plane | `egui_phosphor::regular::POLYGON` | P | Board glyph is a slab (parallelogram with two posts); POLYGON is the closest. |
 | `move` | Transform | `egui_phosphor::regular::ARROWS_OUT_CARDINAL` | T | |
 | `box` | Clip box | `egui_phosphor::regular::BOUNDING_BOX` | C | |
 | `ruler` | Measure | `egui_phosphor::regular::RULER` | M | |
-| `info` | Inspect | `egui_phosphor::regular::CROSSHAIR` | I | App uses CROSSHAIR. Board glyph is an info circle. |
+| `info` | Inspect | `egui_phosphor::regular::INFO` | I | Board glyph is an info circle. |
 | `reg` | Register | no close match | R | Registration is out of scope this round. Pick a glyph in the registration round. |
 
 ### View
@@ -192,9 +192,9 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 | Design glyph id | Label | Phosphor constant | Shortcut | Note |
 |---|---|---|---|---|
 | `fit` | Fit | `egui_phosphor::regular::CORNERS_OUT` | F | |
-| `cube` | Perspective | `egui_phosphor::regular::PERSPECTIVE` | 5 toggles | |
+| `cube` | Perspective | `egui_phosphor::regular::CUBE` | 5 toggles | Board glyph is a cube. |
 | `ortho` | Orthographic | `egui_phosphor::regular::SQUARE` | 5 toggles | |
-| `edl` | Eye-dome light | `egui_phosphor::regular::SUN` | E | Board glyph is a half-shaded circle. SUN is the app's current choice. |
+| `edl` | Eye-dome light | `egui_phosphor::regular::CIRCLE_HALF` | E | Board glyph is a circle with shading lines on one side. |
 | `palette` | Color by | `egui_phosphor::regular::PALETTE` | | |
 | `eye` | Visible | `egui_phosphor::regular::EYE` | | |
 | `eyeoff` | Hidden | `egui_phosphor::regular::EYE_SLASH` | | |
@@ -230,8 +230,8 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 
 | Design glyph id | Label | Phosphor constant | Shortcut | Note |
 |---|---|---|---|---|
-| `undo` | Undo | `egui_phosphor::regular::ARROW_U_UP_LEFT` | Ctrl Z | App currently uses ARROW_COUNTER_CLOCKWISE; the board glyph is a U-turn arrow, distinct from Restore. |
-| `redo` | Redo | `egui_phosphor::regular::ARROW_U_UP_RIGHT` | Ctrl Y | App currently uses ARROW_CLOCKWISE. |
+| `undo` | Undo | `egui_phosphor::regular::ARROW_U_UP_LEFT` | Ctrl Z | Board glyph is a U-turn arrow, distinct from Restore. |
+| `redo` | Redo | `egui_phosphor::regular::ARROW_U_UP_RIGHT` | Ctrl Y | Board glyph is a U-turn arrow. |
 | `search` | Commands | `egui_phosphor::regular::MAGNIFYING_GLASS` | Ctrl K | |
 | `gear` | Preferences | `egui_phosphor::regular::GEAR` | Ctrl , | |
 | `activity` | Activity | `egui_phosphor::regular::ACTIVITY` | | |
@@ -523,10 +523,21 @@ Units are a 100-unit tile. `R` is the ring outer radius, `inner` the inner radiu
 | 24 | 1 row (gap 11) | 28 | 0.70 | rows | 5.4 | 8 | 0.25 | 3 |
 | 16 | 1 row (gap 14.5) | 27 | 0.70 | rows | 6.6 | 7 | 0.15 | 2 |
 
-Notes on the table:
+Generator (copied from the board's `ring(p, drift, sectorRad, density)`; the artifact is not needed to rebuild the mark):
 
-- Row layouts: per row, `max(6, round(2π r / gap))` points, rows spaced evenly from `inner·R` to `R`, offset half a step per row. Scatter layouts use the target count.
-- Per-point drift is `r + drift · p.drift · w · (rand · 1.1 − 0.15)`, where `w` is the sector weight. Point size is `dot · (0.55 + 0.6 · feather) · (1 − shrink · w · rand)`; rows use `feather = 1`. `rand` is deterministic: fractional part of `sin(i · 12.9898 + 4.1) · 43758.5453`.
+- Defaults: `drift` 1, `density` 1, `sectorDeg` −45, so `sectorRad = sectorDeg · π / 180` (screen y points down, so −45° is top right). `HALF = π / 3`. Tile is 100 × 100, centre (50, 50).
+- Rounding: every output `x`, `y` and `r` is `round(v · 100) / 100` (2 decimals).
+- Hash: `rnd(i) = frac(sin(i · 12.9898 + 4.1) · 43758.5453)`, where `frac(v) = v − floor(v)`.
+- Sector weight: `d = a − sectorRad`, wrapped with `d = atan2(sin d, cos d)`; `w(a) = 0.5 + 0.5 · cos(π · d / HALF)` if `|d| < HALF`, else 0.
+- `R = p.R`, `inner = p.inner · R`.
+- `place(r, a, u, i)`: `w = w(a)`, `rr = rnd(i)`; `r2 = r + drift · p.drift · w · (rr · 1.1 − 0.15)`; `feather = 1` if the layout is rows, else `1 − |2u − 1|`; `rad = p.dot · (rows ? 1 : 0.55 + 0.6 · feather) · (1 − p.shrink · w · rr)`; emit a point at `(50 + r2 · cos a, 50 + r2 · sin a)` with radius `rad`.
+- Rows layout (`p.rows` set): for `k = 0 .. rows − 1`: `r = (inner + R) / 2` if `rows = 1`, else `inner + (k / (rows − 1)) · (R − inner)`. `n = max(6, round((2π r / p.gap) · density))`. For `j = 0 .. n − 1`: `place(r, (j + k · 0.5) / n · 2π, 0.5, k · 97 + j)`. The 1-row cuts (24 and 16 px) therefore sit at the mid radius `(inner · R + R) / 2`.
+- Scatter layout (`p.rows` unset): `N = round(p.n · density)`. For `i = 0 .. N − 1`: `r = R · sqrt((i + 0.5) / N)`; skip the point if `r < inner`; else `place(r, i · 2.39996, (r − inner) / (R − inner), i)`. The Points column is the target `N`, not the drawn count: the skipped inner points are not drawn.
+- Loose points (the vapour), for `j = 0 .. p.extra − 1`: `a = sectorRad + (rnd(j + 500) − 0.5) · HALF · 1.2`; `r = R + 1 + rnd(j + 700) · drift · p.drift · 0.9`; emit a point at `(50 + r · cos a, 50 + r · sin a)` with radius `p.dot · (0.35 + 0.3 · rnd(j + 900))`.
+- Output order: ring points first, loose points last. Fill is `#FFFFFF` on the `CIRRUS_BLUE` tile (rect 100 × 100, `rx` 22).
+
+Notes:
+
 - Generate SVG and PNG assets from these numbers with the dev-time script (plan 01 task 5). Do not redraw by hand.
 - A scaled-down master blurs into a grey disc and the sector turns to noise. Use the tuned cut for each size.
 
