@@ -113,6 +113,9 @@ Column values:
 | D-093 | 04 | First conversion (design-system section 11) | The card has a "Cancel" button. | The card has an icon-only X button with the tooltip "Cancel opening". | behaviour | revise design | `7dc2187` |
 | D-094 | 04 | Dialogs, Filters (design-system section 10) | The Removes and Misses cards sit side by side. | They do, and both are as tall as the taller one (measured one frame, applied the next). | egui | fix app | `7dc2187` |
 | D-095 | 04 | Command palette (design-system section 7) | Typing a class name or ASPRS code suggests "Assign selection to <class>". | The entry reads "Assign to <code> <name>", the Edit menu's wording, and matches on either. | behaviour | revise design | `7dc2187` |
+| D-096 | 05 | Icons, Grid and sizes (design-system section 5 rules) | Icons are 16 px in chrome and 20 px on the tool rail. 12 px inline icons are not adopted. | The board shows a 12 px inline size with a 2 px stroke. | design error | | |
+| D-097 | 05 | Curl, Type (design-system section 14) | Dialog titles are Inter SemiBold 14, not Roboto Slab. | The Type panel lists "board and dialog titles" in Roboto Slab 700. | design error | | |
+| D-098 | 05 | Curl, Parameters (design-system section 14) | The Points column is the target N (520, 330, 170) and "rows" for the row layouts. | The table shows the drawn count, loose points included. | design error | | |
 
 ## Plan 03 rulings
 
@@ -165,6 +168,12 @@ Ruling: D-041, D-065, D-073 — defer — the converter gives no time estimate a
 Ruling: D-055 — revise design — colour mode and point size are per cloud, so the popover edits the selected cloud and reads "Display · <cloud name>". Controller, 2026-12-11; owner review pending.
 Ruling: D-056 — revise design — uniform colour is set per cloud in the Display popover, so the Inspector has no Color section. Controller, 2026-12-11; owner review pending.
 Ruling: D-061 — revise design — a screen-space outline is wrong once the view orbits; the `PENDING` points carry the selection. Controller, 2026-12-11; owner review pending.
+
+## Board updates (plan 05)
+
+Main: applied D-055, D-056, D-045; already on board none; new rows none; artifact version 1797030981-b914. Also matched design-system sections 1 and 6 (nine principles, options bar Navigate note).
+Icons: applied D-020, D-017; already on board D-010, D-014; new rows D-096; artifact version 1797030981-b914. D-023 and D-027 have no element on the board. Also matched section 2 (Surface token) and section 4 (radius list).
+Curl: applied D-016; already on board none; new rows D-097, D-098; artifact version 1797030981-b914. D-027: the board states no font licences.
 
 ## Owner real-app checklist
 
