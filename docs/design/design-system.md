@@ -436,7 +436,7 @@ Rules: each state says what is happening, what it costs, and what to do next. Lo
 | Toast (error) | `ERROR` text and icon on `ERROR_FILL`, a reason ("Can’t write the cache to D:\scans (read-only)."), and a fix action ("Choose folder…"). |
 | Status-line reasons | A refused action always says why: "Plane needs 3 points that are not on one line.", "Lasso needs at least 3 corners. Drag further.", "Select a cloud first to transform it." |
 | Activity popover | Opens from the status line. Rows: job name, percent, bar. Counting passes use an indeterminate bar (`SKY` segment) and "no estimate yet". Finished rows: tick, name, "instant" or a Show link. "Clear finished" link. |
-| Performance popover | Opens from the status line. Header "Performance" and "Auto · High". Bars: Points drawn (1.84 M of 2 M), GPU memory (1.1 of 3.6 GB). Rows: Frame time p95, "Moving: detail lowered to keep 30 fps". Tier select and "More in Preferences". |
+| Performance popover | Opens from the status line. Header "Performance" and "Auto · High". Bars: Points drawn (1.84 M of 2 M), GPU memory (1.1 of 3.6 GB). Rows: Frame time p95, "Moving: detail lowered to keep 30 fps". Tier select and "Open Preferences". |
 | Measure label and Inspect card | Measure label: "#3 · 8.412 m", "Δx 4.10 · Δy 0.22 · Δz 7.34", "± 4 mm at this zoom · zoom in to refine". Inspect card: see section 9. |
 
 ## 12. Status indicators

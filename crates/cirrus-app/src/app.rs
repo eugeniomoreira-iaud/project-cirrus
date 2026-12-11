@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
 use cirrus_render::{
-    Camera, CloudKey, EdlSettings, PickHit, RenderEvent, RenderLimits, RenderStats, ViewerEngine,
+    Camera, CloudKey, EdlSettings, PickHit, RenderEvent, RenderLimits, ViewerEngine,
 };
 use eframe::egui;
 
@@ -170,6 +170,10 @@ pub struct CirrusApp {
     open_manager: OpenManager,
     picker: Option<PickerJob>,
     jobs: BTreeMap<u64, JobStatus>,
+    health: crate::health::HealthTracker,
+    health_state: crate::health::Health,
+    /// Start of the previous `update`, for the frame interval.
+    last_update: Option<Instant>,
     submitted_requests: HashMap<u64, OpenRequest>,
     last_open_error: Option<OpenError>,
     failed_destination: Option<(u64, OpenRequest)>,
@@ -344,6 +348,9 @@ impl CirrusApp {
             open_manager: OpenManager::new(),
             picker: None,
             jobs: BTreeMap::new(),
+            health: crate::health::HealthTracker::new(),
+            health_state: crate::health::Health::Ok,
+            last_update: None,
             submitted_requests: HashMap::new(),
             last_open_error: None,
             failed_destination: None,
@@ -1859,9 +1866,41 @@ impl CirrusApp {
     }
 }
 
+impl CirrusApp {
+    /// Feeds the interval since the previous frame to the health badge; gaps
+    /// over 0.5 s are idle time, not slow frames.
+    fn record_health(&mut self, now: Instant) {
+        let Some(last) = self.last_update.replace(now) else {
+            return;
+        };
+        let gap = now.duration_since(last);
+        if gap > Duration::from_millis(500) {
+            return;
+        }
+        let stats = self
+            .engine
+            .as_ref()
+            .map(ViewerEngine::stats)
+            .unwrap_or_default();
+        let limits = self.scene.limits;
+        self.health_state = self.health.update(
+            now,
+            gap.as_secs_f64() * 1000.0,
+            crate::health::CacheUse {
+                cpu_used: stats.cpu_bytes,
+                cpu_cap: limits.cpu_bytes,
+                gpu_used: stats.gpu_bytes,
+                gpu_cap: limits.gpu_bytes,
+                loading: stats.pending_loads > 0 || stats.pending_uploads > 0,
+            },
+        );
+    }
+}
+
 impl eframe::App for CirrusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_begin = Instant::now();
+        self.record_health(frame_begin);
         self.poll_screenshot(ctx);
         if let Some(acceptance) = &mut self.acceptance {
             acceptance.begin_frame(Instant::now(), &mut self.scene.camera);
@@ -1905,7 +1944,9 @@ impl eframe::App for CirrusApp {
             ))
             .show(ctx, |ui| self.options_bar(ui));
         let status = self.status_text();
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui, &status));
+        egui::TopBottomPanel::bottom("status")
+            .exact_height(crate::theme::STATUS_LINE_HEIGHT)
+            .show(ctx, |ui| self.status_bar(ui, &status));
         egui::SidePanel::left("tool_rail")
             .resizable(false)
             .exact_width(crate::theme::RAIL_WIDTH)
@@ -2231,19 +2272,6 @@ fn request_for_path(path: PathBuf) -> OpenRequest {
     } else {
         OpenRequest::Existing(path)
     }
-}
-
-fn render_counters(stats: RenderStats, limits: RenderLimits) -> String {
-    const MIB: u64 = 1024 * 1024;
-    format!(
-        "{} / {} pts | CPU {} / {} MiB | GPU {} / {} MiB",
-        format_points(stats.visible_points),
-        format_points(limits.point_budget),
-        stats.cpu_bytes / MIB,
-        limits.cpu_bytes / MIB,
-        stats.gpu_bytes / MIB,
-        limits.gpu_bytes / MIB,
-    )
 }
 
 /// Compact point count: `999`, `512 k`, `30.7 M`.

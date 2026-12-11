@@ -49,3 +49,13 @@ fn rail_buttons_are_labelled() {
     let h = harness(1.0);
     h.get_by_label("Lasso select");
 }
+
+#[test]
+#[ignore]
+fn performance_popover() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Performance indicator").click();
+    h.run();
+    h.snapshot("performance_popover");
+}

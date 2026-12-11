@@ -2,16 +2,16 @@
 //! viewport pill.
 
 use cirrus_core::Aabb;
-use cirrus_render::{ColorMode, Projection, ViewerEngine};
-use eframe::egui::{self, Key, Modifiers};
+use cirrus_render::{ColorMode, Projection, RenderStats, ViewerEngine};
+use eframe::egui::{self, Key, Modifiers, Popup};
 use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::{
-    format_points, render_counters, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed, Tool,
-    UnsavedChoice,
+    format_points, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed, Tool, UnsavedChoice,
 };
 use crate::commands::{Command, MenuItem, KEYED, MENUS};
+use crate::health::Health;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
@@ -763,11 +763,6 @@ impl CirrusApp {
                 .default_open(true)
                 .show(ui, |ui| {
                     edl_controls(ui, &mut self.edl);
-                    performance_controls(
-                        ui,
-                        &mut self.performance,
-                        self.scene.clouds.iter().map(|c| c.metadata.points).sum(),
-                    );
                 });
             self.conversion_section(ui);
             ui.label("Open a cloud to view its properties");
@@ -844,11 +839,6 @@ impl CirrusApp {
                 });
                 ui.separator();
                 edl_controls(ui, &mut self.edl);
-                performance_controls(
-                    ui,
-                    &mut self.performance,
-                    self.scene.clouds.iter().map(|c| c.metadata.points).sum(),
-                );
             });
 
         let speed = cloud.metadata.spacing.max(1e-3);
@@ -1102,25 +1092,139 @@ impl CirrusApp {
                     .as_ref()
                     .map(ViewerEngine::stats)
                     .unwrap_or_default();
-                ui.small(render_counters(stats, self.scene.limits));
-                if icon_button(ui, true, icons::FOLDER_OPEN, "Open log folder").clicked() {
-                    if let Err(error) = crate::dev_log::open_log_dir() {
-                        self.transient_error = Some(format!("Open log folder failed: {error}"));
-                    }
-                }
-                let mut debug = self.dev_log.is_some();
-                if ui
-                    .checkbox(&mut debug, "Debug mode")
-                    .on_hover_text("Record a usage log for each session; kept across restarts")
-                    .changed()
-                {
-                    self.set_debug_mode(debug);
-                    if debug {
-                        self.log_startup();
-                    }
-                }
+                let health = self.health_state;
+                let badge = health_badge(ui, health);
+                self.performance_popover(&badge, stats);
+                let live = self
+                    .last_update
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1));
+                let fps = if live {
+                    format!("{:.0} fps", self.health.fps())
+                } else {
+                    "-- fps".to_owned()
+                };
+                ui.label(theme::mono(fps, theme::CHROME_TEXT));
+                ui.label(theme::mono(
+                    format!("{} pts", format_points(stats.visible_points)),
+                    theme::CHROME_TEXT,
+                ));
+                self.activity_button(ui);
             });
         });
+    }
+
+    /// "1 job · 62%" button, shown only while jobs run; its popover lists them.
+    fn activity_button(&mut self, ui: &mut egui::Ui) {
+        let Some(first) = self.jobs.values().next() else {
+            return;
+        };
+        let percent = first.fraction.map_or(0.0, |f| f * 100.0);
+        let count = self.jobs.len();
+        let label = format!(
+            "{count} {} · {percent:.0}%",
+            if count == 1 { "job" } else { "jobs" }
+        );
+        let response = ui.button(theme::mono(label, theme::CHROME_TEXT));
+        let mut cancel = None;
+        Popup::from_toggle_button_response(&response)
+            .align(egui::RectAlign::TOP_END)
+            .width(theme::POPOVER_WIDTH)
+            .frame(popover_frame())
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.label(theme::label_caps("Activity"));
+                for (id, job) in &self.jobs {
+                    ui.horizontal(|ui| {
+                        ui.label(&job.name).on_hover_text(&job.message);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(ui, true, icons::X, "Cancel").clicked() {
+                                cancel = Some(*id);
+                            }
+                            let fraction = job.fraction.unwrap_or(0.0);
+                            ui.label(theme::mono(
+                                format!("{:.0}%", fraction * 100.0),
+                                theme::CHROME_TEXT,
+                            ));
+                        });
+                    });
+                    progress_bar(ui, job.fraction.unwrap_or(0.0));
+                }
+            });
+        if let Some(id) = cancel {
+            self.cancel_job(id);
+        }
+    }
+
+    /// Performance popover above the badge: load, memory, frame time and controls.
+    fn performance_popover(&mut self, badge: &egui::Response, stats: RenderStats) {
+        let limits = self.scene.limits;
+        let total: u64 = self.scene.clouds.iter().map(|c| c.metadata.points).sum();
+        const MIB: u64 = 1024 * 1024;
+        Popup::from_toggle_button_response(badge)
+            .align(egui::RectAlign::TOP_END)
+            .width(theme::POPOVER_WIDTH)
+            .frame(popover_frame())
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Performance").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let tier = self.performance.tier().name();
+                        ui.label(match self.performance.choice {
+                            Choice::Auto => format!("Auto · {tier}"),
+                            Choice::Fixed(_) => tier.to_owned(),
+                        });
+                    });
+                });
+                let bars = [
+                    (
+                        "Points drawn",
+                        format!(
+                            "{} / {}",
+                            format_points(stats.visible_points),
+                            format_points(limits.point_budget)
+                        ),
+                        stats.visible_points,
+                        limits.point_budget,
+                    ),
+                    (
+                        "GPU memory",
+                        format!("{} / {} MiB", stats.gpu_bytes / MIB, limits.gpu_bytes / MIB),
+                        stats.gpu_bytes,
+                        limits.gpu_bytes,
+                    ),
+                    (
+                        "CPU memory",
+                        format!("{} / {} MiB", stats.cpu_bytes / MIB, limits.cpu_bytes / MIB),
+                        stats.cpu_bytes,
+                        limits.cpu_bytes,
+                    ),
+                ];
+                for (name, value, used, cap) in bars {
+                    ui.horizontal(|ui| {
+                        ui.label(name);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(theme::mono(value, theme::CHROME_TEXT));
+                        });
+                    });
+                    progress_bar(ui, used as f32 / cap.max(1) as f32);
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Frame time p95");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let text = self
+                            .health
+                            .p95_ms()
+                            .map_or("--".to_owned(), |ms| format!("{ms:.1} ms"));
+                        ui.label(theme::mono(text, theme::CHROME_TEXT));
+                    });
+                });
+                if self.performance.moving_cap() < self.performance.budget {
+                    ui.small("Moving: detail lowered to keep 30 fps");
+                }
+                ui.separator();
+                performance_controls(ui, &mut self.performance, total);
+            });
     }
 
     /// Floating view controls at the bottom center of the viewport.
@@ -1217,13 +1321,96 @@ pub(super) fn toggle_projection(projection: &mut Projection) {
     };
 }
 
+fn popover_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
+        .corner_radius(theme::POPOVER_RADIUS)
+        .inner_margin(theme::POPOVER_PADDING)
+}
+
+/// 4 px track with an accent fill.
+fn progress_bar(ui: &mut egui::Ui, fraction: f32) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), theme::PROGRESS_HEIGHT),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, theme::PROGRESS_RADIUS, theme::DIVIDER);
+    let mut done = rect;
+    done.set_width(rect.width() * fraction.clamp(0.0, 1.0));
+    ui.painter()
+        .rect_filled(done, theme::PROGRESS_RADIUS, theme::ACCENT);
+}
+
+/// Health shape (circle and tick, triangle, octagon and cross) plus its word.
+fn health_badge(ui: &mut egui::Ui, health: Health) -> egui::Response {
+    let (color, word, tip) = match health {
+        Health::Ok => (theme::OK, "OK", "Performance: good"),
+        Health::Slow => (theme::WARNING, "Slow", "Performance: slow"),
+        Health::MemoryLow => (theme::ERROR, "Memory low", "Performance: memory low"),
+    };
+    let galley = ui.painter().layout_no_wrap(
+        word.to_owned(),
+        egui::FontId::proportional(theme::CHROME_TEXT),
+        color,
+    );
+    let size = theme::BADGE_SIZE;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(size + 4.0 + galley.size().x, size + 8.0),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Performance indicator")
+    });
+    let painter = ui.painter();
+    let shape = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - size / 2.0),
+        egui::vec2(size, size),
+    );
+    let (c, r) = (shape.center(), size / 2.0);
+    let stroke = egui::Stroke::new(1.5_f32, color);
+    let at = |x: f32, y: f32| c + egui::vec2(x, y) * r;
+    match health {
+        Health::Ok => {
+            painter.circle_stroke(c, r, stroke);
+            painter.add(egui::Shape::line(
+                vec![at(-0.5, 0.0), at(-0.1, 0.45), at(0.55, -0.4)],
+                stroke,
+            ));
+        }
+        Health::Slow => {
+            painter.add(egui::Shape::closed_line(
+                vec![at(0.0, -1.0), at(1.0, 0.85), at(-1.0, 0.85)],
+                stroke,
+            ));
+        }
+        Health::MemoryLow => {
+            let octagon = (0..8)
+                .map(|i| {
+                    let a = (i as f32 + 0.5) * std::f32::consts::TAU / 8.0;
+                    at(a.cos(), a.sin())
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(octagon, stroke));
+            painter.line_segment([at(-0.4, -0.4), at(0.4, 0.4)], stroke);
+            painter.line_segment([at(-0.4, 0.4), at(0.4, -0.4)], stroke);
+        }
+    }
+    painter.galley(
+        egui::pos2(shape.right() + 4.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    response.on_hover_text(tip)
+}
+
 fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_points: u64) {
     let auto = performance.auto_label();
     let selected = match performance.choice {
         Choice::Auto => auto.clone(),
         Choice::Fixed(tier) => tier.name().to_owned(),
     };
-    ui.label("Performance");
     egui::ComboBox::from_id_salt("performance")
         .width(ui.available_width())
         .truncate()

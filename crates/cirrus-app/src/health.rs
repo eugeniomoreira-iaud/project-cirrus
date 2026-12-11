@@ -1,0 +1,158 @@
+//! Performance health for the status line: a pure function of frame timings
+//! and cache use, so it is testable without a GPU.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use crate::diagnostics::{p95_nearest_rank, FRAME_BUDGET_MS};
+
+const WINDOW: Duration = Duration::from_secs(2);
+const CACHE_LIMIT: f64 = 0.95;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Health {
+    #[default]
+    Ok,
+    Slow,
+    MemoryLow,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CacheUse {
+    pub cpu_used: u64,
+    pub cpu_cap: u64,
+    pub gpu_used: u64,
+    pub gpu_cap: u64,
+    pub loading: bool,
+}
+
+impl CacheUse {
+    fn full(self) -> bool {
+        let at_limit = |used: u64, cap: u64| cap > 0 && used as f64 >= cap as f64 * CACHE_LIMIT;
+        self.loading
+            && (at_limit(self.cpu_used, self.cpu_cap) || at_limit(self.gpu_used, self.gpu_cap))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct HealthTracker {
+    samples: VecDeque<(Instant, f64)>,
+    state: Health,
+    pending: Option<(Health, Instant)>,
+}
+
+impl HealthTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a frame interval and returns the state. A state changes only
+    /// after its condition held for 2 s; Slow clears once the whole 2 s
+    /// window is under budget.
+    pub fn update(&mut self, now: Instant, frame_ms: f64, cache: CacheUse) -> Health {
+        self.samples.push_back((now, frame_ms));
+        while self
+            .samples
+            .front()
+            .is_some_and(|(at, _)| now.duration_since(*at) > WINDOW)
+        {
+            self.samples.pop_front();
+        }
+        let over = self.p95_ms().is_some_and(|p95| p95 > FRAME_BUDGET_MS);
+        let clean = self.samples.iter().all(|(_, ms)| *ms <= FRAME_BUDGET_MS);
+        let target = if cache.full() {
+            Health::MemoryLow
+        } else if over || (self.state == Health::Slow && !clean) {
+            Health::Slow
+        } else {
+            Health::Ok
+        };
+        if target == self.state {
+            self.pending = None;
+        } else if self.state == Health::Slow && target == Health::Ok {
+            self.state = target;
+            self.pending = None;
+        } else {
+            let since = match self.pending {
+                Some((pending, since)) if pending == target => since,
+                _ => now,
+            };
+            self.pending = Some((target, since));
+            if now.duration_since(since) >= WINDOW {
+                self.state = target;
+                self.pending = None;
+            }
+        }
+        self.state
+    }
+
+    pub fn fps(&self) -> f64 {
+        let total: f64 = self.samples.iter().map(|(_, ms)| ms).sum();
+        if total > 0.0 {
+            self.samples.len() as f64 * 1000.0 / total
+        } else {
+            0.0
+        }
+    }
+
+    pub fn p95_ms(&self) -> Option<f64> {
+        let ms: Vec<f64> = self.samples.iter().map(|(_, ms)| *ms).collect();
+        p95_nearest_rank(&ms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(
+        tracker: &mut HealthTracker,
+        now: &mut Instant,
+        frame_ms: f64,
+        secs: f64,
+        cache: CacheUse,
+    ) -> Health {
+        let mut state = tracker.state;
+        let end = *now + Duration::from_secs_f64(secs);
+        while *now < end {
+            *now += Duration::from_secs_f64(frame_ms / 1000.0);
+            state = tracker.update(*now, frame_ms, cache);
+        }
+        state
+    }
+
+    #[test]
+    fn health_needs_two_seconds() {
+        let (mut t, mut now) = (HealthTracker::new(), Instant::now());
+        let idle = CacheUse::default();
+        assert_eq!(run(&mut t, &mut now, 40.0, 1.9, idle), Health::Ok);
+        assert_eq!(run(&mut t, &mut now, 40.0, 0.2, idle), Health::Slow);
+        assert_eq!(run(&mut t, &mut now, 10.0, 1.9, idle), Health::Slow);
+        assert_eq!(run(&mut t, &mut now, 10.0, 0.2, idle), Health::Ok);
+    }
+
+    #[test]
+    fn memory_low_wins() {
+        let (mut t, mut now) = (HealthTracker::new(), Instant::now());
+        let full = CacheUse {
+            gpu_used: 96,
+            gpu_cap: 100,
+            loading: true,
+            ..CacheUse::default()
+        };
+        assert_eq!(run(&mut t, &mut now, 40.0, 2.2, full), Health::MemoryLow);
+    }
+
+    #[test]
+    fn full_cache_idle_is_ok() {
+        let (mut t, mut now) = (HealthTracker::new(), Instant::now());
+        let idle_full = CacheUse {
+            cpu_used: 100,
+            cpu_cap: 100,
+            gpu_used: 100,
+            gpu_cap: 100,
+            loading: false,
+        };
+        assert_eq!(run(&mut t, &mut now, 10.0, 3.0, idle_full), Health::Ok);
+    }
+}

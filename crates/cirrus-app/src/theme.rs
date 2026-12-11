@@ -79,6 +79,11 @@ pub const ICON_EMPTY: f32 = 32.0;
 /// Chrome sizes in points (design-system section 4).
 pub const MENU_BAR_HEIGHT: f32 = 36.0;
 pub const OPTIONS_BAR_HEIGHT: f32 = 40.0;
+pub const STATUS_LINE_HEIGHT: f32 = 28.0;
+pub const POPOVER_WIDTH: f32 = 260.0;
+pub const POPOVER_RADIUS: u8 = 8;
+pub const POPOVER_PADDING: i8 = 12;
+pub const BADGE_SIZE: f32 = 12.0;
 pub const OPTIONS_BAR_PADDING: i8 = 12;
 pub const RAIL_WIDTH: f32 = 48.0;
 pub const RAIL_PADDING: f32 = 8.0;
