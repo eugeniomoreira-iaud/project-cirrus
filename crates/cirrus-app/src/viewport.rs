@@ -288,8 +288,7 @@ pub fn show(
             texture.revision = revision;
         }
 
-        ui.painter()
-            .rect_filled(rect, 0.0, crate::theme::VIEWPORT_BACKGROUND);
+        ui.painter().rect_filled(rect, 0.0, crate::theme::VIEWPORT);
         if let Some(id) = texture.id {
             ui.painter().image(
                 id,
@@ -304,7 +303,7 @@ pub fn show(
         paint_measurements(ui.painter_at(rect), camera, viewport, marks);
         let painter = ui.painter_at(rect);
         let to_screen = screen_mapper(rect, viewport);
-        let stroke = egui::Stroke::new(1.5_f32, crate::theme::ACCENT);
+        let stroke = egui::Stroke::new(1.5_f32, crate::theme::PENDING);
         for [start, end] in slab {
             if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
                 painter.line_segment([to_screen(start), to_screen(end)], stroke);
@@ -318,7 +317,7 @@ pub fn show(
             points.push(points[0]);
             painter.add(egui::Shape::line(
                 points,
-                egui::Stroke::new(2.0_f32, crate::theme::ACCENT),
+                egui::Stroke::new(2.0_f32, crate::theme::PENDING),
             ));
         }
     });
@@ -334,7 +333,7 @@ fn paint_overlay(
     edges: &[[DVec3; 2]],
 ) {
     let to_screen = screen_mapper(painter.clip_rect(), viewport);
-    let clip_stroke = egui::Stroke::new(1.0_f32, crate::theme::CLIP_BOX);
+    let clip_stroke = egui::Stroke::new(1.0_f32, crate::theme::SKY);
     for [start, end] in edges {
         if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
             painter.line_segment([to_screen(start), to_screen(end)], clip_stroke);
@@ -342,7 +341,7 @@ fn paint_overlay(
     }
     if let Some([center, _]) = project_segment(camera, viewport, pivot, pivot) {
         let center = to_screen(center);
-        let stroke = egui::Stroke::new(2.0_f32, crate::theme::PIVOT);
+        let stroke = egui::Stroke::new(2.0_f32, crate::theme::SKY);
         for arm in [egui::vec2(8.0, 0.0), egui::vec2(0.0, 8.0)] {
             painter.line_segment([center - arm, center + arm], stroke);
         }
@@ -368,7 +367,7 @@ fn paint_measurements(
     };
     for mark in marks {
         let color = if mark.selected {
-            crate::theme::ACCENT
+            crate::theme::SKY
         } else {
             crate::theme::MEASURE
         };

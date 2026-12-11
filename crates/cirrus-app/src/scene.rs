@@ -513,7 +513,7 @@ impl Scene {
                 let id = self.edits.next_id();
                 let target = self.classes.add_deletion("Selection".to_owned());
                 let entry = self.classes.entry_mut(target).expect("just added");
-                let [r, g, b, _] = crate::theme::ACCENT.to_array();
+                let [r, g, b, _] = crate::theme::PENDING.to_array();
                 entry.color = [r, g, b];
                 entry.visible = true;
                 entry.highlight = true;

@@ -148,7 +148,7 @@ pub fn show(
                 egui::Align2::CENTER_CENTER,
                 face.label(),
                 egui::FontId::proportional(9.0),
-                visuals.strong_text_color(),
+                crate::theme::viewport_text(),
             );
         }
     }
