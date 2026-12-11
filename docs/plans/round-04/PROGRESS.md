@@ -67,5 +67,5 @@ File: [04-dialogs-states.md](04-dialogs-states.md)
 | 4 | Welcome card and progress | done | `8de3ec1` |
 | 5 | Error toast and missing-source banner | done | `e2c0965` |
 | 6 | Command palette and keyboard sheet | done | `bb0e622` |
-| 7 | Check | done | |
+| 7 | Check | done | `cc21c96` |
 | 8 | Checkpoint | pending | |
