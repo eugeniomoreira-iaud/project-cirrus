@@ -52,3 +52,16 @@ File: [03b-adaptive-memory.md](03b-adaptive-memory.md)
 |---|---|---|---|
 | 1 | Memory probe | done | `f637ead` |
 | 2 | Limits and Auto tier from memory | done | `1ee10bb` |
+
+## Plan 04 — Noise filters
+
+File: [04-filters.md](04-filters.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Filter shape in layers and the fold | todo | |
+| 2 | Tiles and regions | todo | |
+| 3 | Radius and statistical outlier removal | todo | |
+| 4 | Small-cluster removal | todo | |
+| 5 | Filter jobs in the app | todo | |
+| 6 | Filters menu, dialog and declared science | todo | |
