@@ -13,6 +13,7 @@ use eframe::egui;
 
 use crate::dev_log::DevLog;
 use crate::edits::{EditEvent, EditJobs};
+use crate::gpu_memory::{self, GpuMemory};
 use crate::open_jobs::{
     supported_source, FileJob, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
     ShutdownReport,
@@ -271,12 +272,20 @@ impl PickerJob {
 
 impl CirrusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let memory = cc.wgpu_render_state.as_ref().map_or_else(
+            || GpuMemory {
+                ram: gpu_memory::system_ram(),
+                dedicated: None,
+            },
+            |state| gpu_memory::probe(&state.adapter),
+        );
         let performance = Performance::new(
             cc.wgpu_render_state
                 .as_ref()
                 .map(|state| state.adapter.get_info().device_type),
+            memory,
         );
-        let limits = performance.tier().limits();
+        let limits = performance.tier().limits(memory);
         let startup_error = cc.wgpu_render_state.is_none().then(|| {
             "Cirrus could not initialize the wgpu renderer. Check graphics drivers and restart."
                 .to_owned()
@@ -1390,7 +1399,7 @@ impl CirrusApp {
     /// default at once, CPU and GPU limits once no cloud is attached.
     fn apply_performance(&mut self, ctx: &egui::Context) {
         let tier = self.performance.tier();
-        let target = tier.limits();
+        let target = tier.limits(self.performance.memory);
         self.performance.reset_budget();
         self.sync_budget();
         if !self.performance.edl_touched {

@@ -9,14 +9,19 @@ pub struct GpuMemory {
     pub dedicated: Option<u64>,
 }
 
-pub fn probe(adapter: &wgpu::Adapter) -> GpuMemory {
+/// Total system RAM in bytes.
+pub fn system_ram() -> u64 {
     let mut system = sysinfo::System::new();
     system.refresh_memory();
+    system.total_memory()
+}
+
+pub fn probe(adapter: &wgpu::Adapter) -> GpuMemory {
     let info = adapter.get_info();
     let dedicated = (info.device_type == wgpu::DeviceType::DiscreteGpu)
         .then(|| platform_dedicated(adapter, &info).unwrap_or(FALLBACK_DEDICATED));
     GpuMemory {
-        ram: system.total_memory(),
+        ram: system_ram(),
         dedicated,
     }
 }

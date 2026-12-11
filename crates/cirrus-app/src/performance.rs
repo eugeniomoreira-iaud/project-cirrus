@@ -5,7 +5,11 @@ use std::time::{Duration, Instant};
 
 use cirrus_render::RenderLimits;
 
+use crate::gpu_memory::GpuMemory;
+
 const MIB: u64 = 1024 * 1024;
+const MIN_GPU_BYTES: u64 = 128 * MIB;
+const MIN_CPU_BYTES: u64 = 256 * MIB;
 /// How long the draw stays coarse after the last interacting frame.
 pub const SETTLE: Duration = Duration::from_millis(250);
 /// Frame interval the moving cap aims for while the camera moves.
@@ -28,72 +32,54 @@ pub enum Tier {
     Low,
 }
 
-const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-
-/// Total system memory, read once.
-fn total_memory() -> u64 {
-    static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *TOTAL.get_or_init(|| {
-        let mut system = sysinfo::System::new();
-        system.refresh_memory();
-        system.total_memory()
-    })
-}
-
-/// High-tier CPU and GPU memory for a machine with `total` bytes of RAM.
-/// With unified memory the GPU shares RAM, so a quarter goes to GPU nodes and
-/// 15 % to the decoded-node cache, never below the 512 MiB defaults.
-/// ponytail: a dedicated GPU keeps the defaults, since wgpu does not report
-/// VRAM; size from the adapter's memory once wgpu exposes it.
-fn high_memory(total: u64, unified: bool) -> (u64, u64) {
-    let default = RenderLimits::default();
-    if !unified {
-        return (default.cpu_bytes, default.gpu_bytes);
+/// High-tier limits for `memory`: 60 % of a dedicated card's memory or a
+/// quarter of shared RAM for the GPU, 15 % of RAM for the decoded-node cache.
+pub fn high_limits(memory: GpuMemory) -> RenderLimits {
+    let gpu_bytes = match memory.dedicated {
+        Some(dedicated) => dedicated * 60 / 100,
+        None => memory.ram / 4,
     }
-    (
-        (total * 15 / 100).max(default.cpu_bytes),
-        (total / 4).max(default.gpu_bytes),
-    )
+    .max(MIN_GPU_BYTES);
+    RenderLimits {
+        point_budget: 2_000_000.min(gpu_bytes / GPU_BYTES_PER_POINT),
+        cpu_bytes: (memory.ram * 15 / 100).max(MIN_CPU_BYTES),
+        gpu_bytes,
+    }
 }
 
 impl Tier {
     pub const ALL: [Tier; 3] = [Tier::High, Tier::Medium, Tier::Low];
 
-    /// Virtual and unknown adapters are usually remote desktops, VMs or odd
-    /// drivers, so they start Low; the user can raise the tier.
-    pub fn detect(device: wgpu::DeviceType) -> Self {
+    /// Software, virtual and unknown adapters are usually remote desktops,
+    /// VMs or odd drivers, so they start Low; the user can raise the tier.
+    /// Others start by how much GPU memory the High tier gets.
+    pub fn detect(device: wgpu::DeviceType, memory: GpuMemory) -> Self {
         match device {
-            wgpu::DeviceType::DiscreteGpu => Tier::High,
-            // Apple Silicon GPUs report as integrated but share fast unified
-            // memory sized like a dedicated GPU's, so they start High.
-            wgpu::DeviceType::IntegratedGpu if APPLE_SILICON => Tier::High,
-            wgpu::DeviceType::IntegratedGpu => Tier::Medium,
             wgpu::DeviceType::Cpu | wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Other => {
                 Tier::Low
             }
+            _ => match high_limits(memory).gpu_bytes {
+                gpu if gpu >= 1024 * MIB => Tier::High,
+                gpu if gpu >= 384 * MIB => Tier::Medium,
+                _ => Tier::Low,
+            },
         }
     }
 
-    pub fn limits(self) -> RenderLimits {
-        match self {
-            Tier::High => {
-                let (cpu_bytes, gpu_bytes) = high_memory(total_memory(), APPLE_SILICON);
-                RenderLimits {
-                    cpu_bytes,
-                    gpu_bytes,
-                    ..RenderLimits::default()
-                }
-            }
-            Tier::Medium => RenderLimits {
-                point_budget: 1_000_000,
-                cpu_bytes: 256 * MIB,
-                gpu_bytes: 256 * MIB,
-            },
-            Tier::Low => RenderLimits {
-                point_budget: 250_000,
-                cpu_bytes: 256 * MIB,
-                gpu_bytes: 128 * MIB,
-            },
+    /// The High limits scaled by 1, 1/2 or 1/4, above the floors, with the
+    /// tier's default point budget clamped to what the GPU memory holds.
+    pub fn limits(self, memory: GpuMemory) -> RenderLimits {
+        let high = high_limits(memory);
+        let (divisor, budget) = match self {
+            Tier::High => (1, 2_000_000),
+            Tier::Medium => (2, 1_000_000),
+            Tier::Low => (4, 250_000),
+        };
+        let gpu_bytes = (high.gpu_bytes / divisor).max(MIN_GPU_BYTES);
+        RenderLimits {
+            point_budget: budget.min(gpu_bytes / GPU_BYTES_PER_POINT),
+            cpu_bytes: (high.cpu_bytes / divisor).max(MIN_CPU_BYTES),
+            gpu_bytes,
         }
     }
 
@@ -102,8 +88,8 @@ impl Tier {
     }
 
     /// Highest point budget the tier's GPU memory holds without evicting.
-    pub fn max_budget(self) -> u64 {
-        self.limits().gpu_bytes / GPU_BYTES_PER_POINT
+    pub fn max_budget(self, memory: GpuMemory) -> u64 {
+        self.limits(memory).gpu_bytes / GPU_BYTES_PER_POINT
     }
 
     /// Share of the selection budget first drawn while the camera moves,
@@ -135,8 +121,12 @@ pub enum Choice {
 pub struct Performance {
     pub choice: Choice,
     pub detected: Tier,
+    /// This machine's memory, which sizes every tier's limits.
+    pub memory: GpuMemory,
     /// Why Auto picked `detected`, for example "software renderer".
     pub adapter_kind: &'static str,
+    /// Memory pool named in the Auto label; none for software adapters.
+    pool: Option<u64>,
     /// The user toggled EDL this run, so tier changes leave it alone.
     pub edl_touched: bool,
     /// CPU and GPU limits waiting for an empty scene to rebuild the engine.
@@ -157,16 +147,22 @@ pub struct Performance {
 }
 
 impl Performance {
-    pub fn new(device: Option<wgpu::DeviceType>) -> Self {
+    pub fn new(device: Option<wgpu::DeviceType>, memory: GpuMemory) -> Self {
         let device = device.unwrap_or(wgpu::DeviceType::DiscreteGpu);
-        let detected = Tier::detect(device);
-        let budget = detected.limits().point_budget;
+        let detected = Tier::detect(device, memory);
+        let budget = detected.limits(memory).point_budget;
         Self {
             choice: Choice::Auto,
             detected,
+            memory,
+            pool: match device {
+                wgpu::DeviceType::DiscreteGpu => Some(memory.dedicated.unwrap_or(memory.ram)),
+                wgpu::DeviceType::IntegratedGpu => Some(memory.ram),
+                _ => None,
+            },
             adapter_kind: match device {
                 wgpu::DeviceType::DiscreteGpu => "dedicated GPU",
-                wgpu::DeviceType::IntegratedGpu => "integrated GPU",
+                wgpu::DeviceType::IntegratedGpu => "shared memory",
                 wgpu::DeviceType::Cpu => "software renderer",
                 wgpu::DeviceType::VirtualGpu => "virtual GPU",
                 wgpu::DeviceType::Other => "unknown adapter",
@@ -185,7 +181,7 @@ impl Performance {
     /// Resets the budget and moving cap to the current tier's defaults.
     pub fn reset_budget(&mut self) {
         let tier = self.tier();
-        self.budget = tier.limits().point_budget;
+        self.budget = tier.limits(self.memory).point_budget;
         self.moving = (self.budget as f64 * tier.motion_fraction()) as u64;
     }
 
@@ -197,7 +193,14 @@ impl Performance {
     }
 
     pub fn auto_label(&self) -> String {
-        format!("Auto ({}: {})", self.detected.name(), self.adapter_kind)
+        let tier = self.detected.name();
+        match self.pool {
+            Some(pool) => {
+                let gib = ((pool + 512 * MIB) / (1024 * MIB)).max(1);
+                format!("Auto ({tier}: {}, {gib} GiB)", self.adapter_kind)
+            }
+            None => format!("Auto ({tier}: {})", self.adapter_kind),
+        }
     }
 
     /// Limits for a scene saved with `saved`. The saved point budget stays,
@@ -207,15 +210,15 @@ impl Performance {
     pub fn scene_limits(&self, saved: RenderLimits) -> RenderLimits {
         let tier = self.tier();
         RenderLimits {
-            point_budget: saved.point_budget.min(tier.max_budget()),
-            ..tier.limits()
+            point_budget: saved.point_budget.min(tier.max_budget(self.memory)),
+            ..tier.limits(self.memory)
         }
     }
 
     /// Slider maximum: what the tier's GPU memory holds, and no more than the
     /// open clouds' points (`total`, 0 when none is open).
     pub fn max_budget(&self, total: u64) -> u64 {
-        let memory = self.tier().max_budget();
+        let memory = self.tier().max_budget(self.memory);
         match total {
             0 => memory,
             total => memory.min(total),
@@ -271,48 +274,123 @@ impl Performance {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_device_type_maps_to_a_tier() {
-        use wgpu::DeviceType::*;
-        let cases = [
-            (DiscreteGpu, Tier::High),
-            (
-                IntegratedGpu,
-                if APPLE_SILICON {
-                    Tier::High
-                } else {
-                    Tier::Medium
-                },
-            ),
-            (Cpu, Tier::Low),
-            (VirtualGpu, Tier::Low),
-            (Other, Tier::Low),
-        ];
-        for (device, tier) in cases {
-            assert_eq!(Tier::detect(device), tier, "{device:?}");
+    const GIB: u64 = 1024 * MIB;
+    const BIG: GpuMemory = GpuMemory {
+        ram: 16 * GIB,
+        dedicated: None,
+    };
+    const SMALL: GpuMemory = GpuMemory {
+        ram: GIB,
+        dedicated: None,
+    };
+
+    fn shared(ram: u64) -> GpuMemory {
+        GpuMemory {
+            ram,
+            dedicated: None,
         }
+    }
+
+    #[test]
+    fn dedicated_card_uses_its_own_memory() {
+        let memory = GpuMemory {
+            ram: 16 * GIB,
+            dedicated: Some(8 * GIB),
+        };
+        let high = high_limits(memory);
+        assert_eq!(high.gpu_bytes, 8 * GIB * 60 / 100);
+        assert_eq!(high.cpu_bytes, 16 * GIB * 15 / 100);
+        assert_eq!(high.point_budget, 2_000_000);
         assert_eq!(
-            Performance::new(Some(Cpu)).auto_label(),
-            "Auto (Low: software renderer)"
-        );
-        assert_eq!(
-            Tier::High.limits().point_budget,
-            RenderLimits::default().point_budget
+            Tier::detect(wgpu::DeviceType::DiscreteGpu, memory),
+            Tier::High
         );
     }
 
     #[test]
-    fn high_memory_scales_with_unified_ram_only() {
-        const GIB: u64 = 1024 * MIB;
-        assert_eq!(high_memory(24 * GIB, true), (24 * GIB * 15 / 100, 6 * GIB));
-        assert_eq!(high_memory(24 * GIB, false), (512 * MIB, 512 * MIB));
-        assert_eq!(high_memory(GIB, true), (512 * MIB, 512 * MIB), "floor");
+    fn shared_memory_uses_a_quarter_of_ram() {
+        let memory = shared(24 * GIB);
+        let high = high_limits(memory);
+        assert_eq!(high.gpu_bytes, 6 * GIB);
+        assert_eq!(high.cpu_bytes, 24 * GIB * 15 / 100);
+        assert_eq!(
+            Tier::detect(wgpu::DeviceType::IntegratedGpu, memory),
+            Tier::High
+        );
+    }
+
+    #[test]
+    fn small_machines_drop_tiers() {
+        let integrated = wgpu::DeviceType::IntegratedGpu;
+        assert_eq!(high_limits(shared(2 * GIB)).gpu_bytes, 512 * MIB);
+        assert_eq!(Tier::detect(integrated, shared(2 * GIB)), Tier::Medium);
+        assert_eq!(high_limits(shared(GIB)).gpu_bytes, 256 * MIB);
+        assert_eq!(Tier::detect(integrated, shared(GIB)), Tier::Low);
+        for device in [
+            wgpu::DeviceType::Cpu,
+            wgpu::DeviceType::VirtualGpu,
+            wgpu::DeviceType::Other,
+        ] {
+            assert_eq!(
+                Tier::detect(device, shared(64 * GIB)),
+                Tier::Low,
+                "{device:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn manual_tiers_scale_with_floors() {
+        let high = Tier::High.limits(BIG);
+        let medium = Tier::Medium.limits(BIG);
+        let low = Tier::Low.limits(BIG);
+        assert_eq!(medium.gpu_bytes, high.gpu_bytes / 2);
+        assert_eq!(medium.cpu_bytes, high.cpu_bytes / 2);
+        assert_eq!(low.gpu_bytes, high.gpu_bytes / 4);
+        assert_eq!(low.cpu_bytes, high.cpu_bytes / 4);
+        assert_eq!(
+            (high.point_budget, medium.point_budget, low.point_budget),
+            (2_000_000, 1_000_000, 250_000)
+        );
+        let tiny = Tier::Low.limits(shared(GIB / 2));
+        assert_eq!((tiny.gpu_bytes, tiny.cpu_bytes), (128 * MIB, 256 * MIB));
+        let clamped = Tier::High.limits(shared(GIB / 2));
+        assert_eq!(
+            clamped.point_budget,
+            128 * MIB / 128,
+            "budget fits GPU memory"
+        );
+    }
+
+    #[test]
+    fn auto_label_names_memory() {
+        use wgpu::DeviceType::*;
+        let dedicated = GpuMemory {
+            ram: 16 * GIB,
+            dedicated: Some(8 * GIB),
+        };
+        let label = |device, memory| Performance::new(Some(device), memory).auto_label();
+        assert_eq!(
+            label(DiscreteGpu, dedicated),
+            "Auto (High: dedicated GPU, 8 GiB)"
+        );
+        assert_eq!(
+            label(IntegratedGpu, shared(24 * GIB)),
+            "Auto (High: shared memory, 24 GiB)"
+        );
+        assert_eq!(
+            label(IntegratedGpu, shared(GIB / 4)),
+            "Auto (Low: shared memory, 1 GiB)"
+        );
+        assert_eq!(label(Cpu, BIG), "Auto (Low: software renderer)");
+        assert_eq!(label(VirtualGpu, BIG), "Auto (Low: virtual GPU)");
+        assert_eq!(label(Other, BIG), "Auto (Low: unknown adapter)");
     }
 
     #[test]
     fn max_budget_stops_at_the_open_points() {
-        let performance = Performance::new(Some(wgpu::DeviceType::Cpu));
-        let memory = Tier::Low.max_budget();
+        let performance = Performance::new(Some(wgpu::DeviceType::Cpu), BIG);
+        let memory = Tier::Low.max_budget(BIG);
         assert_eq!(performance.max_budget(0), memory);
         assert_eq!(performance.max_budget(300_000), 300_000);
         assert_eq!(performance.max_budget(u64::MAX), memory);
@@ -321,7 +399,7 @@ mod tests {
 
     #[test]
     fn cap_drops_while_moving_and_returns_after_settling() {
-        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu));
+        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu), BIG);
         let t0 = Instant::now();
         assert_eq!(performance.draw_cap(t0), (250_000, None));
         assert_eq!(performance.moving_cap(), 62_500, "Low starts at a quarter");
@@ -338,7 +416,7 @@ mod tests {
 
     #[test]
     fn moving_cap_adapts_to_frame_intervals_within_bounds() {
-        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu));
+        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu), BIG);
         let start = performance.moving_cap();
         let mut t = Instant::now();
         let mut drag = |performance: &mut Performance, step: Duration, frames: usize| {
@@ -380,12 +458,15 @@ mod tests {
             (performance.budget, performance.moving_cap()),
             (250_000, 62_500)
         );
-        assert_eq!(Tier::Low.max_budget(), 128 * MIB / 128);
+        assert_eq!(
+            Tier::Low.max_budget(BIG),
+            Tier::Low.limits(BIG).gpu_bytes / 128
+        );
     }
 
     #[test]
     fn moving_cap_holds_steady_under_jittery_event_intervals() {
-        let mut performance = Performance::new(Some(wgpu::DeviceType::DiscreteGpu));
+        let mut performance = Performance::new(Some(wgpu::DeviceType::DiscreteGpu), BIG);
         let start = performance.moving_cap();
         let mut t = Instant::now();
         let mut previous = start;
@@ -405,7 +486,7 @@ mod tests {
 
     #[test]
     fn scene_limits_use_the_tier_memory_and_clamp_the_budget() {
-        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu));
+        let mut performance = Performance::new(Some(wgpu::DeviceType::Cpu), SMALL);
         let saved = RenderLimits {
             point_budget: 100_000,
             cpu_bytes: 1024 * MIB,
@@ -418,7 +499,7 @@ mod tests {
         );
         performance.choice = Choice::Fixed(Tier::High);
         let fixed = performance.scene_limits(saved);
-        let high = Tier::High.limits();
+        let high = Tier::High.limits(SMALL);
         assert_eq!(
             (fixed.point_budget, fixed.cpu_bytes, fixed.gpu_bytes),
             (100_000, high.cpu_bytes, high.gpu_bytes)
@@ -428,6 +509,10 @@ mod tests {
             point_budget: 50_000_000,
             ..saved
         });
-        assert_eq!(huge.point_budget, Tier::Low.max_budget(), "fits GPU memory");
+        assert_eq!(
+            huge.point_budget,
+            Tier::Low.max_budget(SMALL),
+            "fits GPU memory"
+        );
     }
 }
