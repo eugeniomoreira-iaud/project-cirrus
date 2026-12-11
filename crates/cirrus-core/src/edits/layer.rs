@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::filter::FilterSpec;
 use super::members::{Members, NodeEntry, Stored};
 use crate::{Error, Result};
 
@@ -16,6 +17,7 @@ pub type ClassIndex = u32;
 pub enum LayerKind {
     Lasso(LassoGeometry),
     Plane(PlaneGeometry),
+    Filter(FilterSpec),
 }
 
 /// A screen polygon, fixed to the cloud's local frame when drawn.

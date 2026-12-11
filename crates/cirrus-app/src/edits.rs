@@ -516,6 +516,7 @@ impl EditJobs {
                 let result = select(
                     &octree,
                     &spec,
+                    &[],
                     &effective,
                     &|name| rest || loaded.contains(name),
                     &cancel,

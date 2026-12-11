@@ -2,7 +2,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use cirrus_core::edits::{
-    plane_from_points, select, ClassIndex, LassoGeometry, LayerKind, LayerSpec, Members, SelectOp,
+    plane_from_points, select, ClassIndex, FilterSpec, LassoGeometry, LayerKind, LayerSpec,
+    Members, SelectOp,
 };
 use cirrus_core::format::hierarchy::{encode_hierarchy, TreeNode};
 use cirrus_core::format::layout::RecordLayout;
@@ -134,6 +135,7 @@ fn run(octree: &Octree, spec: &LayerSpec) -> Members {
     select(
         octree,
         spec,
+        &[],
         &source_classes,
         &|_| true,
         &cancel,
@@ -193,6 +195,7 @@ fn selection_skips_hidden_and_deleted_points() {
     let members = select(
         &fixture.octree,
         &lasso(&WHOLE, IDENTITY),
+        &[],
         &deleted_centre,
         &|_| true,
         &cancel,
@@ -249,6 +252,7 @@ fn node_filter_limits_the_visit() {
     let members = select(
         &fixture.octree,
         &lasso(&WHOLE, IDENTITY),
+        &[],
         &source_classes,
         &|node| node == "r3",
         &cancel,
@@ -308,6 +312,7 @@ fn invert_of_nothing_selects_eligible() {
     let members = select(
         &fixture.octree,
         &spec,
+        &[],
         &hidden_centre,
         &|_| true,
         &cancel,
@@ -326,6 +331,7 @@ fn cancel_stops_the_job() {
     let result = select(
         &fixture.octree,
         &lasso(&WHOLE, IDENTITY),
+        &[],
         &source_classes,
         &|_| true,
         &cancel,
@@ -334,4 +340,66 @@ fn cancel_stops_the_job() {
     );
     assert!(matches!(result, Err(Error::Cancelled)));
     assert_eq!(*published.lock().unwrap(), 0);
+}
+
+fn sor() -> FilterSpec {
+    FilterSpec::StatisticalOutlier { k: 6, n: 1.0 }
+}
+
+fn filter_hits(indices: Vec<u32>) -> Vec<(FilterSpec, Arc<Members>)> {
+    let mut members = Members::default();
+    members.insert("r", 9, indices);
+    vec![(sor(), Arc::new(members))]
+}
+
+fn run_with(
+    octree: &Octree,
+    ops: Vec<SelectOp>,
+    hits: &[(FilterSpec, Arc<Members>)],
+) -> Result<Members, Error> {
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    let spec = LayerSpec {
+        ops,
+        ..lasso(&WHOLE, IDENTITY)
+    };
+    select(
+        octree,
+        &spec,
+        hits,
+        &source_classes,
+        &|_| true,
+        &cancel,
+        &|_, _| {},
+        &|_, _, _| {},
+    )
+}
+
+#[test]
+fn filter_op_folds_precomputed_hits() {
+    let fixture = octree(&grid(), &[]);
+    let hits = filter_hits(vec![0, 4]);
+    let filter = || LayerKind::Filter(sor());
+    let ran = |ops| indices(&run_with(&fixture.octree, ops, &hits).unwrap(), "r");
+    assert_eq!(ran(vec![SelectOp::Add(filter())]), [0, 4]);
+    assert_eq!(
+        ran(vec![
+            SelectOp::Add(filter()),
+            SelectOp::Subtract(lasso_kind(&CENTRE, IDENTITY)),
+        ]),
+        [0]
+    );
+    assert_eq!(
+        ran(vec![SelectOp::Add(filter()), SelectOp::Invert]),
+        [1, 2, 3, 5, 6, 7, 8]
+    );
+}
+
+#[test]
+fn missing_filter_hits_fail() {
+    let fixture = octree(&grid(), &[]);
+    let ops = vec![SelectOp::Add(LayerKind::Filter(sor()))];
+    assert!(matches!(
+        run_with(&fixture.octree, ops, &[]),
+        Err(Error::Invalid(_))
+    ));
 }

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::prelude::*;
 
+use super::filter::{FilterHits, FilterSpec};
 use super::layer::{ClassIndex, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry, SelectOp};
 use super::members::Members;
 use crate::convert::CancelToken;
@@ -80,10 +81,18 @@ fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
     dot(plane.normal, sub(p, plane.point)).abs() <= plane.tolerance
 }
 
-fn hit(kind: &LayerKind, p: Vec3) -> bool {
+/// A point hits a filter when its node and index are in the filter's members.
+fn in_filter(filters: &FilterHits, filter: &FilterSpec, node: &str, index: u32) -> bool {
+    filters.iter().any(|(spec, members)| {
+        spec == filter && members.get(node).is_some_and(|node| node.contains(index))
+    })
+}
+
+fn hit(kind: &LayerKind, p: Vec3, filters: &FilterHits, node: &str, index: u32) -> bool {
     match kind {
         LayerKind::Lasso(lasso) => in_lasso(lasso, p),
         LayerKind::Plane(plane) => in_plane(plane, p),
+        LayerKind::Filter(filter) => in_filter(filters, filter, node, index),
     }
 }
 
@@ -91,6 +100,8 @@ fn hit(kind: &LayerKind, p: Vec3) -> bool {
 /// effective class, kept by the clip box) that `spec.ops` leave in the set.
 fn select_node(
     spec: &LayerSpec,
+    filters: &FilterHits,
+    node: &str,
     visible: &HashSet<ClassIndex>,
     data: &NodeData,
     classes: &[ClassIndex],
@@ -99,7 +110,7 @@ fn select_node(
         .iter()
         .zip(classes)
         .enumerate()
-        .filter(|&(_, (position, class))| {
+        .filter(|&(index, (position, class))| {
             let p = position.map(f64::from);
             visible.contains(class)
                 && spec.clip.is_none_or(|(min, max, keep_inside)| {
@@ -107,8 +118,10 @@ fn select_node(
                     inside == keep_inside
                 })
                 && spec.ops.iter().fold(false, |selected, op| match op {
-                    SelectOp::Add(kind) => selected || hit(kind, p),
-                    SelectOp::Subtract(kind) => selected && !hit(kind, p),
+                    SelectOp::Add(kind) => selected || hit(kind, p, filters, node, index as u32),
+                    SelectOp::Subtract(kind) => {
+                        selected && !hit(kind, p, filters, node, index as u32)
+                    }
                     SelectOp::Invert => !selected,
                 })
         })
@@ -120,17 +133,29 @@ fn select_node(
 /// skipped and not published. `effective` gives each point's class after
 /// earlier layers; points whose class is not in `spec.visible` are skipped.
 /// Positions, clip box and geometry are all in the cloud's local frame.
+/// `filters` holds the hits of every filter in `spec.ops`.
 /// `publish` receives each node's members as it finishes, with its point
 /// count, and `progress` the points done out of the visited total.
+#[allow(clippy::too_many_arguments)]
 pub fn select(
     octree: &Octree,
     spec: &LayerSpec,
+    filters: &FilterHits,
     effective: &(dyn Fn(&str, &NodeData) -> Vec<ClassIndex> + Sync),
     nodes: &(dyn Fn(&str) -> bool + Sync),
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
     publish: &(dyn Fn(&str, u32, Vec<u32>) + Sync),
 ) -> Result<Members> {
+    for op in &spec.ops {
+        if let SelectOp::Add(LayerKind::Filter(filter))
+        | SelectOp::Subtract(LayerKind::Filter(filter)) = op
+        {
+            if !filters.iter().any(|(known, _)| known == filter) {
+                return Err(Error::Invalid("filter hits missing".to_string()));
+            }
+        }
+    }
     let mut visit: Vec<(String, NodeId, u32)> = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
@@ -153,7 +178,7 @@ pub fn select(
             }
             let data = octree.read_node(*id)?;
             let classes = effective(name, &data);
-            let indices = select_node(spec, &visible, &data, &classes);
+            let indices = select_node(spec, filters, name, &visible, &data, &classes);
             if cancel.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }

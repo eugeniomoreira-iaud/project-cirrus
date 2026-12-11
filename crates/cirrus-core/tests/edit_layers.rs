@@ -1,6 +1,6 @@
 use cirrus_core::edits::{
-    merge_classes, read_layer, write_layer, LassoGeometry, Layer, LayerKind, LayerSpec, Members,
-    NodeMembers, SelectOp,
+    merge_classes, read_layer, write_layer, FilterSpec, LassoGeometry, Layer, LayerKind, LayerSpec,
+    Members, NodeMembers, SelectOp,
 };
 
 fn lasso_layer(id: u64, target: u32, nodes: &[(&str, u32, Vec<u32>)]) -> Layer {
@@ -100,4 +100,28 @@ fn merge_ignores_other_nodes() {
     let layer = lasso_layer(1, 300, &[("r0", 3, vec![0, 1, 2])]);
 
     assert_eq!(merge_classes(&[2, 5, 9], "r1", &[&layer]), [2, 5, 9]);
+}
+
+#[test]
+fn filter_layer_round_trips() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("8.layer");
+    let mut layer = lasso_layer(8, 301, &[("r0", 10, vec![1, 2])]);
+    layer.spec.ops = [
+        FilterSpec::StatisticalOutlier { k: 6, n: 1.0 },
+        FilterSpec::RadiusOutlier {
+            radius: 0.5,
+            min_neighbours: 4,
+        },
+        FilterSpec::SmallCluster {
+            voxel: 0.25,
+            min_points: 50,
+        },
+    ]
+    .into_iter()
+    .map(|filter| SelectOp::Add(LayerKind::Filter(filter)))
+    .collect();
+
+    write_layer(&path, &layer).unwrap();
+    assert_eq!(read_layer(&path).unwrap(), layer);
 }
