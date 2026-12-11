@@ -201,6 +201,9 @@ pub struct CirrusApp {
     after_save: Option<Proceed>,
     /// Set only by `--acceptance-report`.
     acceptance: Option<crate::diagnostics::Acceptance>,
+    /// Set only by `--screenshot`: output path, when to capture, and
+    /// whether the capture was requested.
+    screenshot: Option<(PathBuf, Instant, bool)>,
     performance: Performance,
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
@@ -359,6 +362,7 @@ impl CirrusApp {
             filter_dialog: Default::default(),
             after_save: None,
             acceptance: None,
+            screenshot: None,
             performance,
             dev_log: None,
             edit_tool: EditTool::default(),
@@ -377,6 +381,10 @@ impl CirrusApp {
         options: crate::diagnostics::LaunchOptions,
     ) -> Self {
         let mut app = Self::new(cc);
+        app.screenshot = options.screenshot.map(|path| {
+            let at = Instant::now() + std::time::Duration::from_secs(options.screenshot_after);
+            (path, at, false)
+        });
         if let Some(path) = &options.dev_log {
             match DevLog::create(path) {
                 Ok(log) => app.dev_log = Some(log),
@@ -416,6 +424,45 @@ impl CirrusApp {
             });
         }
         app
+    }
+
+    /// Drives `--screenshot`: keeps frames coming until the capture time,
+    /// asks eframe for the frame, then saves it and closes the window.
+    fn poll_screenshot(&mut self, ctx: &egui::Context) {
+        let Some((path, at, requested)) = &mut self.screenshot else {
+            return;
+        };
+        let image = ctx.input(|input| {
+            input.raw.events.iter().find_map(|event| match event {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(image) = image {
+            let [width, height] = image.size;
+            let bytes: Vec<u8> = image
+                .pixels
+                .iter()
+                .flat_map(|pixel| pixel.to_array())
+                .collect();
+            if let Err(error) = image::save_buffer(
+                &*path,
+                &bytes,
+                width as u32,
+                height as u32,
+                image::ExtendedColorType::Rgba8,
+            ) {
+                eprintln!("Screenshot {} failed: {error}", path.display());
+                std::process::exit(1);
+            }
+            // A capture run skips the close protocol: an opened cloud marks
+            // the scene unsaved, and its prompt would block a normal close.
+            std::process::exit(0);
+        } else if !*requested && Instant::now() >= *at {
+            *requested = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+        ctx.request_repaint();
     }
 
     fn start_picker(&mut self, ctx: &egui::Context, kind: DialogKind) {
@@ -1646,6 +1693,7 @@ impl CirrusApp {
 impl eframe::App for CirrusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_begin = Instant::now();
+        self.poll_screenshot(ctx);
         if let Some(acceptance) = &mut self.acceptance {
             acceptance.begin_frame(Instant::now(), &mut self.scene.camera);
         }

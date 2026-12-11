@@ -21,14 +21,17 @@ fn main() {
             std::process::exit(error.exit_code());
         }
     };
+    let mut viewport = eframe::egui::ViewportBuilder::default();
+    if launch.screenshot.is_some() {
+        // A fixed, realistic window so captures compare across runs.
+        viewport = viewport.with_inner_size([1600.0, 1000.0]);
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Cirrus")
-            .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
-                    .expect("bundled icon is a valid PNG"),
-            ),
+        viewport: viewport.with_title("Cirrus").with_icon(
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
+                .expect("bundled icon is a valid PNG"),
+        ),
         ..Default::default()
     };
     if let Err(error) = eframe::run_native(

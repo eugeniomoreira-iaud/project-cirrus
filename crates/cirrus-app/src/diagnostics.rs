@@ -55,6 +55,12 @@ pub struct LaunchOptions {
     /// Developer mode: record events and per-frame timings as JSON Lines here.
     #[arg(long)]
     pub dev_log: Option<PathBuf>,
+    /// Save the window as a PNG here after `--screenshot-after` seconds,
+    /// then quit. Used to check the real GPU-rendered app.
+    #[arg(long)]
+    pub screenshot: Option<PathBuf>,
+    #[arg(long, default_value_t = 8, requires = "screenshot")]
+    pub screenshot_after: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

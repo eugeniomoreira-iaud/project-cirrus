@@ -771,6 +771,7 @@ dependencies = [
  "egui_kittest",
  "env_logger",
  "glam",
+ "image",
  "metal",
  "pollster",
  "rfd",

@@ -12,6 +12,7 @@ eframe.workspace = true
 egui-phosphor = "0.11"
 env_logger.workspace = true
 glam.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 rfd.workspace = true
 serde.workspace = true
 serde_json = { version = "1", features = ["float_roundtrip"] }
