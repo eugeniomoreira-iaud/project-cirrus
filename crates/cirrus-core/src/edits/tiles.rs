@@ -12,7 +12,8 @@ use crate::{Aabb, Error, NodeData, NodeId, Octree, Result};
 pub const TILE_POINTS: u64 = 4_000_000;
 
 /// A cell of the partition, in global coordinates. Half-open `[min, max)`
-/// except on the cloud's outer faces, which are closed.
+/// except on the cloud's outer faces, which are unbounded (quantised points may
+/// fall just outside the cube).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tile {
     pub bbox: Aabb,
