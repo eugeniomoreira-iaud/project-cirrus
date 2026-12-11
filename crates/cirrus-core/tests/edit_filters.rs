@@ -325,6 +325,73 @@ fn huge_parameters_finish() {
 }
 
 #[test]
+fn clamped_margin_covers_a_split_cloud() {
+    // A big cloud with a 3-point and a 60-point island far away: M * v * sqrt 3
+    // exceeds the cloud, so every tile's region is clamped to all of it.
+    let mut points = random_cloud(11_000, 23, Aabb::new([0.0; 3], [5.0, 20.0, 20.0]));
+    points.extend(random_cloud(
+        3,
+        71,
+        Aabb::new([19.0, 10.0, 10.0], [19.5, 10.5, 10.5]),
+    ));
+    points.extend(random_cloud(
+        60,
+        72,
+        Aabb::new([19.0, 1.0, 1.0], [19.5, 1.5, 1.5]),
+    ));
+    let (_dir, octree) = fixture(&points, 4.0);
+    assert!(tiles(&octree, 100).unwrap().len() >= 8);
+    let voxel = octree.metadata().cube_edge() / 8.0;
+    let spec = FilterSpec::SmallCluster {
+        voxel,
+        min_points: 50,
+    };
+    assert!(50.0 * voxel * 3f64.sqrt() > octree.metadata().cube_edge());
+    let expected = brute_clusters(&everything(&octree), voxel, 50);
+    assert!(!expected.is_empty() && expected.len() < 100);
+    assert_eq!(filter(&octree, &spec, 100), expected);
+}
+
+#[test]
+fn hidden_points_do_not_bridge_clusters() {
+    // Two 3-point groups, one voxel apart with a hidden point between: bridged
+    // they hold 7 points (M = 5), apart they are both small.
+    let point = |x: f64, y: f64, intensity: u16| TestPoint {
+        xyz: [x, y, 10.0],
+        intensity,
+        ..random_cloud(1, 81, cube(1.0))[0]
+    };
+    let mut points = Vec::new();
+    for i in 0..3 {
+        let d = 0.05 * i as f64;
+        points.push(point(10.3 + d, 10.0 + d, 1));
+        points.push(point(12.4 + d, 10.0 + d, 1));
+    }
+    points.push(point(11.35, 10.0, 0));
+    let (_dir, octree) = fixture(&points, 4.0);
+    let spec = FilterSpec::SmallCluster {
+        voxel: 1.0,
+        min_points: 5,
+    };
+    let seen = |hide: bool| {
+        move |_: &str, data: &cirrus_core::NodeData| -> Vec<bool> {
+            data.intensity
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|&i| i != 0 || !hide)
+                .collect()
+        }
+    };
+    let run = |keep| keys(&run_filter(&octree, &spec, &keep, 100, &cancel(), &|_, _| {}).unwrap());
+    assert!(
+        run(seen(false)).is_empty(),
+        "bridge does not join the groups"
+    );
+    assert_eq!(run(seen(true)).len(), 6);
+}
+
+#[test]
 fn results_do_not_depend_on_tile_size() {
     // Over 10 000 points, so the root splits and tile faces cut the cloud;
     // three outliers far from it need a grown SOR margin.

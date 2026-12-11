@@ -264,6 +264,9 @@ fn cluster_tile(
         eligible,
         cancel,
     )?;
+    if !points.iter().any(|p| p.owned) {
+        return Ok((Hits::new(), 0));
+    }
     let mut ids = HashMap::<[i64; 3], usize>::new();
     let mut parent = Vec::<usize>::new();
     let mut count = Vec::<u64>::new();
@@ -290,7 +293,8 @@ fn cluster_tile(
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        for d in 0..27i64 {
+        // The 13 forward offsets: each adjacent pair is visited once.
+        for d in 14..27i64 {
             let n = [
                 c[0].saturating_add(d % 3 - 1),
                 c[1].saturating_add(d / 3 % 3 - 1),
