@@ -117,6 +117,9 @@ Column values:
 | D-097 | 05 | Curl, Type (design-system section 14) | Dialog titles are Inter SemiBold 14, not Roboto Slab. | The Type panel lists "board and dialog titles" in Roboto Slab 700. | design error | | |
 | D-098 | 05 | Curl, Parameters (design-system section 14) | The Points column is the target N (520, 330, 170) and "rows" for the row layouts. | The table shows the drawn count, loose points included. | design error | | |
 | D-099 | 05 | Curl, Colour; Icons, Colour roles (design-system sections 2 and 14) | Point blue fills the focus ring, progress fill and handles. The primary button uses ACCENT_TEXT; the active tool is a SELECTED fill with an ACCENT_TEXT icon. | Both panels list Point blue for the active tool, the primary button or action, and focus. | design error | | |
+| D-100 | 05 | Tools, Measure; States, Measure and inspect (design-system section 9) | The highlighted measure (selected in the Measures list) is drawn in `SKY`; other measures stay `MEASURE`. | Both boards draw every measure line in `MEASURE`, including the highlighted #3. | design error | | |
+| D-101 | 05 | States, Missing source and stale cache (design-system section 11) | The stale-cache banner is a warning banner: `WARNING` text and icon on `WARNING_FILL`. | The board fills it with `ERROR_FILL` and sets the text in `INK`. | design error | | |
+| D-102 | 05 | States, Toasts (design-system section 11) | The error toast sets `ERROR` text and icon on `ERROR_FILL`. | The board shows a white card with only the icon in `ERROR`. | design error | | |
 
 ## Plan 03 rulings
 
@@ -178,6 +181,9 @@ Curl: applied D-016; already on board none; new rows D-097, D-098, D-099 (also I
 Workspace: applied D-055, D-056, D-045, D-069, D-070, D-076; already on board D-049; new rows none; artifact version 1797031216-c524. Also dropped the extra divider before Register (section 6 row C, last group).
 Menus: applied D-035, D-091, D-095; already on board D-090 menu-only keys (Quit Ctrl Q, Select all Ctrl A); new rows none; artifact version 1797031222-31c7. D-090: the board has no keyboard sheet, so the Help menu note says the sheet lists every keyed command. Also matched section 7 item padding 6 x 10.
 Selection: applied D-061, D-077; already on board none; new rows none; artifact version 1797031236-465a. Also dropped the extra divider before Register.
+Tools: applied D-074; already on board none; new rows D-100; artifact version 1797031436-ca6b. D-075, D-069, D-070, D-076: no element on the board (the Inspect card is on States, the view cube and bar are not shown). Also matched section 12 (compact status line).
+Dialogs: applied D-081, D-082, D-092; already on board none; new rows none; artifact version 1797031446-11dd. D-092: the board shows both variants (with a selection, from the class list).
+States: applied D-075, D-086, D-093; already on board D-074 (measure label); new rows D-100 (also Tools), D-101, D-102; artifact version 1797031452-8833. Also set the Performance popover link to "Open Preferences" (sections 11 and 12, D-017).
 
 ## Owner real-app checklist
 
