@@ -68,4 +68,4 @@ File: [04-dialogs-states.md](04-dialogs-states.md)
 | 5 | Error toast and missing-source banner | done | `e2c0965` |
 | 6 | Command palette and keyboard sheet | done | `bb0e622` |
 | 7 | Check | done | `cc21c96` |
-| 8 | Checkpoint | done | |
+| 8 | Checkpoint | done | `7dc2187` |
