@@ -46,7 +46,7 @@ File: [03-viewport-tools.md](03-viewport-tools.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Viewport background and the capture flag | done | `1fd997b` |
-| 2 | Pending selection bar and class rows | done | |
+| 2 | Pending selection bar and class rows | done | `40d3b82` |
 | 3 | View bar and Display popover | pending | |
 | 4 | Lasso and Plane | pending | |
 | 5 | Transform and Clip box | pending | |
