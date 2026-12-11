@@ -66,6 +66,15 @@ fn suggestion(name: &str, classes: &ClassTable) -> Result<(u8, [u8; 3]), String>
     suggest_class(name, classes).ok_or_else(|| "No free class codes (64\u{2013}255).".to_owned())
 }
 
+/// The form's error when `name` repeats a class of code 0-255, ignoring case.
+fn duplicate_name(name: &str, classes: &ClassTable) -> Option<String> {
+    let name = name.trim().to_lowercase();
+    classes
+        .entries()
+        .find(|entry| entry.index < FIRST_DELETION_INDEX && entry.name.to_lowercase() == name)
+        .map(|entry| format!("{} already exists (code {}).", entry.name, entry.index))
+}
+
 /// An eye or export toggle; `None` draws the mixed state of a group row.
 fn toggle(
     ui: &mut egui::Ui,
@@ -226,10 +235,12 @@ impl CirrusApp {
                 }
             }
         });
-        let taken = classes
-            .clone()
-            .add_class(form.name.trim(), form.code, form.color)
-            .err();
+        let taken = duplicate_name(&form.name, classes).or_else(|| {
+            classes
+                .clone()
+                .add_class(form.name.trim(), form.code, form.color)
+                .err()
+        });
         ui.horizontal(|ui| {
             let code = ui.add(egui::DragValue::new(&mut form.code).range(0..=255));
             let color = ui.color_edit_button_srgb(&mut form.color);
@@ -495,6 +506,19 @@ mod tests {
             suggestion("", &classes),
             Err("No free class codes (64\u{2013}255).".to_owned())
         );
+    }
+
+    #[test]
+    fn duplicate_name_is_refused() {
+        let mut classes = ClassTable::from_entries([entry(256, true)]);
+        classes.register_histogram(&[0, 0, 1]);
+        assert_eq!(
+            duplicate_name(" ground ", &classes),
+            Some("Ground already exists (code 2).".to_owned())
+        );
+        assert_eq!(duplicate_name("Facade", &classes), None);
+        // Deletion classes are not user names.
+        assert_eq!(duplicate_name("256", &classes), None);
     }
 
     #[test]

@@ -265,7 +265,7 @@ pub enum EditEvent {
     },
 }
 
-/// One pass of a job: over the loaded nodes, or over every other node.
+/// One pass of a job: over the loaded nodes, or over the whole cloud.
 #[derive(Clone)]
 struct Pass {
     serial: u64,
@@ -275,6 +275,9 @@ struct Pass {
     spec: LayerSpec,
     loaded: Arc<HashSet<String>>,
     cancel: CancelToken,
+    /// Set when the pass over the whole cloud starts; the pass over the
+    /// loaded nodes publishes nothing after, as its view may be older.
+    rest_started: Arc<AtomicBool>,
 }
 
 /// A submitted job; its two passes share its serial and cancel token.
@@ -288,8 +291,9 @@ struct Live {
 }
 
 /// Selection jobs. Each runs its pass over the loaded nodes at once on its
-/// own thread; its pass over every other node waits, first in first out,
-/// behind earlier jobs, one running at a time. Job IDs are layer IDs.
+/// own thread, an early highlight that may miss earlier jobs' members; its
+/// pass over every node, which settles the result, waits, first in first
+/// out, behind earlier jobs, one running at a time. Job IDs are layer IDs.
 pub struct EditJobs {
     live: HashMap<u64, Live>,
     queue: VecDeque<Pass>,
@@ -349,6 +353,7 @@ impl EditJobs {
             spec,
             loaded: Arc::new(loaded.into_iter().collect()),
             cancel: Arc::clone(&cancel),
+            rest_started: Arc::default(),
         };
         self.live.insert(
             id,
@@ -495,7 +500,11 @@ impl EditJobs {
                     spec,
                     loaded,
                     cancel,
+                    rest_started,
                 } = pass;
+                if rest {
+                    rest_started.store(true, Ordering::Release);
+                }
                 let id = spec.id;
                 let send = |event| {
                     let _ = sender.send((serial, rest, event));
@@ -508,14 +517,22 @@ impl EditJobs {
                     &octree,
                     &spec,
                     &effective,
-                    &|name| loaded.contains(name) != rest,
+                    &|name| rest || loaded.contains(name),
                     &cancel,
-                    &|done, total| send(EditEvent::Progress { id, done, total }),
+                    // Only the pass over every node knows the job's total.
+                    &|done, total| {
+                        if rest {
+                            send(EditEvent::Progress { id, done, total });
+                        }
+                    },
                     &|node, points, indices| {
                         // Checked under the stack's lock, so a cancelled pass
-                        // never overwrites the pass that replaced it.
+                        // never overwrites the pass that replaced it, nor the
+                        // loaded pass the pass over every node.
                         stack.update(id, |layer| {
-                            if !cancel.load(Ordering::Acquire) {
+                            if !cancel.load(Ordering::Acquire)
+                                && (rest || !rest_started.load(Ordering::Acquire))
+                            {
                                 layer.members.insert(node, points, indices);
                             }
                         });
@@ -717,6 +734,48 @@ mod tests {
         assert!(events.contains(&EditEvent::Finished { id: first.id }));
         assert!(!jobs.is_busy());
         assert!(scene.edits.layers().iter().all(|edit| edit.layer.complete));
+    }
+
+    #[test]
+    fn rest_pass_corrects_the_loaded_pass() {
+        let (_directory, octree) = octree(8);
+        let mut scene = two_cloud_scene();
+        let first = scene.select(KEY, plane(), true).unwrap();
+        scene.commit_selection(None);
+        let second = scene.select(KEY, plane(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        let hold = Arc::clone(&jobs.hold);
+        let held = hold.write().unwrap();
+        // As after reopening: the first job has no loaded pass.
+        jobs.submit(&scene.edits, 1, octree.clone(), first.clone(), Vec::new());
+        jobs.submit(
+            &scene.edits,
+            1,
+            octree,
+            second.clone(),
+            vec!["r3".to_owned()],
+        );
+
+        let mut events = Vec::new();
+        let r3 = EditEvent::Node {
+            id: second.id,
+            name: "r3".to_owned(),
+        };
+        poll_until(&mut jobs, &mut events, r3);
+        // The loaded pass saw the first layer empty and took r3's point.
+        assert!(scene.edits.node_names(second.id).contains(&"r3".to_owned()));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, EditEvent::Progress { id, .. } if *id == second.id)));
+        drop(held);
+        poll_until(
+            &mut jobs,
+            &mut events,
+            EditEvent::Finished { id: second.id },
+        );
+        // The first layer deleted it, so the selection must not keep it.
+        assert!(!scene.edits.node_names(second.id).contains(&"r3".to_owned()));
+        assert!(scene.edits.node_names(first.id).contains(&"r3".to_owned()));
     }
 
     #[test]

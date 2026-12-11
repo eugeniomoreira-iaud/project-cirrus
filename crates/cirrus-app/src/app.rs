@@ -691,13 +691,21 @@ impl CirrusApp {
                     }
                 }
                 EditEvent::Failed { id, message } => {
-                    self.scene.drop_edit(id);
+                    self.drop_edit(id);
                     self.transient_error = Some(format!("The edit failed: {message}"));
                 }
-                EditEvent::Cancelled { id } => self.scene.drop_edit(id),
+                EditEvent::Cancelled { id } => self.drop_edit(id),
             }
         }
         self.apply_reloads();
+    }
+
+    /// Drops a failed or cancelled job's layer; a pending selection above a
+    /// dropped committed layer must not keep the points it changed. A
+    /// dropped selection leaves nothing to refresh.
+    fn drop_edit(&mut self, id: u64) {
+        self.scene.drop_edit(id);
+        self.refresh_pending();
     }
 
     /// Reloads the loaded nodes whose classes changed.

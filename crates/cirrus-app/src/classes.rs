@@ -103,7 +103,7 @@ pub fn las_class_name(code: u8) -> String {
 
 fn default_color(code: u8) -> [u8; 3] {
     match code {
-        1 => GREY,
+        0 | 1 => GREY,
         2 => [176, 132, 84],
         3 => [140, 214, 106],
         4 => [72, 180, 72],

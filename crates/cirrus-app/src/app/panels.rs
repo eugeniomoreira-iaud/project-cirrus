@@ -141,7 +141,14 @@ impl CirrusApp {
             self.commit_pending(None);
         }
         if pressed(Modifiers::NONE, Key::Enter) && self.scene.selection.is_some() {
-            match self.edit_tool.last_class {
+            // A scene replace or a class removal can leave it without an entry.
+            let class = self.edit_tool.last_class.filter(|class| {
+                self.scene
+                    .classes
+                    .entries()
+                    .any(|entry| entry.index == *class)
+            });
+            match class {
                 Some(class) => self.commit_pending(Some(class)),
                 None => {
                     self.edit_tool.message = Some("Assign a class once to use Enter.".to_owned())
@@ -837,7 +844,14 @@ impl CirrusApp {
             if let Some(fraction) = self.jobs.values().next().and_then(|job| job.fraction) {
                 ui.add(egui::ProgressBar::new(fraction).desired_width(160.0));
             }
-            if let Some((id, done, total)) = self.edit_tool.progress {
+            // While a selection is pending only its own job shows, so Cancel
+            // never drops a committed edit meant as "stop refining".
+            let shown = self.edit_tool.progress.filter(|(id, ..)| {
+                self.scene
+                    .selection
+                    .is_none_or(|selection| selection == *id)
+            });
+            if let Some((id, done, total)) = shown {
                 ui.add(
                     egui::ProgressBar::new(done as f32 / total.max(1) as f32).desired_width(160.0),
                 );
