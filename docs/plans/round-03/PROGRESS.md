@@ -50,5 +50,5 @@ File: [03b-adaptive-memory.md](03b-adaptive-memory.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Memory probe | todo | |
+| 1 | Memory probe | done | f637ead |
 | 2 | Limits and Auto tier from memory | todo | |
