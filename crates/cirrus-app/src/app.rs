@@ -2407,6 +2407,12 @@ mod tests {
         let before = app.scene.history.undo_len();
         app.run_command(&ctx, Command::DeleteSelection);
         assert_eq!(app.scene.history.undo_len(), before);
+        // Panics on `expect("checked")` if the guard is missing.
+        for command in [Command::ResetTransform, Command::ResetClip] {
+            assert!(app.command_state(command).is_err());
+            app.run_command(&ctx, command);
+        }
+        assert_eq!(app.scene.history.undo_len(), before);
     }
 
     #[test]
