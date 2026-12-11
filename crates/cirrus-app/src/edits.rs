@@ -529,17 +529,23 @@ impl EditJobs {
                         // Checked under the stack's lock, so a cancelled pass
                         // never overwrites the pass that replaced it, nor the
                         // loaded pass the pass over every node.
+                        // Only a changed node is reloaded: a reload evicts
+                        // the node from the renderer, and a pass visits
+                        // every node.
+                        let mut changed = false;
                         stack.update(id, |layer| {
                             if !cancel.load(Ordering::Acquire)
                                 && (rest || !rest_started.load(Ordering::Acquire))
                             {
-                                layer.members.insert(node, points, indices);
+                                changed = layer.members.insert(node, points, indices);
                             }
                         });
-                        send(EditEvent::Node {
-                            id,
-                            name: node.to_owned(),
-                        });
+                        if changed {
+                            send(EditEvent::Node {
+                                id,
+                                name: node.to_owned(),
+                            });
+                        }
                     },
                 );
                 send(match result {
@@ -618,9 +624,9 @@ mod tests {
     fn select_then_delete_is_one_undo_step() {
         let mut scene = two_cloud_scene();
         let spec = scene.select(KEY, plane(), true).unwrap();
-        scene
-            .edits
-            .update(spec.id, |layer| layer.members.insert("r", 3, vec![1]));
+        scene.edits.update(spec.id, |layer| {
+            layer.members.insert("r", 3, vec![1]);
+        });
         assert_eq!(scene.commit_selection(None), Some(spec.id));
         assert_eq!(scene.selection, None);
         let entry = scene.classes.entries().find(|e| e.index == 256).unwrap();
@@ -640,9 +646,9 @@ mod tests {
     fn assign_drops_the_temporary_class() {
         let mut scene = two_cloud_scene();
         let spec = scene.select(KEY, plane(), true).unwrap();
-        scene
-            .edits
-            .update(spec.id, |layer| layer.members.insert("r", 3, vec![1]));
+        scene.edits.update(spec.id, |layer| {
+            layer.members.insert("r", 3, vec![1]);
+        });
         scene.commit_selection(Some(6));
         assert!(scene.classes.entries().all(|entry| entry.index < 256));
         assert_eq!(scene.edits.effective(1, "r", &[2, 2, 2]), [2, 6, 2]);
@@ -672,6 +678,35 @@ mod tests {
             .any(|entry| entry.index == spec.target && entry.highlight));
         // The inverted plane leaves the one point unselected.
         assert_eq!(scene.edits.effective(1, "r", &[0]), [0]);
+    }
+
+    #[test]
+    fn unchanged_nodes_are_not_reloaded() {
+        let (_directory, octree) = octree(0);
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, plane(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        let loaded = vec!["r".to_owned()];
+        jobs.submit(
+            &scene.edits,
+            1,
+            octree.clone(),
+            spec.clone(),
+            loaded.clone(),
+        );
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, EditEvent::Node { .. })));
+
+        // The same selection again changes no node, so nothing reloads.
+        jobs.restart(&scene.edits, 1, octree, spec.clone(), loaded);
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, EditEvent::Node { .. })));
     }
 
     #[test]

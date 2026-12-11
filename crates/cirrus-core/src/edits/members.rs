@@ -58,14 +58,14 @@ impl Members {
     /// Records `indices` (any order, duplicates allowed) of node `node`, which
     /// holds `node_points` points, replacing what the node had. A bitmap is
     /// kept when it is smaller than the list: `count * 4 > ceil(points / 8)`.
-    /// Indices at or past `node_points` are dropped.
-    pub fn insert(&mut self, node: &str, node_points: u32, mut indices: Vec<u32>) {
+    /// Indices at or past `node_points` are dropped. Returns whether the
+    /// node's members changed.
+    pub fn insert(&mut self, node: &str, node_points: u32, mut indices: Vec<u32>) -> bool {
         indices.retain(|&index| index < node_points);
         indices.sort_unstable();
         indices.dedup();
         if indices.is_empty() {
-            self.nodes.remove(node);
-            return;
+            return self.nodes.remove(node).is_some();
         }
         let count = indices.len() as u32;
         let bitmap_bytes = node_points.div_ceil(8) as usize;
@@ -78,14 +78,16 @@ impl Members {
         } else {
             Stored::List(indices)
         };
-        self.nodes.insert(
-            node.to_owned(),
-            NodeEntry {
-                points: node_points,
-                count,
-                stored,
-            },
-        );
+        let entry = NodeEntry {
+            points: node_points,
+            count,
+            stored,
+        };
+        if self.nodes.get(node) == Some(&entry) {
+            return false;
+        }
+        self.nodes.insert(node.to_owned(), entry);
+        true
     }
 
     pub fn get(&self, node: &str) -> Option<NodeMembers<'_>> {
