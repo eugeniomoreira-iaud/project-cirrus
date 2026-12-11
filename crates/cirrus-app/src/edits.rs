@@ -75,6 +75,30 @@ impl EditStack {
         self.read().clone()
     }
 
+    /// Active deletion edits as (layer ID, class index, member count),
+    /// oldest first.
+    pub fn deletions(&self) -> Vec<(u64, u32, u64)> {
+        self.read()
+            .iter()
+            .filter(|edit| edit.state == LayerState::Active && edit.layer.spec.target >= 256)
+            .map(|edit| {
+                (
+                    edit.layer.spec.id,
+                    edit.layer.spec.target,
+                    edit.layer.members.point_count(),
+                )
+            })
+            .collect()
+    }
+
+    /// The class index each layer targets.
+    pub fn targets(&self) -> Vec<u32> {
+        self.read()
+            .iter()
+            .map(|edit| edit.layer.spec.target)
+            .collect()
+    }
+
     pub fn next_id(&self) -> u64 {
         self.read()
             .iter()

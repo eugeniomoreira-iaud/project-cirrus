@@ -11,7 +11,6 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
-use crate::classes::{suggest_class, ClassTable};
 use crate::performance::{Choice, Performance, Tier};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
@@ -554,7 +553,6 @@ impl CirrusApp {
         let las_source = rebuilds_from_las(&cloud.metadata.sources);
 
         let mut color = cloud.view.color;
-        let mut classes = self.scene.classes.clone();
         let mut point_size = cloud.view.point_size;
         let mut size_changed = false;
         egui::CollapsingHeader::new("Display")
@@ -574,7 +572,6 @@ impl CirrusApp {
                 edl_controls(ui, &mut self.edl);
                 performance_controls(ui, &mut self.performance);
             });
-        egui::CollapsingHeader::new("Classes").show(ui, |ui| classes_controls(ui, &mut classes));
 
         let speed = cloud.metadata.spacing.max(1e-3);
         let mut transform = cloud.view.transform;
@@ -672,10 +669,6 @@ impl CirrusApp {
             };
         });
         let color_changed = color != cloud.view.color;
-        if classes != self.scene.classes {
-            self.scene.classes = classes;
-            self.scene.mark_dirty();
-        }
         self.measurements_section(ui, open_measure);
         self.conversion_section(ui);
 
@@ -1029,77 +1022,6 @@ fn color_choices(
             "No classification in this cloud."
         });
     }
-}
-
-/// One row per class, then the add-class form; edits land in `classes`.
-fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
-    let draft_id = ui.id().with("class_draft");
-    // None while the add-class form is closed.
-    let mut draft: Option<(String, [u8; 3])> = ui
-        .data_mut(|data| data.get_temp::<Option<(String, [u8; 3])>>(draft_id))
-        .flatten();
-    let codes: Vec<u32> = classes.entries().map(|entry| entry.index).collect();
-    let mut deleted_heading = false;
-    for code in codes {
-        if code >= 256 && !deleted_heading {
-            ui.strong("Deleted");
-            deleted_heading = true;
-        }
-        let Some(entry) = classes.entry_mut(code) else {
-            continue;
-        };
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut entry.visible, "").on_hover_text("Visible");
-            ui.color_edit_button_srgb(&mut entry.color);
-            ui.label(entry.code.map_or("—".to_owned(), |code| code.to_string()));
-            if entry.user {
-                ui.add(egui::TextEdit::singleline(&mut entry.name).desired_width(90.0));
-            } else {
-                ui.label(&entry.name);
-            }
-            ui.checkbox(&mut entry.export, "").on_hover_text("Export");
-        });
-    }
-    let full = classes
-        .entries()
-        .filter(|entry| (64..256).contains(&entry.index))
-        .count()
-        == 192;
-    if full {
-        ui.small("No free class codes (64\u{2013}255).");
-    } else if let Some((name, color)) = &mut draft {
-        let mut done = None;
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(name)
-                    .hint_text("Name")
-                    .desired_width(90.0),
-            );
-            ui.color_edit_button_srgb(color);
-            if ui
-                .add_enabled(!name.trim().is_empty(), egui::Button::new("Add"))
-                .clicked()
-            {
-                done = Some(true);
-            }
-            if ui.button("Cancel").clicked() {
-                done = Some(false);
-            }
-        });
-        match done {
-            Some(true) => {
-                if let Some((code, _)) = suggest_class(name, classes) {
-                    let _ = classes.add_class(name.trim(), code, *color);
-                }
-                draft = None;
-            }
-            Some(false) => draft = None,
-            None => {}
-        }
-    } else if ui.button("+ Add class").clicked() {
-        draft = Some((String::new(), [200, 200, 200]));
-    }
-    ui.data_mut(|data| data.insert_temp(draft_id, draft));
 }
 
 /// Three numeric fields on one row. Returns whether a value changed and

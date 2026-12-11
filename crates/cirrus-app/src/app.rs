@@ -24,6 +24,7 @@ use crate::scene_file::{
     SceneFileV1,
 };
 
+mod class_tree;
 mod panels;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
@@ -181,6 +182,7 @@ pub struct CirrusApp {
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
     edit_tool: EditTool,
+    class_form: Option<class_tree::ClassForm>,
     edit_jobs: EditJobs,
     /// Readers of the open clouds, for selection jobs.
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
@@ -328,6 +330,7 @@ impl CirrusApp {
             performance,
             dev_log: None,
             edit_tool: EditTool::default(),
+            class_form: None,
             edit_jobs: {
                 let repaint = cc.egui_ctx.clone();
                 EditJobs::new(move || repaint.request_repaint())
@@ -1515,7 +1518,10 @@ impl eframe::App for CirrusApp {
         egui::SidePanel::left("scene")
             .default_width(200.0)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.scene_panel(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.scene_panel(ui);
+                    self.class_tree(ui);
+                });
             });
         egui::SidePanel::right("properties")
             .default_width(260.0)

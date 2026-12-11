@@ -8,7 +8,7 @@ use cirrus_render::ClassStyle;
 const FIRST_USER_CODE: u8 = 64;
 const GREY: [u8; 3] = [170; 3];
 /// First class index past the LAS codes, where deletion classes start.
-const FIRST_DELETION_INDEX: u32 = 256;
+pub(crate) const FIRST_DELETION_INDEX: u32 = 256;
 /// Colors for source codes without a dedicated one, picked by code.
 const FALLBACK_COLORS: [[u8; 3]; 6] = [
     [230, 159, 0],
