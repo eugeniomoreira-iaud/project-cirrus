@@ -26,6 +26,7 @@ use crate::scene_file::{
 };
 
 mod class_tree;
+mod filter_dialog;
 mod panels;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
@@ -195,6 +196,7 @@ pub struct CirrusApp {
     /// Open job to the saved cloud ID it reopens or relinks.
     scene_opens: HashMap<u64, u64>,
     unsaved_prompt: Option<Proceed>,
+    filter_dialog: filter_dialog::FilterDialog,
     /// What to continue with once the running save succeeds.
     after_save: Option<Proceed>,
     /// Set only by `--acceptance-report`.
@@ -354,6 +356,7 @@ impl CirrusApp {
             scene_queue: VecDeque::new(),
             scene_opens: HashMap::new(),
             unsaved_prompt: None,
+            filter_dialog: Default::default(),
             after_save: None,
             acceptance: None,
             performance,
@@ -896,6 +899,7 @@ impl CirrusApp {
             .unwrap_or_default();
         self.edit_jobs
             .restart(&self.scene.edits, id, octree, spec, loaded);
+        self.edit_tool.progress = None;
     }
 
     /// Clears the selection when the selected cloud changed and restarts its
@@ -1073,6 +1077,10 @@ impl CirrusApp {
             Some((job, done, total)) if job == id => done * 100 / total.max(1),
             _ => 0,
         };
+        let (_, spec) = self.scene.edits.spec(id)?;
+        if !crate::edits::filter_specs(&spec).is_empty() {
+            return Some(format!("Filtering — {percent} %"));
+        }
         Some(format!("≥ {count} selected — refining {percent} %"))
     }
 
@@ -1692,6 +1700,7 @@ impl eframe::App for CirrusApp {
                 egui::ScrollArea::vertical().show(ui, |ui| self.properties_panel(ui));
             });
         self.unsaved_dialog(ctx);
+        self.filter_dialogs(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
             if measuring {

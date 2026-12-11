@@ -597,6 +597,8 @@ impl Scene {
                     .ops
                     .iter()
                     .map(|op| match op {
+                        SelectOp::Add(LayerKind::Filter(filter))
+                        | SelectOp::Subtract(LayerKind::Filter(filter)) => filter.name(),
                         SelectOp::Add(LayerKind::Lasso(_))
                         | SelectOp::Subtract(LayerKind::Lasso(_)) => "Lasso",
                         SelectOp::Add(LayerKind::Plane(_))

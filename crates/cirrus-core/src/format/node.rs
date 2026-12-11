@@ -48,6 +48,19 @@ impl Aabb {
         (0..3).all(|i| p[i] >= self.min[i] && p[i] <= self.max[i])
     }
 
+    /// The boxes overlap or touch.
+    pub fn intersects(&self, other: &Aabb) -> bool {
+        (0..3).all(|i| self.min[i] <= other.max[i] && other.min[i] <= self.max[i])
+    }
+
+    /// Grown by `margin` on every side.
+    pub fn expanded(&self, margin: f64) -> Aabb {
+        Aabb {
+            min: self.min.map(|v| v - margin),
+            max: self.max.map(|v| v + margin),
+        }
+    }
+
     /// Box of child `index`, using Potree's `createChildAABB` bit order:
     /// bit2 = x, bit1 = y, bit0 = z; a set bit selects the upper half of that axis.
     pub fn child(&self, index: u8) -> Aabb {

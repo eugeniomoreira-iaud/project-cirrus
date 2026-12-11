@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::prelude::*;
 
+use super::filter::{FilterHits, FilterSpec};
 use super::layer::{ClassIndex, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry, SelectOp};
-use super::members::Members;
+use super::members::{Members, NodeMembers};
 use crate::convert::CancelToken;
 use crate::{Error, NodeData, NodeId, Octree, Result};
 
@@ -80,35 +81,63 @@ fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
     dot(plane.normal, sub(p, plane.point)).abs() <= plane.tolerance
 }
 
-fn hit(kind: &LayerKind, p: Vec3) -> bool {
+/// Each filter's members in one node, looked up once per node.
+type NodeHits<'a> = [(&'a FilterSpec, Option<NodeMembers<'a>>)];
+
+/// A point hits a filter when its index is in the filter's node members.
+fn in_filter(hits: &NodeHits, filter: &FilterSpec, index: u32) -> bool {
+    hits.iter().any(|(spec, members)| {
+        *spec == filter && members.is_some_and(|members| members.contains(index))
+    })
+}
+
+fn hit(kind: &LayerKind, p: Vec3, hits: &NodeHits, index: u32) -> bool {
     match kind {
         LayerKind::Lasso(lasso) => in_lasso(lasso, p),
         LayerKind::Plane(plane) => in_plane(plane, p),
+        LayerKind::Filter(filter) => in_filter(hits, filter, index),
     }
+}
+
+/// Whether a point takes part in a selection or filter: its effective class
+/// is visible and the clip box keeps it.
+pub fn eligible(
+    visible: &HashSet<ClassIndex>,
+    clip: Option<([f64; 3], [f64; 3], bool)>,
+    p: [f64; 3],
+    class: ClassIndex,
+) -> bool {
+    visible.contains(&class)
+        && clip.is_none_or(|(min, max, keep_inside)| {
+            let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
+            inside == keep_inside
+        })
 }
 
 /// Indices of `data`'s points that `spec` selects: eligible points (visible
 /// effective class, kept by the clip box) that `spec.ops` leave in the set.
 fn select_node(
     spec: &LayerSpec,
+    filters: &FilterHits,
+    node: &str,
     visible: &HashSet<ClassIndex>,
     data: &NodeData,
     classes: &[ClassIndex],
 ) -> Vec<u32> {
+    let hits = filters
+        .iter()
+        .map(|(spec, members)| (spec, members.get(node)))
+        .collect::<Vec<_>>();
     data.positions
         .iter()
         .zip(classes)
         .enumerate()
-        .filter(|&(_, (position, class))| {
+        .filter(|&(index, (position, class))| {
             let p = position.map(f64::from);
-            visible.contains(class)
-                && spec.clip.is_none_or(|(min, max, keep_inside)| {
-                    let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
-                    inside == keep_inside
-                })
+            eligible(visible, spec.clip, p, *class)
                 && spec.ops.iter().fold(false, |selected, op| match op {
-                    SelectOp::Add(kind) => selected || hit(kind, p),
-                    SelectOp::Subtract(kind) => selected && !hit(kind, p),
+                    SelectOp::Add(kind) => selected || hit(kind, p, &hits, index as u32),
+                    SelectOp::Subtract(kind) => selected && !hit(kind, p, &hits, index as u32),
                     SelectOp::Invert => !selected,
                 })
         })
@@ -120,17 +149,29 @@ fn select_node(
 /// skipped and not published. `effective` gives each point's class after
 /// earlier layers; points whose class is not in `spec.visible` are skipped.
 /// Positions, clip box and geometry are all in the cloud's local frame.
+/// `filters` holds the hits of every filter in `spec.ops`.
 /// `publish` receives each node's members as it finishes, with its point
 /// count, and `progress` the points done out of the visited total.
+#[allow(clippy::too_many_arguments)]
 pub fn select(
     octree: &Octree,
     spec: &LayerSpec,
+    filters: &FilterHits,
     effective: &(dyn Fn(&str, &NodeData) -> Vec<ClassIndex> + Sync),
     nodes: &(dyn Fn(&str) -> bool + Sync),
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
     publish: &(dyn Fn(&str, u32, Vec<u32>) + Sync),
 ) -> Result<Members> {
+    for op in &spec.ops {
+        if let SelectOp::Add(LayerKind::Filter(filter))
+        | SelectOp::Subtract(LayerKind::Filter(filter)) = op
+        {
+            if !filters.iter().any(|(known, _)| known == filter) {
+                return Err(Error::Invalid("filter hits missing".to_string()));
+            }
+        }
+    }
     let mut visit: Vec<(String, NodeId, u32)> = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
@@ -153,7 +194,7 @@ pub fn select(
             }
             let data = octree.read_node(*id)?;
             let classes = effective(name, &data);
-            let indices = select_node(spec, &visible, &data, &classes);
+            let indices = select_node(spec, filters, name, &visible, &data, &classes);
             if cancel.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }
