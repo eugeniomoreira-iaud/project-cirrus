@@ -62,6 +62,6 @@ File: [04-filters.md](04-filters.md)
 | 1 | Filter shape in layers and the fold | done | `309e95a` |
 | 2 | Tiles and regions | done | `0f78d55` |
 | 3 | Radius and statistical outlier removal | done | `121b4ab` |
-| 4 | Small-cluster removal | todo | |
+| 4 | Small-cluster removal | done | `21fa71a` |
 | 5 | Filter jobs in the app | todo | |
 | 6 | Filters menu, dialog and declared science | todo | |
