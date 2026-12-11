@@ -102,7 +102,7 @@ impl CirrusApp {
             self.undo();
         }
         if shift_redo || pressed(Modifiers::COMMAND, Key::Y) {
-            self.scene.redo();
+            self.redo();
         }
         if pressed(Modifiers::SHIFT, Key::F) {
             self.scene.fit_all(self.viewport);
@@ -226,7 +226,7 @@ impl CirrusApp {
             )
             .clicked()
             {
-                self.scene.redo();
+                self.redo();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(cloud) = self.scene.selected() {

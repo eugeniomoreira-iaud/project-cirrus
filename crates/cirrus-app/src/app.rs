@@ -943,6 +943,25 @@ impl CirrusApp {
         }
     }
 
+    /// Redoes the last undone scene edit.
+    pub(super) fn redo(&mut self) {
+        if self.scene.redo() {
+            self.refresh_pending();
+        }
+    }
+
+    /// Restarts a pending selection after layers below it changed state
+    /// (redo, restore): its members must not keep points they changed.
+    pub(super) fn refresh_pending(&mut self) {
+        let pending = self
+            .scene
+            .selection
+            .and_then(|id| self.scene.edits.spec(id));
+        if let Some((_, spec)) = pending {
+            self.restart_selection(spec);
+        }
+    }
+
     /// Sets the tolerance of the selection's last op when it is a plane;
     /// otherwise the tolerance waits for the next plane.
     pub(super) fn retune_plane(&mut self) {

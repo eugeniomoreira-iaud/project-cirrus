@@ -446,13 +446,7 @@ impl CirrusApp {
         for layer in layers {
             self.scene.restore_edit(*layer);
         }
-        let pending = self
-            .scene
-            .selection
-            .and_then(|id| self.scene.edits.spec(id));
-        if let Some((_, spec)) = pending {
-            self.restart_selection(spec);
-        }
+        self.refresh_pending();
     }
 }
 
