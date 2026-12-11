@@ -39,6 +39,10 @@ pub struct SceneFileV1 {
     /// the scene rather than in its JSON.
     #[serde(skip)]
     pub layer_data: Vec<Layer>,
+    /// One status line per layer file that could not be read; the scene
+    /// opens without those layers.
+    #[serde(skip)]
+    pub layer_errors: Vec<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -390,14 +394,18 @@ pub fn open_from(path: &Path) -> Result<SceneFileV1, String> {
     let mut file = load(path)?;
     let dir = scene_dir(path)?;
     relocate(&mut file, |stored| absolute_path(&dir, stored));
-    file.layer_data = file
-        .layers
-        .iter()
-        .map(|entry| {
-            read_layer(&dir.join(edits_folder(path)).join(&entry.file))
-                .map_err(|error| format!("Cannot read layer {}: {error}", entry.id))
-        })
-        .collect::<Result<_, _>>()?;
+    let folder = dir.join(edits_folder(path));
+    for entry in std::mem::take(&mut file.layers) {
+        match read_layer(&folder.join(&entry.file)) {
+            Ok(layer) => {
+                file.layer_data.push(layer);
+                file.layers.push(entry);
+            }
+            Err(error) => file
+                .layer_errors
+                .push(format!("Layer {} could not be read: {error}", entry.id)),
+        }
+    }
     Ok(file)
 }
 
@@ -490,7 +498,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
         .edits
         .layers()
         .into_iter()
-        .filter(|edit| edit.state != LayerState::Undone)
+        .filter(|edit| matches!(edit.state, LayerState::Active | LayerState::SourceChanged))
         .collect::<Vec<_>>();
     let mut clouds = scene
         .clouds
@@ -566,7 +574,12 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                 second: endpoint(&measurement.second),
             })
             .collect(),
-        classes: scene.classes.entries().cloned().collect(),
+        classes: scene
+            .classes
+            .entries()
+            .filter(|entry| !entry.highlight)
+            .cloned()
+            .collect(),
         layers: saved_layers
             .iter()
             .map(|edit| LayerRefDto {
@@ -577,6 +590,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             })
             .collect(),
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
+        layer_errors: Vec::new(),
     }
 }
 
@@ -651,6 +665,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
                 .collect(),
         ),
         pending_reloads: Vec::new(),
+        selection: None,
     }
 }
 
@@ -746,6 +761,7 @@ mod tests {
             classes: ClassTable::standard().entries().cloned().collect(),
             layers: Vec::new(),
             layer_data: Vec::new(),
+            layer_errors: Vec::new(),
         }
     }
 

@@ -37,6 +37,9 @@ pub struct ClassEntry {
     pub visible: bool,
     pub export: bool,
     pub user: bool,
+    /// Drawn highlighted; only the pending selection's class. Never saved.
+    #[serde(skip)]
+    pub highlight: bool,
 }
 
 /// A saved entry: scene format 2 has only `code`, format 3 adds `index`.
@@ -61,6 +64,7 @@ impl From<ClassEntryFile> for ClassEntry {
             visible: file.visible,
             export: file.export,
             user: file.user,
+            highlight: false,
         }
     }
 }
@@ -125,6 +129,7 @@ fn source_entry(code: u8) -> ClassEntry {
         visible: true,
         export: true,
         user: false,
+        highlight: false,
     }
 }
 
@@ -188,6 +193,7 @@ impl ClassTable {
                 visible: true,
                 export: true,
                 user: true,
+                highlight: false,
             },
         );
         Some(code)
@@ -218,6 +224,7 @@ impl ClassTable {
                 visible: false,
                 export: false,
                 user: false,
+                highlight: false,
             },
         );
         index
@@ -248,7 +255,7 @@ impl ClassTable {
             styles[entry.index as usize] = ClassStyle {
                 color: entry.color,
                 visible: entry.visible,
-                highlight: false,
+                highlight: entry.highlight,
             };
         }
         styles[0] = styles[usize::from(UNCLASSIFIED)];

@@ -496,7 +496,7 @@ impl CirrusApp {
                     );
                     ui.label(format!("{} of 3 points picked", tool.picks.len()));
                 } else {
-                    ui.small("Drag around points; the edit applies on release.");
+                    ui.small("Drag around points to select them.");
                 }
                 if let Some(message) = &tool.message {
                     ui.colored_label(ui.visuals().warn_fg_color, message);
@@ -512,10 +512,17 @@ impl CirrusApp {
             });
         if plane
             && ui
-                .add_enabled(self.edit_tool.picks.len() == 3, egui::Button::new("Apply"))
+                .add_enabled(self.edit_tool.picks.len() == 3, egui::Button::new("Select"))
                 .clicked()
         {
             self.apply_plane();
+        }
+        // Bridge until the select-first UI: applies the target to the selection.
+        if ui
+            .add_enabled(self.scene.selection.is_some(), egui::Button::new("Apply"))
+            .clicked()
+        {
+            self.scene.commit_selection(self.edit_tool.target);
         }
     }
 

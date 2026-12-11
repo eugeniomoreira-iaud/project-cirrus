@@ -2,6 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use cirrus_core::edits::{LayerKind, LayerSpec, SelectOp};
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
@@ -37,6 +38,8 @@ pub struct Scene {
     /// Loaded nodes whose classes changed through undo, redo or a discarded
     /// layer; the app reloads them in the renderer.
     pub pending_reloads: Vec<(CloudKey, Vec<String>)>,
+    /// The pending selection's layer ID.
+    pub selection: Option<u64>,
 }
 
 pub struct CloudState {
@@ -288,6 +291,13 @@ impl Scene {
                 measurement.first.persistent_cloud_id != id
                     && measurement.second.persistent_cloud_id != id
             });
+            if self
+                .selection
+                .and_then(|layer| self.edits.get(layer))
+                .is_some_and(|edit| edit.cloud == id)
+            {
+                self.clear_selection();
+            }
             self.edits.remove_cloud(id);
         }
         self.clouds.retain(|cloud| cloud.key != key);
@@ -404,7 +414,7 @@ impl Scene {
         let changed = match &command {
             EditCommand::Transform { before, after, .. } => before != after,
             EditCommand::Clip { before, after, .. } => before != after,
-            EditCommand::AddLayer { .. } => true,
+            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => true,
         };
         if changed {
             self.history.push(command);
@@ -440,11 +450,16 @@ impl Scene {
     }
 
     fn apply(&mut self, command: &EditCommand, undo: bool) {
-        if let EditCommand::AddLayer { key, layer_id } = *command {
-            let state = if undo {
-                LayerState::Undone
-            } else {
+        let layer = match *command {
+            EditCommand::AddLayer { key, layer_id } => Some((key, layer_id, !undo)),
+            EditCommand::Restore { key, layer_id } => Some((key, layer_id, undo)),
+            _ => None,
+        };
+        if let Some((key, layer_id, active)) = layer {
+            let state = if active {
                 LayerState::Active
+            } else {
+                LayerState::Undone
             };
             self.edits.set_state(layer_id, state);
             self.pending_reloads
@@ -461,56 +476,190 @@ impl Scene {
             EditCommand::Clip { before, after, .. } => {
                 cloud.view.clip = if undo { before } else { after };
             }
-            EditCommand::AddLayer { .. } => unreachable!("handled above"),
+            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => {
+                unreachable!("handled above")
+            }
         }
     }
 
-    /// Adds an edit layer on cloud `key` and its undo step. It selects the
-    /// points of the visible classes, inside the cloud's clip box, and
-    /// assigns them `target`, or a new deletion class when `None`. The
-    /// returned spec is for the selection job that fills the layer in.
-    pub fn add_edit(
+    fn layer_key(&self, layer_id: u64) -> Option<CloudKey> {
+        let cloud = self.edits.get(layer_id)?.cloud;
+        self.clouds
+            .iter()
+            .find(|state| state.persistent_cloud_id == cloud)
+            .map(|state| state.key)
+    }
+
+    /// Adds `op` to the selection on cloud `key`, replacing its ops when
+    /// `replace`; the first op creates the pending layer and its highlighted
+    /// "Selection" class. Returns the spec to (re)submit.
+    pub fn select(
         &mut self,
         key: CloudKey,
-        kind: cirrus_core::edits::LayerKind,
-        target: Option<u32>,
-    ) -> Result<cirrus_core::edits::LayerSpec, String> {
-        self.commit_preview();
+        op: SelectOp,
+        replace: bool,
+    ) -> Result<LayerSpec, String> {
         let cloud = self
             .clouds
             .iter()
             .find(|cloud| cloud.key == key)
             .ok_or("That cloud is no longer open.")?;
-        let (persistent, clip) = (cloud.persistent_cloud_id, cloud.view.clip);
-        let id = self.edits.next_id();
-        let target = target.unwrap_or_else(|| {
-            let kind = match kind {
-                cirrus_core::edits::LayerKind::Lasso(_) => "Lasso",
-                cirrus_core::edits::LayerKind::Plane(_) => "Plane",
-            };
-            self.classes.add_deletion(format!("Deleted — {kind} #{id}"))
-        });
-        let spec = cirrus_core::edits::LayerSpec {
-            id,
-            ops: vec![cirrus_core::edits::SelectOp::Add(kind)],
-            target,
-            visible: (0..)
-                .zip(self.classes.styles())
-                .filter(|(_, style)| style.visible)
-                .map(|(index, _)| index)
-                .collect(),
-            clip: clip.map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside)),
+        let persistent = cloud.persistent_cloud_id;
+        let id = match self.selection {
+            Some(id) => id,
+            None => {
+                let id = self.edits.next_id();
+                let target = self.classes.add_deletion("Selection".to_owned());
+                let entry = self.classes.entry_mut(target).expect("just added");
+                let [r, g, b, _] = crate::theme::ACCENT.to_array();
+                entry.color = [r, g, b];
+                entry.visible = true;
+                entry.highlight = true;
+                self.edits.push(
+                    persistent,
+                    LayerSpec {
+                        id,
+                        ops: Vec::new(),
+                        target,
+                        visible: Vec::new(),
+                        clip: None,
+                    },
+                );
+                self.selection = Some(id);
+                id
+            }
         };
-        self.edits.push(persistent, spec.clone());
+        self.edits.update(id, |layer| {
+            if replace {
+                layer.spec.ops.clear();
+            }
+            layer.spec.ops.push(op);
+        });
+        self.refresh_selection();
+        Ok(self.edits.get(id).expect("pending layer").layer.spec)
+    }
+
+    /// Re-reads the visible classes and the clip box into the pending
+    /// selection; returns its spec when either changed, to restart its job.
+    pub fn refresh_selection(&mut self) -> Option<LayerSpec> {
+        let id = self.selection?;
+        let edit = self.edits.get(id)?;
+        let cloud = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.persistent_cloud_id == edit.cloud)?;
+        let visible = (0..)
+            .zip(self.classes.styles())
+            .filter(|(_, style)| style.visible)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let clip = cloud
+            .view
+            .clip
+            .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside));
+        let spec = &edit.layer.spec;
+        if spec.visible == visible && spec.clip == clip {
+            return None;
+        }
+        self.edits.update(id, |layer| {
+            layer.spec.visible = visible;
+            layer.spec.clip = clip;
+        });
+        self.edits.get(id).map(|edit| edit.layer.spec)
+    }
+
+    /// Removes the last op of the selection; `None` once none is left and
+    /// the selection is cleared.
+    pub fn pop_selection_op(&mut self) -> Option<LayerSpec> {
+        let id = self.selection?;
+        self.edits.update(id, |layer| {
+            layer.spec.ops.pop();
+        });
+        let spec = self.edits.get(id)?.layer.spec;
+        if spec.ops.is_empty() {
+            self.clear_selection();
+            return None;
+        }
+        Some(spec)
+    }
+
+    /// Turns the selection into an edit layer and one undo step: it assigns
+    /// `target`, or deletes into its own deletion class when `None`.
+    pub fn commit_selection(&mut self, target: Option<u32>) -> Option<u64> {
+        self.commit_preview();
+        let id = self.selection.take()?;
+        let key = self.layer_key(id)?;
+        let spec = self.edits.get(id)?.layer.spec;
+        match target {
+            None => {
+                let shape = spec
+                    .ops
+                    .iter()
+                    .map(|op| match op {
+                        SelectOp::Add(LayerKind::Lasso(_))
+                        | SelectOp::Subtract(LayerKind::Lasso(_)) => "Lasso",
+                        SelectOp::Add(LayerKind::Plane(_))
+                        | SelectOp::Subtract(LayerKind::Plane(_)) => "Plane",
+                        SelectOp::Invert => "Selection",
+                    })
+                    .reduce(|a, b| if a == b { a } else { "Selection" })
+                    .unwrap_or("Selection");
+                let entry = self.classes.entry_mut(spec.target)?;
+                entry.name = format!("Deleted — {shape} #{id}");
+                entry.visible = false;
+                entry.highlight = false;
+                entry.export = false;
+            }
+            Some(class) => {
+                self.edits.update(id, |layer| layer.spec.target = class);
+                self.classes.remove(spec.target);
+                self.pending_reloads.push((key, self.edits.node_names(id)));
+            }
+        }
+        self.edits.set_state(id, LayerState::Active);
         self.history
             .push(EditCommand::AddLayer { key, layer_id: id });
         self.mark_dirty();
-        Ok(spec)
+        Some(id)
     }
 
-    /// Removes a cancelled or failed layer, its undo step and the deletion
-    /// class it created, and queues its loaded nodes for reloading.
-    pub fn discard_edit(&mut self, id: u64) {
+    /// Drops the pending selection, with no undo step.
+    pub fn clear_selection(&mut self) {
+        if let Some(id) = self.selection {
+            self.discard_edit(id);
+        }
+    }
+
+    /// Disables an edit layer as one undo step.
+    pub fn restore_edit(&mut self, layer_id: u64) {
+        self.commit_preview();
+        let Some(key) = self.layer_key(layer_id) else {
+            return;
+        };
+        let command = EditCommand::Restore { key, layer_id };
+        self.apply(&command, false);
+        self.history.push(command);
+        self.mark_dirty();
+    }
+
+    /// Drops the layer of a failed or cancelled job: the pending selection
+    /// with no trace, a committed layer with its undo steps.
+    pub fn drop_edit(&mut self, id: u64) {
+        if self.selection == Some(id) {
+            self.clear_selection();
+        } else {
+            self.discard_edit(id);
+        }
+    }
+
+    /// Removes a cancelled or failed layer, its undo steps and the deletion
+    /// class it created, and queues its loaded nodes for reloading. Dropping
+    /// the pending selection leaves the scene clean.
+    fn discard_edit(&mut self, id: u64) {
+        let pending = self.selection == Some(id);
+        if pending {
+            self.selection = None;
+        }
         let Some(edit) = self.edits.remove(id) else {
             return;
         };
@@ -526,7 +675,9 @@ impl Scene {
             let names = edit.layer.members.nodes().map(str::to_owned).collect();
             self.pending_reloads.push((cloud.key, names));
         }
-        self.mark_dirty();
+        if !pending {
+            self.mark_dirty();
+        }
     }
 
     /// Changes the selected cloud's color mode, keeping the old mode when the
@@ -967,6 +1118,7 @@ pub(crate) mod tests {
             classes: crate::classes::ClassTable::standard(),
             edits: Default::default(),
             pending_reloads: Vec::new(),
+            selection: None,
         }
     }
 

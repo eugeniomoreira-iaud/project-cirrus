@@ -213,6 +213,7 @@ mod tests {
                 classes: crate::classes::ClassTable::standard(),
                 edits: Default::default(),
                 pending_reloads: Vec::new(),
+                selection: None,
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

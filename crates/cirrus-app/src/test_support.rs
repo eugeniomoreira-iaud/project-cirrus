@@ -8,6 +8,11 @@ use cirrus_core::format::metadata::{
 use cirrus_core::Aabb;
 
 pub fn write_test_octree(path: &Path, original_source: Option<&Path>) {
+    write_test_tree(path, original_source, 0);
+}
+
+/// A one-point root with `children` one-point children `r0`, `r1`, ….
+pub fn write_test_tree(path: &Path, original_source: Option<&Path>, children: usize) {
     std::fs::create_dir_all(path).unwrap();
     let attributes = RecordLayout::standard_attributes(true, true, false, &[]);
     let layout = RecordLayout::from_attributes(&attributes).unwrap();
@@ -17,20 +22,27 @@ pub fn write_test_octree(path: &Path, original_source: Option<&Path>) {
         scale: [0.001; 3],
     };
     let mut data = Vec::new();
-    layout.write_record(
-        &mut data,
-        quantizer.quantize([0.5; 3]),
-        Some([1, 2, 3]),
-        Some(4),
-        None,
-        &[],
-    );
-    let tree = TreeNode {
+    for _ in 0..=children {
+        layout.write_record(
+            &mut data,
+            quantizer.quantize([0.5; 3]),
+            Some([1, 2, 3]),
+            Some(4),
+            None,
+            &[],
+        );
+    }
+    let size = data.len() as i64 / (children as i64 + 1);
+    let node = |index: usize| TreeNode {
         num_points: 1,
-        byte_offset: 0,
-        byte_size: data.len() as i64,
+        byte_offset: index as i64 * size,
+        byte_size: size,
         children: Default::default(),
     };
+    let mut tree = node(0);
+    for (index, child) in tree.children.iter_mut().take(children).enumerate() {
+        *child = Some(Box::new(node(index + 1)));
+    }
     let hierarchy = encode_hierarchy(&tree, 5);
     std::fs::write(path.join("octree.bin"), data).unwrap();
     std::fs::write(path.join("hierarchy.bin"), hierarchy.bytes).unwrap();
@@ -44,7 +56,7 @@ pub fn write_test_octree(path: &Path, original_source: Option<&Path>) {
         version: "2.0".to_owned(),
         name: "app-test".to_owned(),
         description: String::new(),
-        points: 1,
+        points: children as u64 + 1,
         projection: String::new(),
         hierarchy: HierarchyInfo {
             first_chunk_size: hierarchy.first_chunk_size,

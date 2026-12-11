@@ -80,6 +80,25 @@ fn endpoint(cloud: &CloudState, local: DVec3) -> MeasurementEndpoint {
     }
 }
 
+fn new_scene() -> Scene {
+    Scene {
+        clouds: Vec::new(),
+        camera: Camera::fit(Aabb::new([0.0; 3], [1.0; 3]), 1.0),
+        limits: RenderLimits::default(),
+        selected_cloud: None,
+        history: Default::default(),
+        preview: None,
+        revision: 0,
+        saved_revision: 0,
+        measurements: Vec::new(),
+        last_cloud_id: 0,
+        classes: ClassTable::standard(),
+        edits: Default::default(),
+        pending_reloads: Vec::new(),
+        selection: None,
+    }
+}
+
 fn saved<'a>(file: &'a [CloudDto], name: &str) -> &'a CloudDto {
     file.iter().find(|cloud| cloud.name == name).unwrap()
 }
@@ -91,22 +110,11 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     std::fs::create_dir_all(dir.path().join("scenes")).unwrap();
     let mut manager = OpenManager::new();
     let mut scene = Scene {
-        clouds: Vec::new(),
-        camera: Camera::fit(Aabb::new([0.0; 3], [1.0; 3]), 1.0),
         limits: RenderLimits {
             point_budget: 123_456,
             ..RenderLimits::default()
         },
-        selected_cloud: None,
-        history: Default::default(),
-        preview: None,
-        revision: 0,
-        saved_revision: 0,
-        measurements: Vec::new(),
-        last_cloud_id: 0,
-        classes: ClassTable::standard(),
-        edits: Default::default(),
-        pending_reloads: Vec::new(),
+        ..new_scene()
     };
     for (name, points) in [
         ("a", &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]][..]),
@@ -145,6 +153,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         visible: true,
         export: false,
         user: true,
+        highlight: false,
     });
     scene.classes = ClassTable::from_entries(entries);
     scene.camera.yaw = 0.3;
@@ -344,4 +353,68 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     v1["version"] = 4.into();
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
     assert!(open_from(&v1_path).unwrap_err().contains("version 4"));
+}
+
+fn plane() -> LayerKind {
+    LayerKind::Plane(PlaneGeometry {
+        point: [0.0; 3],
+        normal: [0.0, 0.0, 1.0],
+        tolerance: 0.1,
+    })
+}
+
+#[test]
+fn pending_selection_is_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("clouds")).unwrap();
+    let mut manager = OpenManager::new();
+    let mut scene = new_scene();
+    scene
+        .add_cloud(convert(&mut manager, dir.path(), "a", &[[0.0; 3]]))
+        .unwrap();
+    let key = scene.clouds[0].key;
+    scene.select(key, SelectOp::Add(plane()), true).unwrap();
+    let file = snapshot(&scene, &[], EdlSettings::default());
+    assert!(file.layers.is_empty() && file.layer_data.is_empty());
+    assert!(file.classes.iter().all(|entry| entry.name != "Selection"));
+}
+
+#[test]
+fn unreadable_layer_file_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = new_scene();
+    let layer = |id| EditLayer {
+        cloud: 1,
+        layer: Layer {
+            spec: LayerSpec {
+                id,
+                ops: vec![SelectOp::Add(plane())],
+                target: 6,
+                visible: vec![2],
+                clip: None,
+            },
+            members: Members::default(),
+            complete: true,
+        },
+        state: LayerState::Active,
+    };
+    scene.edits = EditStack::from_layers(vec![layer(1), layer(2)]);
+    let path = dir.path().join("site.cirrus-scene");
+    save_to(&path, snapshot(&scene, &[], EdlSettings::default())).unwrap();
+    std::fs::write(
+        dir.path().join("site.cirrus-edits").join("2.layer"),
+        b"CIRLYR01 from a development build",
+    )
+    .unwrap();
+
+    let file = open_from(&path).unwrap();
+    assert_eq!(file.layers.len(), 1);
+    assert_eq!(file.layers[0].id, 1);
+    assert_eq!(file.layer_data.len(), 1);
+    assert_eq!(file.layer_errors.len(), 1);
+    assert!(
+        file.layer_errors[0].starts_with("Layer 2 could not be read: "),
+        "{:?}",
+        file.layer_errors
+    );
 }

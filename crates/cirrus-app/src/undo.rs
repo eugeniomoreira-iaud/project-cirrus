@@ -14,6 +14,8 @@ pub enum EditCommand {
     },
     /// An edit layer was added; undo disables it, redo enables it again.
     AddLayer { key: CloudKey, layer_id: u64 },
+    /// An edit layer was restored (disabled); undo enables it again.
+    Restore { key: CloudKey, layer_id: u64 },
 }
 
 /// Bounded edit history. Commands move between the stacks; applying them is
@@ -29,9 +31,10 @@ const MAX_COMMANDS: usize = 128;
 impl EditCommand {
     pub fn key(&self) -> CloudKey {
         match self {
-            Self::Transform { key, .. } | Self::Clip { key, .. } | Self::AddLayer { key, .. } => {
-                *key
-            }
+            Self::Transform { key, .. }
+            | Self::Clip { key, .. }
+            | Self::AddLayer { key, .. }
+            | Self::Restore { key, .. } => *key,
         }
     }
 }
@@ -59,9 +62,12 @@ impl UndoStack {
         Some(command)
     }
 
-    /// Drops the step that added a discarded layer.
+    /// Drops the steps of a discarded layer.
     pub fn remove_layer(&mut self, id: u64) {
-        let other = |command: &EditCommand| !matches!(command, EditCommand::AddLayer { layer_id, .. } if *layer_id == id);
+        let other = |command: &EditCommand| {
+            !matches!(command, EditCommand::AddLayer { layer_id, .. }
+                | EditCommand::Restore { layer_id, .. } if *layer_id == id)
+        };
         self.undo.retain(other);
         self.redo.retain(other);
     }

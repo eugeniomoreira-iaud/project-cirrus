@@ -1,6 +1,6 @@
 //! The scene's edit layers and the background jobs that fill them.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
@@ -17,6 +17,15 @@ pub enum LayerState {
     Undone,
     /// Its cloud's source no longer matches; never applied.
     SourceChanged,
+    /// The selection being built; applied (highlighted) but never saved and
+    /// never on the undo stack.
+    Pending,
+}
+
+impl LayerState {
+    fn applied(self) -> bool {
+        matches!(self, Self::Active | Self::Pending)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +84,7 @@ impl EditStack {
             + 1
     }
 
+    /// Adds a pending layer.
     pub fn push(&self, cloud: u64, spec: LayerSpec) {
         self.write().push(EditLayer {
             cloud,
@@ -83,7 +93,7 @@ impl EditStack {
                 members: Members::default(),
                 complete: false,
             },
-            state: LayerState::Active,
+            state: LayerState::Pending,
         });
     }
 
@@ -124,7 +134,7 @@ impl EditStack {
         }
     }
 
-    fn update(&self, id: u64, change: impl FnOnce(&mut Layer)) {
+    pub(crate) fn update(&self, id: u64, change: impl FnOnce(&mut Layer)) {
         if let Some(edit) = self
             .write()
             .iter_mut()
@@ -166,7 +176,7 @@ impl EditStack {
         let applied = layers
             .iter()
             .take_while(|edit| Some(edit.layer.spec.id) != until)
-            .filter(|edit| edit.cloud == cloud && edit.state == LayerState::Active)
+            .filter(|edit| edit.cloud == cloud && edit.state.applied())
             .map(|edit| &edit.layer)
             .collect::<Vec<_>>();
         merge_classes(base, node, &applied)
@@ -183,7 +193,7 @@ impl EditStack {
         Arc::new(move |node: &str, data: &NodeData| {
             let touched = stack.read().iter().any(|edit| {
                 edit.cloud == cloud
-                    && edit.state == LayerState::Active
+                    && edit.state.applied()
                     && edit.layer.members.get(node).is_some()
             });
             touched.then(|| stack.effective(cloud, node, &base_classes(data)))
@@ -215,86 +225,144 @@ pub enum EditEvent {
     },
 }
 
-struct Job {
+/// One pass of a job: over the loaded nodes, or over every other node.
+#[derive(Clone)]
+struct Pass {
+    serial: u64,
     stack: EditStack,
     cloud: u64,
     octree: Arc<Octree>,
     spec: LayerSpec,
-    order: Vec<String>,
+    loaded: Arc<HashSet<String>>,
+    cancel: CancelToken,
 }
 
-/// Selection jobs, first in first out, one running at a time. Job IDs are
-/// layer IDs.
+/// A submitted job; its two passes share its serial and cancel token.
+struct Live {
+    serial: u64,
+    cloud: u64,
+    cancel: CancelToken,
+    stack: EditStack,
+    /// Passes not finished yet.
+    left: u8,
+}
+
+/// Selection jobs. Each runs its pass over the loaded nodes at once on its
+/// own thread; its pass over every other node waits, first in first out,
+/// behind earlier jobs, one running at a time. Job IDs are layer IDs.
 pub struct EditJobs {
-    queue: VecDeque<Job>,
-    /// Layer ID, cancel token, thread and persistent cloud ID.
-    running: Option<(u64, CancelToken, JoinHandle<()>, u64)>,
-    sender: Sender<EditEvent>,
-    receiver: Receiver<EditEvent>,
-    /// Events produced on this thread (cancelled queued jobs).
+    live: HashMap<u64, Live>,
+    queue: VecDeque<Pass>,
+    /// The running pass over the rest of a cloud.
+    running: Option<JoinHandle<()>>,
+    /// Running passes over loaded nodes, by serial.
+    loaded: Vec<(u64, JoinHandle<()>)>,
+    next_serial: u64,
+    /// Serial, whether the pass is over the rest, and the event.
+    sender: Sender<(u64, bool, EditEvent)>,
+    receiver: Receiver<(u64, bool, EditEvent)>,
+    /// Events produced on this thread (cancelled jobs).
     local: Vec<EditEvent>,
     wake: Arc<dyn Fn() + Send + Sync>,
+    /// Passes over the rest wait while a test holds this for writing.
+    #[cfg(test)]
+    pub(crate) hold: Arc<RwLock<()>>,
 }
 
 impl EditJobs {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
+            live: HashMap::new(),
             queue: VecDeque::new(),
             running: None,
+            loaded: Vec::new(),
+            next_serial: 0,
             sender,
             receiver,
             local: Vec::new(),
             wake: Arc::new(wake),
+            #[cfg(test)]
+            hold: Arc::default(),
         }
     }
 
-    /// Queues the selection that fills layer `spec.id` of `stack`; `order`
-    /// names the loaded nodes, done first.
+    /// Fills layer `spec.id` of `stack`: the nodes named in `loaded` at once,
+    /// then the rest behind earlier jobs.
     pub fn submit(
         &mut self,
         stack: &EditStack,
         cloud: u64,
         octree: Arc<Octree>,
         spec: LayerSpec,
-        order: Vec<String>,
+        loaded: Vec<String>,
     ) -> u64 {
         let id = spec.id;
-        self.queue.push_back(Job {
+        self.next_serial += 1;
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        stack.update(id, |layer| layer.complete = false);
+        let pass = Pass {
+            serial: self.next_serial,
             stack: stack.clone(),
             cloud,
             octree,
             spec,
-            order,
-        });
+            loaded: Arc::new(loaded.into_iter().collect()),
+            cancel: Arc::clone(&cancel),
+        };
+        self.live.insert(
+            id,
+            Live {
+                serial: pass.serial,
+                cloud,
+                cancel,
+                stack: stack.clone(),
+                left: 2,
+            },
+        );
+        self.loaded
+            .push((pass.serial, self.spawn(pass.clone(), false)));
+        self.queue.push_back(pass);
         self.start_next();
         id
     }
 
+    /// Cancels the layer's job without an event and submits it again.
+    pub fn restart(
+        &mut self,
+        stack: &EditStack,
+        cloud: u64,
+        octree: Arc<Octree>,
+        spec: LayerSpec,
+        loaded: Vec<String>,
+    ) -> u64 {
+        self.stop(spec.id);
+        self.submit(stack, cloud, octree, spec, loaded)
+    }
+
+    /// Cancels a job without an event; later events of its passes are dropped.
+    pub fn stop(&mut self, id: u64) -> bool {
+        let Some(live) = self.live.remove(&id) else {
+            return false;
+        };
+        live.cancel.store(true, Ordering::Release);
+        self.queue.retain(|pass| pass.serial != live.serial);
+        true
+    }
+
     pub fn cancel(&mut self, id: u64) {
-        if let Some(index) = self.queue.iter().position(|job| job.spec.id == id) {
-            self.queue.remove(index);
+        if self.stop(id) {
             self.local.push(EditEvent::Cancelled { id });
-        } else if let Some((running, cancel, _, _)) = &self.running {
-            if *running == id {
-                cancel.store(true, Ordering::Release);
-            }
         }
     }
 
     /// Cancels the jobs of a closing cloud.
     pub fn cancel_cloud(&mut self, cloud: u64) {
         let ids = self
-            .queue
+            .live
             .iter()
-            .filter(|job| job.cloud == cloud)
-            .map(|job| job.spec.id)
-            .chain(
-                self.running
-                    .as_ref()
-                    .filter(|running| running.3 == cloud)
-                    .map(|running| running.0),
-            )
+            .filter(|(_, live)| live.cloud == cloud)
+            .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         for id in ids {
             self.cancel(id);
@@ -302,34 +370,56 @@ impl EditJobs {
     }
 
     pub fn cancel_all(&mut self) {
-        let ids = self
-            .queue
-            .iter()
-            .map(|job| job.spec.id)
-            .chain(self.running.as_ref().map(|running| running.0))
-            .collect::<Vec<_>>();
+        let ids = self.live.keys().copied().collect::<Vec<_>>();
         for id in ids {
             self.cancel(id);
         }
     }
 
     pub fn is_busy(&self) -> bool {
-        self.running.is_some() || !self.queue.is_empty()
+        !self.live.is_empty()
     }
 
     pub fn poll(&mut self) -> Vec<EditEvent> {
         let mut events = std::mem::take(&mut self.local);
-        while let Ok(event) = self.receiver.try_recv() {
+        while let Ok((serial, rest, event)) = self.receiver.try_recv() {
             let done = matches!(
                 event,
                 EditEvent::Finished { .. } | EditEvent::Failed { .. } | EditEvent::Cancelled { .. }
             );
-            events.push(event);
             if done {
-                if let Some((_, _, handle, _)) = self.running.take() {
+                let handle = if rest {
+                    self.running.take()
+                } else {
+                    let index = self.loaded.iter().position(|(s, _)| *s == serial);
+                    index.map(|index| self.loaded.swap_remove(index).1)
+                };
+                if let Some(handle) = handle {
                     let _ = handle.join();
                 }
-                self.start_next();
+                if rest {
+                    self.start_next();
+                }
+            }
+            // Events of a cancelled or restarted job are stale.
+            let Some((&id, live)) = self.live.iter_mut().find(|(_, live)| live.serial == serial)
+            else {
+                continue;
+            };
+            match event {
+                EditEvent::Finished { .. } => {
+                    live.left -= 1;
+                    if live.left == 0 {
+                        live.stack.update(id, |layer| layer.complete = true);
+                        self.live.remove(&id);
+                        events.push(event);
+                    }
+                }
+                EditEvent::Failed { .. } | EditEvent::Cancelled { .. } => {
+                    self.stop(id);
+                    events.push(event);
+                }
+                _ => events.push(event),
             }
         }
         events
@@ -339,30 +429,36 @@ impl EditJobs {
         if self.running.is_some() {
             return;
         }
-        let Some(job) = self.queue.pop_front() else {
-            return;
-        };
-        let (id, cloud) = (job.spec.id, job.cloud);
-        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
-        let token = Arc::clone(&cancel);
+        if let Some(pass) = self.queue.pop_front() {
+            self.running = Some(self.spawn(pass, true));
+        }
+    }
+
+    /// Runs a pass over the loaded nodes, or over the rest when `rest`.
+    fn spawn(&self, pass: Pass, rest: bool) -> JoinHandle<()> {
         let sender = self.sender.clone();
         let wake = Arc::clone(&self.wake);
-        let handle = std::thread::Builder::new()
-            .name(format!("cirrus-edit-{id}"))
+        #[cfg(test)]
+        let hold = Arc::clone(&self.hold);
+        std::thread::Builder::new()
+            .name(format!("cirrus-edit-{}", pass.spec.id))
             .spawn(move || {
-                let send = |event| {
-                    let _ = sender.send(event);
-                    wake();
-                };
-                let Job {
+                #[cfg(test)]
+                let _held = rest.then(|| hold.read());
+                let Pass {
+                    serial,
                     stack,
                     cloud,
                     octree,
                     spec,
-                    order,
-                } = job;
-                // Unused until the scheduling rewrite: every node is visited.
-                let _ = order;
+                    loaded,
+                    cancel,
+                } = pass;
+                let id = spec.id;
+                let send = |event| {
+                    let _ = sender.send((serial, rest, event));
+                    wake();
+                };
                 let effective = |node: &str, data: &NodeData| {
                     stack.merged(cloud, node, &base_classes(data), Some(id))
                 };
@@ -370,11 +466,17 @@ impl EditJobs {
                     &octree,
                     &spec,
                     &effective,
-                    &|_| true,
-                    &token,
+                    &|name| loaded.contains(name) != rest,
+                    &cancel,
                     &|done, total| send(EditEvent::Progress { id, done, total }),
                     &|node, points, indices| {
-                        stack.update(id, |layer| layer.members.insert(node, points, indices));
+                        // Checked under the stack's lock, so a cancelled pass
+                        // never overwrites the pass that replaced it.
+                        stack.update(id, |layer| {
+                            if !cancel.load(Ordering::Acquire) {
+                                layer.members.insert(node, points, indices);
+                            }
+                        });
                         send(EditEvent::Node {
                             id,
                             name: node.to_owned(),
@@ -382,10 +484,7 @@ impl EditJobs {
                     },
                 );
                 send(match result {
-                    Ok(_) => {
-                        stack.update(id, |layer| layer.complete = true);
-                        EditEvent::Finished { id }
-                    }
+                    Ok(_) => EditEvent::Finished { id },
                     Err(cirrus_core::Error::Cancelled) => EditEvent::Cancelled { id },
                     Err(error) => EditEvent::Failed {
                         id,
@@ -393,15 +492,21 @@ impl EditJobs {
                     },
                 });
             })
-            .expect("failed to spawn edit job");
-        self.running = Some((id, cancel, handle, cloud));
+            .expect("failed to spawn edit job")
     }
 }
 
 impl Drop for EditJobs {
     fn drop(&mut self) {
-        if let Some((_, cancel, handle, _)) = self.running.take() {
-            cancel.store(true, Ordering::Release);
+        for live in self.live.values() {
+            live.cancel.store(true, Ordering::Release);
+        }
+        for handle in self
+            .running
+            .take()
+            .into_iter()
+            .chain(self.loaded.drain(..).map(|(_, handle)| handle))
+        {
             let _ = handle.join();
         }
     }
@@ -409,12 +514,14 @@ impl Drop for EditJobs {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use cirrus_core::edits::{LayerKind, PlaneGeometry};
+    use cirrus_core::edits::{LayerKind, PlaneGeometry, SelectOp};
+    use cirrus_core::Octree;
     use cirrus_render::CloudKey;
 
-    use super::{EditEvent, EditJobs, EditStack};
+    use super::{EditEvent, EditJobs, LayerState};
     use crate::scene::tests::two_cloud_scene;
 
     const KEY: CloudKey = CloudKey {
@@ -422,94 +529,151 @@ mod tests {
         generation: 0,
     };
 
-    fn plane() -> LayerKind {
-        LayerKind::Plane(PlaneGeometry {
+    fn plane() -> SelectOp {
+        SelectOp::Add(LayerKind::Plane(PlaneGeometry {
             point: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             tolerance: 10.0,
-        })
+        }))
     }
 
-    #[test]
-    fn undo_disables_the_layer_and_redo_restores_it() {
-        let mut scene = two_cloud_scene();
-        let spec = scene.add_edit(KEY, plane(), Some(6)).unwrap();
-        scene
-            .edits
-            .update(spec.id, |layer| layer.members.insert("r", 3, vec![1]));
-        assert_eq!(scene.edits.effective(1, "r", &[2, 2, 2]), [2, 6, 2]);
-        assert_eq!(scene.edits.effective(2, "r", &[2, 2, 2]), [2, 2, 2]);
-
-        assert!(scene.undo());
-        assert_eq!(scene.edits.effective(1, "r", &[2, 2, 2]), [2, 2, 2]);
-        assert_eq!(
-            std::mem::take(&mut scene.pending_reloads),
-            [(KEY, vec!["r".to_owned()])]
-        );
-        assert!(scene.redo());
-        assert_eq!(scene.edits.effective(1, "r", &[2, 2, 2]), [2, 6, 2]);
-        assert_eq!(scene.pending_reloads, [(KEY, vec!["r".to_owned()])]);
-    }
-
-    #[test]
-    fn cancel_removes_layer_and_deletion_class() {
-        let mut scene = two_cloud_scene();
-        let spec = scene.add_edit(KEY, plane(), None).unwrap();
-        assert_eq!(spec.target, 256);
-        let deletion = scene.classes.entries().find(|entry| entry.index == 256);
-        assert_eq!(deletion.unwrap().name, "Deleted — Plane #1");
-
-        scene.discard_edit(spec.id);
-        assert!(scene.edits.layers().is_empty());
-        assert!(scene.classes.entries().all(|entry| entry.index != 256));
-        assert!(!scene.undo(), "the discarded layer leaves no undo step");
-    }
-
-    #[test]
-    fn jobs_run_one_at_a_time() {
+    /// A one-point root with `children` one-point children `r0`, `r1`, ….
+    fn octree(children: usize) -> (tempfile::TempDir, Arc<Octree>) {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("cloud.octree");
-        crate::test_support::write_test_octree(&path, None);
-        let octree = std::sync::Arc::new(cirrus_core::Octree::open(&path).unwrap());
-        let mut scene = two_cloud_scene();
-        let first = scene.add_edit(KEY, plane(), Some(6)).unwrap();
-        let second = scene.add_edit(KEY, plane(), Some(7)).unwrap();
-        let mut jobs = EditJobs::new(|| {});
-        jobs.submit(&scene.edits, 1, octree.clone(), first.clone(), Vec::new());
-        jobs.submit(&scene.edits, 1, octree, second.clone(), Vec::new());
+        crate::test_support::write_test_tree(&path, None, children);
+        let octree = Arc::new(Octree::open(&path).unwrap());
+        (directory, octree)
+    }
 
-        let mut events = Vec::new();
+    fn poll_until(jobs: &mut EditJobs, events: &mut Vec<EditEvent>, done: EditEvent) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while events.last() != Some(&EditEvent::Finished { id: second.id }) {
-            assert!(Instant::now() < deadline, "jobs never finished: {events:?}");
+        while !events.contains(&done) {
+            assert!(Instant::now() < deadline, "no {done:?} in {events:?}");
             events.extend(jobs.poll());
             std::thread::sleep(Duration::from_millis(2));
         }
-        let finished = events
+    }
+
+    #[test]
+    fn select_then_delete_is_one_undo_step() {
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, plane(), true).unwrap();
+        scene
+            .edits
+            .update(spec.id, |layer| layer.members.insert("r", 3, vec![1]));
+        assert_eq!(scene.commit_selection(None), Some(spec.id));
+        assert_eq!(scene.selection, None);
+        let entry = scene.classes.entries().find(|e| e.index == 256).unwrap();
+        assert_eq!(entry.name, "Deleted — Plane #1");
+        assert!(!entry.visible && !entry.highlight && !entry.export);
+        assert_eq!(scene.edits.effective(1, "r", &[2, 2, 2]), [2, 256, 2]);
+        let state = |scene: &crate::scene::Scene| scene.edits.get(spec.id).unwrap().state;
+        assert!(scene.undo());
+        assert_eq!(state(&scene), LayerState::Undone);
+        assert!(scene.redo());
+        assert_eq!(state(&scene), LayerState::Active);
+        assert!(scene.undo());
+        assert!(!scene.undo());
+    }
+
+    #[test]
+    fn assign_drops_the_temporary_class() {
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, plane(), true).unwrap();
+        scene
+            .edits
+            .update(spec.id, |layer| layer.members.insert("r", 3, vec![1]));
+        scene.commit_selection(Some(6));
+        assert!(scene.classes.entries().all(|entry| entry.index < 256));
+        assert_eq!(scene.edits.effective(1, "r", &[2, 2, 2]), [2, 6, 2]);
+        assert!(!scene.pending_reloads.is_empty());
+    }
+
+    #[test]
+    fn restart_keeps_the_pending_layer() {
+        let (_directory, octree) = octree(0);
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, plane(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        let loaded = vec!["r".to_owned()];
+        jobs.submit(&scene.edits, 1, octree.clone(), spec, loaded.clone());
+        let spec = scene.select(KEY, SelectOp::Invert, false).unwrap();
+        jobs.restart(&scene.edits, 1, octree, spec.clone(), loaded);
+
+        let mut events = Vec::new();
+        poll_until(&mut jobs, &mut events, EditEvent::Finished { id: spec.id });
+        assert!(!events
             .iter()
-            .position(|event| *event == EditEvent::Finished { id: first.id })
-            .unwrap();
-        let id = |event: &EditEvent| match event {
-            EditEvent::Progress { id, .. }
-            | EditEvent::Node { id, .. }
-            | EditEvent::Finished { id }
-            | EditEvent::Failed { id, .. }
-            | EditEvent::Cancelled { id } => *id,
-        };
-        assert!(events[..=finished]
-            .iter()
-            .all(|event| id(event) == first.id));
-        assert!(events[finished + 1..]
-            .iter()
-            .all(|event| id(event) == second.id));
-        assert!(events.contains(&EditEvent::Node {
+            .any(|event| matches!(event, EditEvent::Cancelled { .. })));
+        assert_eq!(scene.edits.get(spec.id).unwrap().state, LayerState::Pending);
+        assert!(scene
+            .classes
+            .entries()
+            .any(|entry| entry.index == spec.target && entry.highlight));
+        // The inverted plane leaves the one point unselected.
+        assert_eq!(scene.edits.effective(1, "r", &[0]), [0]);
+    }
+
+    #[test]
+    fn pop_and_clear() {
+        let mut scene = two_cloud_scene();
+        scene.select(KEY, plane(), true).unwrap();
+        scene.select(KEY, SelectOp::Invert, false).unwrap();
+        assert!(scene.pop_selection_op().is_some());
+        assert!(scene.pop_selection_op().is_none());
+        assert_eq!(scene.selection, None);
+        assert!(scene.classes.entries().all(|entry| entry.index < 256));
+        assert!(scene.edits.layers().is_empty());
+    }
+
+    #[test]
+    fn restore_is_undoable() {
+        let mut scene = two_cloud_scene();
+        let spec = scene.select(KEY, plane(), true).unwrap();
+        scene.commit_selection(Some(6));
+        scene.restore_edit(spec.id);
+        let state = |scene: &crate::scene::Scene| scene.edits.get(spec.id).unwrap().state;
+        assert_eq!(state(&scene), LayerState::Undone);
+        assert!(scene.undo());
+        assert_eq!(state(&scene), LayerState::Active);
+    }
+
+    #[test]
+    fn loaded_pass_runs_while_an_earlier_job_is_queued() {
+        let (_directory, octree) = octree(8);
+        let mut scene = two_cloud_scene();
+        let first = scene.select(KEY, plane(), true).unwrap();
+        scene.commit_selection(Some(6));
+        let second = scene.select(KEY, plane(), true).unwrap();
+        let mut jobs = EditJobs::new(|| {});
+        // Holds the first job's pass over the whole cloud until released.
+        let hold = Arc::clone(&jobs.hold);
+        let held = hold.write().unwrap();
+        jobs.submit(&scene.edits, 1, octree.clone(), first.clone(), Vec::new());
+        jobs.submit(
+            &scene.edits,
+            1,
+            octree,
+            second.clone(),
+            vec!["r3".to_owned()],
+        );
+
+        let mut events = Vec::new();
+        let r3 = EditEvent::Node {
             id: second.id,
-            name: "r".to_owned()
-        }));
+            name: "r3".to_owned(),
+        };
+        poll_until(&mut jobs, &mut events, r3);
+        assert!(!events.contains(&EditEvent::Finished { id: first.id }));
+        drop(held);
+        poll_until(
+            &mut jobs,
+            &mut events,
+            EditEvent::Finished { id: second.id },
+        );
+        assert!(events.contains(&EditEvent::Finished { id: first.id }));
         assert!(!jobs.is_busy());
-        let stack: &EditStack = &scene.edits;
-        assert!(stack.layers().iter().all(|edit| edit.layer.complete));
-        // The test octree's one point is unclassified (0), visible, in the slab.
-        assert_eq!(stack.effective(1, "r", &[0]), [7]);
+        assert!(scene.edits.layers().iter().all(|edit| edit.layer.complete));
     }
 }

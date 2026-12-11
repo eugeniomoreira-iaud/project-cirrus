@@ -283,6 +283,7 @@ impl CirrusApp {
                 classes: crate::classes::ClassTable::standard(),
                 edits: Default::default(),
                 pending_reloads: Vec::new(),
+                selection: None,
             },
             startup_error,
             engine,
@@ -660,13 +661,17 @@ impl CirrusApp {
                         self.scene.pending_reloads.push((key, vec![name]));
                     }
                 }
-                // The saved layer is now complete.
-                EditEvent::Finished { .. } => self.scene.mark_dirty(),
+                // A saved layer is now complete; a pending one is never saved.
+                EditEvent::Finished { id } => {
+                    if self.scene.selection != Some(id) {
+                        self.scene.mark_dirty();
+                    }
+                }
                 EditEvent::Failed { id, message } => {
-                    self.scene.discard_edit(id);
+                    self.scene.drop_edit(id);
                     self.transient_error = Some(format!("The edit failed: {message}"));
                 }
-                EditEvent::Cancelled { id } => self.scene.discard_edit(id),
+                EditEvent::Cancelled { id } => self.scene.drop_edit(id),
             }
         }
         let reloads = std::mem::take(&mut self.scene.pending_reloads);
@@ -806,28 +811,56 @@ impl CirrusApp {
         tool.message = None;
     }
 
-    /// Adds a layer for `kind` on the selected cloud and starts its job.
+    /// Replaces the selection on the selected cloud with `kind`.
+    // ponytail: bridge until the select-first UI; no Shift/Alt ops yet.
     fn apply_edit(&mut self, kind: cirrus_core::edits::LayerKind) {
-        let Some(cloud) = self.scene.selected() else {
+        let Some(key) = self.scene.selected_cloud else {
             self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+            return;
+        };
+        match self
+            .scene
+            .select(key, cirrus_core::edits::SelectOp::Add(kind), true)
+        {
+            Ok(spec) => {
+                self.restart_selection(spec);
+                self.edit_tool.message = None;
+            }
+            Err(error) => self.edit_tool.message = Some(error),
+        }
+    }
+
+    /// (Re)starts the selection job of the selected cloud.
+    fn restart_selection(&mut self, spec: cirrus_core::edits::LayerSpec) {
+        let Some(cloud) = self.scene.selected() else {
             return;
         };
         let (key, id) = (cloud.key, cloud.persistent_cloud_id);
         let Some(octree) = self.octrees.get(&key).cloned() else {
             return;
         };
-        match self.scene.add_edit(key, kind, self.edit_tool.target) {
-            Ok(spec) => {
-                let order = self
-                    .engine
-                    .as_ref()
-                    .map(|engine| engine.loaded_nodes(key))
-                    .unwrap_or_default();
-                self.edit_jobs
-                    .submit(&self.scene.edits, id, octree, spec, order);
-                self.edit_tool.message = None;
-            }
-            Err(error) => self.edit_tool.message = Some(error),
+        let loaded = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.loaded_nodes(key))
+            .unwrap_or_default();
+        self.edit_jobs
+            .restart(&self.scene.edits, id, octree, spec, loaded);
+    }
+
+    /// Clears the selection when the selected cloud changed and restarts its
+    /// job when the visible classes or the clip box did.
+    fn sync_selection(&mut self) {
+        let Some(id) = self.scene.selection else {
+            return;
+        };
+        let selected = self.scene.selected().map(|cloud| cloud.persistent_cloud_id);
+        if self.scene.edits.get(id).map(|edit| edit.cloud) != selected {
+            // Silent: a late Cancelled event could hit a reused layer ID.
+            self.edit_jobs.stop(id);
+            self.scene.clear_selection();
+        } else if let Some(spec) = self.scene.refresh_selection() {
+            self.restart_selection(spec);
         }
     }
 
@@ -1153,6 +1186,9 @@ impl CirrusApp {
         self.scene_epoch += 1;
         self.edit_jobs.cancel_all();
         self.scene = scene;
+        if !file.layer_errors.is_empty() {
+            self.transient_error = Some(file.layer_errors.join(" "));
+        }
         self.edl = edl_settings(&file.edl);
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
         self.unresolved_clouds = file.clouds;
@@ -1440,6 +1476,7 @@ impl eframe::App for CirrusApp {
         self.poll_open_jobs();
         self.poll_edit_jobs();
         self.poll_engine_events();
+        self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
         // covers table edits, scene replacement and engine rebuilds.
         if let Some(engine) = &mut self.engine {
