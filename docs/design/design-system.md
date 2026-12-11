@@ -1,0 +1,570 @@
+# Cirrus design system
+
+Status: Canonical. Wins over the artifact boards when they disagree.
+
+Artifact (design boards, private to the owner): https://claude.ai/artifact/YcAAGhkZRjwrCC4nM4YdS2
+
+This file is readable without the artifact. Every rule below is written out in full.
+
+## How to change this file
+
+- Do not edit a rule silently to match the app. If the app and this file disagree, add a row to [divergences.md](divergences.md).
+- The owner decides each row: `fix app`, `revise design`, `defer`, `won't fix`. Only a `revise design` decision edits this file, together with the affected artifact board.
+- The process is described in section 5 of the round 04 spec: [design-system-adoption-design.md](../specs/round-04/design-system-adoption-design.md).
+- The token tables in section 2 are mirrored by constants in `crates/cirrus-app/src/theme.rs`. A unit test keeps the two equal. Change both in the same commit.
+
+Board names used in the section links: Main = 00 Overview, Workspace = 01, Selection = 02, Menus = 03, Icons = 04, Dialogs = 05, States = 06, Registration = 07, Curl = 08 (brand), Tools = 09.
+
+## 1. Principles
+
+Board: Main (00 Overview and principles).
+
+1. Select first, act second. Any tool or filter builds a pending selection. Delete, Assign and New class act on it from one floating selection bar. Nothing commits on mouse-up.
+2. One home per control. Each setting lives in exactly one panel or popover. Menus and shortcuts only point to it.
+3. Context, not greyed-out fields. The options bar shows the active tool's settings. Transform and Clip values stay editable in the Inspector at all times.
+4. Never silent. Every refused action says why in the status line. Errors become toasts with a fix action, not a stuck status bar.
+5. Honest progress. Cached, counting and computing read differently. A counting pass shows an indeterminate bar. A lower bound stays a lower bound: "≥ N selected, refining".
+6. Keyboard parity. Every command is in a menu with its shortcut shown, and in the Ctrl K command palette. Tooltips name the shortcut.
+7. Light chrome around dark data. Chrome is grey and light. The viewport is neutral dark so scan colour stays true.
+8. Status is never colour alone. Each status has its own shape and word.
+9. Data colours (classes, scalar ramps, scan RGB) belong to the cloud and never style chrome.
+
+Control homes: render settings (colour mode, point size, EDL) in the Display popover; performance tier and budget in the Performance popover; conversion memory and threads in the Open dialog > Advanced; Transform and Clip values in the Inspector; Lasso and Plane tolerance in the options bar; measurements in the Measures tab; undo, redo and save in the Edit and File menus; debug mode and log folder in Help > Diagnostics.
+
+## 2. Colour tokens
+
+Board: Icons (Colour tokens, Colour roles).
+
+- Every colour in chrome comes from the tables below. No colour literal outside `theme.rs` (allow-list in plan 01 task 3).
+- Text tokens on white reach 4.5:1. `MUTED` and lighter are for borders, icons and disabled text only.
+- Selection orange (`PENDING`) and accent blue (`ACCENT`) differ in lightness as well as hue, so they stay distinct for colour-blind users and on RGB scans.
+- Purple numbered circles on the boards (`#6D28D9`) are annotations, never UI.
+
+### Neutrals
+
+| Token | Hex | Use |
+|---|---|---|
+| `INK` | #1F2328 | Primary text. One-colour wordmark. |
+| `INK_2` | #3D444C | Body text, icons. |
+| `INK_3` | #4B535C | Secondary text, label caps, key-cap text. |
+| `MUTED` | #8A939E | Borders, disabled text and icons. |
+| `LINE` | #C9CED6 | Control borders, key-cap border. |
+| `DIVIDER` | #E4E7EB | Rules between panels, cards, progress track. |
+| `HOVER` | #EEF0F3 | Hover fill. |
+| `CANVAS` | #F4F5F7 | Window and page background. |
+| `SURFACE` | #FFFFFF | Panels, menus, dialogs, fields. |
+
+### Accent
+
+| Token | Hex | Use |
+|---|---|---|
+| `ACCENT` | #2F6FED | Focus ring, progress fill, on-canvas handles. Called "Point blue" on the boards. |
+| `ACCENT_TEXT` | #1D4FB8 | Links, primary button fill, text on `SELECTED`. Called "Accent text" or "Deep point". |
+| `SELECTED` | #DCE7FD | Selected fill: active tool button, selected row. |
+| `SELECTED_LINE` | #9DB8F5 | Selected border. |
+| `SKY` | #8FB3FF | Accent on the dark viewport: handles, clip box edges, pivot, links on dark, highlighted measure. |
+| `CIRRUS_BLUE` | #163C8C | App icon tile only. |
+
+### Status
+
+| Token | Hex | Use |
+|---|---|---|
+| `OK` | #15803D | Success, ready. |
+| `WARNING` | #B45309 | Slow, stale cache, missing source. |
+| `WARNING_FILL` | #FFFBEB | Warning banner background. |
+| `ERROR` | #B91C1C | Failure, destructive actions, Memory low. |
+| `ERROR_FILL` | #FEF2F2 | Error banner background. |
+
+### Viewport
+
+| Token | Hex | Use |
+|---|---|---|
+| `VIEWPORT` | #20252B | Viewport background. Neutral dark. |
+| `PENDING` | #FB923C | Pending selection points, lasso outline, plane picks. |
+| `GUIDE` | #FDBA74 | Snap and alignment guides, plane preview lines. |
+| `MEASURE` | #FACC15 | Measure lines and picks. Viewport only. |
+| `AXIS_X` | #F87171 | Transform X axis. Always with the letter X. |
+| `AXIS_Y` | #4ADE80 | Transform Y axis. Always with the letter Y. |
+| `AXIS_Z` | #60A5FA | Transform Z axis. Always with the letter Z. |
+
+### Data and annotation colours
+
+Documented, not code tokens. They never style chrome.
+
+| Data colour | Hex | Use |
+|---|---|---|
+| Registration pair 1 | #4D7C0F | Registration point pair, always numbered. |
+| Registration pair 2 | #DB2777 | Registration point pair, always numbered. |
+| Registration pair 3 | #0F766E | Registration point pair, always numbered. |
+| Class swatches | #A16207 (example) | ASPRS class swatches. User-editable per class. |
+| Annotation | #6D28D9 | Board callouts. Never UI. |
+
+## 3. Type
+
+Board: Icons (Type scale), Curl (Type).
+
+| Size | Family and weight | Use |
+|---|---|---|
+| 11 | Inter SemiBold (600), uppercase, 0.06 em tracking | Label caps: panel headings, group names. |
+| 11 | Inter Regular | Small text: counts, secondary lines. |
+| 12 | Inter Regular | Chrome: menus, panels, fields, buttons. |
+| 12 | JetBrains Mono Regular | Numbers, coordinates, counts, measurements. Also egui monospace. |
+| 13 | Inter Regular | Body and help text. |
+| 14 | Inter SemiBold (600) | Dialog titles, section titles. |
+| 18 | Roboto Slab Bold (700) | Identity only: wordmark. |
+
+Rules:
+
+- Inter Regular and Inter SemiBold carry all UI text. JetBrains Mono Regular carries numbers and coordinates. Roboto Slab Bold carries the wordmark only.
+- egui has no weight axis. Each weight is its own named font family. No other weights are bundled (the boards use weight 500 in places; render it as Regular).
+- Dense UI stays in Inter so 12 px labels remain legible. The slab is for identity only.
+- Fonts are SIL OFL 1.1. Each font file ships with its `OFL.txt`.
+- Key caps (`kbd`): JetBrains Mono 10, 1 px `LINE` border, radius 4, `SURFACE` fill, `INK_3` text, padding 1 px 5 px.
+
+## 4. Spacing, radius, elevation and chrome sizes
+
+Board: Icons (Shape and space, Grid and sizes).
+
+Spacing:
+
+- Grid is 4 px. Scale: 4, 8, 12, 16, 24, 32.
+
+Radius:
+
+| Radius | Applies to |
+|---|---|
+| 4 | Fields, chips, key caps, menu items |
+| 6 | Buttons, tool buttons |
+| 8 | Menus, popovers, cards |
+| 10 | Dialogs |
+
+Elevation:
+
+- Menus and popovers use one shadow.
+- Dialogs use a deeper shadow plus a dimmed backdrop.
+
+Chrome sizes:
+
+| Region | Size |
+|---|---|
+| Menu bar | 36 high |
+| Options bar | 40 high |
+| Tool rail | 48 wide |
+| Status line | 28 high |
+| Left panel | 260 wide |
+| Inspector | 280 wide |
+| Tool button | 32 × 32, radius 6, icon 20 |
+| Chrome icon button | 32 × 32 minimum hit target, icon 16 |
+| Touch hit target | 44 × 44 |
+
+Icon rules:
+
+- One outline family: 24 px design grid, 1.6 px stroke, round caps and joins, no fills, colour from text.
+- Live area is 20 × 20 inside 2 px padding.
+- Icon size is 16 px in chrome and 20 px on the tool rail. Phosphor regular is used at these sizes.
+- Icon colour follows the text colour of its context. Active tool icon uses `ACCENT_TEXT` on `SELECTED`.
+- Every icon-only button has a tooltip with its name and shortcut: "Lasso select  L". Tool icons never change meaning between rail, menu and palette.
+- A disabled button keeps its tooltip and adds the reason: "Select a cloud first".
+
+Button states: default transparent fill with `INK_2` icon; hover `HOVER` fill; active tool `SELECTED` fill with `ACCENT_TEXT` icon; focus 2 px `ACCENT` ring; disabled `MUTED` icon with a reason tooltip.
+
+## 5. Icon map
+
+Board: Icons (Icon set, 40 glyphs in five groups).
+
+Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name below exists in egui-phosphor 0.11.0 `regular.rs`.
+
+### Tools
+
+| Design glyph id | Label | Phosphor constant | Shortcut | Note |
+|---|---|---|---|---|
+| `nav` | Navigate | `egui_phosphor::regular::HAND` | Esc | Globe glyph on the board. App keeps HAND. |
+| `lasso` | Lasso | `egui_phosphor::regular::LASSO` | L | |
+| `plane` | Plane | `egui_phosphor::regular::POLYGON` | P | App uses POLYGON. Board glyph is a slab. |
+| `move` | Transform | `egui_phosphor::regular::ARROWS_OUT_CARDINAL` | T | |
+| `box` | Clip box | `egui_phosphor::regular::BOUNDING_BOX` | C | |
+| `ruler` | Measure | `egui_phosphor::regular::RULER` | M | |
+| `info` | Inspect | `egui_phosphor::regular::CROSSHAIR` | I | App uses CROSSHAIR. Board glyph is an info circle. |
+| `reg` | Register | no close match | R | Registration is out of scope this round. Pick a glyph in the registration round. |
+
+### View
+
+| Design glyph id | Label | Phosphor constant | Shortcut | Note |
+|---|---|---|---|---|
+| `fit` | Fit | `egui_phosphor::regular::CORNERS_OUT` | F | |
+| `cube` | Perspective | `egui_phosphor::regular::PERSPECTIVE` | 5 toggles | |
+| `ortho` | Orthographic | `egui_phosphor::regular::SQUARE` | 5 toggles | |
+| `edl` | Eye-dome light | `egui_phosphor::regular::SUN` | E | Board glyph is a half-shaded circle. SUN is the app's current choice. |
+| `palette` | Color by | `egui_phosphor::regular::PALETTE` | | |
+| `eye` | Visible | `egui_phosphor::regular::EYE` | | |
+| `eyeoff` | Hidden | `egui_phosphor::regular::EYE_SLASH` | | |
+| `pivot` | Pivot | `egui_phosphor::regular::CROSSHAIR_SIMPLE` | | |
+
+### Selection and classes
+
+| Design glyph id | Label | Phosphor constant | Shortcut | Note |
+|---|---|---|---|---|
+| `target` | Select points | `egui_phosphor::regular::TARGET` | | |
+| `invert` | Invert | `egui_phosphor::regular::SELECTION_INVERSE` | Ctrl I | |
+| `plus` | Add | `egui_phosphor::regular::PLUS` | Shift | Modifier held while selecting. |
+| `minus` | Subtract | `egui_phosphor::regular::MINUS` | Alt | Modifier held while selecting. |
+| `tag` | Class | `egui_phosphor::regular::TAG` | Enter | Enter assigns to the last used class. |
+| `trash` | Delete | `egui_phosphor::regular::TRASH` | Del | |
+| `restore` | Restore | `egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE` | | Keep distinct from Undo. See Undo. |
+| `filter` | Filter | `egui_phosphor::regular::FUNNEL` | | |
+
+### Files and data
+
+| Design glyph id | Label | Phosphor constant | Shortcut | Note |
+|---|---|---|---|---|
+| `open` | Open | `egui_phosphor::regular::FOLDER_OPEN` | Ctrl O | |
+| `save` | Save | `egui_phosphor::regular::FLOPPY_DISK` | Ctrl S | |
+| `import` | Convert / import | `egui_phosphor::regular::DOWNLOAD_SIMPLE` | | |
+| `export` | Export / include | `egui_phosphor::regular::EXPORT` | Ctrl E | |
+| `layers` | Layers | `egui_phosphor::regular::STACK` | | |
+| `unlink` | Missing source | `egui_phosphor::regular::LINK_BREAK` | | |
+| `log` | Report / log | `egui_phosphor::regular::FILE_TEXT` | | |
+| `copy` | Copy | `egui_phosphor::regular::COPY` | Ctrl C | |
+
+### Edit and system
+
+| Design glyph id | Label | Phosphor constant | Shortcut | Note |
+|---|---|---|---|---|
+| `undo` | Undo | `egui_phosphor::regular::ARROW_U_UP_LEFT` | Ctrl Z | App currently uses ARROW_COUNTER_CLOCKWISE; the board glyph is a U-turn arrow, distinct from Restore. |
+| `redo` | Redo | `egui_phosphor::regular::ARROW_U_UP_RIGHT` | Ctrl Y | App currently uses ARROW_CLOCKWISE. |
+| `search` | Commands | `egui_phosphor::regular::MAGNIFYING_GLASS` | Ctrl K | |
+| `gear` | Preferences | `egui_phosphor::regular::GEAR` | Ctrl , | |
+| `activity` | Activity | `egui_phosphor::regular::ACTIVITY` | | |
+| `gauge` | Performance | `egui_phosphor::regular::GAUGE` | | |
+| `warn` | Warning | `egui_phosphor::regular::WARNING` | | Also the "Slow" status shape. |
+| `help` | Help | `egui_phosphor::regular::QUESTION` | | |
+
+### Chrome glyphs used on the boards without a library entry
+
+| Board glyph | Use | Phosphor constant |
+|---|---|---|
+| close (x) | Close, clear, remove | `egui_phosphor::regular::X` |
+| chevron down | Dropdown, expanded | `egui_phosphor::regular::CARET_DOWN` |
+| chevron right | Submenu, collapsed | `egui_phosphor::regular::CARET_RIGHT` |
+| points | Cloud row in the Scene panel | `egui_phosphor::regular::FILE_CLOUD` |
+| tick in circle | Status OK | `egui_phosphor::regular::CHECK_CIRCLE` |
+| octagon with cross | Status Memory low | `egui_phosphor::regular::WARNING_OCTAGON` |
+
+App glyphs with no board counterpart stay as they are until a slice replaces them: `FILE`, `FOLDER`, `FLOPPY_DISK_BACK`, `ARROWS_CLOCKWISE` (rebuild), `LINK_SIMPLE` (relinked).
+
+Rules:
+
+- A menu item shows an icon only where the same icon appears on the tool rail or a bar.
+- 12 px inline icons on the Icons board are not adopted. The app uses 16 and 20 only.
+
+## 6. Layout regions
+
+Board: Workspace (01), Main (window anatomy).
+
+Window, top to bottom: menu bar (A), options bar (B), main row, status line (G). Main row, left to right: tool rail (C), left panel (D), viewport (E), Inspector (F).
+
+| Region | Rules |
+|---|---|
+| A. Menu bar | 36 high. File, Edit, Select, View, Classes, Filters, Tools, Help. Centred scene name with "· N clouds" in `INK_3`; unsaved dot in `ACCENT_TEXT`. Right side: "Search commands" button with the `Ctrl K` key cap. |
+| B. Options bar | 40 high, below the menu bar. Left: active tool icon and name. Then the tool's hint and settings. Empty for Navigate except the orbit and speed settings. Fill is a light neutral, separated by 1 px rules. |
+| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider: Navigate · Lasso, Plane · Transform, Clip box · Measure, Inspect · Register. Preferences button pinned at the bottom. Order matches the Tools menu. |
+| D. Left panel | 260 wide. Tabs: Scene, Measures (with count badge). "+" add-clouds button on the tab row. Scene (clouds) on top, resizable split (6 px drag handle), Classes below with a "+" New class button. |
+| E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
+| F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Color, Transform, Clip box. Transform and Clip box are always editable. Collapsible to an icon strip. |
+| G. Status line | 28 high. Last message, then the Activity button ("1 job · 62%"), then the performance indicator. A compact readout holds two numbers (points, fps) and the health badge. |
+
+Left panel rows:
+
+- Cloud row: icon, name (flex), point count in mono 11 (`INK_3`). Selected row uses `SELECTED` fill, radius 5, name in SemiBold.
+- Hidden cloud row: dimmed text. Missing-source row: `WARNING` text with a "Relink…" link.
+- Converting row: inline 4 px progress bar (`DIVIDER` track, `ACCENT` fill, radius 2) with "Converting · 62% · about 4 min left" and a cancel button.
+- Class row: swatch, ASPRS code, name, visibility eye. Last used class is marked "last used". A collapsed "Deleted · N layers" group shows point counts.
+
+View bar (viewport bottom centre):
+
+- Buttons: Fit all (`Shift F`), Persp, Ortho, EDL, Display (colour mode).
+- Container: dark neutral, 1 px border, radius 8, 3 px padding.
+- View-only toggles only. Nothing else lives here.
+
+Display popover (opens above the view bar):
+
+- 260 wide, `SURFACE`, radius 8, popover shadow, 12 px padding.
+- Contents: "Display · all clouds", colour mode grid (RGB, Intensity, Class, Elevation, Normals, Uniform), Point size slider, Adaptive size checkbox, EDL strength, EDL radius, link "Save as default for new scenes".
+- The popover changes the open scene only. "Save as default for new scenes" writes to Preferences > New scene defaults.
+- Uniform mode shows a colour field. Per-cloud colour override is in the Inspector.
+- Adaptive size on: size follows point spacing and zoom, the slider sets the minimum. Off: a fixed-size slider.
+
+View cube:
+
+- Faces TOP, FRONT, L, R, BTM. Click a face to set the view. `1`, `3`, `7` still work.
+- Labels sit on `VIEWPORT` and use light text, not `INK`.
+
+## 7. Menus and context menus
+
+Board: Menus (03).
+
+Rules:
+
+- Every command lives in exactly one menu.
+- Shortcuts are right-aligned in `INK_3`. A trailing `▸` opens a submenu. A trailing `…` opens a dialog.
+- Greyed items say why on hover.
+- Menu radius 8, item radius 4, item padding 6 × 10, text 12.
+- Destructive items (Remove class, Remove from scene) use `ERROR` text.
+- Reset items use `MUTED` text when there is nothing to reset.
+- Undo item names its action: "Undo Delete “Lasso #3”".
+
+| Menu | Items (shortcut) |
+|---|---|
+| File | New scene (Ctrl N) · Open cloud… (Ctrl O) · Open scene… (Ctrl Shift O) · Open recent ▸ · Save scene (Ctrl S) · Save scene as… (Ctrl Shift S) · Export LAS/LAZ… (Ctrl E) · Export processing report… · Close scene (Ctrl W) · Quit (Ctrl Q) |
+| Edit | Undo (Ctrl Z) · Redo (Ctrl Y) · Delete selection (Del) · Assign to Building (Enter) · Assign to ▸ · New class from selection… (Ctrl Shift N) · Reset transform · Reset clip box · Preferences… (Ctrl ,) |
+| Select | Select all (Ctrl A) · Invert (Ctrl I) · Clear (Esc) · Points of class ▸ · Points of deleted layer ▸ · By filter ▸. Note: "builds a pending selection". |
+| View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E) · Display options · Scene panel (Ctrl 1) · Inspector (Ctrl 2) · Full screen (F11) |
+| Classes | New class… · Rename… · Recolour… · Remove class · Show all · Hide all · Show only selected (Alt click) · Restore all deleted |
+| Filters | Statistical outlier (SOR)… · Radius outlier (ROR)… · Small clusters… · Run adds to selection (Shift Run) · Run subtracts (Alt Run) · About these filters. Note: "result = pending selection". |
+| Tools | Navigate (Esc) · Lasso (L) · Plane (P) · Transform (T) · Clip box (C) · Measure (M) · Inspect (I) · Register (R). Same order as the rail, grouped by separators. |
+| Help | Command palette (Ctrl K) · Keyboard shortcuts (Ctrl /) · Filters guide · Diagnostics ▸ · Check for updates… · About Cirrus |
+
+Context menus (right-click without drag):
+
+| Target | Items |
+|---|---|
+| Cloud row (Scene panel) | Fit (F) · Show only this · Hide · Rebuild cache · Reveal cache folder · Remove from scene (Del, `ERROR`) |
+| Class row (Classes) | Assign selection here (Enter) · Select these points · Show only this (Alt click) · Rename… · Recolour… · Remove class (`ERROR`) |
+| Deleted layer row | Show · Select these points · Restore to source class · Rename… · Restore all deleted |
+| Viewport | Set pivot here · Inspect point (I) · Measure from here (M) · Fit to this area · Clear selection (Esc) |
+
+Command palette:
+
+- Opens with `Ctrl K` from anywhere. Search field with a magnifier icon.
+- Results highlight the matched prefix in bold. Each result shows its shortcut or menu on the right.
+- Footer line lists recent commands.
+- Typing a class name or ASPRS code suggests "Assign selection to <class>".
+
+## 8. Select-first flow
+
+Board: Selection (02).
+
+- Lasso, Plane and filters build a pending selection. Nothing commits on mouse-up.
+- Pending points draw in `PENDING`. The lasso outline stays until the selection is applied or cleared.
+- The pending selection survives orbit and tool switches.
+- Options bar (Lasso): mode radio group Replace, Add (Shift), Subtract (Alt). Mode is visible, not only held keys. Depth: "All points inside" or "Front surface only". Invert button (`Ctrl I`). Hint: "Draw with left drag · orbit with right drag · release to add the shape".
+- Selection bar (floating in the viewport): count, progress, then actions Delete (`Del`), Assign to <last class> (`Enter`), a class chooser, New class…, Clear (`Esc`).
+- Count is a lower bound while refining: "≥ 1,284,330 selected" with "refining · 74% · 2 shapes". It keeps its lower bound until the pass ends.
+- Assign menu is searchable. Typing an ASPRS name suggests its code. The last used class is marked "last used". Enter assigns to it.
+- Inspector shows "Pending selection · Not applied yet · survives orbit and tool switches". It lists shapes (remove one without redrawing) and a breakdown by class and by cloud, each as a lower bound.
+- Deleted layers restore from a right-click. Points leave the file only on export.
+- Delete moves points to a named "Deleted" layer ("Lasso #4"), with a toast offering Undo.
+- Status line explains each step: "Lasso 2 added. Shift adds, Alt subtracts, Ctrl+I inverts."
+
+## 9. Tool states and viewport overlays
+
+Board: Tools (09).
+
+Overlay colour assignments:
+
+| Overlay | Token |
+|---|---|
+| Clip box edges and face handles | `SKY` (handles on the board are `ACCENT` fill with a 2 px `SURFACE` border) |
+| Pivot marker | `SKY` |
+| Lasso outline | `PENDING` |
+| Plane picks and slab | `PENDING` (picks are numbered discs, slab fill and outline) |
+| Plane live preview lines | `GUIDE` (dashed) |
+| Snap and alignment guides | `GUIDE` |
+| Pending selection points | `PENDING` |
+| Measure lines and picks | `MEASURE` |
+| Highlighted measure (selected in the Measures list) | `SKY` |
+| Transform X axis | `AXIS_X`, letter X |
+| Transform Y axis | `AXIS_Y`, letter Y |
+| Transform Z axis | `AXIS_Z`, letter Z |
+| Overlay text on the viewport | Light text on `VIEWPORT`, never `INK` |
+
+Per tool (options bar contents, on-canvas behaviour):
+
+| Tool | Options bar | On canvas |
+|---|---|---|
+| Navigate | Orbit around (Point under cursor, Scene centre, Pivot), speed slider. Hint: orbit left or right drag, pan middle drag, zoom wheel. | |
+| Lasso | Mode, depth, invert (section 8). | Outline in `PENDING`. |
+| Plane | "N of 3 points", thickness ± (field, "0.05 m"). | Numbered picks, live dashed preview line, then the slab. Hint: "Click a third point off this line". Picks in a straight line are refused with the reason in the status line. |
+| Transform | Move / Rotate segmented control, Space (World, Cloud), Snap checkbox ("Snap 0.01 m"). | Axis gizmo with letters. Delta label ("Δx +0.250 m"). One undo step per drag. Typed values in the Inspector are the same transform. |
+| Clip box | Keep inside / Keep outside, Fit to selection, Reset. | Face handles. Drag a face to move it. Label "+X face · 0.84 m". Clipped points dim instead of vanishing while the tool is open. Min and Max fields in the Inspector. |
+| Measure | Snap to (Nearest point, Plane), "Esc cancels". | Picks and lines in `MEASURE`. Live length follows the cursor (dashed). Labels "#3 · 8.412 m". Click a row in Measures to select and frame that measure. Delete removes it. |
+| Inspect | | Inspect card: X Y Z, RGB, Intensity, Class, Cloud. Pin button. |
+| Register | Out of scope this round (board 07). | |
+
+Measures list (left panel, Measures tab): rows "#1 3.210 m", mono. Footer links "Copy as CSV" and "Delete all".
+
+Display options states: Uniform colour shows a swatch row and a hex field. Adaptive size off shows a fixed size slider. Both popovers end with "Save as default for new scenes".
+
+## 10. Dialogs
+
+Board: Dialogs (05).
+
+Rules:
+
+- Dialogs only for decisions that need several inputs at once.
+- Keyboard-complete: Enter runs the primary button, Esc cancels.
+- The primary button is rightmost and names the action: "Convert 3 files", not "OK".
+- Order of footer buttons: secondary actions, Cancel, primary. Destructive dialogs: "Don’t save", Cancel, Save.
+- Dialog radius 10, title 14 SemiBold with an icon, body 12 or 13, deeper shadow, dimmed backdrop.
+- Dialogs are sized to content. Max widths on the board: Preferences 760, Unsaved changes 360, New class 360. Other dialogs are sized to content.
+
+| Dialog | Content |
+|---|---|
+| Open clouds ("Open N clouds") | File list with size and status ("needs convert", "cache ready"). Explanation of the cache: time and disk estimate, clouds appear as they are ready. Cache folder field (default "Next to each source") with Change…. Advanced section: Memory limit, Threads. Buttons: Cancel, "Convert 2 and open 3". |
+| Filter (e.g. Statistical outlier removal) | One-line description. Removes / Misses cards. Parameters: Neighbours, Std-dev multiplier, Applies to (Visible clouds, Current selection). Note on spacing-tuned defaults, Reset link. Reference and Filters guide link. Footer: "Result becomes a pending selection", Cancel, "Find outliers". |
+| Export LAS / LAZ | Clouds (N visible · change), Files (One per cloud, Merged), Format (LAS 1.4 PDRF 7 (RGB), PDRF 6) with LAZ checkbox. Classes to include (checkbox, swatch, code, name). Note: deleted layers are left out. Processing report checkbox. Folder with Choose…. Footer: size and file estimate, Cancel, "Export 4 files". |
+| Preferences | Page list left: General, Performance, Conversion, Navigation, New scene defaults, Keyboard, Diagnostics, Updates. Performance page: detected hardware line, Detail level radio group (Auto, High 2 M, Medium 1 M, Low 250 k no EDL), Point budget, GPU memory limit, CPU cache sliders, "Keep orbit smooth" checkbox. "Changes apply immediately." Buttons: Restore defaults, Done. |
+| Unsaved changes | Title "Save changes to <scene>?". Body counts the unsaved edits and says point data is never changed. Buttons: Don’t save, Cancel, Save. |
+| New class from selection | Name, Code (ASPRS standard hint), Colour swatches. Buttons: Cancel, "Create and assign". |
+
+## 11. Empty, progress and error states
+
+Board: States (06).
+
+Rules: each state says what is happening, what it costs, and what to do next. Long work never blocks the window.
+
+| State | Rules |
+|---|---|
+| Welcome (empty scene) | Centred card: wordmark lockup, "Drop scans here", formats line ("LAS, LAZ, E57, PLY or a converted .octree folder"), buttons Open cloud… and Open scene…, then "Recent scenes" links (name · clouds · date). |
+| First conversion | Coarse preview draws early. Card: "<name> · building cache", Cancel, progress bar, stage line ("✓ Read 2.8 GB", "● Sorting · 38%", "○ Index", "≈ 3 min"), note "Preview shows a coarse sample. Detail fills in when the cache is ready." |
+| Missing source | Warning banner: "<file> was moved or renamed", "Its cache and edits are kept.", buttons Relink…, Remove from scene. `WARNING` text and icon on `WARNING_FILL`. |
+| Stale cache | Warning banner: "<name> source changed", the file is newer than its cache, "Showing the old cache.", buttons Rebuild cache, Keep old. |
+| Toast (info) | "Deleted 1,284,330 points into “Lasso #4”." with an Undo link. |
+| Toast (error) | `ERROR` text and icon on `ERROR_FILL`, a reason ("Can’t write the cache to D:\scans (read-only)."), and a fix action ("Choose folder…"). |
+| Status-line reasons | A refused action always says why: "Plane needs 3 points that are not on one line.", "Lasso needs at least 3 corners. Drag further.", "Select a cloud first to transform it." |
+| Activity popover | Opens from the status line. Rows: job name, percent, bar. Counting passes use an indeterminate bar (`SKY` segment) and "no estimate yet". Finished rows: tick, name, "instant" or a Show link. "Clear finished" link. |
+| Performance popover | Opens from the status line. Header "Performance" and "Auto · High". Bars: Points drawn (1.84 M of 2 M), GPU memory (1.1 of 3.6 GB). Rows: Frame time p95, "Moving: detail lowered to keep 30 fps". Tier select and "More in Preferences". |
+| Measure label and Inspect card | Measure label: "#3 · 8.412 m", "Δx 4.10 · Δy 0.22 · Δz 7.34", "± 4 mm at this zoom · zoom in to refine". Inspect card: see section 9. |
+
+## 12. Status indicators
+
+Board: Icons (Performance indicator, Status never colour alone), Tools (Compact status line).
+
+The performance indicator sits after the point count in the status line. Shape, colour and word change together. Click opens Preferences > Performance (the Performance popover in the status line shows the live numbers).
+
+| State | Shape | Token | When |
+|---|---|---|---|
+| OK | Circle with tick | `OK` | Frame time under budget, cache has room. |
+| Slow | Triangle | `WARNING` | Frame time over budget for 2 s. Point budget drops first. |
+| Memory low | Octagon with cross | `ERROR` | Cache cannot hold the visible set. Detail stays coarse until memory frees. |
+
+Compact status line: "Ready", "1.8 M pts", "58 fps", then the health badge. Tier, budget and memory live in the Performance popover. Do not show "1.84 M / 2 M pts · GPU 1.1 GB · High · 58 fps" in the line.
+
+Other rules:
+
+- Transform axes add the letters X, Y, Z to red, green, blue.
+- Registration pairs add numbers to their colours.
+- Tooltip on the badge: "Performance: good" for OK.
+
+## 13. Keyboard map
+
+Board: Icons (Keyboard map).
+
+| Command | Key |
+|---|---|
+| Command palette | Ctrl K |
+| Open cloud | Ctrl O |
+| Save scene | Ctrl S |
+| Save as | Ctrl Shift S |
+| Export LAS/LAZ | Ctrl E |
+| Undo | Ctrl Z |
+| Redo | Ctrl Y |
+| Preferences | Ctrl , |
+| Navigate / cancel | Esc |
+| Lasso | L |
+| Plane | P |
+| Transform | T |
+| Clip box | C |
+| Measure | M |
+| Inspect | I |
+| Register | R |
+| Fit selected | F |
+| Fit all | Shift F |
+| Front / side / top | 1 3 7 |
+| Perspective / ortho | 5 |
+| Eye-dome lighting | E |
+| Invert selection | Ctrl I |
+| Delete selection | Del |
+| Assign last class | Enter |
+
+Rules:
+
+- Single-letter keys are ignored while a text field has focus.
+- `Ctrl /` opens the shortcut sheet. The sheet lists this table.
+- Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Scene panel Ctrl 1, Inspector Ctrl 2, Full screen F11, Show only selected Alt click.
+- Modifier keys while selecting: Shift adds, Alt subtracts.
+- Esc cancels the current tool operation, clears the pending selection and returns to Navigate. The boards do not define the order when several apply; open item for the owner.
+- Every shortcut in this table must be bound in the app. A conformance test checks it.
+
+## 14. Brand
+
+Board: Curl (08 Brand: ring mark and wordmark).
+
+### Mark construction
+
+- The mark is a complete ring of white points on a rounded `CIRRUS_BLUE` tile (tile 100 units, radius 22).
+- Ring is centred on the tile. Points spread evenly by the golden-angle rule (2.39996 rad per point), largest mid-stroke, smaller at both edges (feather).
+- Cloud sector: centred at 45° above the horizontal to the right (top right), ±60° wide. Inside it, points drift outward and shrink. The effect fades smoothly to zero at the sector edges (cosine weight).
+- Loose points: a few extra points float beyond the ring in the sector (the "vapour").
+- Optical sizes: each size has its own parameters. The master is never scaled down.
+- Below 64 px the ring switches from scattered points to neat rows, with fewer and larger points and a gentler drift, so it stays a ring.
+
+### Optical-size parameters
+
+Units are a 100-unit tile. `R` is the ring outer radius, `inner` the inner radius as a fraction of `R`. "Rows" layouts place points in concentric rows (`gap` is the point spacing along a row). Drift, point size and `shrink` are at the board defaults (drift 1, density 1, sector -45°).
+
+| Size | Layout | R | inner | Points | Point size (dot) | Drift | Shrink | Extra loose points |
+|---|---|---|---|---|---|---|---|---|
+| 512 and up (master) | scatter | 33 | 0.62 | 520 | 1.9 | 11 | 0.5 | 34 |
+| 128 | scatter | 32 | 0.60 | 330 | 2.4 | 10 | 0.45 | 22 |
+| 64 | scatter | 31 | 0.58 | 170 | 3.3 | 10 | 0.4 | 12 |
+| 48 | 3 rows (gap 8.4) | 30 | 0.60 | rows | 3.1 | 11 | 0.35 | 7 |
+| 32 | 2 rows (gap 10.5) | 29 | 0.66 | rows | 4.2 | 9 | 0.3 | 4 |
+| 24 | 1 row (gap 11) | 28 | 0.70 | rows | 5.4 | 8 | 0.25 | 3 |
+| 16 | 1 row (gap 14.5) | 27 | 0.70 | rows | 6.6 | 7 | 0.15 | 2 |
+
+Notes on the table:
+
+- Row layouts: per row, `max(6, round(2π r / gap))` points, rows spaced evenly from `inner·R` to `R`, offset half a step per row. Scatter layouts use the target count.
+- Per-point drift is `r + drift · p.drift · w · (rand · 1.1 − 0.15)`, where `w` is the sector weight. Point size is `dot · (0.55 + 0.6 · feather) · (1 − shrink · w · rand)`; rows use `feather = 1`. `rand` is deterministic: fractional part of `sin(i · 12.9898 + 4.1) · 43758.5453`.
+- Generate SVG and PNG assets from these numbers with the dev-time script (plan 01 task 5). Do not redraw by hand.
+- A scaled-down master blurs into a grey disc and the sector turns to noise. Use the tuned cut for each size.
+
+### Wordmark
+
+- The name is "cirrus", lower case, set in Roboto Slab Bold (700).
+- Tracking −0.01 em.
+- Colour: `INK` on light backgrounds, `SURFACE` on dark. One-colour only.
+- The wordmark is identity only: window title bar, welcome card, About window, board titles. In the app it is set at 18 px.
+- Never build the name from the mark. The mark never stands in for a letter.
+- Dialog titles are Inter SemiBold 14, not Roboto Slab. The Curl board's Type panel lists dialog titles in Roboto Slab; this file overrides it.
+
+### Lockups
+
+- Horizontal: mark left, wordmark right, vertically centred.
+- Stacked: mark above wordmark, centred.
+- Wordmark alone.
+- On dark: the mark keeps its `CIRRUS_BLUE` tile or uses `ACCENT` for the tile; wordmark in `SURFACE`.
+- Clear space: the board defines none. Interim rule: keep at least one point-ring stroke width (the tile radius ÷ 4) clear on every side. Confirm with the owner before shipping a marketing asset.
+
+### Brand colours
+
+| Colour | Hex | Role |
+|---|---|---|
+| Cirrus blue (`CIRRUS_BLUE`) | #163C8C | Icon tile. App icon only. |
+| Point blue (`ACCENT`) | #2F6FED | App accent. Active tool, primary button, focus ring. Icon tile on dark. |
+| Deep point (`ACCENT_TEXT`) | #1D4FB8 | Accent text and links on light backgrounds. |
+| Sky (`SKY`) | #8FB3FF | Accent on the dark viewport. |
+| Ink (`INK`) | #1F2328 | Text, one-colour wordmark. |
+| Selection (`PENDING`) | #FB923C | Pending points only. Never brand. |
+
+### Mark in the app
+
+- Window and taskbar icon uses the 48 px cut; title bar and menu bar use the 16 px cut.
+- Assets live in `docs/design/brand/`: SVG at 512, 128, 64, 48, 32, 24, 16, plus PNG and ICO.
+
+## 15. Registration (out of scope this round)
+
+Board: Registration (07).
+
+Registration (tool step bar, point pair picking, ICP refine, apply) is designed on board 07 but not adopted in round 04. Its rules will be transcribed into this file in the registration round. Until then the app has no Register tool.
