@@ -95,6 +95,7 @@ Column values:
 | D-075 | 03 | Inspect card (design-system section 9) | The card lists X Y Z, RGB, Intensity, Class, Cloud. | The card also lists Normal and every other attribute the hit has, a "Node r0 record 7" line and a note that picks use the loaded detail, not a full-resolution search. | behaviour | revise design | `3374e59` |
 | D-076 | 03 | View bar (design-system section 6) | Buttons are named Fit all, Persp, Ortho, EDL, Display. | Buttons are 32 px icon buttons (corners-out, perspective, square, circle-half, palette) with the name and key in a tooltip. | behaviour | revise design | `3374e59` |
 | D-077 | 03 | Selection bar (design-system section 8) | Actions are written with their keys: Delete (`Del`), Assign to <class> (`Enter`), Clear (`Esc`). | Buttons read "Delete", "Assign to <class>", "New class…", "Clear"; the keys show in tooltips only. | behaviour | revise design | `3374e59` |
+| D-078 | 04 | Dialogs, Unsaved changes (design-system section 10) | The body counts the unsaved edits. | The body does not count them; the scene tracks a revision, not an edit count. | missing feature | defer | |
 
 ## Plan 03 rulings
 

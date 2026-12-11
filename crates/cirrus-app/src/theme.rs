@@ -157,6 +157,36 @@ pub fn popover_frame() -> egui::Frame {
         .inner_margin(POPOVER_PADDING)
 }
 
+/// Dialog radius, padding and the board's maximum widths (design-system section 10).
+pub const DIALOG_RADIUS: u8 = 10;
+pub const DIALOG_PADDING: i8 = 16;
+pub const DIALOG_NARROW: f32 = 360.0;
+pub const DIALOG_WIDE: f32 = 420.0;
+/// `INK` at 25 % behind a dialog.
+pub const BACKDROP: Color32 = Color32::from_rgba_premultiplied(8, 9, 10, 64);
+/// Deeper than a popover: `INK` at 20 %, premultiplied.
+pub const DIALOG_SHADOW: egui::Shadow = egui::Shadow {
+    offset: [0, 8],
+    blur: 24,
+    spread: 0,
+    color: Color32::from_rgba_premultiplied(6, 7, 8, 51),
+};
+
+/// Dialog surface: 16 px padding, 1 px `LINE` border, radius 10, deep shadow.
+pub fn dialog_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0_f32, LINE))
+        .corner_radius(DIALOG_RADIUS)
+        .inner_margin(DIALOG_PADDING)
+        .shadow(DIALOG_SHADOW)
+}
+
+/// A dialog's primary action: `ACCENT_TEXT` fill, `SURFACE` text.
+pub fn primary_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(text).color(SURFACE)).fill(ACCENT_TEXT)
+}
+
 /// Section label: 11 px semibold caps in `INK_3`.
 pub fn label_caps(text: &str) -> egui::RichText {
     egui::RichText::new(text.to_uppercase())
@@ -410,7 +440,7 @@ mod tests {
         // Fonts only exist after the first pass.
         let _ = ctx.run(egui::RawInput::default(), |_| {});
         let proportional = egui::FontId::proportional(12.0);
-        let symbols = "—…≥⌄×·●";
+        let symbols = "—…≥⌄×·●’";
         // Every phosphor constant used by panels.rs and class_tree.rs.
         let used = [
             icons::HAND,

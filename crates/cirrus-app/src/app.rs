@@ -30,6 +30,7 @@ use crate::scene_file::{
 };
 
 mod class_tree;
+mod dialogs;
 mod filter_dialog;
 mod panels;
 
@@ -1417,6 +1418,20 @@ impl CirrusApp {
             || self.shutdown.is_some()
     }
 
+    /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
+    fn modal_open(&self) -> bool {
+        self.unsaved_prompt.is_some()
+    }
+
+    /// The scene file's name, for the menu bar and dialogs.
+    fn scene_name(&self) -> String {
+        self.scene_path
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map_or_else(|| "Untitled scene".into(), |stem| stem.to_string_lossy())
+            .into_owned()
+    }
+
     /// Closes or opens another scene once unsaved changes are saved or
     /// discarded; `choice` answers the unsaved-changes prompt.
     fn proceed(&mut self, ctx: &egui::Context, action: Proceed, choice: Option<UnsavedChoice>) {
@@ -1986,13 +2001,11 @@ impl eframe::App for CirrusApp {
         let choice_before = self.performance.choice;
         self.tool_changed = false;
         // Shortcuts never fire while a text field has focus.
-        let keyboard_free = !ctx.wants_keyboard_input();
+        let keyboard_free = !ctx.wants_keyboard_input() && !self.modal_open();
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         // Escape first closes a popup, cancels an edit or drops a pending
         // measure endpoint; only an otherwise idle Escape leaves the tool.
-        let escape_idle = !egui::Popup::is_any_open(ctx)
-            && self.scene.preview.is_none()
-            && self.unsaved_prompt.is_none();
+        let escape_idle = !egui::Popup::is_any_open(ctx) && self.scene.preview.is_none();
         if keyboard_free {
             self.handle_shortcuts(ctx);
         }
@@ -2658,9 +2671,10 @@ mod tests {
         assert!(!with("classification", AttributeType::Float));
     }
 
-    fn app_harness() -> egui_kittest::Harness<'static, super::CirrusApp> {
+    pub(super) fn app_harness() -> egui_kittest::Harness<'static, super::CirrusApp> {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1440.0, 900.0))
+            .with_theme(egui::Theme::Light)
             .build_eframe(|cc| super::CirrusApp::new(cc));
         harness.run();
         harness

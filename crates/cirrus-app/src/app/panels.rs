@@ -8,8 +8,8 @@ use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::{
-    format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed,
-    SelectMode, Tool, UnsavedChoice,
+    format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab,
+    SelectMode, Tool,
 };
 use crate::commands::{Command, MenuItem, KEYED, MENUS};
 use crate::health::Health;
@@ -171,12 +171,7 @@ impl CirrusApp {
                 });
             }
         });
-        let name = self
-            .scene_path
-            .as_ref()
-            .and_then(|path| path.file_stem())
-            .map_or_else(|| "Untitled scene".into(), |stem| stem.to_string_lossy())
-            .into_owned();
+        let name = self.scene_name();
         let clouds = self.scene.clouds.len();
         let suffix = format!(
             "· {clouds} {}",
@@ -299,41 +294,6 @@ impl CirrusApp {
         if response.clicked() {
             self.run_command(ctx, command);
             ui.close();
-        }
-    }
-
-    /// Save / Discard / Cancel before closing or replacing a dirty scene.
-    pub(super) fn unsaved_dialog(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.unsaved_prompt else {
-            return;
-        };
-        let mut choice = None;
-        let modal = egui::Modal::new(egui::Id::new("unsaved_changes")).show(ctx, |ui| {
-            ui.heading("Unsaved changes");
-            ui.label(match action {
-                Proceed::Close => "Save changes to this scene before closing?",
-                Proceed::OpenScene | Proceed::ReplaceScene => {
-                    "Save changes to this scene before opening another?"
-                }
-            });
-            ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
-                    choice = Some(UnsavedChoice::Save);
-                }
-                if ui.button("Discard").clicked() {
-                    choice = Some(UnsavedChoice::Discard);
-                }
-                if ui.button("Cancel").clicked() {
-                    choice = Some(UnsavedChoice::Cancel);
-                }
-            });
-        });
-        if modal.should_close() && choice.is_none() {
-            choice = Some(UnsavedChoice::Cancel);
-        }
-        if let Some(choice) = choice {
-            self.unsaved_prompt = None;
-            self.proceed(ctx, action, Some(choice));
         }
     }
 

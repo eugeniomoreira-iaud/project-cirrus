@@ -61,7 +61,7 @@ File: [04-dialogs-states.md](04-dialogs-states.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Dialog frame, footer and the unsaved changes dialog | pending | |
+| 1 | Dialog frame, footer and the unsaved changes dialog | done | |
 | 2 | New class and filter dialogs | pending | |
 | 3 | Open dialog and conversion settings | pending | |
 | 4 | Welcome card and progress | pending | |
