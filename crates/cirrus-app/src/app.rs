@@ -1749,6 +1749,28 @@ impl CirrusApp {
             .filter(|error| self.dismissed_cloud_errors.get(&key) != Some(*error))
     }
 
+    /// What the active tool wants next; shown in the status line and options bar.
+    pub(crate) fn tool_hint(&self) -> Option<String> {
+        Some(match self.tool {
+            Tool::Lasso => {
+                "Lasso: drag around points to select them (Shift adds, Alt subtracts)".to_owned()
+            }
+            Tool::Plane => match self.edit_tool.picks.len() {
+                3 => {
+                    "Plane: drag the tolerance to adjust, or click to start a new plane".to_owned()
+                }
+                n => format!("Plane: click point {} of 3", n + 1),
+            },
+            Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
+                (true, _) => "Measure: no displayed point there, click again",
+                (false, false) => "Measure: click the first point",
+                (false, true) => "Measure: click the second point (Esc cancels)",
+            }
+            .to_owned(),
+            _ => return None,
+        })
+    }
+
     fn status_text(&self) -> String {
         if let Some(error) = &self.startup_error {
             return error.clone();
@@ -1807,25 +1829,8 @@ impl CirrusApp {
                 done as f64 * 100.0 / total.max(1) as f64
             );
         }
-        if self.tool == Tool::Lasso {
-            return "Lasso: drag around points to select them (Shift adds, Alt subtracts)"
-                .to_owned();
-        }
-        if self.tool == Tool::Plane {
-            return match self.edit_tool.picks.len() {
-                3 => {
-                    "Plane: drag the tolerance to adjust, or click to start a new plane".to_owned()
-                }
-                n => format!("Plane: click point {} of 3", n + 1),
-            };
-        }
-        if self.tool == Tool::Measure {
-            return match (self.measure_missed, self.measure.pending.is_some()) {
-                (true, _) => "Measure: no displayed point there, click again",
-                (false, false) => "Measure: click the first point",
-                (false, true) => "Measure: click the second point (Esc cancels)",
-            }
-            .to_owned();
+        if let Some(hint) = self.tool_hint() {
+            return hint;
         }
         let stats = self
             .engine
@@ -1884,12 +1889,20 @@ impl eframe::App for CirrusApp {
         egui::TopBottomPanel::top("menu_bar")
             .exact_height(36.0)
             .show(ctx, |ui| self.menu_bar(ui));
+        egui::TopBottomPanel::top("options_bar")
+            .exact_height(40.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(crate::theme::CANVAS)
+                    .inner_margin(egui::Margin::symmetric(12, 0)),
+            )
+            .show(ctx, |ui| self.options_bar(ui));
         let status = self.status_text();
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui, &status));
         egui::SidePanel::left("tool_rail")
             .resizable(false)
             .exact_width(48.0)
-            .show(ctx, |ui| self.tool_rail(ui));
+            .show(ctx, |ui| self.tool_rail(ctx, ui));
         egui::SidePanel::left("scene")
             .default_width(200.0)
             .show(ctx, |ui| {

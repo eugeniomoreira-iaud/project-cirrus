@@ -22,43 +22,22 @@ use crate::theme;
 /// The centred scene title never grows past this many points.
 const MAX_TITLE_WIDTH: f32 = 360.0;
 
-const TOOLS: [(Tool, &str, &str); 7] = [
-    (
-        Tool::Navigate,
-        icons::HAND,
-        "Navigate: orbit, pan and zoom (Esc)",
-    ),
+/// Rail order by design group; a divider precedes each index in `TOOL_GROUP_STARTS`.
+const TOOLS: [(Tool, &str, &str, &str); 7] = [
+    (Tool::Navigate, icons::HAND, "Navigate", "Esc"),
+    (Tool::Lasso, icons::LASSO, "Lasso select", "L"),
+    (Tool::Plane, icons::POLYGON, "Plane", "P"),
     (
         Tool::Transform,
         icons::ARROWS_OUT_CARDINAL,
-        "Transform: move, rotate and re-pivot the selected cloud",
+        "Transform",
+        "T",
     ),
-    (
-        Tool::Clip,
-        icons::BOUNDING_BOX,
-        "Clip box: edit the selected cloud's clip box",
-    ),
-    (
-        Tool::Inspect,
-        icons::INFO,
-        "Inspect: click a displayed point to read its attributes",
-    ),
-    (
-        Tool::Measure,
-        icons::RULER,
-        "Measure: click two displayed points (M)",
-    ),
-    (
-        Tool::Lasso,
-        icons::LASSO,
-        "Lasso: drag around points to select them (L)",
-    ),
-    (
-        Tool::Plane,
-        icons::POLYGON,
-        "Plane: click three points to select a slab (P)",
-    ),
+    (Tool::Clip, icons::BOUNDING_BOX, "Clip box", "C"),
+    (Tool::Measure, icons::RULER, "Measure", "M"),
+    (Tool::Inspect, icons::INFO, "Inspect", "I"),
 ];
+const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
 
 enum RowAction {
     Select,
@@ -301,18 +280,88 @@ impl CirrusApp {
         }
     }
 
-    pub(super) fn tool_rail(&mut self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            for (tool, icon, hint) in TOOLS {
-                if ui
-                    .selectable_label(self.tool == tool, icon_text(icon, theme::ICON_RAIL))
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.set_tool(tool);
-                }
+    pub(super) fn tool_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add_space(8.0);
+        for (index, (tool, icon, name, key)) in TOOLS.into_iter().enumerate() {
+            if TOOL_GROUP_STARTS.contains(&index) {
+                ui.add_space(4.0);
+                let y = ui.cursor().top();
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    rect.x_range().shrink(8.0),
+                    y,
+                    egui::Stroke::new(1.0_f32, theme::DIVIDER),
+                );
+                ui.add_space(5.0);
+            }
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+            let active = self.tool == tool;
+            let fill = if active {
+                theme::SELECTED
+            } else if response.hovered() {
+                theme::HOVER
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            ui.painter().rect_filled(rect, 6.0, fill);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                icon,
+                egui::FontId::proportional(theme::ICON_RAIL),
+                if active {
+                    theme::ACCENT_TEXT
+                } else {
+                    theme::INK_2
+                },
+            );
+            if response.on_hover_text(format!("{name}  {key}")).clicked() {
+                self.run_command(ctx, Command::Tool(tool));
+            }
+        }
+    }
+
+    /// The active tool's name, hint and settings, 40 high under the menu bar.
+    pub(super) fn options_bar(&mut self, ui: &mut egui::Ui) {
+        let bottom = ui.clip_rect().bottom() - 0.5;
+        ui.painter().hline(
+            ui.clip_rect().x_range(),
+            bottom,
+            egui::Stroke::new(1.0_f32, theme::DIVIDER),
+        );
+        let mut retune = false;
+        ui.horizontal_centered(|ui| {
+            ui.add_space(4.0);
+            let Some((_, icon, name, _)) = TOOLS.iter().find(|t| t.0 == self.tool) else {
+                return;
+            };
+            ui.label(icon_text(icon, theme::ICON_CHROME).color(theme::INK_2));
+            ui.label(
+                egui::RichText::new(*name)
+                    .size(12.0)
+                    .family(egui::FontFamily::Name(theme::SEMIBOLD.into()))
+                    .color(theme::INK),
+            );
+            if let Some(hint) = self.tool_hint() {
+                ui.label(egui::RichText::new(hint).size(12.0).color(theme::INK_3));
+            }
+            if self.tool == Tool::Plane {
+                ui.separator();
+                ui.label("Tolerance (scene units)");
+                let field = ui.add(
+                    egui::DragValue::new(&mut self.edit_tool.tolerance)
+                        .range(0.0001..=f64::MAX)
+                        .speed(0.001),
+                );
+                retune = field.drag_stopped() || field.lost_focus();
+                ui.label(format!("{} of 3 points picked", self.edit_tool.picks.len()));
             }
         });
+        if retune {
+            self.retune_plane();
+        }
     }
 
     pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
@@ -503,33 +552,6 @@ impl CirrusApp {
         }
     }
 
-    /// Plane picks and tolerance, or the lasso hint.
-    fn edit_section(&mut self, ui: &mut egui::Ui) {
-        let plane = self.tool == Tool::Plane;
-        let mut retune = false;
-        egui::CollapsingHeader::new(if plane { "Plane" } else { "Lasso" })
-            .default_open(true)
-            .show(ui, |ui| {
-                let tool = &mut self.edit_tool;
-                if plane {
-                    ui.label("Tolerance (scene units)");
-                    let field = ui.add(
-                        egui::DragValue::new(&mut tool.tolerance)
-                            .range(0.0001..=f64::MAX)
-                            .speed(0.001),
-                    );
-                    retune = field.drag_stopped() || field.lost_focus();
-                    ui.label(format!("{} of 3 points picked", tool.picks.len()));
-                    ui.small("Shift adds, Alt subtracts; drags orbit.");
-                } else {
-                    ui.small("Drag around points to select them. Shift adds, Alt subtracts; right-drag orbits.");
-                }
-            });
-        if retune {
-            self.retune_plane();
-        }
-    }
-
     /// The selection's count and actions, shown in the floating bar.
     fn selection_actions(&mut self, ui: &mut egui::Ui) {
         if let Some(count) = self.selection_count() {
@@ -596,9 +618,6 @@ impl CirrusApp {
             open_with(Tool::Clip),
             open_with(Tool::Measure),
         );
-        if matches!(tool, Tool::Lasso | Tool::Plane) {
-            self.edit_section(ui);
-        }
         let Some(cloud) = self.scene.selected() else {
             egui::CollapsingHeader::new("Display")
                 .default_open(true)

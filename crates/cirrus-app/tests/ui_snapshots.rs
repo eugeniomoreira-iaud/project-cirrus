@@ -31,3 +31,13 @@ fn menu_file_open() {
     h.run();
     h.snapshot("menu_file_open");
 }
+
+#[test]
+#[ignore]
+fn lasso_tool() {
+    use eframe::egui::Key;
+    let mut h = harness(1.0);
+    h.key_press(Key::L);
+    h.run();
+    h.snapshot("lasso_tool");
+}
