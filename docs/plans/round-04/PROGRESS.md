@@ -35,6 +35,6 @@ File: [02-chrome.md](02-chrome.md)
 | 3 | Tool rail and options bar | done | `4c4cc78` |
 | 4 | Left panel and Inspector | done (`long_names` snapshot shows the scene name only; no cloud row without data) | `7186bbc` |
 | 5 | Status line, performance indicator and popovers | done | `2d8f065` |
-| 6 | Context menus (viewport context menu moves to plan 03) | done | `SHA` |
+| 6 | Context menus (viewport context menu moves to plan 03) | done | `0750fde` |
 | 7 | Check | todo | |
 | 8 | Owner checkpoint | todo | |
