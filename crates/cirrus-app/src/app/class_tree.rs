@@ -675,6 +675,24 @@ mod dialog_tests {
     }
 
     #[test]
+    fn enter_in_the_name_field_creates_the_class() {
+        let mut harness = app_harness();
+        harness.state_mut().open_class_form(false);
+        harness.run();
+        harness.event(eframe::egui::Event::Text("Pylon".to_owned()));
+        harness.run();
+        harness.key_press(eframe::egui::Key::Enter);
+        harness.run();
+        let app = harness.state();
+        assert!(app.class_form.is_none());
+        assert!(app
+            .scene
+            .classes
+            .entries()
+            .any(|entry| entry.name == "Pylon"));
+    }
+
+    #[test]
     fn typing_a_name_enables_the_primary() {
         use egui_kittest::kittest::NodeT;
         let mut harness = app_harness();

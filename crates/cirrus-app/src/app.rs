@@ -749,7 +749,7 @@ impl CirrusApp {
                         self.open_manager.close_cloud(key);
                         self.unresolved_clouds.extend(saved);
                     }
-                    self.clear_open_error();
+                    self.forget_error_after_ready();
                 }
                 OpenJobEvent::Failed { job, error } => {
                     // A saved cloud that fails to open stays unresolved for relinking.
@@ -1447,6 +1447,13 @@ impl CirrusApp {
             || self.scene_load.is_some()
             || self.replacing.is_some()
             || self.shutdown.is_some()
+    }
+
+    /// A cloud opened: its error is stale, unless a failed destination still waits for a fix.
+    fn forget_error_after_ready(&mut self) {
+        if self.failed_destination.is_none() {
+            self.last_open_error = None;
+        }
     }
 
     /// Forgets the last open error and the fix action that went with it.
@@ -2783,9 +2790,17 @@ mod tests {
     }
 
     #[test]
-    fn clearing_the_open_error_drops_its_fix_action() {
+    fn another_cloud_ready_keeps_a_failed_destination() {
+        use crate::open_jobs::{OpenError, OpenErrorKind};
+        use egui_kittest::kittest::Queryable;
         let mut harness = error_harness();
         let app = harness.state_mut();
+        app.last_open_error = Some(OpenError {
+            cloud: None,
+            kind: OpenErrorKind::DestinationDenied,
+            message: "Can’t write the cache".into(),
+            retryable: true,
+        });
         app.failed_destination = Some((
             1,
             OpenRequest::Source {
@@ -2793,8 +2808,15 @@ mod tests {
                 output: None,
             },
         ));
-        app.clear_open_error();
-        assert!(app.failed_destination.is_none() && app.last_open_error.is_none());
+        // What the Ready event of another job does.
+        app.forget_error_after_ready();
+        harness.run();
+        harness.get_by_label("Choose destination…");
+        // Without a failed destination the error is stale and goes.
+        let app = harness.state_mut();
+        app.failed_destination = None;
+        app.forget_error_after_ready();
+        assert!(app.last_open_error.is_none());
     }
 
     #[test]
