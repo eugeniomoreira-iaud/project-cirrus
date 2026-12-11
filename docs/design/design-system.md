@@ -270,7 +270,7 @@ Window, top to bottom: menu bar (A), options bar (B), main row, status line (G).
 |---|---|
 | A. Menu bar | 36 high. File, Edit, Select, View, Classes, Filters, Tools, Help. Centred scene name with "· N clouds" in `INK_3`; unsaved dot in `ACCENT_TEXT`. Right side: "Search commands" button with the `Ctrl K` key cap. |
 | B. Options bar | 40 high, below the menu bar. Left: active tool icon and name. Then the tool's hint and settings. Empty for Navigate except the orbit and speed settings. Fill is a light neutral, separated by 1 px rules. |
-| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider: Navigate · Lasso, Plane · Transform, Clip box · Measure, Inspect · Register. Preferences button pinned at the bottom. Order matches the Tools menu. |
+| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure and Inspect (and later Register) form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
 | D. Left panel | 260 wide. Tabs: Scene, Measures (with count badge). "+" add-clouds button on the tab row. Scene (clouds) on top, resizable split (6 px drag handle), Classes below with a "+" New class button. |
 | E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
 | F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Color, Transform, Clip box. Transform and Clip box are always editable. Collapsible to an icon strip. |
@@ -281,7 +281,7 @@ Left panel rows:
 - Cloud row: icon, name (flex), point count in mono 11 (`INK_3`). Selected row uses `SELECTED` fill, radius 5, name in SemiBold.
 - Hidden cloud row: dimmed text. Missing-source row: `WARNING` text with a "Relink…" link.
 - Converting row: inline 4 px progress bar (`DIVIDER` track, `ACCENT` fill, radius 2) with "Converting · 62% · about 4 min left" and a cancel button.
-- Class row: swatch, ASPRS code, name, visibility eye. Last used class is marked "last used". A collapsed "Deleted · N layers" group shows point counts.
+- Class row: swatch, ASPRS code, name, visibility eye, export toggle ("Export"). Last used class is marked "last used". A collapsed "Deleted · N layers" group shows point counts.
 
 View bar (viewport bottom centre):
 
@@ -318,7 +318,7 @@ Rules:
 
 | Menu | Items (shortcut) |
 |---|---|
-| File | New scene (Ctrl N) · Open cloud… (Ctrl O) · Open scene… (Ctrl Shift O) · Open recent ▸ · Save scene (Ctrl S) · Save scene as… (Ctrl Shift S) · Export LAS/LAZ… (Ctrl E) · Export processing report… · Close scene (Ctrl W) · Quit (Ctrl Q) |
+| File | New scene (Ctrl N) · Open cloud… (Ctrl O) · Open .octree folder… · Open scene… (Ctrl Shift O) · Open recent ▸ · Save scene (Ctrl S) · Save scene as… (Ctrl Shift S) · Export LAS/LAZ… (Ctrl E) · Export processing report… · Close scene (Ctrl W) · Quit (Ctrl Q) |
 | Edit | Undo (Ctrl Z) · Redo (Ctrl Y) · Delete selection (Del) · Assign to Building (Enter) · Assign to ▸ · New class from selection… (Ctrl Shift N) · Reset transform · Reset clip box · Preferences… (Ctrl ,) |
 | Select | Select all (Ctrl A) · Invert (Ctrl I) · Clear (Esc) · Points of class ▸ · Points of deleted layer ▸ · By filter ▸. Note: "builds a pending selection". |
 | View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E) · Display options · Scene panel (Ctrl 1) · Inspector (Ctrl 2) · Full screen (F11) |

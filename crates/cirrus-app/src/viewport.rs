@@ -172,155 +172,159 @@ pub fn show(
         lasso_released: false,
         lasso_modifiers: egui::Modifiers::NONE,
     };
-    egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(message) = startup_error {
-            ui.colored_label(ui.visuals().error_fg_color, message);
-            return;
-        }
-        let (Some(engine), Some(render_state)) = (engine, render_state) else {
-            return;
-        };
-        let usable = ui.available_size().min_elem() >= 1.0;
-        let logical_size = ui.available_size().max(egui::Vec2::splat(1.0));
-        let pixels_per_point = ctx.pixels_per_point();
-        let viewport = [
-            (logical_size.x * pixels_per_point).round().max(1.0) as u32,
-            (logical_size.y * pixels_per_point).round().max(1.0) as u32,
-        ];
-        frame.viewport = viewport;
-
-        let (rect, response) = ui.allocate_exact_size(logical_size, egui::Sense::click_and_drag());
-        frame.rect = rect;
-        let pointer_delta = response.drag_delta();
-        let wheel = if response.hovered() {
-            ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
-        } else {
-            0.0
-        };
-        let (left_down, middle_down, right_down) = ctx.input(|input| {
-            (
-                input.pointer.button_down(egui::PointerButton::Primary),
-                input.pointer.button_down(egui::PointerButton::Middle),
-                input.pointer.button_down(egui::PointerButton::Secondary),
-            )
-        });
-        apply_navigation(
-            camera,
-            ViewportInput {
-                hovered: response.hovered(),
-                dragging: response.dragged(),
-                keyboard_owned: ctx.wants_keyboard_input(),
-                pointer_delta: logical_delta_to_physical(
-                    [pointer_delta.x, pointer_delta.y],
-                    pixels_per_point,
-                ),
-                wheel: f64::from(wheel),
-                middle_down,
-                // The lasso tool draws with the left button instead of orbiting.
-                left_down: left_down && lasso.is_none(),
-                right_down,
-            },
-            viewport,
-        );
-        if let Some(polygon) = lasso.as_deref_mut() {
-            let modifiers_id = egui::Id::new("lasso_modifiers");
-            if response.drag_started_by(egui::PointerButton::Primary) {
-                polygon.clear();
-                let modifiers = ctx.input(|input| input.modifiers);
-                ctx.data_mut(|data| data.insert_temp(modifiers_id, modifiers));
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(crate::theme::VIEWPORT))
+        .show(ctx, |ui| {
+            if let Some(message) = startup_error {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+                return;
             }
-            frame.lasso_modifiers =
-                ctx.data(|data| data.get_temp(modifiers_id).unwrap_or_default());
-            if response.dragged_by(egui::PointerButton::Primary) {
-                if let Some(position) = response.interact_pointer_pos() {
-                    let pixel = (position - rect.min) * pixels_per_point;
-                    push_lasso_point(polygon, [f64::from(pixel.x), f64::from(pixel.y)]);
-                }
-            }
-            frame.lasso_released = response.drag_stopped_by(egui::PointerButton::Primary);
-        }
-        frame.pointer_pixel = response.interact_pointer_pos().map(|position| {
-            logical_position_to_physical(
-                [position.x, position.y],
-                [rect.min.x, rect.min.y],
-                pixels_per_point,
-                viewport,
-            )
-        });
-        frame.clicked = usable
-            && response.clicked()
-            && response
-                .interact_pointer_pos()
-                .is_some_and(|position| rect.contains(position));
-        frame.interacting = (response.dragged() && !(lasso.is_some() && left_down)) || wheel != 0.0;
+            let (Some(engine), Some(render_state)) = (engine, render_state) else {
+                return;
+            };
+            let usable = ui.available_size().min_elem() >= 1.0;
+            let logical_size = ui.available_size().max(egui::Vec2::splat(1.0));
+            let pixels_per_point = ctx.pixels_per_point();
+            let viewport = [
+                (logical_size.x * pixels_per_point).round().max(1.0) as u32,
+                (logical_size.y * pixels_per_point).round().max(1.0) as u32,
+            ];
+            frame.viewport = viewport;
 
-        // Decided here, not from the previous frame: on a slow adapter one
-        // frame outlasts the whole settle window.
-        if frame.interacting {
-            engine.set_draw_cap(moving_draw_cap);
-        }
-        let render_begin = std::time::Instant::now();
-        engine.set_view(camera.clone(), viewport, clouds.to_vec());
-        let mut encoder =
-            render_state
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("cirrus viewport encoder"),
-                });
-        engine.prepare_frame(&render_state.device, &render_state.queue, &mut encoder);
-        render_state.queue.submit([encoder.finish()]);
-        engine.after_submit(&render_state.queue);
-        frame.render_ms = crate::dev_log::millis(render_begin.elapsed());
-
-        let revision = engine.viewport_revision();
-        if revision != texture.revision {
-            let mut renderer = render_state.renderer.write();
-            if let Some(id) = texture.id.take() {
-                renderer.free_texture(&id);
-            }
-            texture.id = engine.color_view().map(|view| {
-                renderer.register_native_texture(
-                    &render_state.device,
-                    view,
-                    wgpu::FilterMode::Linear,
+            let (rect, response) =
+                ui.allocate_exact_size(logical_size, egui::Sense::click_and_drag());
+            frame.rect = rect;
+            let pointer_delta = response.drag_delta();
+            let wheel = if response.hovered() {
+                ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
+            } else {
+                0.0
+            };
+            let (left_down, middle_down, right_down) = ctx.input(|input| {
+                (
+                    input.pointer.button_down(egui::PointerButton::Primary),
+                    input.pointer.button_down(egui::PointerButton::Middle),
+                    input.pointer.button_down(egui::PointerButton::Secondary),
                 )
             });
-            texture.revision = revision;
-        }
-
-        ui.painter().rect_filled(rect, 0.0, crate::theme::VIEWPORT);
-        if let Some(id) = texture.id {
-            ui.painter().image(
-                id,
-                rect,
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
+            apply_navigation(
+                camera,
+                ViewportInput {
+                    hovered: response.hovered(),
+                    dragging: response.dragged(),
+                    keyboard_owned: ctx.wants_keyboard_input(),
+                    pointer_delta: logical_delta_to_physical(
+                        [pointer_delta.x, pointer_delta.y],
+                        pixels_per_point,
+                    ),
+                    wheel: f64::from(wheel),
+                    middle_down,
+                    // The lasso tool draws with the left button instead of orbiting.
+                    left_down: left_down && lasso.is_none(),
+                    right_down,
+                },
+                viewport,
             );
-        }
-        if let Some((pivot, edges)) = overlay {
-            paint_overlay(ui.painter_at(rect), camera, viewport, pivot, &edges);
-        }
-        paint_measurements(ui.painter_at(rect), camera, viewport, marks);
-        let painter = ui.painter_at(rect);
-        let to_screen = screen_mapper(rect, viewport);
-        let stroke = egui::Stroke::new(1.5_f32, crate::theme::PENDING);
-        for [start, end] in slab {
-            if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
-                painter.line_segment([to_screen(start), to_screen(end)], stroke);
+            if let Some(polygon) = lasso.as_deref_mut() {
+                let modifiers_id = egui::Id::new("lasso_modifiers");
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    polygon.clear();
+                    let modifiers = ctx.input(|input| input.modifiers);
+                    ctx.data_mut(|data| data.insert_temp(modifiers_id, modifiers));
+                }
+                frame.lasso_modifiers =
+                    ctx.data(|data| data.get_temp(modifiers_id).unwrap_or_default());
+                if response.dragged_by(egui::PointerButton::Primary) {
+                    if let Some(position) = response.interact_pointer_pos() {
+                        let pixel = (position - rect.min) * pixels_per_point;
+                        push_lasso_point(polygon, [f64::from(pixel.x), f64::from(pixel.y)]);
+                    }
+                }
+                frame.lasso_released = response.drag_stopped_by(egui::PointerButton::Primary);
             }
-        }
-        if let Some(polygon) = lasso.filter(|polygon| polygon.len() > 1) {
-            let mut points = polygon
-                .iter()
-                .map(|&[x, y]| to_screen(glam::DVec2::new(x, y)))
-                .collect::<Vec<_>>();
-            points.push(points[0]);
-            painter.add(egui::Shape::line(
-                points,
-                egui::Stroke::new(2.0_f32, crate::theme::PENDING),
-            ));
-        }
-    });
+            frame.pointer_pixel = response.interact_pointer_pos().map(|position| {
+                logical_position_to_physical(
+                    [position.x, position.y],
+                    [rect.min.x, rect.min.y],
+                    pixels_per_point,
+                    viewport,
+                )
+            });
+            frame.clicked = usable
+                && response.clicked()
+                && response
+                    .interact_pointer_pos()
+                    .is_some_and(|position| rect.contains(position));
+            frame.interacting =
+                (response.dragged() && !(lasso.is_some() && left_down)) || wheel != 0.0;
+
+            // Decided here, not from the previous frame: on a slow adapter one
+            // frame outlasts the whole settle window.
+            if frame.interacting {
+                engine.set_draw_cap(moving_draw_cap);
+            }
+            let render_begin = std::time::Instant::now();
+            engine.set_view(camera.clone(), viewport, clouds.to_vec());
+            let mut encoder =
+                render_state
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("cirrus viewport encoder"),
+                    });
+            engine.prepare_frame(&render_state.device, &render_state.queue, &mut encoder);
+            render_state.queue.submit([encoder.finish()]);
+            engine.after_submit(&render_state.queue);
+            frame.render_ms = crate::dev_log::millis(render_begin.elapsed());
+
+            let revision = engine.viewport_revision();
+            if revision != texture.revision {
+                let mut renderer = render_state.renderer.write();
+                if let Some(id) = texture.id.take() {
+                    renderer.free_texture(&id);
+                }
+                texture.id = engine.color_view().map(|view| {
+                    renderer.register_native_texture(
+                        &render_state.device,
+                        view,
+                        wgpu::FilterMode::Linear,
+                    )
+                });
+                texture.revision = revision;
+            }
+
+            ui.painter().rect_filled(rect, 0.0, crate::theme::VIEWPORT);
+            if let Some(id) = texture.id {
+                ui.painter().image(
+                    id,
+                    rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            if let Some((pivot, edges)) = overlay {
+                paint_overlay(ui.painter_at(rect), camera, viewport, pivot, &edges);
+            }
+            paint_measurements(ui.painter_at(rect), camera, viewport, marks);
+            let painter = ui.painter_at(rect);
+            let to_screen = screen_mapper(rect, viewport);
+            let stroke = egui::Stroke::new(1.5_f32, crate::theme::PENDING);
+            for [start, end] in slab {
+                if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
+                    painter.line_segment([to_screen(start), to_screen(end)], stroke);
+                }
+            }
+            if let Some(polygon) = lasso.filter(|polygon| polygon.len() > 1) {
+                let mut points = polygon
+                    .iter()
+                    .map(|&[x, y]| to_screen(glam::DVec2::new(x, y)))
+                    .collect::<Vec<_>>();
+                points.push(points[0]);
+                painter.add(egui::Shape::line(
+                    points,
+                    egui::Stroke::new(2.0_f32, crate::theme::PENDING),
+                ));
+            }
+        });
     frame
 }
 

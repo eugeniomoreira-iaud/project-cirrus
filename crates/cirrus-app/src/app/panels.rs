@@ -8,7 +8,8 @@ use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::{
-    format_points, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed, Tool, UnsavedChoice,
+    format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed, Tool,
+    UnsavedChoice,
 };
 use crate::commands::{Command, MenuItem, KEYED, MENUS};
 use crate::health::Health;
@@ -1159,7 +1160,6 @@ impl CirrusApp {
     fn performance_popover(&mut self, badge: &egui::Response, stats: RenderStats) {
         let limits = self.scene.limits;
         let total: u64 = self.scene.clouds.iter().map(|c| c.metadata.points).sum();
-        const MIB: u64 = 1024 * 1024;
         Popup::from_toggle_button_response(badge)
             .align(egui::RectAlign::TOP_END)
             .width(theme::POPOVER_WIDTH)
@@ -1189,13 +1189,13 @@ impl CirrusApp {
                     ),
                     (
                         "GPU memory",
-                        format!("{} / {} MiB", stats.gpu_bytes / MIB, limits.gpu_bytes / MIB),
+                        format_gb(stats.gpu_bytes, limits.gpu_bytes),
                         stats.gpu_bytes,
                         limits.gpu_bytes,
                     ),
                     (
                         "CPU memory",
-                        format!("{} / {} MiB", stats.cpu_bytes / MIB, limits.cpu_bytes / MIB),
+                        format_gb(stats.cpu_bytes, limits.cpu_bytes),
                         stats.cpu_bytes,
                         limits.cpu_bytes,
                     ),

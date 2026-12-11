@@ -94,7 +94,6 @@ pub const CHROME_TEXT: f32 = 12.0;
 pub const LEFT_PANEL_WIDTH: f32 = 260.0;
 pub const LEFT_PANEL_MIN: f32 = 220.0;
 pub const INSPECTOR_WIDTH: f32 = 280.0;
-pub const INSPECTOR_MIN: f32 = 240.0;
 pub const PANEL_MAX: f32 = 420.0;
 pub const ROW_RADIUS: f32 = 5.0;
 pub const ROW_MARGIN: Margin = Margin::symmetric(4, 1);

@@ -1954,7 +1954,7 @@ impl eframe::App for CirrusApp {
             .show(ctx, |ui| self.left_panel(ctx, ui));
         egui::SidePanel::right("properties")
             .default_width(crate::theme::INSPECTOR_WIDTH)
-            .width_range(crate::theme::INSPECTOR_MIN..=crate::theme::PANEL_MAX)
+            .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.inspector(ui));
             });
@@ -2280,6 +2280,12 @@ fn format_points(count: u64) -> String {
     }
 }
 
+/// Memory as `1.1 of 3.6 GB` (binary gigabytes).
+fn format_gb(used: u64, cap: u64) -> String {
+    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    format!("{:.1} of {:.1} GB", gb(used), gb(cap))
+}
+
 fn still_awaiting_first_draw(
     awaiting: bool,
     visible: bool,
@@ -2296,6 +2302,14 @@ fn cirrus_core_bounds() -> Aabb {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn memory_in_gb() {
+        assert_eq!(
+            super::format_gb(1_181_116_006, 3_865_470_566),
+            "1.1 of 3.6 GB"
+        );
+    }
+
     use std::path::PathBuf;
 
     use cirrus_core::format::layout::RecordLayout;
