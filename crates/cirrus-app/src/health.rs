@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use crate::diagnostics::{p95_nearest_rank, FRAME_BUDGET_MS};
 
 const WINDOW: Duration = Duration::from_secs(2);
+/// A longer interval is idle time between on-demand repaints, not a frame.
+const IDLE_GAP_MS: f64 = 100.0;
 const CACHE_LIMIT: f64 = 0.95;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,9 +49,12 @@ impl HealthTracker {
     }
 
     /// Records a frame interval and returns the state. A state changes only
-    /// after its condition held for 2 s; Slow clears once the whole 2 s
-    /// window is under budget.
+    /// after its condition held for 2 s. Intervals over 100 ms are idle gaps
+    /// and are ignored.
     pub fn update(&mut self, now: Instant, frame_ms: f64, cache: CacheUse) -> Health {
+        if frame_ms > IDLE_GAP_MS {
+            return self.state;
+        }
         self.samples.push_back((now, frame_ms));
         while self
             .samples
@@ -59,18 +64,14 @@ impl HealthTracker {
             self.samples.pop_front();
         }
         let over = self.p95_ms().is_some_and(|p95| p95 > FRAME_BUDGET_MS);
-        let clean = self.samples.iter().all(|(_, ms)| *ms <= FRAME_BUDGET_MS);
         let target = if cache.full() {
             Health::MemoryLow
-        } else if over || (self.state == Health::Slow && !clean) {
+        } else if over {
             Health::Slow
         } else {
             Health::Ok
         };
         if target == self.state {
-            self.pending = None;
-        } else if self.state == Health::Slow && target == Health::Ok {
-            self.state = target;
             self.pending = None;
         } else {
             let since = match self.pending {
@@ -127,8 +128,18 @@ mod tests {
         let idle = CacheUse::default();
         assert_eq!(run(&mut t, &mut now, 40.0, 1.9, idle), Health::Ok);
         assert_eq!(run(&mut t, &mut now, 40.0, 0.2, idle), Health::Slow);
+        // The window p95 recovers after ~1.85 s of fast frames, then holds 2 s.
         assert_eq!(run(&mut t, &mut now, 10.0, 1.9, idle), Health::Slow);
-        assert_eq!(run(&mut t, &mut now, 10.0, 0.2, idle), Health::Ok);
+        assert_eq!(run(&mut t, &mut now, 10.0, 2.1, idle), Health::Ok);
+    }
+
+    #[test]
+    fn sparse_frames_stay_ok() {
+        let (mut t, mut now) = (HealthTracker::new(), Instant::now());
+        assert_eq!(
+            run(&mut t, &mut now, 200.0, 5.0, CacheUse::default()),
+            Health::Ok
+        );
     }
 
     #[test]

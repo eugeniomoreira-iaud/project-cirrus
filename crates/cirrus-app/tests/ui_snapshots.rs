@@ -10,16 +10,24 @@ fn harness(ppp: f32) -> egui_kittest::Harness<'static, CirrusApp> {
     h
 }
 
+/// The fps readout varies per run, so allow a few differing pixels.
+fn snap(h: &mut egui_kittest::Harness<'_, CirrusApp>, name: &str) {
+    h.snapshot_options(
+        name,
+        &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+    );
+}
+
 #[test]
 #[ignore]
 fn empty_workspace() {
-    harness(1.0).snapshot("empty_workspace");
+    snap(&mut harness(1.0), "empty_workspace");
 }
 
 #[test]
 #[ignore]
 fn empty_workspace_150() {
-    harness(1.5).snapshot("empty_workspace_150");
+    snap(&mut harness(1.5), "empty_workspace_150");
 }
 
 #[test]
@@ -29,7 +37,7 @@ fn menu_file_open() {
     let mut h = harness(1.0);
     h.get_by_label("File").click();
     h.run();
-    h.snapshot("menu_file_open");
+    snap(&mut h, "menu_file_open");
 }
 
 #[test]
@@ -39,7 +47,7 @@ fn lasso_tool() {
     let mut h = harness(1.0);
     h.key_press(Key::L);
     h.run();
-    h.snapshot("lasso_tool");
+    snap(&mut h, "lasso_tool");
 }
 
 #[test]
@@ -57,5 +65,5 @@ fn performance_popover() {
     let mut h = harness(1.0);
     h.get_by_label("Performance indicator").click();
     h.run();
-    h.snapshot("performance_popover");
+    snap(&mut h, "performance_popover");
 }

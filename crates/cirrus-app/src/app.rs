@@ -1868,15 +1868,12 @@ impl CirrusApp {
 
 impl CirrusApp {
     /// Feeds the interval since the previous frame to the health badge; gaps
-    /// over 0.5 s are idle time, not slow frames.
+    /// over 100 ms are ignored by the tracker as idle time.
     fn record_health(&mut self, now: Instant) {
         let Some(last) = self.last_update.replace(now) else {
             return;
         };
         let gap = now.duration_since(last);
-        if gap > Duration::from_millis(500) {
-            return;
-        }
         let stats = self
             .engine
             .as_ref()
