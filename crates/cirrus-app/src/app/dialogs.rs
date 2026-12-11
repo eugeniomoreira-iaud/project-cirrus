@@ -455,4 +455,23 @@ mod tests {
             &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
         );
     }
+
+    #[test]
+    #[ignore]
+    fn snapshot_first_conversion() {
+        let mut harness = app_harness();
+        harness.state_mut().jobs.insert(
+            1,
+            crate::app::JobStatus {
+                name: "north.laz".to_owned(),
+                fraction: Some(0.62),
+                message: "Sorting points".to_owned(),
+            },
+        );
+        harness.run();
+        harness.snapshot_options(
+            "first_conversion",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
 }

@@ -153,14 +153,7 @@ impl CirrusApp {
             let widgets = &mut ui.style_mut().visuals.widgets;
             widgets.inactive.bg_stroke = egui::Stroke::NONE;
             widgets.inactive.weak_bg_fill = theme::NO_FILL;
-            let size = egui::vec2(theme::ICON_CHROME, theme::ICON_CHROME);
-            ui.add(egui::Image::new((theme::mark_texture(&ctx).id(), size)));
-            ui.label(
-                egui::RichText::new("Cirrus")
-                    .family(egui::FontFamily::Name(theme::SLAB.into()))
-                    .size(18.0)
-                    .color(theme::INK),
-            );
+            lockup(ui, theme::ICON_CHROME, false);
             ui.add_space(8.0);
             for menu in MENUS {
                 ui.menu_button(menu.title, |ui| {
@@ -517,35 +510,17 @@ impl CirrusApp {
                     ui.label(theme::mono(
                         match status.fraction {
                             Some(fraction) => format!("Converting · {:.0}%", fraction * 100.0),
-                            None => "Opening".to_owned(),
+                            None => "Opening · no estimate yet".to_owned(),
                         },
                         theme::COUNT_TEXT,
                     ))
                     .on_hover_text(&status.message);
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), theme::PROGRESS_HEIGHT),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter()
-                        .rect_filled(rect, theme::PROGRESS_RADIUS, theme::DIVIDER);
-                    let mut done = rect;
-                    done.set_width(rect.width() * status.fraction.unwrap_or(0.0));
-                    ui.painter()
-                        .rect_filled(done, theme::PROGRESS_RADIUS, theme::ACCENT);
+                    progress_bar(ui, status.fraction);
                 });
             });
         }
         if let Some(job) = cancel {
             self.cancel_job(job);
-        }
-        if self.scene.clouds.is_empty() && self.jobs.is_empty() && self.unresolved_clouds.is_empty()
-        {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| {
-                ui.label(icon_text(icons::DOWNLOAD_SIMPLE, theme::ICON_EMPTY));
-                ui.label("Drop LAS, LAZ, E57 or PLY files or .octree folders here");
-                ui.small("or open one with Ctrl+O");
-            });
         }
         let mut visibility = Vec::new();
         let mut action = None;
@@ -794,7 +769,7 @@ impl CirrusApp {
                 let fraction = self.refining_percent(id) as f32 / 100.0;
                 ui.allocate_ui(
                     egui::vec2(theme::SELECTION_PROGRESS_WIDTH, theme::PROGRESS_HEIGHT),
-                    |ui| progress_bar(ui, fraction),
+                    |ui| progress_bar(ui, Some(fraction)),
                 );
             }
         }
@@ -1070,8 +1045,9 @@ impl CirrusApp {
                     .is_none_or(|selection| selection == *id)
             });
             if let Some((id, done, total)) = shown {
-                ui.add(
-                    egui::ProgressBar::new(done as f32 / total.max(1) as f32).desired_width(160.0),
+                ui.allocate_ui(
+                    egui::vec2(theme::EDIT_PROGRESS_WIDTH, theme::PROGRESS_HEIGHT),
+                    |ui| progress_bar(ui, Some(done as f32 / total.max(1) as f32)),
                 );
                 if ui.button("Cancel").clicked() {
                     // A pending selection stops silently; a committed edit
@@ -1159,14 +1135,14 @@ impl CirrusApp {
                             if icon_button(ui, true, icons::X, "Cancel").clicked() {
                                 cancel = Some(*id);
                             }
-                            let fraction = job.fraction.unwrap_or(0.0);
                             ui.label(theme::mono(
-                                format!("{:.0}%", fraction * 100.0),
+                                job.fraction
+                                    .map_or("Opening".to_owned(), |f| format!("{:.0}%", f * 100.0)),
                                 theme::CHROME_TEXT,
                             ));
                         });
                     });
-                    progress_bar(ui, job.fraction.unwrap_or(0.0));
+                    progress_bar(ui, job.fraction);
                 }
             });
         if let Some(id) = cancel {
@@ -1225,7 +1201,7 @@ impl CirrusApp {
                             ui.label(theme::mono(value, theme::CHROME_TEXT));
                         });
                     });
-                    progress_bar(ui, used as f32 / cap.max(1) as f32);
+                    progress_bar(ui, Some(used as f32 / cap.max(1) as f32));
                 }
                 ui.horizontal(|ui| {
                     ui.label("Frame time p95");
@@ -1394,7 +1370,12 @@ fn icon_text(icon: &str, size: f32) -> egui::RichText {
 }
 
 /// Icon-only button; the tooltip names it and its shortcut.
-fn icon_button(ui: &mut egui::Ui, enabled: bool, icon: &str, hint: &str) -> egui::Response {
+pub(super) fn icon_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    icon: &str,
+    hint: &str,
+) -> egui::Response {
     ui.add_enabled(
         enabled,
         egui::Button::new(icon_text(icon, theme::ICON_CHROME)),
@@ -1410,18 +1391,52 @@ pub(super) fn toggle_projection(projection: &mut Projection) {
     };
 }
 
-/// 4 px track with an accent fill.
-fn progress_bar(ui: &mut egui::Ui, fraction: f32) {
+/// 4 px track with an accent fill; `None` slides a `SKY` segment along it.
+pub(super) fn progress_bar(ui: &mut egui::Ui, fraction: Option<f32>) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), theme::PROGRESS_HEIGHT),
         egui::Sense::hover(),
     );
     ui.painter()
         .rect_filled(rect, theme::PROGRESS_RADIUS, theme::DIVIDER);
-    let mut done = rect;
-    done.set_width(rect.width() * fraction.clamp(0.0, 1.0));
+    let (span, color) = match fraction {
+        Some(fraction) => ((0.0, fraction.clamp(0.0, 1.0)), theme::ACCENT),
+        None => {
+            ui.ctx().request_repaint();
+            (
+                super::states::indeterminate_span(ui.input(|i| i.time)),
+                theme::SKY,
+            )
+        }
+    };
+    let x = |t: f32| rect.left() + rect.width() * t;
+    let fill = egui::Rect::from_x_y_ranges(x(span.0)..=x(span.1), rect.y_range());
     ui.painter()
-        .rect_filled(done, theme::PROGRESS_RADIUS, theme::ACCENT);
+        .rect_filled(fill, theme::PROGRESS_RADIUS, color);
+}
+
+/// The mark and the "Cirrus" wordmark; `centered` pads the row to centre it.
+pub(super) fn lockup(ui: &mut egui::Ui, icon: f32, centered: bool) {
+    let word = egui::RichText::new("Cirrus")
+        .family(egui::FontFamily::Name(theme::SLAB.into()))
+        .size(theme::WORDMARK_TEXT)
+        .color(theme::INK);
+    if centered {
+        let font = egui::FontId::new(
+            theme::WORDMARK_TEXT,
+            egui::FontFamily::Name(theme::SLAB.into()),
+        );
+        let text = ui
+            .painter()
+            .layout_no_wrap("Cirrus".to_owned(), font, theme::INK);
+        let width = icon + ui.spacing().item_spacing.x + text.size().x;
+        ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+    }
+    ui.add(egui::Image::new((
+        theme::mark_texture(ui.ctx()).id(),
+        egui::vec2(icon, icon),
+    )));
+    ui.label(word);
 }
 
 /// Health shape (circle and tick, triangle, octagon and cross) plus its word.

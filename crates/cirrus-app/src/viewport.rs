@@ -32,6 +32,8 @@ pub struct ViewportFrame {
     pub clicked: bool,
     /// Screen area of the viewport, for overlays drawn above it.
     pub rect: egui::Rect,
+    /// The central panel's rect, set even without an engine.
+    pub area: egui::Rect,
     pub interacting: bool,
     /// Engine frame preparation and queue submission, on the UI thread.
     pub render_ms: f64,
@@ -228,6 +230,7 @@ pub fn show(
         clicked: false,
         interacting: false,
         rect: egui::Rect::NOTHING,
+        area: egui::Rect::NOTHING,
         render_ms: 0.0,
         lasso_released: false,
         lasso_modifiers: egui::Modifiers::NONE,
@@ -236,6 +239,7 @@ pub fn show(
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(crate::theme::VIEWPORT))
         .show(ctx, |ui| {
+            frame.area = ui.max_rect();
             if let Some(message) = startup_error {
                 ui.colored_label(ui.visuals().error_fg_color, message);
                 return;

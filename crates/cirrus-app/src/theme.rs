@@ -111,6 +111,15 @@ pub const PROGRESS_HEIGHT: f32 = 4.0;
 pub const PROGRESS_RADIUS: f32 = 2.0;
 /// Refining progress bar width in the selection bar.
 pub const SELECTION_PROGRESS_WIDTH: f32 = 120.0;
+/// Edit progress bar width in the status line.
+pub const EDIT_PROGRESS_WIDTH: f32 = 160.0;
+/// Seconds an indeterminate bar's segment takes to cross the track.
+pub const INDETERMINATE_PERIOD: f64 = 1.2;
+/// Welcome and first-conversion card, and its content width inside `popover_frame`.
+pub const CARD_WIDTH: f32 = 360.0;
+pub const CARD_CONTENT_WIDTH: f32 = CARD_WIDTH - 2.0 * POPOVER_PADDING as f32 - 2.0;
+/// Wordmark size in the menu bar and the welcome card.
+pub const WORDMARK_TEXT: f32 = 18.0;
 /// Overlay inset from the viewport edge.
 pub const VIEWPORT_INSET: f32 = 12.0;
 /// View cube size and its inset from the viewport's top-right corner.
@@ -461,7 +470,6 @@ mod tests {
             icons::ARROW_U_UP_LEFT,
             icons::ARROW_U_UP_RIGHT,
             icons::X,
-            icons::DOWNLOAD_SIMPLE,
             icons::EYE,
             icons::EYE_SLASH,
             icons::CORNERS_OUT,

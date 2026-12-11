@@ -33,6 +33,7 @@ mod class_tree;
 mod dialogs;
 mod filter_dialog;
 mod panels;
+mod states;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
 /// Saved clouds opened at once; the rest wait so the opening queue never fills.
@@ -2208,6 +2209,7 @@ impl eframe::App for CirrusApp {
             &slab,
             &plane_picks,
         );
+        self.state_cards(ctx, viewport_frame.area);
         if viewport_frame.lasso_released {
             self.apply_lasso(viewport_frame.lasso_modifiers);
         }
