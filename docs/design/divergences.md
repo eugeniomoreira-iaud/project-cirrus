@@ -60,6 +60,7 @@ Column values:
 | D-040 | 02 | Inspector (design-system section 6, row D) | The Inspector collapses to an icon strip. | It only resizes between 240 and 420. | missing feature | defer | |
 | D-041 | 02 | Left panel rows (design-system section 6, row F) | Converting row reads "Converting · 62% · about 4 min left". | Reads "Converting · 62%"; the converter reports no time estimate. | data | defer | |
 | D-042 | 02 | Activity popover (design-system section 11) | "Clear finished" and rows for finished jobs. | Jobs leave the list when they finish, so the popover shows running jobs only, with a cancel button. | missing feature | defer | |
+| D-043 | 02 | Context menus (design-system section 7) | Class row and deleted layer row have "Select these points"; deleted layer row also has "Rename…". | Both items are shown disabled. Selection has no select-by-class or select-by-layer operation, and edit layers have no name. | missing feature | defer | |
 
 ## Owner real-app checklist
 

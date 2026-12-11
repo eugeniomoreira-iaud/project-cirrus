@@ -6,6 +6,7 @@ use egui_phosphor::regular as icons;
 
 use super::{format_points, CirrusApp};
 use crate::classes::{suggest_class, ClassEntry, ClassTable, FIRST_DELETION_INDEX};
+use crate::commands::Command;
 
 /// The create-class form: name, code and colour.
 pub(super) struct ClassForm {
@@ -17,6 +18,15 @@ pub(super) struct ClassForm {
     /// Assign the pending selection to the new class.
     assign_after: bool,
     error: Option<String>,
+}
+
+/// One context-menu item with an optional right-aligned shortcut hint.
+fn item(ui: &mut egui::Ui, enabled: bool, label: &str, hint: Option<&str>) -> bool {
+    let mut button = egui::Button::new(label);
+    if let Some(hint) = hint {
+        button = button.shortcut_text(egui::RichText::new(hint).color(crate::theme::INK_3));
+    }
+    ui.add_enabled(enabled, button).clicked()
 }
 
 enum Action {
@@ -291,6 +301,7 @@ impl CirrusApp {
 
     /// The class tree under the cloud list; shown with or without a cloud.
     pub(super) fn class_tree(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         ui.separator();
         let mut open_form = false;
         ui.horizontal(|ui| {
@@ -354,18 +365,20 @@ impl CirrusApp {
                 };
                 let removable = classes.removable(*index, &targets, &in_data);
                 let out = row(ui, &entry, None, None, |ui| {
-                    if ui
-                        .add_enabled(can_assign, egui::Button::new("Assign selection here"))
-                        .clicked()
-                    {
+                    if item(ui, can_assign, "Assign selection here", Some("Enter")) {
                         action = Some(Action::Assign(*index));
                     }
-                    ui.menu_button("Rename", |ui| {
+                    // ponytail: no select-by-class op yet (D-043).
+                    item(ui, false, "Select these points", None);
+                    if item(ui, true, "Show only this", Some("Alt click")) {
+                        solo(&mut classes, *index);
+                    }
+                    ui.menu_button("Rename\u{2026}", |ui| {
                         if let Some(entry) = classes.entry_mut(*index) {
                             ui.text_edit_singleline(&mut entry.name);
                         }
                     });
-                    ui.menu_button("Recolour", |ui| {
+                    ui.menu_button("Recolour\u{2026}", |ui| {
                         if let Some(entry) = classes.entry_mut(*index) {
                             let [r, g, b] = entry.color;
                             let mut color = egui::Color32::from_rgb(r, g, b);
@@ -379,7 +392,12 @@ impl CirrusApp {
                         }
                     });
                     if ui
-                        .add_enabled(removable, egui::Button::new("Remove"))
+                        .add_enabled(
+                            removable,
+                            egui::Button::new(
+                                egui::RichText::new("Remove class").color(crate::theme::ERROR),
+                            ),
+                        )
                         .on_disabled_hover_text(
                             "Only a user class no edit targets and no cloud contains",
                         )
@@ -417,11 +435,17 @@ impl CirrusApp {
                     Some(*count),
                     Some("Points this edit removed; later edits may have reclassified some."),
                     |ui| {
-                        if ui.button("Show only this").clicked() {
+                        if item(ui, true, "Show", None) {
                             solo(&mut classes, *index);
                         }
-                        if ui.button("Restore").clicked() {
+                        // ponytail: no select-by-layer op or layer rename yet (D-043).
+                        item(ui, false, "Select these points", None);
+                        if item(ui, true, "Restore to source class", None) {
                             action = Some(Action::Restore(*layer));
+                        }
+                        item(ui, false, "Rename\u{2026}", None);
+                        if item(ui, !deletions.is_empty(), "Restore all deleted", None) {
+                            action = Some(Action::RestoreAll);
                         }
                     },
                 );
@@ -448,16 +472,15 @@ impl CirrusApp {
             self.scene.mark_dirty();
         }
         match action {
-            Some(Action::Assign(index)) => self.commit_pending(Some(index)),
+            Some(Action::Assign(index)) => {
+                self.run_command(&ctx, Command::AssignClass(index));
+            }
             Some(Action::Remove(index)) => {
                 self.scene.classes.remove(index);
                 self.scene.mark_dirty();
             }
             Some(Action::Restore(layer)) => self.restore(&[layer]),
-            Some(Action::RestoreAll) => {
-                let layers: Vec<u64> = deletions.iter().map(|(layer, ..)| *layer).collect();
-                self.restore(&layers);
-            }
+            Some(Action::RestoreAll) => self.run_command(&ctx, Command::RestoreAllDeleted),
             None => {}
         }
     }
