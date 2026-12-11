@@ -82,7 +82,7 @@ File: [05-reconciliation.md](05-reconciliation.md)
 | 4 | Boards Workspace, Menus and Selection | done | b3a1709 |
 | 5 | Boards Tools, Dialogs and States | done | `35d380a` |
 | 6 | Check and acceptance record | done | b04eb75 |
-| 7 | Checkpoint | done | see git log |
+| 7 | Checkpoint | done | 7d07103 |
 | 8 | Owner acceptance and round close (owner at the GPU laptop) | pending | |
 
 ### Round 04 acceptance
