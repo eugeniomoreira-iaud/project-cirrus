@@ -1882,8 +1882,8 @@ impl CirrusApp {
     }
 
     /// What the active tool wants next; shown in the status line and options bar.
-    pub(crate) fn tool_hint(&self) -> Option<String> {
-        Some(match self.tool {
+    pub(crate) fn tool_hint(&self) -> String {
+        match self.tool {
             Tool::Navigate => {
                 "Left or right drag orbits · middle drag pans · wheel zooms".to_owned()
             }
@@ -1911,7 +1911,7 @@ impl CirrusApp {
             }
             .to_owned(),
             Tool::Inspect => "Click a displayed point".to_owned(),
-        })
+        }
     }
 
     fn status_text(&self) -> String {
@@ -1967,11 +1967,8 @@ impl CirrusApp {
             );
         }
         // The other tools' hints live in the options bar only.
-        if let Some(hint) = self
-            .tool_hint()
-            .filter(|_| matches!(self.tool, Tool::Lasso | Tool::Plane | Tool::Measure))
-        {
-            return hint;
+        if matches!(self.tool, Tool::Lasso | Tool::Plane | Tool::Measure) {
+            return self.tool_hint();
         }
         let stats = self
             .engine
@@ -2582,7 +2579,7 @@ mod tests {
                     app.measure_missed = missed;
                     for mode in [SelectMode::Replace, SelectMode::Add, SelectMode::Subtract] {
                         app.edit_tool.select_mode = mode;
-                        let hint = app.tool_hint().expect("every tool has a hint");
+                        let hint = app.tool_hint();
                         assert!(hint.chars().count() <= 70, "{hint}");
                         assert!(!hint.starts_with(&*label), "{hint}");
                     }

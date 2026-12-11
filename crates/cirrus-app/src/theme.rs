@@ -102,6 +102,12 @@ pub const RAIL_GAP: f32 = 2.0;
 pub const TOOL_BUTTON: f32 = 32.0;
 pub const BUTTON_RADIUS: f32 = 6.0;
 pub const CHROME_TEXT: f32 = 12.0;
+/// Space between the wordmark and the first menu.
+pub const MENU_GAP: f32 = 8.0;
+/// Space above a rail divider; below it is this plus the 1 px rule.
+pub const RAIL_DIVIDER_GAP: f32 = 4.0;
+pub const FOCUS_RING: f32 = 2.0;
+pub const OPTIONS_BAR_LEAD: f32 = 4.0;
 pub const LEFT_PANEL_WIDTH: f32 = 260.0;
 pub const LEFT_PANEL_MIN: f32 = 220.0;
 pub const INSPECTOR_WIDTH: f32 = 280.0;

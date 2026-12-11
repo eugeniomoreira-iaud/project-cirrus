@@ -166,7 +166,7 @@ impl CirrusApp {
             widgets.inactive.bg_stroke = egui::Stroke::NONE;
             widgets.inactive.weak_bg_fill = theme::NO_FILL;
             lockup(ui, theme::ICON_CHROME, false);
-            ui.add_space(8.0);
+            ui.add_space(theme::MENU_GAP);
             for menu in MENUS {
                 ui.menu_button(menu.title, |ui| {
                     theme::menu_items(ui);
@@ -198,7 +198,7 @@ impl CirrusApp {
             if clouds == 1 { "cloud" } else { "clouds" }
         );
         let dirty = self.scene.is_dirty();
-        let font = egui::FontId::proportional(12.0);
+        let font = egui::FontId::proportional(theme::CHROME_TEXT);
         let painter = ui.painter().clone();
         let width = |text: &str| {
             painter
@@ -314,7 +314,7 @@ impl CirrusApp {
             let (icon, name) = (command.icon().unwrap_or_default(), command.label());
             let key = command.shortcut_text().unwrap_or_default();
             if TOOL_GROUP_STARTS.contains(&index) {
-                ui.add_space(4.0);
+                ui.add_space(theme::RAIL_DIVIDER_GAP);
                 let y = ui.cursor().top();
                 let rect = ui.max_rect();
                 ui.painter().hline(
@@ -322,7 +322,7 @@ impl CirrusApp {
                     y,
                     egui::Stroke::new(1.0_f32, theme::DIVIDER),
                 );
-                ui.add_space(5.0);
+                ui.add_space(theme::RAIL_DIVIDER_GAP + 1.0);
             }
             let (rect, response) = ui.allocate_exact_size(
                 egui::vec2(theme::TOOL_BUTTON, theme::TOOL_BUTTON),
@@ -354,7 +354,7 @@ impl CirrusApp {
                 ui.painter().rect_stroke(
                     rect,
                     theme::BUTTON_RADIUS,
-                    egui::Stroke::new(2.0_f32, theme::ACCENT),
+                    egui::Stroke::new(theme::FOCUS_RING, theme::ACCENT),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -377,7 +377,7 @@ impl CirrusApp {
         let mut keep_inside = None;
         let mut reset_clip = false;
         ui.horizontal_centered(|ui| {
-            ui.add_space(4.0);
+            ui.add_space(theme::OPTIONS_BAR_LEAD);
             let command = Command::Tool(self.tool);
             ui.label(
                 icon_text(command.icon().unwrap_or_default(), theme::ICON_CHROME)
@@ -389,13 +389,11 @@ impl CirrusApp {
                     .family(egui::FontFamily::Name(theme::SEMIBOLD.into()))
                     .color(theme::INK),
             );
-            if let Some(hint) = self.tool_hint() {
-                ui.label(
-                    egui::RichText::new(hint)
-                        .size(theme::CHROME_TEXT)
-                        .color(theme::INK_3),
-                );
-            }
+            ui.label(
+                egui::RichText::new(self.tool_hint())
+                    .size(theme::CHROME_TEXT)
+                    .color(theme::INK_3),
+            );
             if self.tool == Tool::Lasso {
                 ui.separator();
                 for (mode, name) in [
