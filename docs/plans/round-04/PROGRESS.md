@@ -50,7 +50,7 @@ File: [03-viewport-tools.md](03-viewport-tools.md)
 | 3 | View bar and Display popover | done | `6669732` |
 | 4 | Lasso and Plane | done | `30b5db9` |
 | 5 | Transform and Clip box | done | `d45dd11` |
-| 6 | Measure label and inspect card | pending | |
+| 6 | Measure label and inspect card | done | `34bc4c7` |
 | 7 | View cube and viewport context menu | pending | |
 | 8 | Check | pending | |
 | 9 | Checkpoint | pending | |
