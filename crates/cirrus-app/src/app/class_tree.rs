@@ -1,0 +1,545 @@
+//! The class tree in the Scene panel: every class and every deleting edit as
+//! a row with eye and export toggles, grouped under Classes and Deleted.
+
+use eframe::egui;
+use egui_phosphor::regular as icons;
+
+use super::{format_points, CirrusApp};
+use crate::classes::{suggest_class, ClassEntry, ClassTable, FIRST_DELETION_INDEX};
+
+/// The create-class form: name, code and colour.
+pub(super) struct ClassForm {
+    name: String,
+    code: u8,
+    color: [u8; 3],
+    /// Code and colour follow the name until the user edits one of them.
+    follow: bool,
+    /// Assign the pending selection to the new class.
+    assign_after: bool,
+    error: Option<String>,
+}
+
+enum Action {
+    Assign(u32),
+    Remove(u32),
+    Restore(u64),
+    RestoreAll,
+}
+
+/// What a row's toggles did this frame.
+#[derive(Default)]
+struct RowOut {
+    eye: bool,
+    /// The eye was Alt-clicked.
+    solo: bool,
+    export: bool,
+}
+
+/// All on, all off, or `None` when mixed; no flags counts as off.
+pub(super) fn group_state(flags: impl Iterator<Item = bool>) -> Option<bool> {
+    let (mut any, mut all) = (false, true);
+    for flag in flags {
+        any |= flag;
+        all &= flag;
+    }
+    (!any || all).then_some(any)
+}
+
+/// Shows `index` and hides every other entry of its group (classes or
+/// deletion classes); the pending selection's entry is left alone.
+pub(super) fn solo(classes: &mut ClassTable, index: u32) {
+    let deletion = index >= FIRST_DELETION_INDEX;
+    let group: Vec<u32> = classes
+        .entries()
+        .filter(|entry| (entry.index >= FIRST_DELETION_INDEX) == deletion && !entry.highlight)
+        .map(|entry| entry.index)
+        .collect();
+    for other in group {
+        if let Some(entry) = classes.entry_mut(other) {
+            entry.visible = other == index;
+        }
+    }
+}
+
+/// `suggest_class`, with the form's error text when no code is free.
+fn suggestion(name: &str, classes: &ClassTable) -> Result<(u8, [u8; 3]), String> {
+    suggest_class(name, classes).ok_or_else(|| "No free class codes (64\u{2013}255).".to_owned())
+}
+
+/// The form's error when `name` repeats a class of code 0-255, ignoring case.
+fn duplicate_name(name: &str, classes: &ClassTable) -> Option<String> {
+    let name = name.trim().to_lowercase();
+    classes
+        .entries()
+        .find(|entry| entry.index < FIRST_DELETION_INDEX && entry.name.to_lowercase() == name)
+        .map(|entry| format!("{} already exists (code {}).", entry.name, entry.index))
+}
+
+/// An eye or export toggle; `None` draws the mixed state of a group row.
+fn toggle(
+    ui: &mut egui::Ui,
+    state: Option<bool>,
+    (on, off): (&str, &str),
+    hint: &str,
+) -> egui::Response {
+    let text = match state {
+        Some(true) => egui::RichText::new(on),
+        Some(false) => egui::RichText::new(off).weak(),
+        None => egui::RichText::new(icons::MINUS),
+    };
+    ui.add(egui::Button::new(text).frame(false))
+        .on_hover_text(hint)
+}
+
+const EYE: (&str, &str) = (icons::EYE, icons::EYE_SLASH);
+const EXPORT: (&str, &str) = (icons::EXPORT, icons::EXPORT);
+
+/// One row: eye | swatch | code | name | count | export. `menu` fills the
+/// context menu of the name.
+fn row(
+    ui: &mut egui::Ui,
+    entry: &ClassEntry,
+    count: Option<u64>,
+    hint: Option<&str>,
+    menu: impl FnOnce(&mut egui::Ui),
+) -> RowOut {
+    let mut out = RowOut::default();
+    // `horizontal` bounds the row to one line; a bare right-to-left layout
+    // takes the whole height left in the panel.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            out.export = toggle(ui, Some(entry.export), EXPORT, "Export").clicked();
+            if let Some(count) = count {
+                ui.small(format_points(count))
+                    .on_hover_text(count.to_string());
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let eye = toggle(
+                    ui,
+                    Some(entry.visible),
+                    EYE,
+                    "Visible (Alt-click: only this)",
+                );
+                out.eye = eye.clicked();
+                out.solo = out.eye && ui.input(|input| input.modifiers.alt);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                let [r, g, b] = entry.color;
+                ui.painter()
+                    .rect_filled(rect, 2.0, egui::Color32::from_rgb(r, g, b));
+                let code = entry
+                    .code
+                    .map_or(String::new(), |code| format!("{code:>3}"));
+                ui.monospace(code);
+                let mut name = ui.add(
+                    egui::Label::new(&entry.name)
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                );
+                if let Some(hint) = hint {
+                    name = name.on_hover_text(hint);
+                }
+                name.context_menu(menu);
+            });
+        });
+    });
+    out
+}
+
+/// A collapsible group row with tri-state eye and export toggles; returns
+/// the toggles' clicks and the title's response.
+fn group<R>(
+    ui: &mut egui::Ui,
+    id: &str,
+    title: &str,
+    (eye, export): (Option<bool>, Option<bool>),
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> (RowOut, egui::Response) {
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        ui.make_persistent_id(id),
+        true,
+    );
+    let mut out = RowOut::default();
+    let (_, head, _) = state
+        .show_header(ui, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                out.export = toggle(ui, export, EXPORT, "Export").clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    out.eye = toggle(ui, eye, EYE, "Visible").clicked();
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(title).strong())
+                            .sense(egui::Sense::click()),
+                    )
+                })
+                .inner
+            })
+            .inner
+        })
+        .body(body);
+    (out, head.inner)
+}
+
+/// Class codes with points in any open cloud; a cloud without a
+/// classification attribute is all code 0.
+fn data_codes(clouds: &[crate::scene::CloudState]) -> Vec<u32> {
+    let mut codes = Vec::new();
+    for cloud in clouds {
+        match cloud
+            .metadata
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name == "classification")
+        {
+            Some(attribute) => codes.extend(
+                (0..)
+                    .zip(&attribute.histogram)
+                    .filter(|(_, n)| **n > 0)
+                    .map(|(code, _)| code),
+            ),
+            None => codes.push(0),
+        }
+    }
+    codes
+}
+
+impl CirrusApp {
+    /// Opens the create-class form; with `assign_after` the new class takes
+    /// the pending selection.
+    pub(super) fn open_class_form(&mut self, assign_after: bool) {
+        let suggestion = suggestion("", &self.scene.classes);
+        let error = suggestion.clone().err();
+        let (code, color) = suggestion.unwrap_or((0, [170; 3]));
+        self.class_form = Some(ClassForm {
+            name: String::new(),
+            code,
+            color,
+            follow: true,
+            assign_after,
+            error,
+        });
+    }
+
+    /// Draws the create-class form while one is open and applies it.
+    fn class_form_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(mut form) = self.class_form.take() else {
+            return;
+        };
+        let classes = &self.scene.classes;
+        let mut done = None;
+        ui.horizontal(|ui| {
+            let name = ui.add(
+                egui::TextEdit::singleline(&mut form.name)
+                    .hint_text("Name")
+                    .desired_width(120.0),
+            );
+            if name.changed() && form.follow {
+                match suggestion(&form.name, classes) {
+                    Ok((code, color)) => (form.code, form.color, form.error) = (code, color, None),
+                    Err(error) => form.error = Some(error),
+                }
+            }
+        });
+        let taken = duplicate_name(&form.name, classes).or_else(|| {
+            classes
+                .clone()
+                .add_class(form.name.trim(), form.code, form.color)
+                .err()
+        });
+        ui.horizontal(|ui| {
+            let code = ui.add(egui::DragValue::new(&mut form.code).range(0..=255));
+            let color = ui.color_edit_button_srgb(&mut form.color);
+            if code.changed() || color.changed() {
+                form.follow = false;
+                form.error = None;
+            }
+            let ready = !form.name.trim().is_empty() && taken.is_none();
+            if ui.add_enabled(ready, egui::Button::new("Add")).clicked() {
+                done = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                done = Some(false);
+            }
+        });
+        if let Some(error) = form.error.clone().or(taken) {
+            ui.colored_label(ui.visuals().warn_fg_color, error);
+        }
+        match done {
+            Some(true) => {
+                let added = self
+                    .scene
+                    .classes
+                    .add_class(form.name.trim(), form.code, form.color);
+                match added {
+                    Ok(()) => {
+                        self.scene.mark_dirty();
+                        if form.assign_after {
+                            self.commit_pending(Some(u32::from(form.code)));
+                        }
+                    }
+                    Err(error) => {
+                        form.error = Some(error);
+                        self.class_form = Some(form);
+                    }
+                }
+            }
+            Some(false) => {}
+            None => self.class_form = Some(form),
+        }
+    }
+
+    /// The class tree under the cloud list; shown with or without a cloud.
+    pub(super) fn class_tree(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        let mut open_form = false;
+        ui.horizontal(|ui| {
+            ui.strong("CLASSES");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                open_form = ui
+                    .add(egui::Button::new(icons::PLUS).frame(false))
+                    .on_hover_text("New class")
+                    .clicked();
+            });
+        });
+        if open_form {
+            self.open_class_form(false);
+        }
+        self.class_form_ui(ui);
+
+        let mut classes = self.scene.classes.clone();
+        let class_rows: Vec<u32> = classes
+            .entries()
+            .filter(|entry| entry.index < FIRST_DELETION_INDEX)
+            .map(|entry| entry.index)
+            .collect();
+        let deletions: Vec<_> = self
+            .scene
+            .edits
+            .deletions()
+            .into_iter()
+            .filter(|(_, index, _)| classes.entries().any(|entry| entry.index == *index))
+            .collect();
+        let deleted_rows: Vec<u32> = deletions.iter().map(|(_, index, _)| *index).collect();
+        let targets = self.scene.edits.targets();
+        let in_data = data_codes(&self.scene.clouds);
+        let can_assign = self.scene.selection.is_some();
+        let mut action = None;
+
+        let state = |classes: &ClassTable, rows: &[u32], flag: fn(&ClassEntry) -> bool| {
+            group_state(
+                classes
+                    .entries()
+                    .filter(|entry| rows.contains(&entry.index))
+                    .map(flag),
+            )
+        };
+        let states = (
+            state(&classes, &class_rows, |entry| entry.visible),
+            state(&classes, &class_rows, |entry| entry.export),
+        );
+        let (head, _) = group(ui, "class_group", "Classes", states, |ui| {
+            for index in &class_rows {
+                let Some(entry) = classes
+                    .entries()
+                    .find(|entry| entry.index == *index)
+                    .cloned()
+                else {
+                    continue;
+                };
+                let removable = classes.removable(*index, &targets, &in_data);
+                let out = row(ui, &entry, None, None, |ui| {
+                    if ui
+                        .add_enabled(can_assign, egui::Button::new("Assign selection here"))
+                        .clicked()
+                    {
+                        action = Some(Action::Assign(*index));
+                    }
+                    ui.menu_button("Rename", |ui| {
+                        if let Some(entry) = classes.entry_mut(*index) {
+                            ui.text_edit_singleline(&mut entry.name);
+                        }
+                    });
+                    ui.menu_button("Recolour", |ui| {
+                        if let Some(entry) = classes.entry_mut(*index) {
+                            let [r, g, b] = entry.color;
+                            let mut color = egui::Color32::from_rgb(r, g, b);
+                            if egui::color_picker::color_picker_color32(
+                                ui,
+                                &mut color,
+                                egui::color_picker::Alpha::Opaque,
+                            ) {
+                                entry.color = [color.r(), color.g(), color.b()];
+                            }
+                        }
+                    });
+                    if ui
+                        .add_enabled(removable, egui::Button::new("Remove"))
+                        .on_disabled_hover_text(
+                            "Only a user class no edit targets and no cloud contains",
+                        )
+                        .clicked()
+                    {
+                        action = Some(Action::Remove(*index));
+                    }
+                });
+                if out.solo {
+                    solo(&mut classes, *index);
+                } else if let Some(entry) = classes.entry_mut(*index) {
+                    entry.visible ^= out.eye;
+                    entry.export ^= out.export;
+                }
+            }
+        });
+        set_group(&mut classes, &class_rows, &head, states);
+
+        let states = (
+            state(&classes, &deleted_rows, |entry| entry.visible),
+            state(&classes, &deleted_rows, |entry| entry.export),
+        );
+        let (head, title) = group(ui, "deleted_group", "Deleted", states, |ui| {
+            for (layer, index, count) in &deletions {
+                let Some(entry) = classes
+                    .entries()
+                    .find(|entry| entry.index == *index)
+                    .cloned()
+                else {
+                    continue;
+                };
+                let out = row(
+                    ui,
+                    &entry,
+                    Some(*count),
+                    Some("Points this edit removed; later edits may have reclassified some."),
+                    |ui| {
+                        if ui.button("Show only this").clicked() {
+                            solo(&mut classes, *index);
+                        }
+                        if ui.button("Restore").clicked() {
+                            action = Some(Action::Restore(*layer));
+                        }
+                    },
+                );
+                if out.solo {
+                    solo(&mut classes, *index);
+                } else if let Some(entry) = classes.entry_mut(*index) {
+                    entry.visible ^= out.eye;
+                    entry.export ^= out.export;
+                }
+            }
+        });
+        set_group(&mut classes, &deleted_rows, &head, states);
+        title.context_menu(|ui| {
+            if ui
+                .add_enabled(!deletions.is_empty(), egui::Button::new("Restore all"))
+                .clicked()
+            {
+                action = Some(Action::RestoreAll);
+            }
+        });
+
+        if classes != self.scene.classes {
+            self.scene.classes = classes;
+            self.scene.mark_dirty();
+        }
+        match action {
+            Some(Action::Assign(index)) => self.commit_pending(Some(index)),
+            Some(Action::Remove(index)) => {
+                self.scene.classes.remove(index);
+                self.scene.mark_dirty();
+            }
+            Some(Action::Restore(layer)) => self.restore(&[layer]),
+            Some(Action::RestoreAll) => {
+                let layers: Vec<u64> = deletions.iter().map(|(layer, ..)| *layer).collect();
+                self.restore(&layers);
+            }
+            None => {}
+        }
+    }
+
+    /// Restores edits; a pending selection restarts because the eligible
+    /// points changed.
+    fn restore(&mut self, layers: &[u64]) {
+        for layer in layers {
+            self.scene.restore_edit(*layer);
+        }
+        self.refresh_pending();
+    }
+}
+
+/// Applies a group row's toggle clicks to its member rows.
+fn set_group(
+    classes: &mut ClassTable,
+    rows: &[u32],
+    out: &RowOut,
+    (eye, export): (Option<bool>, Option<bool>),
+) {
+    for index in rows {
+        if let Some(entry) = classes.entry_mut(*index) {
+            if out.eye {
+                entry.visible = eye != Some(true);
+            }
+            if out.export {
+                entry.export = export != Some(true);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(index: u32, visible: bool) -> ClassEntry {
+        ClassEntry {
+            index,
+            code: u8::try_from(index).ok(),
+            name: index.to_string(),
+            color: [0; 3],
+            visible,
+            export: true,
+            user: false,
+            highlight: false,
+        }
+    }
+
+    #[test]
+    fn suggestion_errors_when_no_code_is_free() {
+        assert!(suggestion("", &ClassTable::default()).is_ok());
+        let mut classes = ClassTable::default();
+        classes.register_histogram(&[1; 256]);
+        assert_eq!(
+            suggestion("", &classes),
+            Err("No free class codes (64\u{2013}255).".to_owned())
+        );
+    }
+
+    #[test]
+    fn duplicate_name_is_refused() {
+        let mut classes = ClassTable::from_entries([entry(256, true)]);
+        classes.register_histogram(&[0, 0, 1]);
+        assert_eq!(
+            duplicate_name(" ground ", &classes),
+            Some("Ground already exists (code 2).".to_owned())
+        );
+        assert_eq!(duplicate_name("Facade", &classes), None);
+        // Deletion classes are not user names.
+        assert_eq!(duplicate_name("256", &classes), None);
+    }
+
+    #[test]
+    fn group_state_is_tri_state() {
+        assert_eq!(group_state([true, true].into_iter()), Some(true));
+        assert_eq!(group_state([false, false].into_iter()), Some(false));
+        assert_eq!(group_state([true, false].into_iter()), None);
+        assert_eq!(group_state([].into_iter()), Some(false));
+    }
+
+    #[test]
+    fn solo_hides_the_rest_of_its_group_only() {
+        let mut classes =
+            ClassTable::from_entries([entry(2, false), entry(6, true), entry(256, true)]);
+        solo(&mut classes, 2);
+        let visible: Vec<_> = classes.entries().map(|entry| entry.visible).collect();
+        assert_eq!(visible, [true, false, true]);
+    }
+}

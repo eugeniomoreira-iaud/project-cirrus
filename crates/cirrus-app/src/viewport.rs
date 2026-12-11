@@ -35,6 +35,17 @@ pub struct ViewportFrame {
     pub interacting: bool,
     /// Engine frame preparation and queue submission, on the UI thread.
     pub render_ms: f64,
+    /// The lasso drag ended this frame.
+    pub lasso_released: bool,
+    /// Modifiers held when the current or last lasso drag started.
+    pub lasso_modifiers: egui::Modifiers,
+}
+
+/// Appends a lasso vertex in physical pixels, skipping a repeat of the last.
+pub fn push_lasso_point(polygon: &mut Vec<[f64; 2]>, pixel: [f64; 2]) {
+    if polygon.last() != Some(&pixel) {
+        polygon.push(pixel);
+    }
 }
 
 /// A measurement drawn over the viewport: world endpoints, distance label
@@ -148,6 +159,8 @@ pub fn show(
     render_state: Option<&eframe::egui_wgpu::RenderState>,
     texture: &mut ViewportTexture,
     moving_draw_cap: u64,
+    mut lasso: Option<&mut Vec<[f64; 2]>>,
+    slab: &[[DVec3; 2]],
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -156,6 +169,8 @@ pub fn show(
         interacting: false,
         rect: egui::Rect::NOTHING,
         render_ms: 0.0,
+        lasso_released: false,
+        lasso_modifiers: egui::Modifiers::NONE,
     };
     egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(message) = startup_error {
@@ -182,10 +197,11 @@ pub fn show(
         } else {
             0.0
         };
-        let (left_down, middle_down) = ctx.input(|input| {
+        let (left_down, middle_down, right_down) = ctx.input(|input| {
             (
                 input.pointer.button_down(egui::PointerButton::Primary),
                 input.pointer.button_down(egui::PointerButton::Middle),
+                input.pointer.button_down(egui::PointerButton::Secondary),
             )
         });
         apply_navigation(
@@ -200,10 +216,29 @@ pub fn show(
                 ),
                 wheel: f64::from(wheel),
                 middle_down,
-                left_down,
+                // The lasso tool draws with the left button instead of orbiting.
+                left_down: left_down && lasso.is_none(),
+                right_down,
             },
             viewport,
         );
+        if let Some(polygon) = lasso.as_deref_mut() {
+            let modifiers_id = egui::Id::new("lasso_modifiers");
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                polygon.clear();
+                let modifiers = ctx.input(|input| input.modifiers);
+                ctx.data_mut(|data| data.insert_temp(modifiers_id, modifiers));
+            }
+            frame.lasso_modifiers =
+                ctx.data(|data| data.get_temp(modifiers_id).unwrap_or_default());
+            if response.dragged_by(egui::PointerButton::Primary) {
+                if let Some(position) = response.interact_pointer_pos() {
+                    let pixel = (position - rect.min) * pixels_per_point;
+                    push_lasso_point(polygon, [f64::from(pixel.x), f64::from(pixel.y)]);
+                }
+            }
+            frame.lasso_released = response.drag_stopped_by(egui::PointerButton::Primary);
+        }
         frame.pointer_pixel = response.interact_pointer_pos().map(|position| {
             logical_position_to_physical(
                 [position.x, position.y],
@@ -217,7 +252,7 @@ pub fn show(
             && response
                 .interact_pointer_pos()
                 .is_some_and(|position| rect.contains(position));
-        frame.interacting = response.dragged() || wheel != 0.0;
+        frame.interacting = (response.dragged() && !(lasso.is_some() && left_down)) || wheel != 0.0;
 
         // Decided here, not from the previous frame: on a slow adapter one
         // frame outlasts the whole settle window.
@@ -267,6 +302,25 @@ pub fn show(
             paint_overlay(ui.painter_at(rect), camera, viewport, pivot, &edges);
         }
         paint_measurements(ui.painter_at(rect), camera, viewport, marks);
+        let painter = ui.painter_at(rect);
+        let to_screen = screen_mapper(rect, viewport);
+        let stroke = egui::Stroke::new(1.5_f32, crate::theme::ACCENT);
+        for [start, end] in slab {
+            if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
+                painter.line_segment([to_screen(start), to_screen(end)], stroke);
+            }
+        }
+        if let Some(polygon) = lasso.filter(|polygon| polygon.len() > 1) {
+            let mut points = polygon
+                .iter()
+                .map(|&[x, y]| to_screen(glam::DVec2::new(x, y)))
+                .collect::<Vec<_>>();
+            points.push(points[0]);
+            painter.add(egui::Shape::line(
+                points,
+                egui::Stroke::new(2.0_f32, crate::theme::ACCENT),
+            ));
+        }
     });
     frame
 }
@@ -335,5 +389,19 @@ fn paint_measurements(
                 color,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_lasso_point;
+
+    #[test]
+    fn lasso_polygon_drops_duplicate_points() {
+        let mut polygon = Vec::new();
+        for pixel in [[1.0, 2.0], [1.0, 2.0], [3.0, 2.0], [3.0, 2.0], [1.0, 2.0]] {
+            push_lasso_point(&mut polygon, pixel);
+        }
+        assert_eq!(polygon, [[1.0, 2.0], [3.0, 2.0], [1.0, 2.0]]);
     }
 }

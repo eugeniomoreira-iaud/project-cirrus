@@ -8,7 +8,8 @@ use cirrus_core::Octree;
 use crate::gpu::{FrameUploadBudget, FrameView, GpuState};
 use crate::picking::{PickId, PickSnapshot};
 use crate::streaming::{
-    decrement_pending, next_revision, Control, DecodedNode, ViewUpdate, WorkerMessage, WorkerSystem,
+    decrement_pending, next_revision, ClassOverlay, Control, DecodedNode, ViewUpdate,
+    WorkerMessage, WorkerSystem,
 };
 use crate::{
     Camera, ClassStyle, CloudKey, CloudView, DrawNode, EdlSettings, NodeKey, PickHit, RenderLimits,
@@ -167,6 +168,7 @@ impl ViewerEngine {
         }
         self.reported_errors.retain(|(cloud, _)| *cloud != key);
         self.octrees.remove(&key);
+        self.set_class_overlay(key, None);
         self.abandon_picks(|cloud| cloud == key);
         let _ = self.workers.control.send(Control::Detach(key));
         let _ = self.publish_view();
@@ -224,12 +226,74 @@ impl ViewerEngine {
         Ok(())
     }
 
-    /// Sets the palette of all 256 class codes from the next frame on. Only the
-    /// palette buffer changes; resident points are not touched.
-    pub fn set_class_styles(&mut self, styles: &[ClassStyle; 256]) {
+    /// Sets the palette, one style per class index, from the next frame on.
+    /// Indices past the slice (and past 255 when it is shorter) draw grey.
+    /// Only the palette buffer changes; resident points are not touched.
+    pub fn set_class_styles(&mut self, styles: &[ClassStyle]) {
         if let Some(gpu) = &mut self.gpu {
             gpu.set_class_styles(styles);
         }
+    }
+
+    /// Sets the class index source for `cloud`'s nodes read from now on;
+    /// `None` returns to the source classification. Nodes already loaded keep
+    /// their classes until `reload_nodes`.
+    pub fn set_class_overlay(&mut self, cloud: CloudKey, overlay: Option<ClassOverlay>) {
+        let mut overlays = self
+            .workers
+            .overlays
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        match overlay {
+            Some(overlay) => overlays.insert(cloud, overlay),
+            None => overlays.remove(&cloud),
+        };
+    }
+
+    /// Names of `cloud`'s nodes on the GPU, so an edit job can do them first.
+    pub fn loaded_nodes(&self, cloud: CloudKey) -> Vec<String> {
+        let Some(octree) = self.octrees.get(&cloud) else {
+            return Vec::new();
+        };
+        self.resident_nodes
+            .iter()
+            .filter(|key| key.cloud == cloud)
+            .map(|key| octree.node_name(key.node))
+            .collect()
+    }
+
+    /// Drops the decoded and resident copies of `cloud`'s nodes named in
+    /// `names`, so they are read again through the current class overlay.
+    // ponytail: the nodes (and their drawn descendants) blank until the
+    // reread lands; keep the old buffer drawing until then if that shows.
+    // A read already in flight keeps the overlay it started with.
+    pub fn reload_nodes(&mut self, cloud: CloudKey, names: &[String]) {
+        let Some(octree) = self.octrees.get(&cloud) else {
+            return;
+        };
+        let names = names.iter().map(String::as_str).collect::<HashSet<_>>();
+        let keys = self
+            .resident_nodes
+            .iter()
+            .chain(self.decoded.keys())
+            .filter(|key| key.cloud == cloud && names.contains(octree.node_name(key.node).as_str()))
+            .copied()
+            .collect::<HashSet<_>>();
+        if keys.is_empty() {
+            return;
+        }
+        for key in &keys {
+            self.drop_decoded(*key, false);
+        }
+        if let Some(gpu) = &mut self.gpu {
+            gpu.remove_nodes(&keys);
+        }
+        let residents = self
+            .resident_nodes
+            .difference(&keys)
+            .copied()
+            .collect::<Vec<_>>();
+        self.set_resident_nodes(residents);
     }
 
     /// Picks the point drawn at physical `pixel` of the last rendered frame.
@@ -491,7 +555,7 @@ impl ViewerEngine {
         };
         gpu.set_wanted(self.wanted_counts());
         gpu.enqueue(decoded);
-        gpu.write_palette(queue);
+        gpu.write_palette(device, queue);
         let current_spacing = self.adaptive_spacing(&current_draws);
         let reserved_staging = gpu.uniform_staging_requirement(&current_draws, &current_spacing);
         let mut frame_budget = FrameUploadBudget::scaled(scale);

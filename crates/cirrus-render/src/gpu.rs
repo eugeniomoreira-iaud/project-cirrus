@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -413,7 +413,8 @@ pub(crate) struct GpuState {
     uniform_bind_group: wgpu::BindGroup,
     // ponytail: 1 KiB, not charged to the GPU budget.
     palette_buffer: wgpu::Buffer,
-    palette: [u32; 256],
+    /// At least 256 entries; the buffer is replaced when it grows.
+    palette: Vec<u32>,
     palette_dirty: bool,
     uniform_reservation: Option<Reservation>,
     uniform_stride: u64,
@@ -622,10 +623,7 @@ impl GpuState {
             format!("GPU budget must fit the {uniform_stride}-byte renderer uniform buffer")
         })?;
         let uniform_buffer = create_uniform_buffer(device, uniform_stride);
-        let palette = [pack_class_style(ClassStyle {
-            color: [170; 3],
-            visible: true,
-        }); 256];
+        let palette = vec![pack_class_style(DEFAULT_CLASS_STYLE); 256];
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cirrus class palette"),
             size: PALETTE_BYTES,
@@ -687,8 +685,15 @@ impl GpuState {
         })
     }
 
-    pub(crate) fn set_class_styles(&mut self, styles: &[ClassStyle; 256]) {
-        let palette = styles.map(pack_class_style);
+    pub(crate) fn set_class_styles(&mut self, styles: &[ClassStyle]) {
+        let mut palette = styles
+            .iter()
+            .copied()
+            .map(pack_class_style)
+            .collect::<Vec<_>>();
+        if palette.len() < 256 {
+            palette.resize(256, pack_class_style(DEFAULT_CLASS_STYLE));
+        }
         if palette != self.palette {
             self.palette = palette;
             self.palette_dirty = true;
@@ -697,10 +702,26 @@ impl GpuState {
 
     /// Queued writes land before the frame's submission, so draw and pick
     /// passes both see the new palette.
-    pub(crate) fn write_palette(&mut self, queue: &wgpu::Queue) {
-        if std::mem::take(&mut self.palette_dirty) {
-            queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(&self.palette));
+    pub(crate) fn write_palette(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if !std::mem::take(&mut self.palette_dirty) {
+            return;
         }
+        let bytes = (self.palette.len() * 4) as u64;
+        if bytes > self.palette_buffer.size() {
+            self.palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cirrus class palette"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.uniform_bind_group = create_uniform_bind_group(
+                device,
+                &self.uniform_layout,
+                &self.uniform_buffer,
+                &self.palette_buffer,
+            );
+        }
+        queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(&self.palette));
     }
 
     pub(crate) fn set_metadata(&mut self, key: CloudKey, metadata: CloudMetadata) {
@@ -792,6 +813,22 @@ impl GpuState {
         clouds.dedup();
         for cloud in clouds {
             self.remove_cloud(cloud);
+        }
+    }
+
+    /// Drops the buffers and queued uploads of `keys` so they upload again.
+    pub(crate) fn remove_nodes(&mut self, keys: &HashSet<NodeKey>) {
+        self.pending.retain(|node| !keys.contains(&node.key));
+        if self
+            .upload
+            .as_ref()
+            .is_some_and(|upload| keys.contains(&upload.decoded.key))
+        {
+            let upload = self.upload.take().unwrap();
+            self.retire_buffer(upload.buffer, upload.reservation, upload.bytes);
+        }
+        for key in keys {
+            self.retire_resident(*key);
         }
     }
 
@@ -1967,10 +2004,22 @@ fn create_uniform_bind_group(
     })
 }
 
-/// `0xVVBBGGRR`: the visible flag sits in the top byte.
+/// Style of class indices the scene has not set: visible grey.
+const DEFAULT_CLASS_STYLE: ClassStyle = ClassStyle {
+    color: [170; 3],
+    visible: true,
+    highlight: false,
+};
+
+/// `0xVVBBGGRR`: the top byte is 0 hidden, 1 visible, 2 visible and highlighted.
 fn pack_class_style(style: ClassStyle) -> u32 {
     let [r, g, b] = style.color;
-    u32::from(style.visible) << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
+    let top = if style.visible {
+        1 + u32::from(style.highlight)
+    } else {
+        0
+    };
+    top << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
 }
 
 fn align_up(value: u64, alignment: u64) -> u64 {
@@ -1986,7 +2035,8 @@ pub struct GpuPoint {
     /// Gamma-encoded normalized RGB plus raw intensity. The shader converts
     /// display colors to linear before writing the sRGB render target.
     pub rgb_intensity: [f32; 4],
-    /// LAS classification code, 0 when the cloud has none.
+    /// Class index: the edit overlay's when set, else the LAS code, 0 when
+    /// the cloud has none.
     pub class_index: u32,
 }
 
@@ -2054,12 +2104,14 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                 .and_then(|values| values.get(index))
                 .copied()
                 .unwrap_or(0);
-            let class_index = data
-                .classification
-                .as_ref()
-                .and_then(|values| values.get(index))
-                .copied()
-                .unwrap_or(0);
+            let class_index = match &data.class_override {
+                Some(classes) => classes.get(index).copied().unwrap_or(0),
+                None => data
+                    .classification
+                    .as_ref()
+                    .and_then(|values| values.get(index))
+                    .map_or(0, |&code| u32::from(code)),
+            };
             GpuPoint {
                 position: *position,
                 record_index: u32::try_from(index).expect("node record index exceeds u32"),
@@ -2069,7 +2121,7 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     f32::from(rgb[2]) / 65_535.0,
                     f32::from(intensity),
                 ],
-                class_index: u32::from(class_index),
+                class_index,
             }
         })
         .collect()
@@ -2111,20 +2163,35 @@ pub(crate) fn elevation_range_relative(
 #[cfg(test)]
 mod tests {
     use super::{
-        admit_node, elevation_range_relative, staging_records, AdmissionError, CloudMetadata,
-        GpuState, NodeAdmission,
+        admit_node, elevation_range_relative, pack_class_style, staging_records, AdmissionError,
+        CloudMetadata, GpuState, NodeAdmission,
     };
     use crate::budget::Budget;
     use crate::streaming::DecodedNode;
     use crate::{
-        Camera, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
-        RenderLimits, Transform,
+        Camera, ClassStyle, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey,
+        Projection, RenderLimits, Transform,
     };
     use cirrus_core::{NodeData, NodeId};
     use glam::{DQuat, DVec3};
     use std::collections::HashMap;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
+
+    #[test]
+    fn pack_class_style_marks_highlight() {
+        let top = |visible, highlight| {
+            let style = ClassStyle {
+                color: [1, 2, 3],
+                visible,
+                highlight,
+            };
+            pack_class_style(style) >> 24
+        };
+        assert_eq!(top(true, false), 1);
+        assert_eq!(top(true, true), 2);
+        assert_eq!(top(false, true), 0);
+    }
 
     #[test]
     fn elevation_range_keeps_local_gradient_at_large_global_offset() {
@@ -2229,6 +2296,21 @@ mod tests {
             ..data
         };
         assert_eq!(classes(&unclassified), [0, 0]);
+    }
+
+    #[test]
+    fn pack_node_range_prefers_class_override() {
+        let data = NodeData {
+            positions: vec![[0.0; 3]; 2],
+            classification: Some(vec![2, 6]),
+            class_override: Some(vec![280, 2]),
+            ..NodeData::default()
+        };
+        let classes = super::pack_node_range(&data, 0, 2)
+            .iter()
+            .map(|point| point.class_index)
+            .collect::<Vec<_>>();
+        assert_eq!(classes, [280, 2]);
     }
 
     #[test]
@@ -2517,6 +2599,7 @@ mod tests {
                 normals: None,
                 classification: None,
                 extras: Vec::new(),
+                class_override: None,
             },
             test_metadata([0.0, 1.0]),
             test_view(ColorMode::Rgb, 24.0),
@@ -2543,6 +2626,7 @@ mod tests {
                 normals: None,
                 classification: None,
                 extras: Vec::new(),
+                class_override: None,
             },
             test_metadata([0.0, 1.0]),
             test_view(ColorMode::Rgb, 6.0),
@@ -2562,6 +2646,7 @@ mod tests {
                 normals: None,
                 classification: None,
                 extras: Vec::new(),
+                class_override: None,
             },
             CloudMetadata {
                 has_rgb: false,

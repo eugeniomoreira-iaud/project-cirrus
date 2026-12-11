@@ -17,6 +17,7 @@ fn input() -> ViewportInput {
         wheel: 0.0,
         middle_down: false,
         left_down: false,
+        right_down: false,
     }
 }
 
@@ -178,4 +179,24 @@ fn dragging_right_turns_the_scene_right() {
 
     let turned = (camera.yaw - original).rem_euclid(std::f64::consts::TAU);
     assert!(turned > std::f64::consts::PI, "camera moves left: {turned}");
+}
+
+#[test]
+fn right_drag_orbits() {
+    let mut camera = camera();
+    let original = camera.yaw;
+
+    apply_navigation(
+        &mut camera,
+        ViewportInput {
+            hovered: true,
+            dragging: true,
+            right_down: true,
+            pointer_delta: [10.0, 0.0],
+            ..input()
+        },
+        [1920, 1080],
+    );
+
+    assert_ne!(camera.yaw, original);
 }

@@ -12,6 +12,9 @@ pub struct NodeData {
     pub normals: Option<Vec<[f32; 3]>>,
     pub classification: Option<Vec<u8>>,
     pub extras: Vec<(String, Vec<f32>)>,
+    /// Class index per point after edit layers, set by the renderer's class
+    /// overlay; `None` uses `classification`. Never decoded from disk.
+    pub class_override: Option<Vec<u32>>,
 }
 
 impl NodeData {
@@ -78,6 +81,7 @@ impl NodeData {
             normals,
             classification,
             extras,
+            class_override: None,
         }
     }
 }

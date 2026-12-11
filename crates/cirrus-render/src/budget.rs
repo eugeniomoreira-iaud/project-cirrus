@@ -86,7 +86,9 @@ pub fn decoded_charge(layout: &RecordLayout, points: u32) -> Option<u64> {
         } else {
             0
         })?
-        .checked_add(4u64.checked_mul(extras)?)?;
+        .checked_add(4u64.checked_mul(extras)?)?
+        // `class_override`, whenever the cloud has a class overlay.
+        .checked_add(4)?;
 
     // NodeData::decode currently reserves the exact point count. The floor and
     // factor provide conservative headroom for tiny allocations and capacity changes.
@@ -98,7 +100,8 @@ pub fn decoded_charge(layout: &RecordLayout, points: u32) -> Option<u64> {
         .checked_add(u64::from(layout.intensity.is_some()))?
         .checked_add(u64::from(layout.normal.is_some()))?
         .checked_add(u64::from(layout.classification.is_some()))?
-        .checked_add(extras)?;
+        .checked_add(extras)?
+        .checked_add(1)?;
     let vector_headers = vector_count.checked_mul(u64::try_from(size_of::<Vec<u8>>()).ok()?)?;
     let outer_extras = extras
         .max(4)

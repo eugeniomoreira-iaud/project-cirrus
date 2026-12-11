@@ -28,6 +28,7 @@ fn packing_preserves_record_indices_and_normalizes_rgb() {
         normals: None,
         classification: None,
         extras: Vec::new(),
+        class_override: None,
     };
 
     let packed = pack_node(&data);
@@ -364,6 +365,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     let mut styles = [ClassStyle {
         color: [170; 3],
         visible: true,
+        highlight: false,
     }; 256];
     styles[2].color = [255, 0, 0];
     styles[6].color = [0, 255, 0];
@@ -418,6 +420,16 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     let (pixels, _) = frame(&mut engine)?;
     assert_ne!(at(&pixels, LEFT), background);
     assert_eq!(at(&pixels, RIGHT), background, "hidden in every mode");
+    let rgb_left = at(&pixels, LEFT);
+    styles[6].visible = true;
+    styles[6].highlight = true;
+    engine.set_class_styles(&styles);
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(at(&pixels, RIGHT), [0, 255, 0], "highlight overrides Rgb");
+    assert_eq!(at(&pixels, LEFT), rgb_left, "other classes keep Rgb");
+    styles[6].visible = false;
+    styles[6].highlight = false;
+    engine.set_class_styles(&styles);
 
     let pick = |engine: &mut ViewerEngine, request, world: [f64; 3]| {
         let index = pixel_of(world) / 4;
@@ -446,6 +458,58 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     engine.set_class_styles(&styles);
     assert!(pick(&mut engine, 2, LEFT)?.is_none());
     assert!(pick(&mut engine, 3, RIGHT)?.is_none());
+
+    // palette_grows_past_256_entries: deletion classes need indices past 255.
+    cloud.color = ColorMode::Classification;
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    let mut wide = vec![
+        ClassStyle {
+            color: [170; 3],
+            visible: true,
+            highlight: false,
+        };
+        300
+    ];
+    wide[2].visible = false;
+    wide[6].color = [0, 255, 0];
+    engine.set_class_styles(&wide);
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(at(&pixels, LEFT), background, "class 2 is hidden");
+    assert_eq!(at(&pixels, RIGHT), [0, 255, 0], "class 6 is drawn");
+
+    // class_overlay_and_reload_recolour_resident_nodes: edit layers reach the
+    // GPU through the overlay, applied when a node is read again.
+    wide[2] = ClassStyle {
+        color: [255, 0, 0],
+        visible: true,
+        highlight: false,
+    };
+    wide[280].color = [0, 0, 255];
+    engine.set_class_styles(&wide);
+    engine.set_class_overlay(
+        cloud.key,
+        Some(Arc::new(|name: &str, data: &NodeData| {
+            (name == "r").then(|| vec![280; data.len()])
+        })),
+    );
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(
+        at(&pixels, LEFT),
+        [255, 0, 0],
+        "resident nodes keep classes"
+    );
+    engine.reload_nodes(cloud.key, &["r".to_string()]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let (pixels, _) = frame(&mut engine)?;
+        if at(&pixels, LEFT) == [0, 0, 255] && at(&pixels, RIGHT) == [0, 0, 255] {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("overlay never applied: {:?}", engine.stats()));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
     Ok(())
 }
 

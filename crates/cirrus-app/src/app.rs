@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,8 @@ use cirrus_render::{
 use eframe::egui;
 
 use crate::dev_log::DevLog;
+use crate::edits::{EditEvent, EditJobs};
+use crate::gpu_memory::{self, GpuMemory};
 use crate::open_jobs::{
     supported_source, FileJob, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
     ShutdownReport,
@@ -22,6 +25,7 @@ use crate::scene_file::{
     SceneFileV1,
 };
 
+mod class_tree;
 mod panels;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
@@ -82,11 +86,61 @@ struct SceneSave {
 /// What a left click in the viewport does and which property section opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tool {
-    Select,
+    Navigate,
     Transform,
     Clip,
     Inspect,
     Measure,
+    Lasso,
+    Plane,
+}
+
+/// Lasso and Plane tool state; UI state, not scene state.
+pub(crate) struct EditTool {
+    /// Physical pixels of the lasso being drawn.
+    lasso: Vec<[f64; 2]>,
+    /// World points picked for the plane, at most three.
+    picks: Vec<glam::DVec3>,
+    /// Modifiers held at the latest plane click; the third click's decide
+    /// the op.
+    pick_modifiers: egui::Modifiers,
+    /// Scene units.
+    tolerance: f64,
+    /// The class Enter assigns: the last one assigned. Not saved.
+    last_class: Option<u32>,
+    /// Layer ID, points done and total of the running job.
+    progress: Option<(u64, u64, u64)>,
+    message: Option<String>,
+}
+
+impl Default for EditTool {
+    fn default() -> Self {
+        Self {
+            lasso: Vec::new(),
+            picks: Vec::new(),
+            pick_modifiers: egui::Modifiers::NONE,
+            tolerance: 0.01,
+            last_class: None,
+            progress: None,
+            message: None,
+        }
+    }
+}
+
+/// The op a shape adds and whether it replaces the selection: Shift adds,
+/// Alt subtracts, no modifier replaces the whole list.
+pub(crate) fn op_for(
+    kind: cirrus_core::edits::LayerKind,
+    modifiers: egui::Modifiers,
+) -> (cirrus_core::edits::SelectOp, bool) {
+    use cirrus_core::edits::SelectOp;
+    if modifiers.shift {
+        (SelectOp::Add(kind), false)
+    } else if modifiers.alt {
+        (SelectOp::Subtract(kind), false)
+    } else {
+        (SelectOp::Add(kind), true)
+    }
 }
 
 pub struct CirrusApp {
@@ -148,6 +202,11 @@ pub struct CirrusApp {
     performance: Performance,
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
+    edit_tool: EditTool,
+    class_form: Option<class_tree::ClassForm>,
+    edit_jobs: EditJobs,
+    /// Readers of the open clouds, for selection jobs.
+    octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
 }
 
 struct PickerJob {
@@ -213,12 +272,20 @@ impl PickerJob {
 
 impl CirrusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let memory = cc.wgpu_render_state.as_ref().map_or_else(
+            || GpuMemory {
+                ram: gpu_memory::system_ram(),
+                dedicated: None,
+            },
+            |state| gpu_memory::probe(&state.adapter),
+        );
         let performance = Performance::new(
             cc.wgpu_render_state
                 .as_ref()
                 .map(|state| state.adapter.get_info().device_type),
+            memory,
         );
-        let limits = performance.tier().limits();
+        let limits = performance.tier().limits(memory);
         let startup_error = cc.wgpu_render_state.is_none().then(|| {
             "Cirrus could not initialize the wgpu renderer. Check graphics drivers and restart."
                 .to_owned()
@@ -244,7 +311,10 @@ impl CirrusApp {
                 saved_revision: 0,
                 measurements: Vec::new(),
                 last_cloud_id: 0,
-                classes: crate::classes::ClassTable::standard(),
+                classes: crate::classes::ClassTable::default(),
+                edits: Default::default(),
+                pending_reloads: Vec::new(),
+                selection: None,
             },
             startup_error,
             engine,
@@ -267,7 +337,7 @@ impl CirrusApp {
             viewport: [1, 1],
             shutdown: None,
             edit_cancelled: false,
-            tool: Tool::Select,
+            tool: Tool::Navigate,
             tool_changed: false,
             edl: EdlSettings {
                 enabled: performance.tier().edl_default(),
@@ -288,6 +358,13 @@ impl CirrusApp {
             acceptance: None,
             performance,
             dev_log: None,
+            edit_tool: EditTool::default(),
+            class_form: None,
+            edit_jobs: {
+                let repaint = cc.egui_ctx.clone();
+                EditJobs::new(move || repaint.request_repaint())
+            },
+            octrees: HashMap::new(),
         }
     }
 
@@ -522,14 +599,20 @@ impl CirrusApp {
                     });
                     self.log_event("cloud_ready", fields);
                     if let Some(engine) = &mut self.engine {
+                        self.octrees.insert(key, Arc::clone(&octree));
                         engine.attach(key, octree);
                         self.awaiting_first_draw.insert(key);
                         if let Some(saved) = saved {
                             if !restore_cloud(&mut self.scene, cloud, &saved) {
-                                self.transient_error = Some(format!(
+                                let mut message = format!(
                                     "{} changed since the scene was saved; its measurements stay unavailable.",
                                     saved.name
-                                ));
+                                );
+                                for status in self.scene.edits.disable_changed(saved.id) {
+                                    message.push(' ');
+                                    message.push_str(&status);
+                                }
+                                self.transient_error = Some(message);
                             }
                         } else if let Err(error) = self.scene.add_cloud(cloud) {
                             self.transient_error = Some(error);
@@ -537,6 +620,7 @@ impl CirrusApp {
                         } else if first {
                             self.scene.fit_selected(self.viewport);
                         }
+                        self.start_cloud_edits(key);
                     } else {
                         drop(octree);
                         self.open_manager.close_cloud(key);
@@ -568,6 +652,88 @@ impl CirrusApp {
                 }
             }
         }
+    }
+
+    /// Gives a newly attached cloud its class overlay and resubmits the
+    /// layers a saved scene left unfinished.
+    fn start_cloud_edits(&mut self, key: CloudKey) {
+        let Some(id) = self
+            .scene
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == key)
+            .map(|cloud| cloud.persistent_cloud_id)
+        else {
+            return;
+        };
+        if let Some(engine) = &mut self.engine {
+            engine.set_class_overlay(key, Some(self.scene.edits.overlay(id)));
+        }
+        if let Some(octree) = self.octrees.get(&key) {
+            for spec in self.scene.edits.incomplete(id) {
+                self.edit_jobs
+                    .submit(&self.scene.edits, id, Arc::clone(octree), spec, Vec::new());
+            }
+        }
+    }
+
+    /// Applies finished, failed and cancelled selection jobs and reloads the
+    /// loaded nodes whose classes changed.
+    fn poll_edit_jobs(&mut self) {
+        for event in self.edit_jobs.poll() {
+            if !matches!(event, EditEvent::Progress { .. } | EditEvent::Node { .. }) {
+                self.edit_tool.progress = None;
+            }
+            match event {
+                EditEvent::Progress { id, done, total } => {
+                    self.edit_tool.progress = Some((id, done, total));
+                }
+                EditEvent::Node { id, name } => {
+                    if let Some(key) = self.layer_cloud(id) {
+                        self.scene.pending_reloads.push((key, vec![name]));
+                    }
+                }
+                // A saved layer is now complete; a pending one is never saved.
+                EditEvent::Finished { id } => {
+                    if self.scene.selection != Some(id) {
+                        self.scene.mark_dirty();
+                    }
+                }
+                EditEvent::Failed { id, message } => {
+                    self.drop_edit(id);
+                    self.transient_error = Some(format!("The edit failed: {message}"));
+                }
+                EditEvent::Cancelled { id } => self.drop_edit(id),
+            }
+        }
+        self.apply_reloads();
+    }
+
+    /// Drops a failed or cancelled job's layer; a pending selection above a
+    /// dropped committed layer must not keep the points it changed. A
+    /// dropped selection leaves nothing to refresh.
+    fn drop_edit(&mut self, id: u64) {
+        self.scene.drop_edit(id);
+        self.refresh_pending();
+    }
+
+    /// Reloads the loaded nodes whose classes changed.
+    fn apply_reloads(&mut self) {
+        let reloads = std::mem::take(&mut self.scene.pending_reloads);
+        if let Some(engine) = &mut self.engine {
+            for (key, names) in reloads {
+                engine.reload_nodes(key, &names);
+            }
+        }
+    }
+
+    fn layer_cloud(&self, id: u64) -> Option<CloudKey> {
+        let cloud = self.scene.edits.get(id)?.cloud;
+        self.scene
+            .clouds
+            .iter()
+            .find(|state| state.persistent_cloud_id == cloud)
+            .map(|state| state.key)
     }
 
     fn rebuild_selected_cloud(&mut self) {
@@ -612,6 +778,11 @@ impl CirrusApp {
     /// acknowledged immediately.
     fn drain_detach_requests(&mut self) {
         for key in self.open_manager.take_detach_requests() {
+            self.octrees.remove(&key);
+            if let Some(cloud) = self.scene.clouds.iter().find(|cloud| cloud.key == key) {
+                self.edit_jobs.cancel_cloud(cloud.persistent_cloud_id);
+                self.edit_tool.progress = None;
+            }
             self.scene.remove_cloud(key);
             self.cloud_errors.remove(&key);
             self.awaiting_first_draw.remove(&key);
@@ -634,6 +805,7 @@ impl CirrusApp {
             self.open_manager.accept_render_event(&event);
             match event {
                 RenderEvent::Detached(key) => {
+                    self.octrees.remove(&key);
                     self.scene.remove_cloud(key);
                     self.cloud_errors.remove(&key);
                     self.awaiting_first_draw.remove(&key);
@@ -649,9 +821,259 @@ impl CirrusApp {
                         self.measure_pick(hit);
                     }
                 }
+                RenderEvent::Pick { request, hit } if self.tool == Tool::Plane => {
+                    if self.inspector.is_current(request) {
+                        self.plane_pick(hit);
+                    }
+                }
                 RenderEvent::Pick { request, hit } => self.inspector.accept(request, hit),
             }
         }
+    }
+
+    /// Adds a plane point; the third selects the plane, a fourth click
+    /// starts a new plane.
+    fn plane_pick(&mut self, hit: Option<PickHit>) {
+        if self.scene.selected_cloud.is_none() {
+            self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+            return;
+        }
+        let Some(hit) = hit else {
+            self.edit_tool.message = Some("No displayed point there.".to_owned());
+            return;
+        };
+        let Some(cloud) = self
+            .scene
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == hit.point.cloud)
+        else {
+            return;
+        };
+        let world = cloud.view.transform.local_to_world(
+            hit.point.local_position,
+            glam::DVec3::from_array(cloud.metadata.offset),
+        );
+        let tool = &mut self.edit_tool;
+        if tool.picks.len() == 3 {
+            tool.picks.clear();
+        }
+        tool.picks.push(world);
+        tool.message = None;
+        if tool.picks.len() == 3 {
+            self.apply_plane();
+        }
+    }
+
+    /// Adds `op` to the selection on the selected cloud and restarts its job.
+    fn select(&mut self, op: cirrus_core::edits::SelectOp, replace: bool) {
+        let Some(key) = self.scene.selected_cloud else {
+            self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+            return;
+        };
+        match self.scene.select(key, op, replace) {
+            Ok(spec) => {
+                self.restart_selection(spec);
+                self.edit_tool.message = None;
+            }
+            Err(error) => self.edit_tool.message = Some(error),
+        }
+    }
+
+    /// (Re)starts the selection job of the selected cloud.
+    fn restart_selection(&mut self, spec: cirrus_core::edits::LayerSpec) {
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
+        let (key, id) = (cloud.key, cloud.persistent_cloud_id);
+        let Some(octree) = self.octrees.get(&key).cloned() else {
+            return;
+        };
+        let loaded = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.loaded_nodes(key))
+            .unwrap_or_default();
+        self.edit_jobs
+            .restart(&self.scene.edits, id, octree, spec, loaded);
+    }
+
+    /// Clears the selection when the selected cloud changed and restarts its
+    /// job when the visible classes or the clip box did.
+    fn sync_selection(&mut self) {
+        let Some(id) = self.scene.selection else {
+            return;
+        };
+        let selected = self.scene.selected().map(|cloud| cloud.persistent_cloud_id);
+        if self.scene.edits.spec(id).map(|(cloud, _)| cloud) != selected {
+            self.clear_pending();
+        } else if let Some(spec) = self.scene.refresh_selection() {
+            self.restart_selection(spec);
+        }
+    }
+
+    /// Drops the pending selection (Esc, Clear). Its job stops silently: a
+    /// late Cancelled event could hit a reused layer ID.
+    pub(super) fn clear_pending(&mut self) {
+        let Some(id) = self.scene.selection else {
+            return;
+        };
+        self.edit_jobs.stop(id);
+        if self.edit_tool.progress.is_some_and(|(job, ..)| job == id) {
+            self.edit_tool.progress = None;
+        }
+        self.scene.clear_selection();
+        self.edit_tool.picks.clear();
+        self.edit_tool.message = None;
+    }
+
+    /// Commits the pending selection: deletes it when `target` is `None`,
+    /// else assigns `target` and remembers it for Enter. Every commit path
+    /// goes through here.
+    pub(super) fn commit_pending(&mut self, target: Option<u32>) {
+        if self.scene.commit_selection(target).is_none() {
+            return;
+        }
+        if target.is_some() {
+            self.edit_tool.last_class = target;
+        }
+        self.edit_tool.picks.clear();
+        self.edit_tool.message = None;
+        self.apply_reloads();
+    }
+
+    /// Ctrl+Z: removes the pending selection's last op; with no selection
+    /// pending it undoes the last scene edit.
+    pub(super) fn undo(&mut self) {
+        let Some(id) = self.scene.selection else {
+            self.scene.undo();
+            return;
+        };
+        match self.scene.pop_selection_op() {
+            Some(spec) => self.restart_selection(spec),
+            None => {
+                self.edit_jobs.stop(id);
+                if self.edit_tool.progress.is_some_and(|(job, ..)| job == id) {
+                    self.edit_tool.progress = None;
+                }
+            }
+        }
+    }
+
+    /// Redoes the last undone scene edit.
+    pub(super) fn redo(&mut self) {
+        if self.scene.redo() {
+            self.refresh_pending();
+        }
+    }
+
+    /// Restarts a pending selection after layers below it changed state
+    /// (redo, restore): its members must not keep points they changed.
+    pub(super) fn refresh_pending(&mut self) {
+        let pending = self
+            .scene
+            .selection
+            .and_then(|id| self.scene.edits.spec(id));
+        if let Some((_, spec)) = pending {
+            self.restart_selection(spec);
+        }
+    }
+
+    /// Sets the tolerance of the selection's last op when it is a plane;
+    /// otherwise the tolerance waits for the next plane.
+    pub(super) fn retune_plane(&mut self) {
+        use cirrus_core::edits::{LayerKind, SelectOp};
+        let Some(id) = self.scene.selection else {
+            return;
+        };
+        let tolerance = self.edit_tool.tolerance;
+        let mut changed = false;
+        self.scene.edits.update(id, |layer| {
+            if let Some(
+                SelectOp::Add(LayerKind::Plane(plane))
+                | SelectOp::Subtract(LayerKind::Plane(plane)),
+            ) = layer.spec.ops.last_mut()
+            {
+                changed = plane.tolerance != tolerance;
+                plane.tolerance = tolerance;
+            }
+        });
+        if let Some((_, spec)) = self.scene.edits.spec(id).filter(|_| changed) {
+            self.restart_selection(spec);
+        }
+    }
+
+    /// Builds the lasso shape from the drawn polygon and the current camera.
+    fn apply_lasso(&mut self, modifiers: egui::Modifiers) {
+        let polygon = std::mem::take(&mut self.edit_tool.lasso);
+        let Some(cloud) = self.scene.selected() else {
+            self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+            return;
+        };
+        if polygon.len() < 3 {
+            self.edit_tool.message = Some("A lasso needs at least three points.".to_owned());
+            return;
+        }
+        let geometry = cirrus_core::edits::LassoGeometry {
+            polygon,
+            local_to_clip: crate::scene::lasso_local_to_clip(
+                &self.scene.camera,
+                self.viewport,
+                cloud,
+            ),
+            viewport: self.viewport,
+        };
+        let (op, replace) = op_for(cirrus_core::edits::LayerKind::Lasso(geometry), modifiers);
+        self.select(op, replace);
+    }
+
+    /// Builds the plane shape from the three picks, in the selected cloud's
+    /// local frame. The picks stay for the slab preview.
+    fn apply_plane(&mut self) {
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
+        let [a, b, c] = match self.edit_tool.picks[..] {
+            [a, b, c] => [a, b, c],
+            _ => return,
+        };
+        let offset = glam::DVec3::from_array(cloud.metadata.offset);
+        let local = |world| {
+            cloud
+                .view
+                .transform
+                .world_to_local(world, offset)
+                .to_array()
+        };
+        match cirrus_core::edits::plane_from_points(
+            local(a),
+            local(b),
+            local(c),
+            self.edit_tool.tolerance,
+        ) {
+            Ok(plane) => {
+                let (op, replace) = op_for(
+                    cirrus_core::edits::LayerKind::Plane(plane),
+                    self.edit_tool.pick_modifiers,
+                );
+                self.select(op, replace);
+            }
+            Err(error) => self.edit_tool.message = Some(error.to_string()),
+        }
+    }
+
+    /// The selection's count: a lower bound while its job runs.
+    pub(super) fn selection_count(&self) -> Option<String> {
+        let id = self.scene.selection?;
+        let (count, complete) = self.scene.edits.count(id)?;
+        if complete {
+            return Some(format!("{count} selected"));
+        }
+        let percent = match self.edit_tool.progress {
+            Some((job, done, total)) if job == id => done * 100 / total.max(1),
+            _ => 0,
+        };
+        Some(format!("≥ {count} selected — refining {percent} %"))
     }
 
     /// Feeds an accepted pick to the measure tool; a miss keeps the pending
@@ -921,7 +1343,12 @@ impl CirrusApp {
             serde_json::json!({ "path": path, "limits": limits_json(scene.limits) }),
         );
         self.scene_epoch += 1;
+        self.edit_jobs.cancel_all();
+        self.edit_tool.progress = None;
         self.scene = scene;
+        if !file.layer_errors.is_empty() {
+            self.transient_error = Some(file.layer_errors.join(" "));
+        }
         self.edl = edl_settings(&file.edl);
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
         self.unresolved_clouds = file.clouds;
@@ -972,7 +1399,7 @@ impl CirrusApp {
     /// default at once, CPU and GPU limits once no cloud is attached.
     fn apply_performance(&mut self, ctx: &egui::Context) {
         let tier = self.performance.tier();
-        let target = tier.limits();
+        let target = tier.limits(self.performance.memory);
         self.performance.reset_budget();
         self.sync_budget();
         if !self.performance.edl_touched {
@@ -1158,6 +1585,30 @@ impl CirrusApp {
         if let Some(acceptance) = &self.acceptance {
             return acceptance.status();
         }
+        if let Some(message) = &self.edit_tool.message {
+            return message.clone();
+        }
+        if let Some(count) = self.selection_count() {
+            return count;
+        }
+        if let Some((_, done, total)) = self.edit_tool.progress {
+            return format!(
+                "Applying edit — {:.0}%",
+                done as f64 * 100.0 / total.max(1) as f64
+            );
+        }
+        if self.tool == Tool::Lasso {
+            return "Lasso: drag around points to select them (Shift adds, Alt subtracts)"
+                .to_owned();
+        }
+        if self.tool == Tool::Plane {
+            return match self.edit_tool.picks.len() {
+                3 => {
+                    "Plane: drag the tolerance to adjust, or click to start a new plane".to_owned()
+                }
+                n => format!("Plane: click point {} of 3", n + 1),
+            };
+        }
         if self.tool == Tool::Measure {
             return match (self.measure_missed, self.measure.pending.is_some()) {
                 (true, _) => "Measure: no displayed point there, click again",
@@ -1192,7 +1643,9 @@ impl eframe::App for CirrusApp {
         }
         self.poll_picker(ctx);
         self.poll_open_jobs();
+        self.poll_edit_jobs();
         self.poll_engine_events();
+        self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
         // covers table edits, scene replacement and engine rebuilds.
         if let Some(engine) = &mut self.engine {
@@ -1228,7 +1681,10 @@ impl eframe::App for CirrusApp {
         egui::SidePanel::left("scene")
             .default_width(200.0)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.scene_panel(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.scene_panel(ui);
+                    self.class_tree(ui);
+                });
             });
         egui::SidePanel::right("properties")
             .default_width(260.0)
@@ -1241,8 +1697,13 @@ impl eframe::App for CirrusApp {
             if measuring {
                 self.measure.cancel();
                 self.measure_missed = false;
+            } else if self.scene.selection.is_some() {
+                self.clear_pending();
+            } else if self.tool == Tool::Plane && !self.edit_tool.picks.is_empty() {
+                self.edit_tool.picks.clear();
+                self.edit_tool.message = None;
             } else {
-                self.set_tool(Tool::Select);
+                self.set_tool(Tool::Navigate);
             }
         }
 
@@ -1331,6 +1792,44 @@ impl eframe::App for CirrusApp {
             label: String::new(),
             selected: false,
         }));
+        let plane_picks = if self.tool == Tool::Plane {
+            self.edit_tool.picks.clone()
+        } else {
+            Vec::new()
+        };
+        marks.extend(
+            plane_picks
+                .iter()
+                .map(|&point| crate::viewport::MeasureMark {
+                    ends: [point; 2],
+                    label: String::new(),
+                    selected: true,
+                }),
+        );
+        let slab = match (&plane_picks[..], self.scene.selected()) {
+            (&[a, b, c], Some(cloud)) => {
+                // A kept-inside clip box bounds the slab; its world box is
+                // close enough for a preview.
+                let edges = clip_edges(cloud);
+                let bounds = match cloud.view.clip {
+                    Some(clip) if clip.keep_inside => Aabb::new(
+                        edges
+                            .iter()
+                            .flatten()
+                            .fold(glam::DVec3::INFINITY, |m, p| m.min(*p))
+                            .to_array(),
+                        edges
+                            .iter()
+                            .flatten()
+                            .fold(glam::DVec3::NEG_INFINITY, |m, p| m.max(*p))
+                            .to_array(),
+                    ),
+                    _ => crate::scene::transformed_bounds(cloud),
+                };
+                crate::scene::slab_outlines([a, b, c], self.edit_tool.tolerance, bounds)
+            }
+            _ => Vec::new(),
+        };
         if let Some(engine) = self.engine.as_mut() {
             // The engine keeps its previous settings when these are rejected;
             // the sliders already clamp to the valid ranges.
@@ -1350,7 +1849,12 @@ impl eframe::App for CirrusApp {
             self.render_state.as_ref(),
             &mut self.viewport_texture,
             self.performance.moving_cap(),
+            (self.tool == Tool::Lasso).then_some(&mut self.edit_tool.lasso),
+            &slab,
         );
+        if viewport_frame.lasso_released {
+            self.apply_lasso(viewport_frame.lasso_modifiers);
+        }
         self.performance
             .record_frame(frame_begin, viewport_frame.interacting);
         if viewport_frame.viewport != self.viewport
@@ -1375,15 +1879,17 @@ impl eframe::App for CirrusApp {
             face.apply(&mut self.scene);
         }
         if let (true, true, Some(pixel), Some(engine)) = (
-            matches!(self.tool, Tool::Inspect | Tool::Measure),
+            matches!(self.tool, Tool::Inspect | Tool::Measure | Tool::Plane),
             viewport_frame.clicked && cube_face.is_none(),
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),
         ) {
             self.inspector.request(engine, pixel);
+            self.edit_tool.pick_modifiers = ctx.input(|input| input.modifiers);
         }
         if viewport_frame.rect.is_positive() {
             self.viewport_pill(ctx, viewport_frame.rect);
+            self.selection_bar(ctx, viewport_frame.rect);
             if self.tool == Tool::Inspect {
                 crate::viewport::show_inspect_card(
                     ctx,
@@ -1552,11 +2058,34 @@ mod tests {
     use cirrus_render::ColorMode;
 
     use super::{
-        format_points, loaded_scene_choice, request_for_path, still_awaiting_first_draw,
+        format_points, loaded_scene_choice, op_for, request_for_path, still_awaiting_first_draw,
         unsaved_step, UnsavedChoice, UnsavedStep,
     };
     use crate::open_jobs::OpenRequest;
     use crate::scene::color_availability;
+
+    #[test]
+    fn op_for_maps_modifiers() {
+        use cirrus_core::edits::{LayerKind, PlaneGeometry, SelectOp};
+        use eframe::egui::Modifiers;
+        let kind = LayerKind::Plane(PlaneGeometry {
+            point: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            tolerance: 0.01,
+        });
+        assert_eq!(
+            op_for(kind.clone(), Modifiers::NONE),
+            (SelectOp::Add(kind.clone()), true)
+        );
+        assert_eq!(
+            op_for(kind.clone(), Modifiers::SHIFT),
+            (SelectOp::Add(kind.clone()), false)
+        );
+        assert_eq!(
+            op_for(kind.clone(), Modifiers::ALT),
+            (SelectOp::Subtract(kind), false)
+        );
+    }
 
     #[test]
     fn picked_and_dropped_paths_share_request_classification() {

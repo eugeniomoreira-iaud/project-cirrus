@@ -18,9 +18,10 @@ struct Uniforms {
 @group(0) @binding(0)
 var<uniform> uniforms: Uniforms;
 
-// One 0xVVBBGGRR entry per class code; a zero top byte hides the class.
+// One 0xVVBBGGRR entry per class index (LAS codes 0-255, deletion classes
+// from 256); a zero top byte hides the class.
 @group(0) @binding(1)
-var<storage, read> palette: array<u32, 256>;
+var<storage, read> palette: array<u32>;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -97,7 +98,7 @@ fn vertex_main(
         encoded_color = elevation_gradient(elevation);
     }
     let class_style = palette[class_index];
-    if uniforms.flags.x == 4u {
+    if uniforms.flags.x == 4u || (class_style >> 24u) == 2u {
         encoded_color = vec3<f32>(
             f32(class_style & 0xffu),
             f32((class_style >> 8u) & 0xffu),

@@ -11,18 +11,17 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
-use crate::classes::ClassTable;
-use crate::performance::{Choice, Performance, Tier};
+use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
     rotation_degrees, rotation_from_degrees, ColorAvailability,
 };
 
-const TOOLS: [(Tool, &str, &str); 5] = [
+const TOOLS: [(Tool, &str, &str); 7] = [
     (
-        Tool::Select,
-        icons::CURSOR,
-        "Select: navigate the view (Esc)",
+        Tool::Navigate,
+        icons::HAND,
+        "Navigate: orbit, pan and zoom (Esc)",
     ),
     (
         Tool::Transform,
@@ -44,6 +43,16 @@ const TOOLS: [(Tool, &str, &str); 5] = [
         icons::RULER,
         "Measure: click two displayed points (M)",
     ),
+    (
+        Tool::Lasso,
+        icons::LASSO,
+        "Lasso: drag around points to select them (L)",
+    ),
+    (
+        Tool::Plane,
+        icons::POLYGON,
+        "Plane: click three points to select a slab (P)",
+    ),
 ];
 
 enum RowAction {
@@ -64,6 +73,9 @@ impl CirrusApp {
         self.inspector.invalidate();
         self.measure.cancel();
         self.measure_missed = false;
+        self.edit_tool.lasso.clear();
+        self.edit_tool.picks.clear();
+        self.edit_tool.message = None;
         self.tool = tool;
         self.tool_changed = true;
     }
@@ -87,10 +99,10 @@ impl CirrusApp {
         }
         let shift_redo = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         if pressed(Modifiers::COMMAND, Key::Z) {
-            self.scene.undo();
+            self.undo();
         }
         if shift_redo || pressed(Modifiers::COMMAND, Key::Y) {
-            self.scene.redo();
+            self.redo();
         }
         if pressed(Modifiers::SHIFT, Key::F) {
             self.scene.fit_all(self.viewport);
@@ -114,6 +126,34 @@ impl CirrusApp {
         }
         if pressed(Modifiers::NONE, Key::M) {
             self.set_tool(Tool::Measure);
+        }
+        if pressed(Modifiers::NONE, Key::L) {
+            self.set_tool(Tool::Lasso);
+        }
+        if pressed(Modifiers::NONE, Key::P) {
+            self.set_tool(Tool::Plane);
+        }
+        if pressed(Modifiers::COMMAND, Key::I) {
+            self.select(cirrus_core::edits::SelectOp::Invert, false);
+        }
+        let delete = pressed(Modifiers::NONE, Key::Delete);
+        if (delete || pressed(Modifiers::NONE, Key::Backspace)) && self.scene.selection.is_some() {
+            self.commit_pending(None);
+        }
+        if pressed(Modifiers::NONE, Key::Enter) && self.scene.selection.is_some() {
+            // A scene replace or a class removal can leave it without an entry.
+            let class = self.edit_tool.last_class.filter(|class| {
+                self.scene
+                    .classes
+                    .entries()
+                    .any(|entry| entry.index == *class)
+            });
+            match class {
+                Some(class) => self.commit_pending(Some(class)),
+                None => {
+                    self.edit_tool.message = Some("Assign a class once to use Enter.".to_owned())
+                }
+            }
         }
     }
 
@@ -183,7 +223,7 @@ impl CirrusApp {
             .on_hover_text(if dirty { "Unsaved changes" } else { "Saved" });
             ui.separator();
             if icon_button(ui, true, icons::ARROW_COUNTER_CLOCKWISE, "Undo (Ctrl+Z)").clicked() {
-                self.scene.undo();
+                self.undo();
             }
             if icon_button(
                 ui,
@@ -193,7 +233,7 @@ impl CirrusApp {
             )
             .clicked()
             {
-                self.scene.redo();
+                self.redo();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(cloud) = self.scene.selected() {
@@ -444,6 +484,91 @@ impl CirrusApp {
         }
     }
 
+    /// Plane picks and tolerance, or the lasso hint.
+    fn edit_section(&mut self, ui: &mut egui::Ui) {
+        let plane = self.tool == Tool::Plane;
+        let mut retune = false;
+        egui::CollapsingHeader::new(if plane { "Plane" } else { "Lasso" })
+            .default_open(true)
+            .show(ui, |ui| {
+                let tool = &mut self.edit_tool;
+                if plane {
+                    ui.label("Tolerance (scene units)");
+                    let field = ui.add(
+                        egui::DragValue::new(&mut tool.tolerance)
+                            .range(0.0001..=f64::MAX)
+                            .speed(0.001),
+                    );
+                    retune = field.drag_stopped() || field.lost_focus();
+                    ui.label(format!("{} of 3 points picked", tool.picks.len()));
+                    ui.small("Shift adds, Alt subtracts; drags orbit.");
+                } else {
+                    ui.small("Drag around points to select them. Shift adds, Alt subtracts; right-drag orbits.");
+                }
+            });
+        if retune {
+            self.retune_plane();
+        }
+    }
+
+    /// The selection's count and actions, shown in the floating bar.
+    fn selection_actions(&mut self, ui: &mut egui::Ui) {
+        if let Some(count) = self.selection_count() {
+            ui.label(count);
+        }
+        let (mut commit, mut new_class, mut clear) = (None, false, false);
+        ui.horizontal(|ui| {
+            if ui
+                .button("Delete")
+                .on_hover_text("Delete (Delete)")
+                .clicked()
+            {
+                commit = Some(None);
+            }
+            ui.menu_button(format!("Assign to {}", icons::CARET_DOWN), |ui| {
+                for entry in self
+                    .scene
+                    .classes
+                    .entries()
+                    .filter(|entry| entry.index < 256)
+                {
+                    if ui.button(&entry.name).clicked() {
+                        commit = Some(Some(entry.index));
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Enter repeats the last class");
+            new_class = ui.button("New class from selection…").clicked();
+            clear = ui.button("Clear").on_hover_text("Clear (Esc)").clicked();
+        });
+        if let Some(target) = commit {
+            self.commit_pending(target);
+        }
+        if new_class {
+            self.open_class_form(true);
+        }
+        if clear {
+            self.clear_pending();
+        }
+    }
+
+    /// The selection's actions floating above the viewport pill.
+    pub(super) fn selection_bar(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
+        if self.scene.selection.is_none() {
+            return;
+        }
+        egui::Area::new(egui::Id::new("selection_bar"))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, 64.0))
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .corner_radius(12_u8)
+                    .show(ui, |ui| self.selection_actions(ui));
+            });
+    }
+
     pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
         let tool = self.tool;
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
@@ -452,12 +577,19 @@ impl CirrusApp {
             open_with(Tool::Clip),
             open_with(Tool::Measure),
         );
+        if matches!(tool, Tool::Lasso | Tool::Plane) {
+            self.edit_section(ui);
+        }
         let Some(cloud) = self.scene.selected() else {
             egui::CollapsingHeader::new("Display")
                 .default_open(true)
                 .show(ui, |ui| {
                     edl_controls(ui, &mut self.edl);
-                    performance_controls(ui, &mut self.performance);
+                    performance_controls(
+                        ui,
+                        &mut self.performance,
+                        self.scene.clouds.iter().map(|c| c.metadata.points).sum(),
+                    );
                 });
             self.measurements_section(ui, open_measure);
             self.conversion_section(ui);
@@ -469,7 +601,6 @@ impl CirrusApp {
         let las_source = rebuilds_from_las(&cloud.metadata.sources);
 
         let mut color = cloud.view.color;
-        let mut classes = self.scene.classes.clone();
         let mut point_size = cloud.view.point_size;
         let mut size_changed = false;
         egui::CollapsingHeader::new("Display")
@@ -487,9 +618,12 @@ impl CirrusApp {
                     .changed();
                 ui.separator();
                 edl_controls(ui, &mut self.edl);
-                performance_controls(ui, &mut self.performance);
+                performance_controls(
+                    ui,
+                    &mut self.performance,
+                    self.scene.clouds.iter().map(|c| c.metadata.points).sum(),
+                );
             });
-        egui::CollapsingHeader::new("Classes").show(ui, |ui| classes_controls(ui, &mut classes));
 
         let speed = cloud.metadata.spacing.max(1e-3);
         let mut transform = cloud.view.transform;
@@ -587,10 +721,6 @@ impl CirrusApp {
             };
         });
         let color_changed = color != cloud.view.color;
-        if classes != self.scene.classes {
-            self.scene.classes = classes;
-            self.scene.mark_dirty();
-        }
         self.measurements_section(ui, open_measure);
         self.conversion_section(ui);
 
@@ -715,6 +845,27 @@ impl CirrusApp {
             ui.label(status);
             if let Some(fraction) = self.jobs.values().next().and_then(|job| job.fraction) {
                 ui.add(egui::ProgressBar::new(fraction).desired_width(160.0));
+            }
+            // While a selection is pending only its own job shows, so Cancel
+            // never drops a committed edit meant as "stop refining".
+            let shown = self.edit_tool.progress.filter(|(id, ..)| {
+                self.scene
+                    .selection
+                    .is_none_or(|selection| selection == *id)
+            });
+            if let Some((id, done, total)) = shown {
+                ui.add(
+                    egui::ProgressBar::new(done as f32 / total.max(1) as f32).desired_width(160.0),
+                );
+                if ui.button("Cancel").clicked() {
+                    // A pending selection stops silently; a committed edit
+                    // is dropped through its Cancelled event.
+                    if self.scene.selection == Some(id) {
+                        self.clear_pending();
+                    } else {
+                        self.edit_jobs.cancel(id);
+                    }
+                }
             }
             if let Some((job, request)) = self.failed_destination.clone() {
                 if ui
@@ -853,7 +1004,7 @@ fn toggle_projection(projection: &mut Projection) {
     };
 }
 
-fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance) {
+fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_points: u64) {
     let auto = performance.auto_label();
     let selected = match performance.choice {
         Choice::Auto => auto.clone(),
@@ -870,15 +1021,16 @@ fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance) {
     if performance.pending.is_some() {
         ui.small("Memory limits apply after the scene is closed or reopened");
     }
-    let max = performance.tier().max_budget();
+    let max = performance.max_budget(total_points);
     ui.add(
-        egui::Slider::new(&mut performance.budget, 50_000..=max)
+        egui::Slider::new(&mut performance.budget, MIN_BUDGET..=max)
             .logarithmic(true)
             .text("Point budget"),
     )
     .on_hover_text(
         "Points loaded and drawn while the view rests. Higher budgets refine \
-         further when you stop moving; the tier's GPU memory sets the maximum.",
+         further when you stop moving. The maximum is what GPU memory holds, \
+         up to every point of the open clouds.",
     );
     ui.small(format!(
         "While moving: {} pts (auto, aims for 30 fps)",
@@ -944,66 +1096,6 @@ fn color_choices(
             "No classification in this cloud."
         });
     }
-}
-
-/// One row per class, then the add-class form; edits land in `classes`.
-fn classes_controls(ui: &mut egui::Ui, classes: &mut ClassTable) {
-    let draft_id = ui.id().with("class_draft");
-    // None while the add-class form is closed.
-    let mut draft: Option<(String, [u8; 3])> = ui
-        .data_mut(|data| data.get_temp::<Option<(String, [u8; 3])>>(draft_id))
-        .flatten();
-    let codes: Vec<u8> = classes.entries().map(|entry| entry.code).collect();
-    for code in codes {
-        let Some(entry) = classes.entry_mut(code) else {
-            continue;
-        };
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut entry.visible, "").on_hover_text("Visible");
-            ui.color_edit_button_srgb(&mut entry.color);
-            ui.label(entry.code.to_string());
-            if entry.user {
-                ui.add(egui::TextEdit::singleline(&mut entry.name).desired_width(90.0));
-            } else {
-                ui.label(&entry.name);
-            }
-            ui.checkbox(&mut entry.export, "").on_hover_text("Export");
-        });
-    }
-    let full = classes.entries().filter(|entry| entry.code >= 64).count() == 192;
-    if full {
-        ui.small("No free class codes (64\u{2013}255).");
-    } else if let Some((name, color)) = &mut draft {
-        let mut done = None;
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(name)
-                    .hint_text("Name")
-                    .desired_width(90.0),
-            );
-            ui.color_edit_button_srgb(color);
-            if ui
-                .add_enabled(!name.trim().is_empty(), egui::Button::new("Add"))
-                .clicked()
-            {
-                done = Some(true);
-            }
-            if ui.button("Cancel").clicked() {
-                done = Some(false);
-            }
-        });
-        match done {
-            Some(true) => {
-                classes.add_user(name.trim(), *color);
-                draft = None;
-            }
-            Some(false) => draft = None,
-            None => {}
-        }
-    } else if ui.button("+ Add class").clicked() {
-        draft = Some((String::new(), [200, 200, 200]));
-    }
-    ui.data_mut(|data| data.insert_temp(draft_id, draft));
 }
 
 /// Three numeric fields on one row. Returns whether a value changed and

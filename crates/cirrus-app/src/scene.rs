@@ -2,6 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use cirrus_core::edits::{LayerKind, LayerSpec, SelectOp};
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
@@ -10,6 +11,7 @@ use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimit
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
 use crate::classes::ClassTable;
+use crate::edits::{EditStack, LayerState};
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::undo::{EditCommand, UndoStack};
@@ -32,6 +34,12 @@ pub struct Scene {
     pub last_cloud_id: u64,
     /// Class names, colors, visibility and export flags shared by every cloud.
     pub classes: ClassTable,
+    pub edits: EditStack,
+    /// Loaded nodes whose classes changed through undo, redo or a discarded
+    /// layer; the app reloads them in the renderer.
+    pub pending_reloads: Vec<(CloudKey, Vec<String>)>,
+    /// The pending selection's layer ID.
+    pub selection: Option<u64>,
 }
 
 pub struct CloudState {
@@ -238,9 +246,11 @@ impl Scene {
         self.revision += 1;
     }
 
-    /// Lists the classes a cloud's classification histogram contains.
+    /// Lists the classes a cloud's classification histogram contains; a cloud
+    /// with no classification attribute is all code 0.
     pub fn register_classes(&mut self, metadata: &Metadata) {
         if !has_classification(&metadata.attributes) {
+            self.classes.register_histogram(&[1]);
             return;
         }
         if let Some(attribute) = metadata
@@ -269,8 +279,8 @@ impl Scene {
         Ok(())
     }
 
-    /// Removes a closed or replaced cloud generation, its edit history and
-    /// its measurements, so the scene keeps no dangling cloud IDs.
+    /// Removes a closed or replaced cloud generation, its edit history, edit
+    /// layers and measurements, so the scene keeps no dangling cloud IDs.
     pub fn remove_cloud(&mut self, key: CloudKey) {
         let count = self.clouds.len();
         if let Some(id) = self
@@ -283,6 +293,14 @@ impl Scene {
                 measurement.first.persistent_cloud_id != id
                     && measurement.second.persistent_cloud_id != id
             });
+            if self
+                .selection
+                .and_then(|layer| self.edits.get(layer))
+                .is_some_and(|edit| edit.cloud == id)
+            {
+                self.clear_selection();
+            }
+            self.edits.remove_cloud(id);
         }
         self.clouds.retain(|cloud| cloud.key != key);
         self.history.remove_cloud(key);
@@ -398,6 +416,7 @@ impl Scene {
         let changed = match &command {
             EditCommand::Transform { before, after, .. } => before != after,
             EditCommand::Clip { before, after, .. } => before != after,
+            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => true,
         };
         if changed {
             self.history.push(command);
@@ -433,6 +452,22 @@ impl Scene {
     }
 
     fn apply(&mut self, command: &EditCommand, undo: bool) {
+        let layer = match *command {
+            EditCommand::AddLayer { key, layer_id } => Some((key, layer_id, !undo)),
+            EditCommand::Restore { key, layer_id } => Some((key, layer_id, undo)),
+            _ => None,
+        };
+        if let Some((key, layer_id, active)) = layer {
+            let state = if active {
+                LayerState::Active
+            } else {
+                LayerState::Undone
+            };
+            self.edits.set_state(layer_id, state);
+            self.pending_reloads
+                .push((key, self.edits.node_names(layer_id)));
+            return;
+        }
         let Ok(cloud) = self.cloud_mut(command.key()) else {
             return;
         };
@@ -443,6 +478,206 @@ impl Scene {
             EditCommand::Clip { before, after, .. } => {
                 cloud.view.clip = if undo { before } else { after };
             }
+            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => {
+                unreachable!("handled above")
+            }
+        }
+    }
+
+    fn layer_key(&self, layer_id: u64) -> Option<CloudKey> {
+        let cloud = self.edits.get(layer_id)?.cloud;
+        self.clouds
+            .iter()
+            .find(|state| state.persistent_cloud_id == cloud)
+            .map(|state| state.key)
+    }
+
+    /// Adds `op` to the selection on cloud `key`, replacing its ops when
+    /// `replace`; the first op creates the pending layer and its highlighted
+    /// "Selection" class. Returns the spec to (re)submit.
+    pub fn select(
+        &mut self,
+        key: CloudKey,
+        op: SelectOp,
+        replace: bool,
+    ) -> Result<LayerSpec, String> {
+        let cloud = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == key)
+            .ok_or("That cloud is no longer open.")?;
+        let persistent = cloud.persistent_cloud_id;
+        let id = match self.selection {
+            Some(id) => id,
+            None => {
+                let id = self.edits.next_id();
+                let target = self.classes.add_deletion("Selection".to_owned());
+                let entry = self.classes.entry_mut(target).expect("just added");
+                let [r, g, b, _] = crate::theme::ACCENT.to_array();
+                entry.color = [r, g, b];
+                entry.visible = true;
+                entry.highlight = true;
+                self.edits.push(
+                    persistent,
+                    LayerSpec {
+                        id,
+                        ops: Vec::new(),
+                        target,
+                        visible: Vec::new(),
+                        clip: None,
+                    },
+                );
+                self.selection = Some(id);
+                id
+            }
+        };
+        self.edits.update(id, |layer| {
+            if replace {
+                layer.spec.ops.clear();
+            }
+            layer.spec.ops.push(op);
+        });
+        self.refresh_selection();
+        Ok(self.edits.get(id).expect("pending layer").layer.spec)
+    }
+
+    /// Re-reads the visible classes and the clip box into the pending
+    /// selection; returns its spec when either changed, to restart its job.
+    pub fn refresh_selection(&mut self) -> Option<LayerSpec> {
+        let id = self.selection?;
+        let (edit_cloud, spec) = self.edits.spec(id)?;
+        let cloud = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.persistent_cloud_id == edit_cloud)?;
+        let visible = (0..)
+            .zip(self.classes.styles())
+            .filter(|(_, style)| style.visible)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let clip = cloud
+            .view
+            .clip
+            .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside));
+        if spec.visible == visible && spec.clip == clip {
+            return None;
+        }
+        self.edits.update(id, |layer| {
+            layer.spec.visible = visible;
+            layer.spec.clip = clip;
+        });
+        self.edits.spec(id).map(|(_, spec)| spec)
+    }
+
+    /// Removes the last op of the selection; `None` once none is left and
+    /// the selection is cleared.
+    pub fn pop_selection_op(&mut self) -> Option<LayerSpec> {
+        let id = self.selection?;
+        self.edits.update(id, |layer| {
+            layer.spec.ops.pop();
+        });
+        let spec = self.edits.get(id)?.layer.spec;
+        if spec.ops.is_empty() {
+            self.clear_selection();
+            return None;
+        }
+        Some(spec)
+    }
+
+    /// Turns the selection into an edit layer and one undo step: it assigns
+    /// `target`, or deletes into its own deletion class when `None`.
+    pub fn commit_selection(&mut self, target: Option<u32>) -> Option<u64> {
+        self.commit_preview();
+        let id = self.selection.take()?;
+        let key = self.layer_key(id)?;
+        let spec = self.edits.get(id)?.layer.spec;
+        match target {
+            None => {
+                let shape = spec
+                    .ops
+                    .iter()
+                    .map(|op| match op {
+                        SelectOp::Add(LayerKind::Lasso(_))
+                        | SelectOp::Subtract(LayerKind::Lasso(_)) => "Lasso",
+                        SelectOp::Add(LayerKind::Plane(_))
+                        | SelectOp::Subtract(LayerKind::Plane(_)) => "Plane",
+                        SelectOp::Invert => "Selection",
+                    })
+                    .reduce(|a, b| if a == b { a } else { "Selection" })
+                    .unwrap_or("Selection");
+                let entry = self.classes.entry_mut(spec.target)?;
+                entry.name = format!("Deleted — {shape} #{id}");
+                entry.visible = false;
+                entry.highlight = false;
+                entry.export = false;
+            }
+            Some(class) => {
+                self.edits.update(id, |layer| layer.spec.target = class);
+                self.classes.remove(spec.target);
+                self.pending_reloads.push((key, self.edits.node_names(id)));
+            }
+        }
+        self.edits.set_state(id, LayerState::Active);
+        self.history
+            .push(EditCommand::AddLayer { key, layer_id: id });
+        self.mark_dirty();
+        Some(id)
+    }
+
+    /// Drops the pending selection, with no undo step.
+    pub fn clear_selection(&mut self) {
+        if let Some(id) = self.selection {
+            self.discard_edit(id);
+        }
+    }
+
+    /// Disables an edit layer as one undo step.
+    pub fn restore_edit(&mut self, layer_id: u64) {
+        self.commit_preview();
+        let Some(key) = self.layer_key(layer_id) else {
+            return;
+        };
+        let command = EditCommand::Restore { key, layer_id };
+        self.apply(&command, false);
+        self.history.push(command);
+        self.mark_dirty();
+    }
+
+    /// Drops the layer of a failed or cancelled job: the pending selection
+    /// with no trace, a committed layer with its undo steps.
+    pub fn drop_edit(&mut self, id: u64) {
+        if self.selection == Some(id) {
+            self.clear_selection();
+        } else {
+            self.discard_edit(id);
+        }
+    }
+
+    /// Removes a cancelled or failed layer, its undo steps and the deletion
+    /// class it created, and queues its loaded nodes for reloading. Dropping
+    /// the pending selection leaves the scene clean.
+    fn discard_edit(&mut self, id: u64) {
+        let pending = self.selection == Some(id);
+        if pending {
+            self.selection = None;
+        }
+        let Some(edit) = self.edits.remove(id) else {
+            return;
+        };
+        self.history.remove_layer(id);
+        if edit.layer.spec.target >= 256 {
+            self.classes.remove(edit.layer.spec.target);
+        }
+        if let Some(cloud) = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.persistent_cloud_id == edit.cloud)
+        {
+            let names = edit.layer.members.nodes().map(str::to_owned).collect();
+            self.pending_reloads.push((cloud.key, names));
+        }
+        if !pending {
+            self.mark_dirty();
         }
     }
 
@@ -567,6 +802,78 @@ impl Scene {
         self.camera.yaw = PI;
         self.camera.pitch = 0.0;
     }
+}
+
+/// Cloud-local position to clip space for the current camera: view-projection
+/// × translate(−camera origin) × the cloud's local-to-world transform. A
+/// lasso stores it so its selection stays fixed to the cloud's points.
+pub fn lasso_local_to_clip(
+    camera: &Camera,
+    viewport: [u32; 2],
+    cloud: &CloudState,
+) -> [[f64; 4]; 4] {
+    let transform = cloud.view.transform;
+    let offset = DVec3::from_array(cloud.metadata.offset);
+    let local_to_camera = glam::DMat4::from_translation(
+        offset + transform.pivot + transform.translation - camera.origin(),
+    ) * glam::DMat4::from_quat(transform.rotation)
+        * glam::DMat4::from_translation(-transform.pivot);
+    (camera.view_projection(viewport) * local_to_camera).to_cols_array_2d()
+}
+
+/// Outlines of the slab within `tolerance` of the plane through three world
+/// points: the plane's cut through `bounds`, shifted to each side. Empty when
+/// the points are collinear or the plane misses the box.
+pub fn slab_outlines(points: [DVec3; 3], tolerance: f64, bounds: Aabb) -> Vec<[DVec3; 2]> {
+    let normal = (points[1] - points[0])
+        .cross(points[2] - points[0])
+        .normalize_or_zero();
+    if normal == DVec3::ZERO {
+        return Vec::new();
+    }
+    let (min, max) = (DVec3::from_array(bounds.min), DVec3::from_array(bounds.max));
+    let corner = |index: usize| {
+        DVec3::new(
+            if index & 1 == 0 { min.x } else { max.x },
+            if index & 2 == 0 { min.y } else { max.y },
+            if index & 4 == 0 { min.z } else { max.z },
+        )
+    };
+    let mut outlines = Vec::new();
+    for side in [-tolerance, tolerance] {
+        let origin = points[0] + normal * side;
+        let mut cut = Vec::new();
+        for a in 0..8 {
+            for bit in [1, 2, 4] {
+                let b = a | bit;
+                if b == a {
+                    continue;
+                }
+                let (da, db) = (
+                    normal.dot(corner(a) - origin),
+                    normal.dot(corner(b) - origin),
+                );
+                if (da <= 0.0) != (db <= 0.0) {
+                    cut.push(corner(a) + (corner(b) - corner(a)) * (da / (da - db)));
+                }
+            }
+        }
+        if cut.len() < 3 {
+            continue;
+        }
+        // Order around the centre so consecutive points share a box face.
+        let centre = cut.iter().sum::<DVec3>() / cut.len() as f64;
+        let u = (cut[0] - centre).normalize_or_zero();
+        let v = normal.cross(u);
+        cut.sort_by(|p, q| {
+            let angle = |p: &DVec3| (p - centre).dot(v).atan2((p - centre).dot(u));
+            angle(p).total_cmp(&angle(q))
+        });
+        for index in 0..cut.len() {
+            outlines.push([cut[index], cut[(index + 1) % cut.len()]]);
+        }
+    }
+    outlines
 }
 
 /// File identity based on canonical path, byte length, and whole-second mtime.
@@ -809,12 +1116,58 @@ pub(crate) mod tests {
             saved_revision: 0,
             measurements: Vec::new(),
             last_cloud_id: 0,
-            classes: crate::classes::ClassTable::standard(),
+            classes: crate::classes::ClassTable::default(),
+            edits: Default::default(),
+            pending_reloads: Vec::new(),
+            selection: None,
         }
     }
 
     fn key(id: u64) -> CloudKey {
         CloudKey { id, generation: 0 }
+    }
+
+    #[test]
+    fn lasso_matrix_projects_like_the_viewport() {
+        let mut scene = two_cloud_scene();
+        let mut transform = scene.clouds[1].view.transform;
+        transform.translation = DVec3::new(0.3, -0.2, 0.1);
+        transform.rotation = DQuat::from_rotation_z(0.6);
+        scene.set_transform(key(2), transform).unwrap();
+        let cloud = &scene.clouds[1];
+        let viewport = [800, 600];
+        let m = super::lasso_local_to_clip(&scene.camera, viewport, cloud);
+        let local = DVec3::new(0.4, 0.7, 0.2);
+        let clip = glam::DMat4::from_cols_array_2d(&m) * local.extend(1.0);
+        let pixel = [
+            (clip.x / clip.w + 1.0) * 0.5 * 800.0,
+            (1.0 - clip.y / clip.w) * 0.5 * 600.0,
+        ];
+        let world = cloud
+            .view
+            .transform
+            .local_to_world(local, DVec3::from_array(cloud.metadata.offset));
+        let [expected, _] = project_segment(&scene.camera, viewport, world, world).unwrap();
+        assert!((pixel[0] - expected.x).abs() < 1e-6 && (pixel[1] - expected.y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn slab_outlines_cut_the_box_on_both_sides() {
+        let bounds = cirrus_core::Aabb::new([0.0; 3], [1.0; 3]);
+        let points = [
+            DVec3::new(0.0, 0.0, 0.5),
+            DVec3::new(1.0, 0.0, 0.5),
+            DVec3::new(0.0, 1.0, 0.5),
+        ];
+        let outlines = super::slab_outlines(points, 0.1, bounds);
+        assert_eq!(outlines.len(), 8, "two squares");
+        let heights = outlines
+            .iter()
+            .map(|[a, _]| (a.z * 10.0).round() as i32)
+            .collect::<Vec<_>>();
+        assert!(heights.iter().all(|&z| z == 4 || z == 6));
+        let collinear = [DVec3::ZERO, DVec3::X, DVec3::X * 2.0];
+        assert!(super::slab_outlines(collinear, 0.1, bounds).is_empty());
     }
 
     fn assert_near(actual: DVec3, expected: [f64; 3]) {
