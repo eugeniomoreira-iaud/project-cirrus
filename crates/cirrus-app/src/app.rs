@@ -1136,22 +1136,26 @@ impl CirrusApp {
         }
     }
 
-    /// The selection's count: a lower bound while its job runs.
-    pub(super) fn selection_count(&self) -> Option<String> {
+    /// The selection's headline and refining line (see `selection_text`).
+    pub(super) fn selection_count(&self) -> Option<(String, Option<String>)> {
         let id = self.scene.selection?;
         let (count, complete) = self.scene.edits.count(id)?;
         if complete {
-            return Some(format!("{count} selected"));
+            return Some(selection_text(count, None));
         }
-        let percent = match self.edit_tool.progress {
+        let (_, spec) = self.scene.edits.spec(id)?;
+        Some(selection_text(
+            count,
+            Some((self.refining_percent(id), spec.ops.len())),
+        ))
+    }
+
+    /// Progress of the selection job `id`, in percent.
+    pub(super) fn refining_percent(&self, id: u64) -> u64 {
+        match self.edit_tool.progress {
             Some((job, done, total)) if job == id => done * 100 / total.max(1),
             _ => 0,
-        };
-        let (_, spec) = self.scene.edits.spec(id)?;
-        if !crate::edits::filter_specs(&spec).is_empty() {
-            return Some(format!("Filtering — {percent} %"));
         }
-        Some(format!("≥ {count} selected — refining {percent} %"))
     }
 
     /// Feeds an accepted pick to the measure tool; a miss keeps the pending
@@ -1852,8 +1856,11 @@ impl CirrusApp {
         if let Some(message) = &self.edit_tool.message {
             return message.clone();
         }
-        if let Some(count) = self.selection_count() {
-            return count;
+        if let Some((count, refining)) = self.selection_count() {
+            return match refining {
+                Some(refining) => format!("{count} — {refining}"),
+                None => count,
+            };
         }
         if let Some((_, done, total)) = self.edit_tool.progress {
             return format!(
@@ -2306,6 +2313,38 @@ fn format_points(count: u64) -> String {
     }
 }
 
+/// A count with comma-separated thousands: `1,284,330`.
+pub(crate) fn format_count(count: u64) -> String {
+    let digits = count.to_string();
+    let mut grouped = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+/// The selection's headline and, while its job runs, the refining line.
+/// `refining` is (percent, shape count).
+pub(crate) fn selection_text(
+    count: u64,
+    refining: Option<(u64, usize)>,
+) -> (String, Option<String>) {
+    let count = format_count(count);
+    match refining {
+        None => (format!("{count} selected"), None),
+        Some((percent, shapes)) => (
+            format!("≥ {count} selected"),
+            Some(format!(
+                "refining · {percent}% · {shapes} shape{}",
+                if shapes == 1 { "" } else { "s" }
+            )),
+        ),
+    }
+}
+
 /// Memory as `1.1 of 3.6 GB` (binary gigabytes).
 fn format_gb(used: u64, cap: u64) -> String {
     let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
@@ -2344,8 +2383,8 @@ mod tests {
     use eframe::egui;
 
     use super::{
-        format_points, loaded_scene_choice, op_for, request_for_path, still_awaiting_first_draw,
-        unsaved_step, UnsavedChoice, UnsavedStep,
+        format_count, format_points, loaded_scene_choice, op_for, request_for_path, selection_text,
+        still_awaiting_first_draw, unsaved_step, UnsavedChoice, UnsavedStep,
     };
     use crate::open_jobs::OpenRequest;
     use crate::scene::color_availability;
@@ -2421,6 +2460,37 @@ mod tests {
         assert_eq!(format_points(999), "999");
         assert_eq!(format_points(512_000), "512 k");
         assert_eq!(format_points(30_700_000), "30.7 M");
+    }
+
+    #[test]
+    fn format_count_groups_thousands() {
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1_000), "1,000");
+        assert_eq!(format_count(1_284_330), "1,284,330");
+    }
+
+    #[test]
+    fn selection_text_formats() {
+        let text = |count, refining| selection_text(count, refining);
+        assert_eq!(
+            text(1_284_330, Some((74, 2))),
+            (
+                "≥ 1,284,330 selected".to_owned(),
+                Some("refining · 74% · 2 shapes".to_owned())
+            )
+        );
+        assert_eq!(
+            text(5, Some((0, 1))),
+            (
+                "≥ 5 selected".to_owned(),
+                Some("refining · 0% · 1 shape".to_owned())
+            )
+        );
+        assert_eq!(
+            text(1_284_330, None),
+            ("1,284,330 selected".to_owned(), None)
+        );
     }
 
     #[test]

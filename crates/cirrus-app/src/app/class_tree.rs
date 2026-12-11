@@ -112,6 +112,7 @@ fn row(
     entry: &ClassEntry,
     count: Option<u64>,
     hint: Option<&str>,
+    last_used: bool,
     menu: impl FnOnce(&mut egui::Ui),
 ) -> RowOut {
     let mut out = RowOut::default();
@@ -151,33 +152,45 @@ fn row(
                     name = name.on_hover_text(hint);
                 }
                 name.context_menu(menu);
+                if last_used {
+                    ui.label(
+                        egui::RichText::new("last used")
+                            .size(crate::theme::COUNT_TEXT)
+                            .color(crate::theme::INK_3),
+                    );
+                }
             });
         });
     });
     out
 }
 
-/// A collapsible group row with tri-state eye and export toggles; returns
-/// the toggles' clicks and the title's response.
+/// A collapsible group row with tri-state eye and export toggles, drawn only
+/// when it has rows; returns the toggles' clicks and the title's response.
 fn group<R>(
     ui: &mut egui::Ui,
     id: &str,
     title: &str,
-    (eye, export): (Option<bool>, Option<bool>),
+    toggles: Option<(Option<bool>, Option<bool>)>,
+    default_open: bool,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> (RowOut, egui::Response) {
     let state = egui::collapsing_header::CollapsingState::load_with_default_open(
         ui.ctx(),
         ui.make_persistent_id(id),
-        true,
+        default_open,
     );
     let mut out = RowOut::default();
     let (_, head, _) = state
         .show_header(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                out.export = toggle(ui, export, EXPORT, "Export").clicked();
+                if let Some((_, export)) = toggles {
+                    out.export = toggle(ui, export, EXPORT, "Export").clicked();
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    out.eye = toggle(ui, eye, EYE, "Visible").clicked();
+                    if let Some((eye, _)) = toggles {
+                        out.eye = toggle(ui, eye, EYE, "Visible").clicked();
+                    }
                     ui.add(
                         egui::Label::new(egui::RichText::new(title).strong())
                             .sense(egui::Sense::click()),
@@ -354,84 +367,106 @@ impl CirrusApp {
             state(&classes, &class_rows, |entry| entry.visible),
             state(&classes, &class_rows, |entry| entry.export),
         );
-        let (head, _) = group(ui, "class_group", "Classes", states, |ui| {
-            for index in &class_rows {
-                let Some(entry) = classes
-                    .entries()
-                    .find(|entry| entry.index == *index)
-                    .cloned()
-                else {
-                    continue;
-                };
-                let removable = classes.removable(*index, &targets, &in_data);
-                let out = row(ui, &entry, None, None, |ui| {
-                    if item(ui, can_assign, "Assign selection here", None) {
-                        action = Some(Action::Assign(*index));
-                    }
-                    if item(ui, true, "Show only this", Some("Alt click")) {
-                        solo(&mut classes, *index);
-                    }
-                    ui.menu_button("Rename\u{2026}", |ui| {
-                        if let Some(entry) = classes.entry_mut(*index) {
-                            ui.text_edit_singleline(&mut entry.name);
+        let (head, _) = group(
+            ui,
+            "class_group",
+            "Classes",
+            (!class_rows.is_empty()).then_some(states),
+            true,
+            |ui| {
+                for index in &class_rows {
+                    let Some(entry) = classes
+                        .entries()
+                        .find(|entry| entry.index == *index)
+                        .cloned()
+                    else {
+                        continue;
+                    };
+                    let removable = classes.removable(*index, &targets, &in_data);
+                    let last_used = Some(*index) == self.edit_tool.last_class;
+                    let out = row(ui, &entry, None, None, last_used, |ui| {
+                        if item(ui, can_assign, "Assign selection here", None) {
+                            action = Some(Action::Assign(*index));
                         }
-                    });
-                    ui.menu_button("Recolour\u{2026}", |ui| {
-                        if let Some(entry) = classes.entry_mut(*index) {
-                            let [r, g, b] = entry.color;
-                            let mut color = egui::Color32::from_rgb(r, g, b);
-                            if egui::color_picker::color_picker_color32(
-                                ui,
-                                &mut color,
-                                egui::color_picker::Alpha::Opaque,
-                            ) {
-                                entry.color = [color.r(), color.g(), color.b()];
+                        if item(ui, true, "Show only this", Some("Alt click")) {
+                            solo(&mut classes, *index);
+                        }
+                        ui.menu_button("Rename\u{2026}", |ui| {
+                            if let Some(entry) = classes.entry_mut(*index) {
+                                ui.text_edit_singleline(&mut entry.name);
                             }
+                        });
+                        ui.menu_button("Recolour\u{2026}", |ui| {
+                            if let Some(entry) = classes.entry_mut(*index) {
+                                let [r, g, b] = entry.color;
+                                let mut color = egui::Color32::from_rgb(r, g, b);
+                                if egui::color_picker::color_picker_color32(
+                                    ui,
+                                    &mut color,
+                                    egui::color_picker::Alpha::Opaque,
+                                ) {
+                                    entry.color = [color.r(), color.g(), color.b()];
+                                }
+                            }
+                        });
+                        if ui
+                            .add_enabled(
+                                removable,
+                                egui::Button::new(
+                                    egui::RichText::new("Remove class").color(crate::theme::ERROR),
+                                ),
+                            )
+                            .on_disabled_hover_text(
+                                "Only a user class no edit targets and no cloud contains",
+                            )
+                            .clicked()
+                        {
+                            action = Some(Action::Remove(*index));
                         }
                     });
-                    if ui
-                        .add_enabled(
-                            removable,
-                            egui::Button::new(
-                                egui::RichText::new("Remove class").color(crate::theme::ERROR),
-                            ),
-                        )
-                        .on_disabled_hover_text(
-                            "Only a user class no edit targets and no cloud contains",
-                        )
-                        .clicked()
-                    {
-                        action = Some(Action::Remove(*index));
+                    if out.solo {
+                        solo(&mut classes, *index);
+                    } else if let Some(entry) = classes.entry_mut(*index) {
+                        entry.visible ^= out.eye;
+                        entry.export ^= out.export;
                     }
-                });
-                if out.solo {
-                    solo(&mut classes, *index);
-                } else if let Some(entry) = classes.entry_mut(*index) {
-                    entry.visible ^= out.eye;
-                    entry.export ^= out.export;
                 }
-            }
-        });
+            },
+        );
         set_group(&mut classes, &class_rows, &head, states);
 
         let states = (
             state(&classes, &deleted_rows, |entry| entry.visible),
             state(&classes, &deleted_rows, |entry| entry.export),
         );
-        let (head, title) = group(ui, "deleted_group", "Deleted", states, |ui| {
-            for (layer, index, count) in &deletions {
-                let Some(entry) = classes
-                    .entries()
-                    .find(|entry| entry.index == *index)
-                    .cloned()
-                else {
-                    continue;
-                };
-                let out = row(
+        if !deletions.is_empty() {
+            let title_text = format!(
+                "Deleted · {} layer{}",
+                deletions.len(),
+                if deletions.len() == 1 { "" } else { "s" }
+            );
+            let (head, title) =
+                group(
+                    ui,
+                    "deleted_group",
+                    &title_text,
+                    Some(states),
+                    false,
+                    |ui| {
+                        for (layer, index, count) in &deletions {
+                            let Some(entry) = classes
+                                .entries()
+                                .find(|entry| entry.index == *index)
+                                .cloned()
+                            else {
+                                continue;
+                            };
+                            let out = row(
                     ui,
                     &entry,
                     Some(*count),
                     Some("Points this edit removed; later edits may have reclassified some."),
+                    false,
                     |ui| {
                         if item(ui, true, "Show", None) {
                             if let Some(entry) = classes.entry_mut(*index) {
@@ -446,23 +481,22 @@ impl CirrusApp {
                         }
                     },
                 );
-                if out.solo {
-                    solo(&mut classes, *index);
-                } else if let Some(entry) = classes.entry_mut(*index) {
-                    entry.visible ^= out.eye;
-                    entry.export ^= out.export;
+                            if out.solo {
+                                solo(&mut classes, *index);
+                            } else if let Some(entry) = classes.entry_mut(*index) {
+                                entry.visible ^= out.eye;
+                                entry.export ^= out.export;
+                            }
+                        }
+                    },
+                );
+            set_group(&mut classes, &deleted_rows, &head, states);
+            title.context_menu(|ui| {
+                if ui.button("Restore all").clicked() {
+                    action = Some(Action::RestoreAll);
                 }
-            }
-        });
-        set_group(&mut classes, &deleted_rows, &head, states);
-        title.context_menu(|ui| {
-            if ui
-                .add_enabled(!deletions.is_empty(), egui::Button::new("Restore all"))
-                .clicked()
-            {
-                action = Some(Action::RestoreAll);
-            }
-        });
+            });
+        }
 
         if classes != self.scene.classes {
             self.scene.classes = classes;

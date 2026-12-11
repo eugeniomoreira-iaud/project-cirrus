@@ -107,6 +107,12 @@ pub const COUNT_TEXT: f32 = 11.0;
 pub const NAME_TEXT: f32 = 13.0;
 pub const PROGRESS_HEIGHT: f32 = 4.0;
 pub const PROGRESS_RADIUS: f32 = 2.0;
+/// Overlay inset from the viewport edge.
+pub const VIEWPORT_INSET: f32 = 12.0;
+/// View bar: 32 button plus 3 padding each side.
+pub const VIEW_BAR_HEIGHT: f32 = 38.0;
+/// Selection bar above the viewport bottom: inset, view bar, 8 gap.
+pub const SELECTION_BAR_LIFT: f32 = VIEWPORT_INSET + VIEW_BAR_HEIGHT + 8.0;
 
 /// Section label: 11 px semibold caps in `INK_3`.
 pub fn label_caps(text: &str) -> egui::RichText {

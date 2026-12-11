@@ -8,8 +8,8 @@ use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::{
-    format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed, Tool,
-    UnsavedChoice,
+    format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed,
+    Tool, UnsavedChoice,
 };
 use crate::commands::{Command, MenuItem, KEYED, MENUS};
 use crate::health::Health;
@@ -706,17 +706,35 @@ impl CirrusApp {
 
     /// The selection's count and actions, shown in the floating bar.
     fn selection_actions(&mut self, ui: &mut egui::Ui) {
-        if let Some(count) = self.selection_count() {
-            ui.label(count);
+        let ctx = ui.ctx().clone();
+        if let Some((count, refining)) = self.selection_count() {
+            ui.label(theme::mono(count, theme::CHROME_TEXT));
+            if let Some(refining) = refining {
+                ui.label(egui::RichText::new(refining).color(theme::INK_3));
+                let id = self.scene.selection.expect("count implies selection");
+                progress_bar(ui, self.refining_percent(id) as f32 / 100.0);
+            }
         }
-        let (mut commit, mut new_class, mut clear) = (None, false, false);
+        let last = self.edit_tool.last_class.and_then(|class| {
+            self.scene
+                .classes
+                .entries()
+                .find(|entry| entry.index == class)
+                .map(|entry| entry.name.clone())
+        });
+        let mut command = None;
         ui.horizontal(|ui| {
-            if ui
-                .button("Delete")
-                .on_hover_text("Delete (Delete)")
-                .clicked()
-            {
-                commit = Some(None);
+            if ui.button("Delete").on_hover_text("Delete  Del").clicked() {
+                command = Some(Command::DeleteSelection);
+            }
+            if let Some(name) = last {
+                if ui
+                    .button(format!("Assign to {name}"))
+                    .on_hover_text("Assign  Enter")
+                    .clicked()
+                {
+                    command = Some(Command::AssignLastClass);
+                }
             }
             ui.menu_button(format!("Assign to {}", icons::CARET_DOWN), |ui| {
                 for entry in self
@@ -726,43 +744,51 @@ impl CirrusApp {
                     .filter(|entry| entry.index < 256)
                 {
                     if ui.button(&entry.name).clicked() {
-                        commit = Some(Some(entry.index));
+                        command = Some(Command::AssignClass(entry.index));
+                        ui.close();
                     }
                 }
-            })
-            .response
-            .on_hover_text("Enter repeats the last class");
-            new_class = ui.button("New class from selection…").clicked();
-            clear = ui.button("Clear").on_hover_text("Clear (Esc)").clicked();
+            });
+            if ui.button("New class…").clicked() {
+                command = Some(Command::NewClassFromSelection);
+            }
+            if ui.button("Clear").on_hover_text("Clear  Esc").clicked() {
+                command = Some(Command::ClearSelection);
+            }
         });
-        if let Some(target) = commit {
-            self.commit_pending(target);
-        }
-        if new_class {
-            self.open_class_form(true);
-        }
-        if clear {
-            self.clear_pending();
+        if let Some(command) = command {
+            self.run_command(&ctx, command);
         }
     }
 
-    /// The selection's actions floating above the viewport pill.
+    /// The selection's actions floating above the view bar.
     pub(super) fn selection_bar(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
         if self.scene.selection.is_none() {
             return;
         }
         egui::Area::new(egui::Id::new("selection_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, 64.0))
+            .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, theme::SELECTION_BAR_LIFT))
             .movable(false)
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .corner_radius(12_u8)
-                    .show(ui, |ui| self.selection_actions(ui));
+                popover_frame().show(ui, |ui| self.selection_actions(ui));
             });
     }
 
     pub(super) fn inspector(&mut self, ui: &mut egui::Ui) {
+        if let Some((count, refining)) = self.selection_count() {
+            ui.label(theme::label_caps("Pending selection"));
+            ui.label(theme::mono(count, theme::CHROME_TEXT));
+            if let Some(refining) = refining {
+                ui.label(egui::RichText::new(refining).color(theme::INK_3));
+            }
+            ui.label(
+                egui::RichText::new("Not applied yet · survives orbit and tool switches")
+                    .small()
+                    .color(theme::INK_3),
+            );
+            ui.separator();
+        }
         let tool = self.tool;
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
         let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
@@ -798,7 +824,7 @@ impl CirrusApp {
                 let bounds = &cloud.metadata.bounding_box;
                 let spacing = format!("{:.3}", cloud.metadata.spacing);
                 for (name, value) in [
-                    ("Points", cloud.metadata.points.to_string()),
+                    ("Points", format_count(cloud.metadata.points)),
                     ("Min", format!("{:.3?}", bounds.min)),
                     ("Max", format!("{:.3?}", bounds.max)),
                     ("Spacing", spacing),
