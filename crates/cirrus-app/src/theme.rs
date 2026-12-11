@@ -62,6 +62,12 @@ pub const TOKENS: &[(&str, Color32)] = &[
     ("AXIS_Z", AXIS_Z),
 ];
 
+/// `VIEWPORT` as linear RGB: the render target is sRGB, `wgpu::Color` is linear.
+pub fn viewport_clear() -> [f64; 3] {
+    let linear = egui::Rgba::from(VIEWPORT);
+    [linear.r(), linear.g(), linear.b()].map(f64::from)
+}
+
 /// Text painted on the dark viewport (view cube labels).
 pub fn viewport_text() -> Color32 {
     SURFACE
@@ -463,6 +469,12 @@ mod tests {
             });
         });
         assert_eq!(seen, Some(egui::FontId::monospace(12.0)));
+    }
+
+    #[test]
+    fn viewport_clear_round_trips() {
+        let [r, g, b] = viewport_clear().map(|c| c as f32);
+        assert_eq!(Color32::from(egui::Rgba::from_rgb(r, g, b)), VIEWPORT);
     }
 
     #[test]

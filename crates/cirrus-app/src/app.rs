@@ -96,7 +96,7 @@ enum LeftTab {
 }
 
 /// What a left click in the viewport does and which property section opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Tool {
     Navigate,
     Transform,
@@ -424,6 +424,9 @@ impl CirrusApp {
         if let Some(tier) = forced {
             app.performance.choice = Choice::Fixed(tier);
             app.apply_performance(&cc.egui_ctx);
+        }
+        if let Some(tool) = options.tool {
+            app.set_tool(tool);
         }
         if let Some(path) = options.open {
             let accepted = Instant::now();
@@ -2116,6 +2119,7 @@ impl eframe::App for CirrusApp {
                 self.transient_error = Some(error);
             }
             engine.set_adaptive_points(self.performance.adaptive_points);
+            engine.set_background(crate::theme::viewport_clear());
         }
         let viewport_frame = crate::viewport::show(
             ctx,

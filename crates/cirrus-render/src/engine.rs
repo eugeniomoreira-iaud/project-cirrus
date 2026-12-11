@@ -207,6 +207,13 @@ impl ViewerEngine {
         self.adaptive_points = enabled;
     }
 
+    /// Sets the viewport clear colour (linear RGB) from the next frame on.
+    pub fn set_background(&mut self, linear_rgb: [f64; 3]) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.set_background(linear_rgb);
+        }
+    }
+
     /// Changes how many points the streamer selects and keeps resident.
     pub fn set_point_budget(&mut self, points: u64) {
         if self.limits.point_budget != points {

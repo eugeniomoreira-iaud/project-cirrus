@@ -514,6 +514,54 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
 }
 
 /// RGBA bytes of the viewport target, rows unpadded.
+#[test]
+#[ignore = "needs a real GPU adapter"]
+fn background_uses_the_set_clear_colour() -> Result<(), String> {
+    let (_, device, queue) = real_device()?;
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        RenderLimits::default(),
+    );
+    let linear = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        ((c + 0.055) / 1.055).powf(2.4)
+    };
+    engine.set_background([0x20, 0x25, 0x2B].map(linear));
+    let camera = Camera {
+        target: DVec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        distance: 4.0,
+        vertical_fov: std::f64::consts::FRAC_PI_4,
+        ortho_height: 4.0,
+        projection: Projection::Perspective,
+    };
+    engine.set_view(camera, CLASS_VIEWPORT, Vec::new());
+    // EDL shades only silhouettes, so empty background is the same either way.
+    for enabled in [false, true] {
+        engine
+            .set_edl(EdlSettings {
+                enabled,
+                ..EdlSettings::default()
+            })
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        engine.prepare_frame(&device, &queue, &mut encoder);
+        queue.submit([encoder.finish()]);
+        engine.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        let pixels = read_colors(&device, &queue, &engine)?;
+        for (got, want) in pixels[..3].iter().zip([0x20u8, 0x25, 0x2B]) {
+            assert!(got.abs_diff(want) <= 1, "edl {enabled}: {:?}", &pixels[..3]);
+        }
+    }
+    Ok(())
+}
+
 fn read_colors(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

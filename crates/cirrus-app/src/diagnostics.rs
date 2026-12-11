@@ -61,6 +61,9 @@ pub struct LaunchOptions {
     pub screenshot: Option<PathBuf>,
     #[arg(long, default_value_t = 8, requires = "screenshot")]
     pub screenshot_after: u64,
+    /// Start with this tool active; used for real-app captures.
+    #[arg(long, value_enum)]
+    pub tool: Option<crate::app::Tool>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

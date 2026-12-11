@@ -408,6 +408,8 @@ pub(crate) struct GpuState {
     edl_pipeline: wgpu::RenderPipeline,
     edl_layout: wgpu::BindGroupLayout,
     edl: EdlSettings,
+    /// Linear RGB the viewport pass clears to.
+    background: [f64; 3],
     uniform_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -644,6 +646,7 @@ impl GpuState {
             edl_pipeline,
             edl_layout,
             edl: EdlSettings::default(),
+            background: [0.015, 0.02, 0.03],
             uniform_layout,
             uniform_buffer,
             uniform_bind_group,
@@ -1413,9 +1416,9 @@ impl GpuState {
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.015,
-                        g: 0.02,
-                        b: 0.03,
+                        r: self.background[0],
+                        g: self.background[1],
+                        b: self.background[2],
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
@@ -1446,6 +1449,10 @@ impl GpuState {
             pass.set_vertex_buffer(0, resident.buffer.slice(..));
             pass.draw(0..6, 0..*count);
         }
+    }
+
+    pub(crate) fn set_background(&mut self, linear_rgb: [f64; 3]) {
+        self.background = linear_rgb;
     }
 
     /// Takes effect on the next `ensure_targets`, which adds or drops the EDL target.

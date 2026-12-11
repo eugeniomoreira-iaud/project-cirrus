@@ -248,6 +248,9 @@ fn launch_options_need_their_parents_and_default_launch_is_plain() {
         LaunchOptions::try_parse_from(["cirrus-app", "--acceptance-report", "r.json"]).is_err()
     );
     assert!(LaunchOptions::try_parse_from(["cirrus-app", "--bogus"]).is_err());
+    let tool = LaunchOptions::try_parse_from(["cirrus-app", "--tool", "lasso"]).unwrap();
+    assert_eq!(tool.tool, Some(cirrus_app::app::Tool::Lasso));
+    assert!(LaunchOptions::try_parse_from(["cirrus-app", "--tool", "bogus"]).is_err());
     let full = LaunchOptions::try_parse_from([
         "cirrus-app",
         "--open",
