@@ -365,7 +365,7 @@ impl CirrusApp {
                 };
                 let removable = classes.removable(*index, &targets, &in_data);
                 let out = row(ui, &entry, None, None, |ui| {
-                    if item(ui, can_assign, "Assign selection here", Some("Enter")) {
+                    if item(ui, can_assign, "Assign selection here", None) {
                         action = Some(Action::Assign(*index));
                     }
                     if item(ui, true, "Show only this", Some("Alt click")) {

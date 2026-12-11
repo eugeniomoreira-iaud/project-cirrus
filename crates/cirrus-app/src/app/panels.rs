@@ -24,19 +24,14 @@ use crate::theme;
 const MAX_TITLE_WIDTH: f32 = 360.0;
 
 /// Rail order by design group; a divider precedes each index in `TOOL_GROUP_STARTS`.
-const TOOLS: [(Tool, &str, &str, &str); 7] = [
-    (Tool::Navigate, icons::HAND, "Navigate", "Esc"),
-    (Tool::Lasso, icons::LASSO, "Lasso select", "L"),
-    (Tool::Plane, icons::POLYGON, "Plane", "P"),
-    (
-        Tool::Transform,
-        icons::ARROWS_OUT_CARDINAL,
-        "Transform",
-        "T",
-    ),
-    (Tool::Clip, icons::BOUNDING_BOX, "Clip box", "C"),
-    (Tool::Measure, icons::RULER, "Measure", "M"),
-    (Tool::Inspect, icons::INFO, "Inspect", "I"),
+const TOOLS: [Tool; 7] = [
+    Tool::Navigate,
+    Tool::Lasso,
+    Tool::Plane,
+    Tool::Transform,
+    Tool::Clip,
+    Tool::Measure,
+    Tool::Inspect,
 ];
 const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
 
@@ -80,7 +75,10 @@ impl CirrusApp {
         for &command in KEYED {
             if let Some(shortcut) = command.shortcut() {
                 if pressed(shortcut.modifiers, shortcut.logical_key) {
-                    self.run_command(ctx, command);
+                    match self.command_state(command) {
+                        Ok(()) => self.run_command(ctx, command),
+                        Err(reason) => self.edit_tool.message = Some(reason.to_owned()),
+                    }
                 }
             }
         }
@@ -287,7 +285,10 @@ impl CirrusApp {
     pub(super) fn tool_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = theme::RAIL_GAP;
         ui.add_space(theme::RAIL_PADDING);
-        for (index, (tool, icon, name, key)) in TOOLS.into_iter().enumerate() {
+        for (index, tool) in TOOLS.into_iter().enumerate() {
+            let command = Command::Tool(tool);
+            let (icon, name) = (command.icon().unwrap_or_default(), command.label());
+            let key = command.shortcut_text().unwrap_or_default();
             if TOOL_GROUP_STARTS.contains(&index) {
                 ui.add_space(4.0);
                 let y = ui.cursor().top();
@@ -324,7 +325,7 @@ impl CirrusApp {
                 },
             );
             response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
             if response.has_focus() {
                 ui.painter().rect_stroke(
                     rect,
@@ -334,7 +335,7 @@ impl CirrusApp {
                 );
             }
             if response.on_hover_text(format!("{name}  {key}")).clicked() {
-                self.run_command(ctx, Command::Tool(tool));
+                self.run_command(ctx, command);
             }
         }
     }
@@ -350,12 +351,13 @@ impl CirrusApp {
         let mut retune = false;
         ui.horizontal_centered(|ui| {
             ui.add_space(4.0);
-            let Some((_, icon, name, _)) = TOOLS.iter().find(|t| t.0 == self.tool) else {
-                return;
-            };
-            ui.label(icon_text(icon, theme::ICON_CHROME).color(theme::INK_2));
+            let command = Command::Tool(self.tool);
             ui.label(
-                egui::RichText::new(*name)
+                icon_text(command.icon().unwrap_or_default(), theme::ICON_CHROME)
+                    .color(theme::INK_2),
+            );
+            ui.label(
+                egui::RichText::new(command.label())
                     .size(theme::CHROME_TEXT)
                     .family(egui::FontFamily::Name(theme::SEMIBOLD.into()))
                     .color(theme::INK),
@@ -402,7 +404,12 @@ impl CirrusApp {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, true, icons::PLUS, "Add clouds  Ctrl O").clicked() {
+                let state = self.command_state(Command::OpenCloud);
+                let hint = match state {
+                    Ok(()) => "Add clouds  Ctrl O",
+                    Err(reason) => reason,
+                };
+                if icon_button(ui, state.is_ok(), icons::PLUS, hint).clicked() {
                     self.run_command(ctx, Command::OpenCloud);
                 }
             });
@@ -1038,9 +1045,6 @@ impl CirrusApp {
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, status: &str) {
         ui.horizontal(|ui| {
             ui.label(status);
-            if let Some(fraction) = self.jobs.values().next().and_then(|job| job.fraction) {
-                ui.add(egui::ProgressBar::new(fraction).desired_width(160.0));
-            }
             // While a selection is pending only its own job shows, so Cancel
             // never drops a committed edit meant as "stop refining".
             let shown = self.edit_tool.progress.filter(|(id, ..)| {
@@ -1096,15 +1100,10 @@ impl CirrusApp {
                 let health = self.health_state;
                 let badge = health_badge(ui, health);
                 self.performance_popover(&badge, stats);
-                let live = self
-                    .last_update
-                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1));
-                let fps = if live {
-                    format!("{:.0} fps", self.health.fps())
-                } else {
-                    "-- fps".to_owned()
-                };
-                ui.label(theme::mono(fps, theme::CHROME_TEXT));
+                ui.label(theme::mono(
+                    format!("{:.0} fps", self.health.fps()),
+                    theme::CHROME_TEXT,
+                ));
                 ui.label(theme::mono(
                     format!("{} pts", format_points(stats.visible_points)),
                     theme::CHROME_TEXT,
@@ -1248,33 +1247,32 @@ impl CirrusApp {
                         ui.horizontal(|ui| {
                             let any_visible =
                                 self.scene.clouds.iter().any(|cloud| cloud.view.visible);
-                            if icon_button(ui, any_visible, icons::CORNERS_OUT, "Fit all (Shift+F)")
+                            if icon_button(ui, any_visible, icons::CORNERS_OUT, "Fit all  Shift F")
                                 .clicked()
                             {
-                                self.scene.fit_all(self.viewport);
+                                self.run_command(ctx, Command::FitAll);
                             }
-                            let projection = &mut self.scene.camera.projection;
+                            let projection = &self.scene.camera.projection;
                             let (icon, hint) = match projection {
-                                Projection::Perspective => (
-                                    icons::PERSPECTIVE,
-                                    "Perspective: switch to orthographic (5)",
-                                ),
+                                Projection::Perspective => {
+                                    (icons::PERSPECTIVE, "Perspective: switch to orthographic  5")
+                                }
                                 Projection::Orthographic => {
-                                    (icons::SQUARE, "Orthographic: switch to perspective (5)")
+                                    (icons::SQUARE, "Orthographic: switch to perspective  5")
                                 }
                             };
                             if icon_button(ui, true, icon, hint).clicked() {
-                                toggle_projection(projection);
+                                self.run_command(ctx, Command::ToggleProjection);
                             }
                             if ui
                                 .selectable_label(
                                     self.edl.enabled,
                                     icon_text(icons::CIRCLE_HALF, theme::ICON_CHROME),
                                 )
-                                .on_hover_text("Eye-dome lighting (E)")
+                                .on_hover_text("Eye-dome lighting  E")
                                 .clicked()
                             {
-                                self.edl.enabled = !self.edl.enabled;
+                                self.run_command(ctx, Command::ToggleEdl);
                             }
                             ui.add_enabled_ui(color.is_some(), |ui| {
                                 ui.menu_button(

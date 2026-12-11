@@ -63,7 +63,8 @@ impl Command {
             Self::Redo => "Redo".into(),
             Self::DeleteSelection => "Delete selection".into(),
             Self::AssignLastClass => "Assign last class".into(),
-            Self::AssignClass(code) => format!("Assign class {code}"),
+            // The menu names each entry after its class.
+            Self::AssignClass(_) => String::new(),
             Self::NewClassFromSelection => "New class from selection…".into(),
             Self::ResetTransform => "Reset transform".into(),
             Self::ResetClip => "Reset clip box".into(),
@@ -354,6 +355,99 @@ mod tests {
                 assert_ne!(a.shortcut(), b.shortcut(), "{a:?} and {b:?}");
             }
         }
+    }
+
+    /// Exhaustive on purpose: a new variant fails to compile until it is
+    /// given an index here and added to `all` below.
+    fn variant_index(command: Command) -> usize {
+        match command {
+            C::OpenCloud => 0,
+            C::OpenOctree => 1,
+            C::OpenScene => 2,
+            C::SaveScene => 3,
+            C::SaveSceneAs => 4,
+            C::Quit => 5,
+            C::Undo => 6,
+            C::Redo => 7,
+            C::DeleteSelection => 8,
+            C::AssignLastClass => 9,
+            C::AssignClass(_) => 10,
+            C::NewClassFromSelection => 11,
+            C::ResetTransform => 12,
+            C::ResetClip => 13,
+            C::SelectAll => 14,
+            C::InvertSelection => 15,
+            C::ClearSelection => 16,
+            C::FitSelected => 17,
+            C::FitAll => 18,
+            C::ViewFront => 19,
+            C::ViewSide => 20,
+            C::ViewTop => 21,
+            C::ToggleProjection => 22,
+            C::ColorBy(_) => 23,
+            C::ToggleEdl => 24,
+            C::NewClass => 25,
+            C::RestoreAllDeleted => 26,
+            C::Filter(_) => 27,
+            C::FiltersGuide => 28,
+            C::Tool(_) => 29,
+            C::ToggleDebugMode => 30,
+            C::OpenLogFolder => 31,
+        }
+    }
+
+    #[test]
+    fn keyed_lists_every_shortcut() {
+        let all = [
+            C::OpenCloud,
+            C::OpenOctree,
+            C::OpenScene,
+            C::SaveScene,
+            C::SaveSceneAs,
+            C::Quit,
+            C::Undo,
+            C::Redo,
+            C::DeleteSelection,
+            C::AssignLastClass,
+            C::AssignClass(0),
+            C::NewClassFromSelection,
+            C::ResetTransform,
+            C::ResetClip,
+            C::SelectAll,
+            C::InvertSelection,
+            C::ClearSelection,
+            C::FitSelected,
+            C::FitAll,
+            C::ViewFront,
+            C::ViewSide,
+            C::ViewTop,
+            C::ToggleProjection,
+            C::ColorBy(ColorMode::Rgb),
+            C::ToggleEdl,
+            C::NewClass,
+            C::RestoreAllDeleted,
+            C::Filter(0),
+            C::FiltersGuide,
+            C::ToggleDebugMode,
+            C::OpenLogFolder,
+        ];
+        let tools = [
+            Tool::Navigate,
+            Tool::Transform,
+            Tool::Clip,
+            Tool::Inspect,
+            Tool::Measure,
+            Tool::Lasso,
+            Tool::Plane,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for command in all.into_iter().chain(tools.map(C::Tool)) {
+            seen.insert(variant_index(command));
+            if command.shortcut().is_some() {
+                assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
+            }
+        }
+        assert_eq!(seen.len(), 32);
     }
 
     #[test]

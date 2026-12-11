@@ -1251,6 +1251,21 @@ impl CirrusApp {
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
                 Err("No clip box to reset")
             }
+            Command::Undo
+                if self.scene.selection.is_none()
+                    && self.scene.preview.is_none()
+                    && !self.scene.history.can_undo() =>
+            {
+                Err("Nothing to undo")
+            }
+            Command::Redo if !self.scene.history.can_redo() => Err("Nothing to redo"),
+            Command::ClearSelection
+                if self.measure.pending.is_none()
+                    && self.scene.selection.is_none()
+                    && !(self.tool == Tool::Plane && !self.edit_tool.picks.is_empty()) =>
+            {
+                Err("Nothing to clear")
+            }
             Command::FitAll if self.scene.clouds.is_empty() => Err("Open a cloud first"),
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
@@ -1320,8 +1335,6 @@ impl CirrusApp {
                 } else if self.tool == Tool::Plane && !self.edit_tool.picks.is_empty() {
                     self.edit_tool.picks.clear();
                     self.edit_tool.message = None;
-                } else {
-                    self.set_tool(Tool::Navigate);
                 }
             }
             Command::FitSelected => self.scene.fit_selected(self.viewport),
@@ -1867,9 +1880,14 @@ impl CirrusApp {
 }
 
 impl CirrusApp {
-    /// Feeds the interval since the previous frame to the health badge; gaps
-    /// over 100 ms are ignored by the tracker as idle time.
-    fn record_health(&mut self, now: Instant) {
+    /// Feeds the interval since the previous frame to the health badge, only
+    /// while the viewport repaints continuously.
+    fn record_health(&mut self, now: Instant, interacting: bool) {
+        if !interacting {
+            self.last_update = None;
+            self.health.idle();
+            return;
+        }
         let Some(last) = self.last_update.replace(now) else {
             return;
         };
@@ -1897,7 +1915,6 @@ impl CirrusApp {
 impl eframe::App for CirrusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_begin = Instant::now();
-        self.record_health(frame_begin);
         self.poll_screenshot(ctx);
         if let Some(acceptance) = &mut self.acceptance {
             acceptance.begin_frame(Instant::now(), &mut self.scene.camera);
@@ -1962,7 +1979,12 @@ impl eframe::App for CirrusApp {
         self.filter_dialogs(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
-            self.run_command(ctx, Command::ClearSelection);
+            // With nothing to clear, Escape leaves the tool.
+            if self.command_state(Command::ClearSelection).is_ok() {
+                self.run_command(ctx, Command::ClearSelection);
+            } else {
+                self.set_tool(Tool::Navigate);
+            }
         }
 
         let dropped = ctx.input(|input| {
@@ -2115,6 +2137,7 @@ impl eframe::App for CirrusApp {
         }
         self.performance
             .record_frame(frame_begin, viewport_frame.interacting);
+        self.record_health(frame_begin, viewport_frame.interacting);
         if viewport_frame.viewport != self.viewport
             || viewport_frame.interacting
             || ctx.input(|input| input.key_pressed(egui::Key::Escape))
