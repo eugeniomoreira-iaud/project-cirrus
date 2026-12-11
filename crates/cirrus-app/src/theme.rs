@@ -86,6 +86,17 @@ pub const RAIL_GAP: f32 = 2.0;
 pub const TOOL_BUTTON: f32 = 32.0;
 pub const BUTTON_RADIUS: f32 = 6.0;
 pub const CHROME_TEXT: f32 = 12.0;
+pub const LEFT_PANEL_WIDTH: f32 = 260.0;
+pub const LEFT_PANEL_MIN: f32 = 220.0;
+pub const INSPECTOR_WIDTH: f32 = 280.0;
+pub const INSPECTOR_MIN: f32 = 240.0;
+pub const PANEL_MAX: f32 = 420.0;
+pub const ROW_RADIUS: f32 = 5.0;
+pub const ROW_MARGIN: Margin = Margin::symmetric(4, 1);
+pub const COUNT_TEXT: f32 = 11.0;
+pub const NAME_TEXT: f32 = 13.0;
+pub const PROGRESS_HEIGHT: f32 = 4.0;
+pub const PROGRESS_RADIUS: f32 = 2.0;
 
 /// Section label: 11 px semibold caps in `INK_3`.
 pub fn label_caps(text: &str) -> egui::RichText {
@@ -94,6 +105,34 @@ pub fn label_caps(text: &str) -> egui::RichText {
         .extra_letter_spacing(11.0 * 0.06)
         .family(egui::FontFamily::Name(SEMIBOLD.into()))
         .color(INK_3)
+}
+
+/// An icon at 16 and its text at 12 in one layout job; the text colour comes from the widget.
+pub fn icon_label(icon: &str, text: &str) -> egui::WidgetText {
+    let format = |size| egui::TextFormat {
+        font_id: egui::FontId::proportional(size),
+        color: Color32::PLACEHOLDER,
+        valign: egui::Align::Center,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(icon, 0.0, format(ICON_CHROME));
+    job.append(&format!(" {text}"), 0.0, format(CHROME_TEXT));
+    job.into()
+}
+
+/// Numbers, counts and coordinates: JetBrains Mono.
+pub fn mono(text: impl Into<String>, size: f32) -> egui::RichText {
+    egui::RichText::new(text).font(egui::FontId::monospace(size))
+}
+
+/// Runs `add` with every text in mono 12, so `DragValue` fields read as numbers.
+pub fn with_mono_numbers<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let before = ui.style().override_font_id.clone();
+    ui.style_mut().override_font_id = Some(egui::FontId::monospace(CHROME_TEXT));
+    let result = add(ui);
+    ui.style_mut().override_font_id = before;
+    result
 }
 
 /// The 16 px ring cut drawn at 32 px, decoded once and cached in `ctx`.
@@ -398,6 +437,28 @@ mod tests {
             egui::Align::Min,
         );
         assert!((job.sections[0].format.extra_letter_spacing - 0.66).abs() < 1e-6);
+    }
+
+    #[test]
+    fn icon_label_sizes() {
+        let egui::WidgetText::LayoutJob(job) = icon_label("x", "Fit") else {
+            panic!("icon_label builds a layout job");
+        };
+        let sizes: Vec<f32> = job.sections.iter().map(|s| s.format.font_id.size).collect();
+        assert_eq!(sizes, [16.0, 12.0]);
+    }
+
+    #[test]
+    fn mono_numbers_override() {
+        let ctx = egui::Context::default();
+        let mut seen = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                with_mono_numbers(ui, |ui| seen = ui.style().override_font_id.clone());
+                assert!(ui.style().override_font_id.is_none());
+            });
+        });
+        assert_eq!(seen, Some(egui::FontId::monospace(12.0)));
     }
 
     #[test]

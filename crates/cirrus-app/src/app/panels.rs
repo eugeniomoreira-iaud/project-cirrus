@@ -8,7 +8,7 @@ use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::{
-    format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
+    format_points, render_counters, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed, Tool,
     UnsavedChoice,
 };
 use crate::commands::{Command, MenuItem, KEYED, MENUS};
@@ -62,6 +62,9 @@ impl CirrusApp {
         self.edit_tool.message = None;
         self.tool = tool;
         self.tool_changed = true;
+        if tool == Tool::Measure {
+            self.left_tab = LeftTab::Measures;
+        }
     }
 
     /// Keyboard shortcuts other than Escape; the caller skips this while a
@@ -380,21 +383,68 @@ impl CirrusApp {
         }
     }
 
-    pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
-        ui.label(theme::label_caps("Scene"));
+    /// Tabs and the add button over the active tab's content.
+    pub(super) fn left_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let count = self.scene.measurements.len();
+            let measures = if count > 0 {
+                format!("Measures {count}")
+            } else {
+                "Measures".to_owned()
+            };
+            for (tab, name) in [(LeftTab::Scene, "Scene"), (LeftTab::Measures, &measures)] {
+                if ui
+                    .selectable_label(self.left_tab == tab, theme::label_caps(name))
+                    .clicked()
+                {
+                    self.left_tab = tab;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, true, icons::PLUS, "Add clouds  Ctrl O").clicked() {
+                    self.run_command(ctx, Command::OpenCloud);
+                }
+            });
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| match self.left_tab {
+            LeftTab::Scene => {
+                self.scene_panel(ui);
+                self.class_tree(ui);
+            }
+            LeftTab::Measures => self.measurements_section(ui),
+        });
+    }
+
+    fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let mut cancel = None;
         for (job, status) in &self.jobs {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new());
-                ui.label(&status.name).on_hover_text(&status.message);
-                ui.small(match status.fraction {
-                    Some(fraction) => format!("Converting {:.0}%", fraction * 100.0),
-                    None => "Opening".to_owned(),
-                })
+            ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);
-                if icon_button(ui, true, icons::X, "Cancel opening").clicked() {
-                    cancel = Some(*job);
-                }
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, true, icons::X, "Cancel opening").clicked() {
+                        cancel = Some(*job);
+                    }
+                    ui.label(theme::mono(
+                        match status.fraction {
+                            Some(fraction) => format!("Converting · {:.0}%", fraction * 100.0),
+                            None => "Opening".to_owned(),
+                        },
+                        theme::COUNT_TEXT,
+                    ))
+                    .on_hover_text(&status.message);
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), theme::PROGRESS_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter()
+                        .rect_filled(rect, theme::PROGRESS_RADIUS, theme::DIVIDER);
+                    let mut done = rect;
+                    done.set_width(rect.width() * status.fraction.unwrap_or(0.0));
+                    ui.painter()
+                        .rect_filled(done, theme::PROGRESS_RADIUS, theme::ACCENT);
+                });
             });
         }
         if let Some(job) = cancel {
@@ -409,84 +459,157 @@ impl CirrusApp {
                 ui.small("or open one with Ctrl+O");
             });
         }
-        let mut visibility = None;
+        let mut visibility = Vec::new();
         let mut action = None;
         for cloud in &self.scene.clouds {
             let key = cloud.key;
-            ui.horizontal(|ui| {
-                let (icon, hint) = if cloud.view.visible {
-                    (icons::EYE, "Hide")
-                } else {
-                    (icons::EYE_SLASH, "Show")
-                };
-                if icon_button(ui, true, icon, hint).clicked() {
-                    visibility = Some((key, !cloud.view.visible));
-                }
-                let row = ui
-                    .selectable_label(self.scene.selected_cloud == Some(key), &cloud.name)
-                    .on_hover_text(format!(
-                        "{} points\n{}\nDouble-click to fit (shown clouds), right-click for more",
-                        cloud.metadata.points,
-                        cloud.output_path.display()
-                    ));
-                if row.double_clicked() && cloud.view.visible {
-                    action = Some((key, RowAction::Fit));
-                } else if row.clicked() {
-                    action = Some((key, RowAction::Select));
-                }
-                row.context_menu(|ui| {
-                    if ui
-                        .add_enabled(
-                            cloud.view.visible,
-                            egui::Button::new(format!("{} Fit", icons::CORNERS_OUT)),
-                        )
-                        .on_disabled_hover_text("Show the cloud to fit it")
-                        .clicked()
-                    {
-                        action = Some((key, RowAction::Fit));
-                    }
-                    if ui.button(format!("{} Close", icons::X)).clicked() {
-                        action = Some((key, RowAction::Close));
-                    }
-                    let rebuild = rebuild_source(&cloud.metadata.sources);
-                    let hint = match &rebuild {
-                        Ok(_) => "Close every cloud using this cache and convert it again",
-                        Err(reason) => reason.as_str(),
-                    };
-                    if ui
-                        .add_enabled(
-                            rebuild.is_ok(),
-                            egui::Button::new(format!("{} Rebuild cache", icons::ARROWS_CLOCKWISE)),
-                        )
-                        .on_hover_text(hint)
-                        .on_disabled_hover_text(hint)
-                        .clicked()
-                    {
-                        action = Some((key, RowAction::Rebuild));
-                    }
-                });
-                if let Some(error) = self.cloud_errors.get(&key) {
-                    ui.colored_label(ui.visuals().error_fg_color, icons::WARNING)
-                        .on_hover_text(error);
-                } else if self.awaiting_first_draw.contains(&key) {
-                    ui.small("Loading");
-                }
-                let changed = self
-                    .scene
-                    .measurements
-                    .iter()
-                    .flat_map(|measurement| [&measurement.first, &measurement.second])
-                    .any(|end| {
-                        end.persistent_cloud_id == cloud.persistent_cloud_id
-                            && !end.source_identity.same_content(&cloud.source_identity)
+            let selected = self.scene.selected_cloud == Some(key);
+            let visible = cloud.view.visible;
+            let fill = if selected {
+                theme::SELECTED
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            egui::Frame::new()
+                .fill(fill)
+                .corner_radius(theme::ROW_RADIUS)
+                .inner_margin(theme::ROW_MARGIN)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let (icon, hint) = if visible {
+                            (icons::EYE, "Hide")
+                        } else {
+                            (icons::EYE_SLASH, "Show")
+                        };
+                        if icon_button(ui, true, icon, hint).clicked() {
+                            visibility.push((key, !visible));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let dim = if visible { theme::INK_3 } else { theme::MUTED };
+                            ui.label(
+                                theme::mono(format_points(cloud.metadata.points), theme::COUNT_TEXT)
+                                    .color(dim),
+                            );
+                            if let Some(error) = self.cloud_errors.get(&key) {
+                                ui.colored_label(ui.visuals().error_fg_color, icons::WARNING)
+                                    .on_hover_text(error);
+                            } else if self.awaiting_first_draw.contains(&key) {
+                                ui.small("Loading");
+                            }
+                            let changed = self
+                                .scene
+                                .measurements
+                                .iter()
+                                .flat_map(|measurement| [&measurement.first, &measurement.second])
+                                .any(|end| {
+                                    end.persistent_cloud_id == cloud.persistent_cloud_id
+                                        && !end
+                                            .source_identity
+                                            .same_content(&cloud.source_identity)
+                                });
+                            if changed {
+                                ui.colored_label(ui.visuals().warn_fg_color, icons::LINK_BREAK)
+                                    .on_hover_text(
+                                        "Source changed since its measurements were taken; they stay unavailable",
+                                    );
+                            }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let mut name = egui::RichText::new(&cloud.name)
+                                        .color(if visible { theme::INK } else { theme::MUTED });
+                                    if selected {
+                                        name = name.family(egui::FontFamily::Name(
+                                            theme::SEMIBOLD.into(),
+                                        ));
+                                    }
+                                    let row = ui
+                                        .add(egui::Label::new(name).truncate().sense(egui::Sense::click()))
+                                        .on_hover_text(format!(
+                                            "{}\n{} points\n{}\nDouble-click to fit (shown clouds), right-click for more",
+                                            cloud.name,
+                                            cloud.metadata.points,
+                                            cloud.output_path.display()
+                                        ));
+                                    if row.double_clicked() && visible {
+                                        action = Some((key, RowAction::Fit));
+                                    } else if row.clicked() {
+                                        action = Some((key, RowAction::Select));
+                                    }
+                                    row.context_menu(|ui| {
+                                        if ui
+                                            .add_enabled(
+                                                visible,
+                                                egui::Button::new(theme::icon_label(
+                                                    icons::CORNERS_OUT,
+                                                    "Fit",
+                                                ))
+                                                .shortcut_text("F"),
+                                            )
+                                            .on_disabled_hover_text("Show the cloud to fit it")
+                                            .clicked()
+                                        {
+                                            action = Some((key, RowAction::Fit));
+                                        }
+                                        if ui
+                                            .button(theme::icon_label(icons::EYE, "Show only this"))
+                                            .clicked()
+                                        {
+                                            visibility.extend(
+                                                self.scene
+                                                    .clouds
+                                                    .iter()
+                                                    .map(|other| (other.key, other.key == key)),
+                                            );
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                visible,
+                                                egui::Button::new(theme::icon_label(
+                                                    icons::EYE_SLASH,
+                                                    "Hide",
+                                                )),
+                                            )
+                                            .clicked()
+                                        {
+                                            visibility.push((key, false));
+                                        }
+                                        let rebuild = rebuild_source(&cloud.metadata.sources);
+                                        let hint = match &rebuild {
+                                            Ok(_) => "Close every cloud using this cache and convert it again",
+                                            Err(reason) => reason.as_str(),
+                                        };
+                                        if ui
+                                            .add_enabled(
+                                                rebuild.is_ok(),
+                                                egui::Button::new(theme::icon_label(
+                                                    icons::ARROWS_CLOCKWISE,
+                                                    "Rebuild cache",
+                                                )),
+                                            )
+                                            .on_hover_text(hint)
+                                            .on_disabled_hover_text(hint)
+                                            .clicked()
+                                        {
+                                            action = Some((key, RowAction::Rebuild));
+                                        }
+                                        ui.separator();
+                                        if ui
+                                            .button(
+                                                theme::icon_label(icons::X, "Remove from scene")
+                                                    .color(theme::ERROR),
+                                            )
+                                            .clicked()
+                                        {
+                                            action = Some((key, RowAction::Close));
+                                        }
+                                    });
+                                },
+                            );
+                        });
                     });
-                if changed {
-                    ui.colored_label(ui.visuals().warn_fg_color, icons::LINK_BREAK)
-                        .on_hover_text(
-                            "Source changed since its measurements were taken; they stay unavailable",
-                        );
-                }
-            });
+                });
         }
         let mut missing_action = None;
         for saved in &self.unresolved_clouds {
@@ -514,14 +637,16 @@ impl CirrusApp {
                     ));
                 row.context_menu(|ui| {
                     if ui
-                        .button(format!("{} Relink...", icons::LINK_SIMPLE))
+                        .button(theme::icon_label(icons::LINK_SIMPLE, "Relink..."))
                         .on_hover_text("Choose the moved .octree folder")
                         .clicked()
                     {
                         missing_action = Some((saved.id, true));
                     }
                     if ui
-                        .button(format!("{} Remove from scene", icons::X))
+                        .button(
+                            theme::icon_label(icons::X, "Remove from scene").color(theme::ERROR),
+                        )
                         .on_hover_text("Also removes its measurements")
                         .clicked()
                     {
@@ -545,7 +670,7 @@ impl CirrusApp {
             }
             None => {}
         }
-        if let Some((key, visible)) = visibility {
+        for (key, visible) in visibility {
             if let Err(error) = self.scene.set_visible(key, visible) {
                 self.transient_error = Some(error);
             }
@@ -626,16 +751,12 @@ impl CirrusApp {
             });
     }
 
-    pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn inspector(&mut self, ui: &mut egui::Ui) {
         let tool = self.tool;
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
-        let (open_transform, open_clip, open_measure) = (
-            open_with(Tool::Transform),
-            open_with(Tool::Clip),
-            open_with(Tool::Measure),
-        );
+        let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
         let Some(cloud) = self.scene.selected() else {
-            egui::CollapsingHeader::new("Display")
+            egui::CollapsingHeader::new("Color")
                 .default_open(true)
                 .show(ui, |ui| {
                     edl_controls(ui, &mut self.edl);
@@ -645,7 +766,6 @@ impl CirrusApp {
                         self.scene.clouds.iter().map(|c| c.metadata.points).sum(),
                     );
                 });
-            self.measurements_section(ui, open_measure);
             self.conversion_section(ui);
             ui.label("Open a cloud to view its properties");
             return;
@@ -654,22 +774,55 @@ impl CirrusApp {
         let availability = color_availability(&cloud.metadata.attributes);
         let las_source = rebuilds_from_las(&cloud.metadata.sources);
 
+        ui.label(
+            egui::RichText::new(&cloud.name)
+                .size(theme::NAME_TEXT)
+                .family(egui::FontFamily::Name(theme::SEMIBOLD.into()))
+                .color(theme::INK),
+        );
+        if let Some(file) = rebuild_source(&cloud.metadata.sources)
+            .ok()
+            .and_then(|source| source.file_name().map(|f| f.to_string_lossy().into_owned()))
+        {
+            ui.label(egui::RichText::new(file).color(theme::INK_3));
+        }
+        egui::CollapsingHeader::new("Info")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(format!("{} points", cloud.metadata.points));
+                let bounds = &cloud.metadata.bounding_box;
+                ui.small(format!("Min {:.3?}", bounds.min));
+                ui.small(format!("Max {:.3?}", bounds.max));
+                ui.small(format!("Spacing {:.3}", cloud.metadata.spacing));
+                let attributes = cloud
+                    .metadata
+                    .attributes
+                    .iter()
+                    .map(|attribute| attribute.name.as_str())
+                    .collect::<Vec<_>>();
+                ui.small(format!("Attributes: {}", attributes.join(", ")));
+                ui.small(format!("Cache: {}", cloud.output_path.display()));
+                match rebuild_source(&cloud.metadata.sources) {
+                    Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
+                    Err(reason) => ui.small(reason),
+                };
+            });
         let mut color = cloud.view.color;
         let mut point_size = cloud.view.point_size;
         let mut size_changed = false;
-        egui::CollapsingHeader::new("Display")
+        egui::CollapsingHeader::new("Color")
             .default_open(true)
             .show(ui, |ui| {
-                ui.label("Color");
                 color_choices(ui, &mut color, availability, las_source);
                 ui.label("Point size (physical pixels)");
-                size_changed = ui
-                    .add(
+                size_changed = theme::with_mono_numbers(ui, |ui| {
+                    ui.add(
                         egui::DragValue::new(&mut point_size)
                             .range(1.0..=20.0)
                             .speed(0.25),
                     )
-                    .changed();
+                    .changed()
+                });
                 ui.separator();
                 edl_controls(ui, &mut self.edl);
                 performance_controls(
@@ -755,27 +908,7 @@ impl CirrusApp {
                 }
             });
 
-        egui::CollapsingHeader::new("Info").show(ui, |ui| {
-            ui.label(format!("{} points", cloud.metadata.points));
-            let bounds = &cloud.metadata.bounding_box;
-            ui.small(format!("Min {:.3?}", bounds.min));
-            ui.small(format!("Max {:.3?}", bounds.max));
-            ui.small(format!("Spacing {:.3}", cloud.metadata.spacing));
-            let attributes = cloud
-                .metadata
-                .attributes
-                .iter()
-                .map(|attribute| attribute.name.as_str())
-                .collect::<Vec<_>>();
-            ui.small(format!("Attributes: {}", attributes.join(", ")));
-            ui.small(format!("Cache: {}", cloud.output_path.display()));
-            match rebuild_source(&cloud.metadata.sources) {
-                Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
-                Err(reason) => ui.small(reason),
-            };
-        });
         let color_changed = color != cloud.view.color;
-        self.measurements_section(ui, open_measure);
         self.conversion_section(ui);
 
         let size_edit = if size_changed {
@@ -818,47 +951,40 @@ impl CirrusApp {
     }
 
     /// Measurements may span clouds, so this shows with or without a selection.
-    fn measurements_section(&mut self, ui: &mut egui::Ui, open: Option<bool>) {
+    fn measurements_section(&mut self, ui: &mut egui::Ui) {
         let mut measure_action = None;
-        egui::CollapsingHeader::new("Measurements")
-            .open(open)
-            .show(ui, |ui| {
-                ui.small(
-                    "Distances in source units. Measure tool (M): click two displayed points.",
-                );
-                for (index, measurement) in self.scene.measurements.iter().enumerate() {
-                    let ends = measurement.world_ends(&self.scene);
-                    ui.horizontal(|ui| {
-                        let label = match ends {
-                            Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),
-                            None => format!("#{} unavailable", index + 1),
-                        };
-                        if ui
-                            .selectable_label(
-                                self.selected_measurement == Some(measurement.id),
-                                label,
-                            )
-                            .on_hover_text("Highlight in the viewport")
-                            .clicked()
-                        {
-                            measure_action = Some((index, measurement.id, false));
-                        }
-                        if icon_button(ui, true, icons::TRASH, "Delete measurement").clicked() {
-                            measure_action = Some((index, measurement.id, true));
-                        }
-                    });
-                    match ends {
-                        Some([a, b]) => {
-                            let delta = b - a;
-                            ui.small(format!(
-                                "ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}",
-                                delta.x, delta.y, delta.z
-                            ))
-                        }
-                        None => ui.small("A measured cloud is missing or its source changed."),
+        {
+            ui.small("Distances in source units. Measure tool (M): click two displayed points.");
+            for (index, measurement) in self.scene.measurements.iter().enumerate() {
+                let ends = measurement.world_ends(&self.scene);
+                ui.horizontal(|ui| {
+                    let label = match ends {
+                        Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),
+                        None => format!("#{} unavailable", index + 1),
                     };
-                }
-            });
+                    if ui
+                        .selectable_label(self.selected_measurement == Some(measurement.id), label)
+                        .on_hover_text("Highlight in the viewport")
+                        .clicked()
+                    {
+                        measure_action = Some((index, measurement.id, false));
+                    }
+                    if icon_button(ui, true, icons::TRASH, "Delete measurement").clicked() {
+                        measure_action = Some((index, measurement.id, true));
+                    }
+                });
+                match ends {
+                    Some([a, b]) => {
+                        let delta = b - a;
+                        ui.small(format!(
+                            "ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}",
+                            delta.x, delta.y, delta.z
+                        ))
+                    }
+                    None => ui.small("A measured cloud is missing or its source changed."),
+                };
+            }
+        }
 
         match measure_action {
             Some((index, _, true)) => {
@@ -874,23 +1000,25 @@ impl CirrusApp {
 
     fn conversion_section(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new("Conversion").show(ui, |ui| {
-            let gib = 1024_u64 * 1024 * 1024;
-            let mut memory_gib = self.open_manager.conversion_memory_budget / gib;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut memory_gib)
-                        .range(1..=1024)
-                        .suffix(" GiB"),
-                )
-                .changed()
-            {
-                self.open_manager.conversion_memory_budget = memory_gib * gib;
-            }
-            ui.add(
-                egui::DragValue::new(&mut self.open_manager.conversion_threads)
-                    .range(1..=256)
-                    .prefix("Threads "),
-            );
+            theme::with_mono_numbers(ui, |ui| {
+                let gib = 1024_u64 * 1024 * 1024;
+                let mut memory_gib = self.open_manager.conversion_memory_budget / gib;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut memory_gib)
+                            .range(1..=1024)
+                            .suffix(" GiB"),
+                    )
+                    .changed()
+                {
+                    self.open_manager.conversion_memory_budget = memory_gib * gib;
+                }
+                ui.add(
+                    egui::DragValue::new(&mut self.open_manager.conversion_threads)
+                        .range(1..=256)
+                        .prefix("Threads "),
+                );
+            });
         });
     }
 
@@ -1168,7 +1296,9 @@ fn edit_vec3(ui: &mut egui::Ui, label: &str, value: &mut DVec3, speed: f64) -> (
         ui.label(label);
         let mut edit = (false, false);
         for axis in 0..3 {
-            let response = ui.add(egui::DragValue::new(&mut value[axis]).speed(speed));
+            let response = theme::with_mono_numbers(ui, |ui| {
+                ui.add(egui::DragValue::new(&mut value[axis]).speed(speed))
+            });
             edit.0 |= response.changed();
             edit.1 |= response.drag_stopped() || response.lost_focus();
         }

@@ -88,6 +88,13 @@ struct SceneSave {
     started: Instant,
 }
 
+/// The left panel's tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeftTab {
+    Scene,
+    Measures,
+}
+
 /// What a left click in the viewport does and which property section opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -179,6 +186,7 @@ pub struct CirrusApp {
     tool: Tool,
     /// The tool changed this frame, so its property section opens.
     tool_changed: bool,
+    left_tab: LeftTab,
     edl: EdlSettings,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
@@ -348,6 +356,7 @@ impl CirrusApp {
             edit_cancelled: false,
             tool: Tool::Navigate,
             tool_changed: false,
+            left_tab: LeftTab::Scene,
             edl: EdlSettings {
                 enabled: performance.tier().edl_default(),
                 ..Default::default()
@@ -1902,17 +1911,14 @@ impl eframe::App for CirrusApp {
             .exact_width(crate::theme::RAIL_WIDTH)
             .show(ctx, |ui| self.tool_rail(ctx, ui));
         egui::SidePanel::left("scene")
-            .default_width(200.0)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.scene_panel(ui);
-                    self.class_tree(ui);
-                });
-            });
+            .default_width(crate::theme::LEFT_PANEL_WIDTH)
+            .width_range(crate::theme::LEFT_PANEL_MIN..=crate::theme::PANEL_MAX)
+            .show(ctx, |ui| self.left_panel(ctx, ui));
         egui::SidePanel::right("properties")
-            .default_width(260.0)
+            .default_width(crate::theme::INSPECTOR_WIDTH)
+            .width_range(crate::theme::INSPECTOR_MIN..=crate::theme::PANEL_MAX)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.properties_panel(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| self.inspector(ui));
             });
         self.unsaved_dialog(ctx);
         self.filter_dialogs(ctx);
@@ -2472,6 +2478,22 @@ mod tests {
         harness.key_press(egui::Key::L);
         harness.run();
         assert_eq!(harness.state().tool, super::Tool::Navigate);
+    }
+
+    /// Scene name only: a cloud row needs a cloud, and tests load no data.
+    #[test]
+    #[ignore]
+    fn long_names() {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1440.0, 900.0))
+            .with_theme(egui::Theme::Light)
+            .build_eframe(|cc| super::CirrusApp::new(cc));
+        harness.run();
+        let name = "n".repeat(60);
+        harness.state_mut().scene_path =
+            Some(std::path::PathBuf::from(format!("{name}.cirrus-scene")));
+        harness.run();
+        harness.snapshot("long_names");
     }
 
     #[test]

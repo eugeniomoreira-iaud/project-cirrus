@@ -86,7 +86,8 @@ fn toggle(
         Some(true) => egui::RichText::new(on),
         Some(false) => egui::RichText::new(off).weak(),
         None => egui::RichText::new(icons::MINUS),
-    };
+    }
+    .size(crate::theme::ICON_CHROME);
     ui.add(egui::Button::new(text).frame(false))
         .on_hover_text(hint)
 }
@@ -296,7 +297,12 @@ impl CirrusApp {
             ui.label(crate::theme::label_caps("Classes"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 open_form = ui
-                    .add(egui::Button::new(icons::PLUS).frame(false))
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(icons::PLUS).size(crate::theme::ICON_CHROME),
+                        )
+                        .frame(false),
+                    )
                     .on_hover_text("New class")
                     .clicked();
             });
