@@ -159,10 +159,14 @@ pub fn run_filter(
                     Ok(())
                 })?
         }
-        FilterSpec::SmallCluster { .. } => {
-            return Err(Error::Invalid(
-                "small-cluster removal is not implemented".to_string(),
-            ))
+        FilterSpec::SmallCluster { voxel, min_points } => {
+            tiles.par_iter().try_for_each(|tile| -> Result<()> {
+                let (hits, owned) =
+                    cluster_tile(octree, tile, voxel, min_points, eligible, cancel)?;
+                step(owned, eligible_points);
+                merge(hits);
+                Ok(())
+            })?
         }
     }
     let points: HashMap<String, u32> = nodes
@@ -229,6 +233,84 @@ fn radius_tile(
             }
         }
         if near < min {
+            push(&mut hits, p.node.clone(), p.index);
+        }
+    }
+    Ok((hits, owned))
+}
+
+/// Small clusters over one tile: its owned points whose 26-connected component
+/// of occupied `voxel`s holds fewer than `min` region points, and the owned
+/// count. Voxels are `floor(local / voxel)`, the same in every tile. A
+/// component the margin box cuts reaches a point more than `min * voxel` away
+/// (Chebyshev) from an owned point, so its region part spans at least `min`
+/// voxels and is never small; where the box is clamped to the cloud nothing
+/// lies beyond it, so the count is exact.
+// ponytail: a large `min * voxel` makes the region the whole cloud (memory =
+// whole cloud); an out-of-core union-find would lift it.
+fn cluster_tile(
+    octree: &Octree,
+    tile: &Tile,
+    voxel: f64,
+    min: u32,
+    eligible: Eligible,
+    cancel: &CancelToken,
+) -> Result<(Hits, usize)> {
+    // The margin exceeds the proof's `min * voxel` by √3, covering rounding.
+    let points = region(
+        octree,
+        tile,
+        f64::from(min) * voxel * 3f64.sqrt(),
+        eligible,
+        cancel,
+    )?;
+    let mut ids = HashMap::<[i64; 3], usize>::new();
+    let mut parent = Vec::<usize>::new();
+    let mut count = Vec::<u64>::new();
+    let cells: Vec<usize> = points
+        .iter()
+        .map(|p| {
+            let id = *ids.entry(key(p.position, voxel)).or_insert_with(|| {
+                parent.push(parent.len());
+                count.push(0);
+                parent.len() - 1
+            });
+            count[id] += 1;
+            id
+        })
+        .collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for (c, &i) in &ids {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        for d in 0..27i64 {
+            let n = [
+                c[0].saturating_add(d % 3 - 1),
+                c[1].saturating_add(d / 3 % 3 - 1),
+                c[2].saturating_add(d / 9 - 1),
+            ];
+            if let Some(&j) = ids.get(&n) {
+                let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+                parent[a] = b;
+            }
+        }
+    }
+    let mut total = vec![0u64; parent.len()];
+    for (i, &n) in count.iter().enumerate() {
+        total[find(&mut parent, i)] += n;
+    }
+    let mut owned = 0;
+    let mut hits = Hits::new();
+    for (p, &cell) in points.iter().zip(&cells).filter(|(p, _)| p.owned) {
+        owned += 1;
+        if total[find(&mut parent, cell)] < u64::from(min) {
             push(&mut hits, p.node.clone(), p.index);
         }
     }

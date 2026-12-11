@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -212,6 +212,50 @@ const ROR: FilterSpec = FilterSpec::RadiusOutlier {
     min_neighbours: 4,
 };
 const SOR: FilterSpec = FilterSpec::StatisticalOutlier { k: 6, n: 1.0 };
+const CLUSTER: FilterSpec = FilterSpec::SmallCluster {
+    voxel: 0.3,
+    min_points: 4,
+};
+
+/// Components of occupied `v` voxels (26-connected), by flood fill over
+/// points; hits are the points of components with fewer than `min` points.
+fn brute_clusters(points: &[(Key, [f64; 3])], v: f64, min: usize) -> HashSet<Key> {
+    let cells: Vec<[i64; 3]> = points
+        .iter()
+        .map(|(_, p)| p.map(|c| (c / v).floor() as i64))
+        .collect();
+    let mut grid = HashMap::<[i64; 3], Vec<usize>>::new();
+    for (i, c) in cells.iter().enumerate() {
+        grid.entry(*c).or_default().push(i);
+    }
+    let mut seen = vec![false; points.len()];
+    let mut hits = HashSet::new();
+    for start in 0..points.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut component = vec![start];
+        let mut next = 0;
+        while next < component.len() {
+            let c = cells[component[next]];
+            next += 1;
+            for d in 0..27i64 {
+                let n = [c[0] + d % 3 - 1, c[1] + d / 3 % 3 - 1, c[2] + d / 9 - 1];
+                for &j in grid.get(&n).into_iter().flatten() {
+                    if !seen[j] {
+                        seen[j] = true;
+                        component.push(j);
+                    }
+                }
+            }
+        }
+        if component.len() < min {
+            hits.extend(component.iter().map(|&i| points[i].0.clone()));
+        }
+    }
+    hits
+}
 
 #[test]
 fn ror_matches_brute_force() {
@@ -230,6 +274,57 @@ fn sor_matches_brute_force() {
 }
 
 #[test]
+fn small_clusters_match_brute_force() {
+    // Two dense 3 m blobs and five 3-point clusters, all far apart.
+    let mut points = random_cloud(500, 41, Aabb::new([0.0; 3], [3.0; 3]));
+    points.extend(random_cloud(500, 42, Aabb::new([10.0; 3], [13.0; 3])));
+    for i in 0..5 {
+        let at = 20.0 + 5.0 * i as f64;
+        points.extend(random_cloud(3, 50 + i, Aabb::new([at; 3], [at + 0.2; 3])));
+    }
+    let (_dir, octree) = fixture(&points, 4.0);
+    let spec = FilterSpec::SmallCluster {
+        voxel: 1.0,
+        min_points: 10,
+    };
+    let expected = brute_clusters(&everything(&octree), 1.0, 10);
+    assert_eq!(expected.len(), 15);
+    assert_eq!(filter(&octree, &spec, 200), expected);
+    assert_eq!(filter(&octree, &spec, TILE_POINTS), expected);
+}
+
+#[test]
+fn small_clusters_vary_with_tile_cuts() {
+    // Over 10 000 points so the root splits; sparse enough for many small
+    // components of mixed size.
+    let points = random_cloud(11_000, 23, Aabb::new([0.0; 3], [5.0, 20.0, 20.0]));
+    let (_dir, octree) = fixture(&points, 4.0);
+    assert!(tiles(&octree, 100).unwrap().len() >= 8);
+    let expected = brute_clusters(&everything(&octree), 0.3, 4);
+    assert!(expected.len() > 300 && expected.len() < 5_000);
+    assert_eq!(filter(&octree, &CLUSTER, 100), expected);
+}
+
+#[test]
+fn huge_parameters_finish() {
+    let (_dir, octree) = fixture(&random_cloud(50, 61, cube(10.0)), 4.0);
+    let edge = octree.metadata().cube_edge();
+    let specs = [
+        FilterSpec::SmallCluster {
+            voxel: edge,
+            min_points: 1_000_000,
+        },
+        FilterSpec::RadiusOutlier {
+            radius: edge,
+            min_neighbours: 1000,
+        },
+    ];
+    for spec in specs {
+        assert_eq!(filter(&octree, &spec, 10).len(), 50, "{spec:?}");
+    }
+}
+
+#[test]
 fn results_do_not_depend_on_tile_size() {
     // Over 10 000 points, so the root splits and tile faces cut the cloud;
     // three outliers far from it need a grown SOR margin.
@@ -239,7 +334,7 @@ fn results_do_not_depend_on_tile_size() {
     }
     let (_dir, octree) = fixture(&points, 4.0);
     assert!(tiles(&octree, 100).unwrap().len() >= 8);
-    for spec in [ROR, SOR] {
+    for spec in [ROR, SOR, CLUSTER] {
         assert_eq!(
             filter(&octree, &spec, 100),
             filter(&octree, &spec, TILE_POINTS)
