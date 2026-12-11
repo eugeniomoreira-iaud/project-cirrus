@@ -59,7 +59,7 @@ File: [04-filters.md](04-filters.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Filter shape in layers and the fold | todo | |
+| 1 | Filter shape in layers and the fold | done | `309e95a` |
 | 2 | Tiles and regions | todo | |
 | 3 | Radius and statistical outlier removal | todo | |
 | 4 | Small-cluster removal | todo | |
