@@ -368,8 +368,6 @@ impl CirrusApp {
                     if item(ui, can_assign, "Assign selection here", Some("Enter")) {
                         action = Some(Action::Assign(*index));
                     }
-                    // ponytail: no select-by-class op yet (D-043).
-                    item(ui, false, "Select these points", None);
                     if item(ui, true, "Show only this", Some("Alt click")) {
                         solo(&mut classes, *index);
                     }
@@ -436,14 +434,13 @@ impl CirrusApp {
                     Some("Points this edit removed; later edits may have reclassified some."),
                     |ui| {
                         if item(ui, true, "Show", None) {
-                            solo(&mut classes, *index);
+                            if let Some(entry) = classes.entry_mut(*index) {
+                                entry.visible = true;
+                            }
                         }
-                        // ponytail: no select-by-layer op or layer rename yet (D-043).
-                        item(ui, false, "Select these points", None);
                         if item(ui, true, "Restore to source class", None) {
                             action = Some(Action::Restore(*layer));
                         }
-                        item(ui, false, "Rename\u{2026}", None);
                         if item(ui, !deletions.is_empty(), "Restore all deleted", None) {
                             action = Some(Action::RestoreAll);
                         }
