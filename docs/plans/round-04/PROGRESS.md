@@ -80,7 +80,7 @@ File: [05-reconciliation.md](05-reconciliation.md)
 | 2 | Plan 02 leftovers in the menu bar, rail and options bar | done | 7f14576 |
 | 3 | Boards Main, Icons and Curl | done | 14e3f42 |
 | 4 | Boards Workspace, Menus and Selection | done | b3a1709 |
-| 5 | Boards Tools, Dialogs and States | done | |
+| 5 | Boards Tools, Dialogs and States | done | `35d380a` |
 | 6 | Check and acceptance record | pending | |
 | 7 | Checkpoint | pending | |
 | 8 | Owner acceptance and round close (owner at the GPU laptop) | pending | |
