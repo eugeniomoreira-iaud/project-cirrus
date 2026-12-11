@@ -54,3 +54,18 @@ File: [03-viewport-tools.md](03-viewport-tools.md)
 | 7 | View cube and viewport context menu | done | `5588fc0` |
 | 8 | Check (no real-app captures: display unavailable; see divergences.md checklist) | done | `635067a` |
 | 9 | Checkpoint | done | `3374e59` |
+
+## Plan 04 — Dialogs and states
+
+File: [04-dialogs-states.md](04-dialogs-states.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Dialog frame, footer and the unsaved changes dialog | pending | |
+| 2 | New class and filter dialogs | pending | |
+| 3 | Open dialog and conversion settings | pending | |
+| 4 | Welcome card and progress | pending | |
+| 5 | Error toast and missing-source banner | pending | |
+| 6 | Command palette and keyboard sheet | pending | |
+| 7 | Check | pending | |
+| 8 | Checkpoint | pending | |
