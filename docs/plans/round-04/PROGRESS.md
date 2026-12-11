@@ -65,7 +65,7 @@ File: [04-dialogs-states.md](04-dialogs-states.md)
 | 2 | New class and filter dialogs | done | `6b60dc2` |
 | 3 | Open dialog and conversion settings | done | `56db20f` |
 | 4 | Welcome card and progress | done | `8de3ec1` |
-| 5 | Error toast and missing-source banner | done | |
+| 5 | Error toast and missing-source banner | done | `e2c0965` |
 | 6 | Command palette and keyboard sheet | pending | |
 | 7 | Check | pending | |
 | 8 | Checkpoint | pending | |
