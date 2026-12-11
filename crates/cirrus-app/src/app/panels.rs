@@ -687,7 +687,10 @@ impl CirrusApp {
             self.scene.selected_cloud = Some(key);
         }
         match action {
-            RowAction::Fit => self.scene.fit_selected(self.viewport),
+            RowAction::Fit => {
+                let ctx = ui.ctx().clone();
+                self.run_command(&ctx, Command::FitSelected);
+            }
             RowAction::Rebuild => self.rebuild_selected_cloud(),
             RowAction::Select | RowAction::Close => {}
         }
@@ -789,11 +792,19 @@ impl CirrusApp {
         egui::CollapsingHeader::new("Info")
             .default_open(true)
             .show(ui, |ui| {
-                ui.label(format!("{} points", cloud.metadata.points));
                 let bounds = &cloud.metadata.bounding_box;
-                ui.small(format!("Min {:.3?}", bounds.min));
-                ui.small(format!("Max {:.3?}", bounds.max));
-                ui.small(format!("Spacing {:.3}", cloud.metadata.spacing));
+                let spacing = format!("{:.3}", cloud.metadata.spacing);
+                for (name, value) in [
+                    ("Points", cloud.metadata.points.to_string()),
+                    ("Min", format!("{:.3?}", bounds.min)),
+                    ("Max", format!("{:.3?}", bounds.max)),
+                    ("Spacing", spacing),
+                ] {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(name);
+                        ui.label(theme::mono(value, theme::CHROME_TEXT));
+                    });
+                }
                 let attributes = cloud
                     .metadata
                     .attributes
@@ -801,10 +812,18 @@ impl CirrusApp {
                     .map(|attribute| attribute.name.as_str())
                     .collect::<Vec<_>>();
                 ui.small(format!("Attributes: {}", attributes.join(", ")));
-                ui.small(format!("Cache: {}", cloud.output_path.display()));
+                let cache = format!("Cache: {}", cloud.output_path.display());
+                ui.add(egui::Label::new(egui::RichText::new(&cache).small()).truncate())
+                    .on_hover_text(cache);
                 match rebuild_source(&cloud.metadata.sources) {
-                    Ok(source) => ui.small(format!("Rebuild source: {}", source.display())),
-                    Err(reason) => ui.small(reason),
+                    Ok(source) => {
+                        let text = format!("Rebuild source: {}", source.display());
+                        ui.add(egui::Label::new(egui::RichText::new(&text).small()).truncate())
+                            .on_hover_text(text);
+                    }
+                    Err(reason) => {
+                        ui.small(reason);
+                    }
                 };
             });
         let mut color = cloud.view.color;
@@ -963,7 +982,10 @@ impl CirrusApp {
                         None => format!("#{} unavailable", index + 1),
                     };
                     if ui
-                        .selectable_label(self.selected_measurement == Some(measurement.id), label)
+                        .selectable_label(
+                            self.selected_measurement == Some(measurement.id),
+                            theme::mono(label, theme::CHROME_TEXT),
+                        )
                         .on_hover_text("Highlight in the viewport")
                         .clicked()
                     {
@@ -976,9 +998,9 @@ impl CirrusApp {
                 match ends {
                     Some([a, b]) => {
                         let delta = b - a;
-                        ui.small(format!(
-                            "ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}",
-                            delta.x, delta.y, delta.z
+                        ui.label(theme::mono(
+                            format!("ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}", delta.x, delta.y, delta.z),
+                            theme::COUNT_TEXT,
                         ))
                     }
                     None => ui.small("A measured cloud is missing or its source changed."),
@@ -1201,7 +1223,10 @@ fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_
         Choice::Auto => auto.clone(),
         Choice::Fixed(tier) => tier.name().to_owned(),
     };
-    egui::ComboBox::from_label("Performance")
+    ui.label("Performance");
+    egui::ComboBox::from_id_salt("performance")
+        .width(ui.available_width())
+        .truncate()
         .selected_text(selected)
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut performance.choice, Choice::Auto, auto);
