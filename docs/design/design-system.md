@@ -299,7 +299,7 @@ Display popover (opens above the view bar):
 
 View cube:
 
-- Faces TOP, FRONT, L, R, BTM. Click a face to set the view. `1`, `3`, `7` still work.
+- Faces TOP, BTM, FRONT, BACK, L, R. BACK shows when the camera looks from behind. Click a face to set the view. `1`, `3`, `7` still work.
 - Labels sit on `VIEWPORT` and use light text, not `INK`.
 
 ## 7. Menus and context menus

@@ -86,19 +86,44 @@ Column values:
 | D-066 | 03 | Measure tool (design-system section 9) | A "± 4 mm at this zoom" line, a live dashed length that follows the cursor, a Snap to setting, framing on a Measures row click, Del for the highlighted measure, and "Copy as CSV" and "Delete all" in the list. | None of these exist; a row click only highlights, and a measure is deleted with its row button. | missing feature | defer | |
 | D-067 | 03 | Inspect card (design-system section 9) | The card has a Pin button and follows the picked point. | No Pin button; the card stays pinned at the viewport's bottom left. | missing feature | defer | |
 | D-068 | 03 | Viewport context menu (design-system section 1) | The menu also offers "Set pivot here" and "Fit to this area". | Neither item exists; the menu has Inspect point, Measure from here and Clear selection. | missing feature | defer | |
+| D-069 | 03 | View cube (design-system section 6) | The cube has faces TOP, FRONT, L, R and BTM. | The cube also draws a BACK face, which shows when the camera looks from behind; a cube has six faces. Found by reading `view_cube.rs`; not seen over a cloud. | design error | revise design | |
+| D-070 | 03 | View cube (plan 01 checklist, design-system section 2) | Cube outlines are `INK_2` with `SURFACE` labels. | Faces fill from `INK` to `INK_3` by how squarely they face the eye, outlines are `INK` (nearly the viewport colour), labels are `SURFACE`, the hovered face is `ACCENT`. Legibility over a cloud unchecked. | behaviour | | |
+| D-071 | 03 | Display popover (design-system section 6) | The sliders are named "EDL strength" and "EDL radius". | The sliders are named "Strength" and "Radius (px)" under a rule, with no EDL caption (parked minor from task 3). | behaviour | fix app | |
+| D-072 | 03 | Display popover (design-system section 9) | Uniform colour shows a swatch row and a hex field. | Uniform shows egui's colour button beside the mode button; no hex field. | missing feature | defer | |
+| D-073 | 03 | Plane and Clip box tools (design-system section 9) | Values carry a unit: "0.05 m" thickness, "+X face · 0.84 m". | The Plane thickness field reads "0.010" and Clip and Transform fields show bare numbers, because the cloud's unit is the source's and is not known (see D-065). | data | defer | |
+| D-074 | 03 | Measure label (design-system section 11) | The viewport label shows "#3 · 8.412 m" and the "Δx · Δy · Δz" line together. | The delta line shows only under the highlighted measure; other labels show "#n · length". Chosen in task 6 to keep the viewport quiet. | behaviour | | |
+| D-075 | 03 | Inspect card (design-system section 9) | The card lists X Y Z, RGB, Intensity, Class, Cloud. | The card also lists Normal and every other attribute the hit has, a "Node r0 record 7" line and a note that picks use the loaded detail, not a full-resolution search. | behaviour | | |
+| D-076 | 03 | View bar (design-system section 6) | Buttons are named Fit all, Persp, Ortho, EDL, Display. | Buttons are 32 px icon buttons (corners-out, perspective, square, circle-half, palette) with the name and key in a tooltip. | behaviour | | |
+| D-077 | 03 | Selection bar (design-system section 8) | Actions are written with their keys: Delete (`Del`), Assign to <class> (`Enter`), Clear (`Esc`). | Buttons read "Delete", "Assign to <class>", "New class…", "Clear"; the keys show in tooltips only. | behaviour | | |
 
 ## Owner real-app checklist
 
-Status: open — owner ran the app on 2026-12-11; findings pending.
+Status: open. Plan 03 task 8 could not capture the app (no display; `--screenshot` saves nothing), so the items under "Plan 03" were never seen in the real app. Open a cloud (`C:/Users/eugenio.moreira/cirrus-data/tja-drone.octree`) at 100 % and 150 % scaling, check each item against design-system sections 2, 6, 8, 9 and 11, and add a row for every difference.
 
-Plan 01 check could not launch the GUI. Check these in the real app on a fixture cloud at 100 % and 150 % scaling (plan 01 task 7), and add a row for each difference:
+Plan 01 and 02 items (owner ran these on 2026-12-11; findings pending):
 
-- Viewport background is `VIEWPORT` #20252B (expected to differ, see D-006).
-- View cube faces: `INK_2` outlines and `SURFACE` labels are readable.
+- Viewport background is `VIEWPORT` #20252B (see D-006, fixed in plan 03 task 1).
+- View cube faces: outlines and `SURFACE` labels are readable (see D-070).
 - Measure, lasso, plane, clip box and pivot overlay colours on real data against the design-system section 2 and 9 colours.
 - Warning and error rows are visible on white.
 - Icons are crisp at 150 %.
 - Window title-bar icon and taskbar icon show the ring mark.
+
+Plan 03, needs a person at the mouse:
+
+- Lasso drag and release: outline in `PENDING`, Shift adds, Alt subtracts, mode radios follow the held key.
+- Plane: three picks as numbered discs, dashed `GUIDE` lines between them, then the slab; a straight-line third pick is refused with a reason.
+- A pending selection with the selection bar refining: "≥ 1,284,330 selected", "refining · 74% · 2 shapes", the progress bar, the bar floating above the view bar, the Inspector Pending block, and survival across orbit and tool switches.
+- Selection bar over a cloud: Delete, Assign to <last class>, the class menu, New class…, Clear; the Deleted group and the "last used" row in the class list.
+- Transform and Clip box over a cloud: `SKY` clip edges and pivot cross; Inspector Min and Max fields move the box.
+- Measure: picks and lines in `MEASURE`, label plate legible over bright points, delta line under the highlighted measure (`SKY`) and in the Measures list; labels with long names.
+- Inspect: the card on a hit (X Y Z, RGB, Intensity, Class, Cloud, footer), card width with long cloud and class names, "No displayed point there." on a miss.
+- Display popover: header, colour mode grid, Uniform colour picker inside the popover, Point size, Adaptive size, EDL sliders; opens above the view bar and closes on an outside click; with no cloud selected, "Select a cloud first".
+- View bar: Fit all, Perspective and Orthographic selection state, EDL on and off, hover and pressed states on the dark container (1 px border, radius 8, 3 px padding).
+- Viewport background with a cloud, EDL on and off, against #20252B.
+- Right click versus right drag in the viewport: a right drag orbits and opens no menu; a right click without drag opens the menu (Inspect point, Measure from here, Clear selection); right click over the view cube.
+- Hover on the view cube: hovered face turns `ACCENT`, pointer becomes a hand; cube is 74 × 74, 14 px from the top right, labels TOP, FRONT, L, R, BTM, BACK upright.
+- 150 % scaling: the view bar, selection bar, popover, inspect card and cube keep their sizes and stay inside the viewport.
 
 Test tooling notes (not divergences):
 
