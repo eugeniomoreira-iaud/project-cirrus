@@ -9,7 +9,7 @@ use glam::DVec3;
 
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab, Proceed,
-    Tool, UnsavedChoice,
+    SelectMode, Tool, UnsavedChoice,
 };
 use crate::commands::{Command, MenuItem, KEYED, MENUS};
 use crate::health::Health;
@@ -349,6 +349,7 @@ impl CirrusApp {
             egui::Stroke::new(1.0_f32, theme::DIVIDER),
         );
         let mut retune = false;
+        let mut invert = false;
         ui.horizontal_centered(|ui| {
             ui.add_space(4.0);
             let command = Command::Tool(self.tool);
@@ -369,18 +370,42 @@ impl CirrusApp {
                         .color(theme::INK_3),
                 );
             }
+            if self.tool == Tool::Lasso {
+                ui.separator();
+                for (mode, name) in [
+                    (SelectMode::Replace, "Replace"),
+                    (SelectMode::Add, "Add (Shift)"),
+                    (SelectMode::Subtract, "Subtract (Alt)"),
+                ] {
+                    ui.radio_value(&mut self.edit_tool.select_mode, mode, name);
+                }
+                let state = self.command_state(Command::InvertSelection);
+                invert = ui
+                    .add_enabled(
+                        state.is_ok(),
+                        egui::Button::new(format!("{} Invert", icons::SELECTION_INVERSE)),
+                    )
+                    .on_hover_text("Invert  Ctrl I")
+                    .on_disabled_hover_text(state.err().unwrap_or_default())
+                    .clicked();
+            }
             if self.tool == Tool::Plane {
                 ui.separator();
-                ui.label("Tolerance (scene units)");
-                let field = ui.add(
-                    egui::DragValue::new(&mut self.edit_tool.tolerance)
-                        .range(0.0001..=f64::MAX)
-                        .speed(0.001),
-                );
+                ui.label(format!("{} of 3 points", self.edit_tool.picks.len()));
+                ui.label("Thickness ±");
+                let field = theme::with_mono_numbers(ui, |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.edit_tool.tolerance)
+                            .range(0.0001..=f64::MAX)
+                            .speed(0.001),
+                    )
+                });
                 retune = field.drag_stopped() || field.lost_focus();
-                ui.label(format!("{} of 3 points picked", self.edit_tool.picks.len()));
             }
         });
+        if invert {
+            self.run_command(ui.ctx(), Command::InvertSelection);
+        }
         if retune {
             self.retune_plane();
         }

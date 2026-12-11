@@ -7,7 +7,7 @@ use cirrus_core::edits::{
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
-use super::{op_for, CirrusApp};
+use super::{op_for, CirrusApp, SelectMode};
 
 #[derive(Default)]
 pub(super) struct FilterDialog {
@@ -74,7 +74,7 @@ impl CirrusApp {
                 dialog.kind = None;
             }
             if let Some((spec, modifiers)) = run {
-                let (op, replace) = op_for(LayerKind::Filter(spec), modifiers);
+                let (op, replace) = op_for(LayerKind::Filter(spec), modifiers, SelectMode::Replace);
                 self.select(op, replace);
             }
         }

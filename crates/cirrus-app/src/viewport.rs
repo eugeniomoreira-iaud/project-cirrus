@@ -161,6 +161,7 @@ pub fn show(
     moving_draw_cap: u64,
     mut lasso: Option<&mut Vec<[f64; 2]>>,
     slab: &[[DVec3; 2]],
+    plane_picks: &[DVec3],
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -313,6 +314,7 @@ pub fn show(
                     painter.line_segment([to_screen(start), to_screen(end)], stroke);
                 }
             }
+            paint_plane_picks(&painter, camera, viewport, plane_picks);
             if let Some(polygon) = lasso.filter(|polygon| polygon.len() > 1) {
                 let mut points = polygon
                     .iter()
@@ -326,6 +328,45 @@ pub fn show(
             }
         });
     frame
+}
+
+/// Draws the numbered plane pick discs and, until the plane is complete,
+/// dashed guide lines between consecutive picks.
+fn paint_plane_picks(
+    painter: &egui::Painter,
+    camera: &Camera,
+    viewport: [u32; 2],
+    picks: &[DVec3],
+) {
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    let project = |point: DVec3| {
+        project_segment(camera, viewport, point, point).map(|[pixel, _]| to_screen(pixel))
+    };
+    let points = picks.iter().map(|&pick| project(pick)).collect::<Vec<_>>();
+    if picks.len() < 3 {
+        let stroke = egui::Stroke::new(crate::theme::GUIDE_WIDTH, crate::theme::GUIDE);
+        for pair in points.windows(2) {
+            if let [Some(a), Some(b)] = pair {
+                painter.extend(egui::Shape::dashed_line(
+                    &[*a, *b],
+                    stroke,
+                    crate::theme::GUIDE_DASH,
+                    crate::theme::GUIDE_GAP,
+                ));
+            }
+        }
+    }
+    for (index, point) in points.into_iter().enumerate() {
+        let Some(point) = point else { continue };
+        painter.circle_filled(point, crate::theme::PICK_RADIUS, crate::theme::PENDING);
+        painter.text(
+            point,
+            egui::Align2::CENTER_CENTER,
+            (index + 1).to_string(),
+            egui::FontId::monospace(crate::theme::PICK_TEXT),
+            crate::theme::VIEWPORT,
+        );
+    }
 }
 
 /// Draws the selected cloud's clip-box wireframe and pivot crosshair.

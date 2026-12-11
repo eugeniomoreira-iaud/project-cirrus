@@ -67,3 +67,13 @@ fn performance_popover() {
     h.run();
     snap(&mut h, "performance_popover");
 }
+
+#[test]
+#[ignore]
+fn plane_tool() {
+    use eframe::egui::Key;
+    let mut h = harness(1.0);
+    h.key_press(Key::P);
+    h.run();
+    snap(&mut h, "plane_tool");
+}

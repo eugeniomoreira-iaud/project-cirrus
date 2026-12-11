@@ -77,6 +77,9 @@ Column values:
 | D-057 | 03 | Display popover colour mode grid (design-system section 6) | The grid has a Normals mode. | No Normals colour mode; the renderer has none. | missing feature | defer | |
 | D-058 | 03 | Display popover (design-system section 6) | A "Save as default for new scenes" link writes to Preferences. | No link; it needs Preferences, plan 04. | missing feature | defer | |
 | D-059 | 03 | Workspace, viewport (design-system section 6, row E) | A scale bar sits at the bottom left with a mono label ("5 m · perspective"). | No scale bar. | missing feature | defer | |
+| D-060 | 03 | Lasso options bar (design-system section 7) | A Depth choice, "All points inside" or "Front surface only", sits beside the mode radios. | No Depth choice; the lasso always selects every point inside the shape. | missing feature | defer | |
+| D-061 | 03 | Lasso overlay (design-system section 9) | The lasso outline stays on screen after release. | The outline clears on release, because a screen-space outline is wrong once the view orbits. | behaviour | defer | |
+| D-062 | 03 | Plane overlay (design-system section 9) | The dashed preview line follows the cursor, and the slab has a translucent fill. | The preview joins placed picks only, since following the cursor needs hover picking, and the slab is an outline with no fill. | missing feature | defer | |
 
 ## Owner real-app checklist
 

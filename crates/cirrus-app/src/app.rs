@@ -107,6 +107,15 @@ pub enum Tool {
     Plane,
 }
 
+/// What a shape does to the selection when no modifier is held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SelectMode {
+    #[default]
+    Replace,
+    Add,
+    Subtract,
+}
+
 /// Lasso and Plane tool state; UI state, not scene state.
 pub(crate) struct EditTool {
     /// Physical pixels of the lasso being drawn.
@@ -118,6 +127,8 @@ pub(crate) struct EditTool {
     pick_modifiers: egui::Modifiers,
     /// Scene units.
     tolerance: f64,
+    /// What a lasso does when no modifier is held.
+    select_mode: SelectMode,
     /// The class Enter assigns: the last one assigned. Not saved.
     last_class: Option<u32>,
     /// Layer ID, points done and total of the running job.
@@ -132,6 +143,7 @@ impl Default for EditTool {
             picks: Vec::new(),
             pick_modifiers: egui::Modifiers::NONE,
             tolerance: 0.01,
+            select_mode: SelectMode::default(),
             last_class: None,
             progress: None,
             message: None,
@@ -140,18 +152,23 @@ impl Default for EditTool {
 }
 
 /// The op a shape adds and whether it replaces the selection: Shift adds,
-/// Alt subtracts, no modifier replaces the whole list.
+/// Alt subtracts, otherwise `mode` decides.
 pub(crate) fn op_for(
     kind: cirrus_core::edits::LayerKind,
     modifiers: egui::Modifiers,
+    mode: SelectMode,
 ) -> (cirrus_core::edits::SelectOp, bool) {
     use cirrus_core::edits::SelectOp;
     if modifiers.shift {
-        (SelectOp::Add(kind), false)
-    } else if modifiers.alt {
-        (SelectOp::Subtract(kind), false)
-    } else {
-        (SelectOp::Add(kind), true)
+        return (SelectOp::Add(kind), false);
+    }
+    if modifiers.alt {
+        return (SelectOp::Subtract(kind), false);
+    }
+    match mode {
+        SelectMode::Replace => (SelectOp::Add(kind), true),
+        SelectMode::Add => (SelectOp::Add(kind), false),
+        SelectMode::Subtract => (SelectOp::Subtract(kind), false),
     }
 }
 
@@ -1097,7 +1114,11 @@ impl CirrusApp {
             ),
             viewport: self.viewport,
         };
-        let (op, replace) = op_for(cirrus_core::edits::LayerKind::Lasso(geometry), modifiers);
+        let (op, replace) = op_for(
+            cirrus_core::edits::LayerKind::Lasso(geometry),
+            modifiers,
+            self.edit_tool.select_mode,
+        );
         self.select(op, replace);
     }
 
@@ -1129,6 +1150,7 @@ impl CirrusApp {
                 let (op, replace) = op_for(
                     cirrus_core::edits::LayerKind::Plane(plane),
                     self.edit_tool.pick_modifiers,
+                    SelectMode::Replace,
                 );
                 self.select(op, replace);
             }
@@ -1788,22 +1810,28 @@ impl CirrusApp {
     /// What the active tool wants next; shown in the status line and options bar.
     pub(crate) fn tool_hint(&self) -> Option<String> {
         Some(match self.tool {
+            Tool::Navigate => {
+                "Left or right drag orbits · middle drag pans · wheel zooms".to_owned()
+            }
             Tool::Lasso => {
-                "Lasso: drag around points to select them (Shift adds, Alt subtracts)".to_owned()
+                "Draw with left drag · orbit with right drag · release to add the shape".to_owned()
             }
             Tool::Plane => match self.edit_tool.picks.len() {
-                3 => {
-                    "Plane: drag the tolerance to adjust, or click to start a new plane (Shift adds, Alt subtracts)".to_owned()
-                }
-                n => format!("Plane: click point {} of 3 (Shift adds, Alt subtracts)", n + 1),
-            },
-            Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
-                (true, _) => "Measure: no displayed point there, click again",
-                (false, false) => "Measure: click the first point",
-                (false, true) => "Measure: click the second point (Esc cancels)",
+                0 => "Click the first point",
+                1 => "Click a second point",
+                2 => "Click a third point off this line",
+                _ => "Drag the thickness to adjust, or click to start again",
             }
             .to_owned(),
-            _ => return None,
+            Tool::Transform => "Edit Move, Rotate and Pivot in the Inspector".to_owned(),
+            Tool::Clip => "Edit Min and Max in the Inspector".to_owned(),
+            Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
+                (true, _) => "No displayed point there · click again",
+                (false, false) => "Click the first point",
+                (false, true) => "Click the second point · Esc cancels",
+            }
+            .to_owned(),
+            Tool::Inspect => "Click a displayed point".to_owned(),
         })
     }
 
@@ -1868,7 +1896,11 @@ impl CirrusApp {
                 done as f64 * 100.0 / total.max(1) as f64
             );
         }
-        if let Some(hint) = self.tool_hint() {
+        // The other tools' hints live in the options bar only.
+        if let Some(hint) = self
+            .tool_hint()
+            .filter(|_| matches!(self.tool, Tool::Lasso | Tool::Plane | Tool::Measure))
+        {
             return hint;
         }
         let stats = self
@@ -2086,15 +2118,6 @@ impl eframe::App for CirrusApp {
         } else {
             Vec::new()
         };
-        marks.extend(
-            plane_picks
-                .iter()
-                .map(|&point| crate::viewport::MeasureMark {
-                    ends: [point; 2],
-                    label: String::new(),
-                    selected: true,
-                }),
-        );
         let slab = match (&plane_picks[..], self.scene.selected()) {
             (&[a, b, c], Some(cloud)) => {
                 // A kept-inside clip box bounds the slab; its world box is
@@ -2141,6 +2164,7 @@ impl eframe::App for CirrusApp {
             self.performance.moving_cap(),
             (self.tool == Tool::Lasso).then_some(&mut self.edit_tool.lasso),
             &slab,
+            &plane_picks,
         );
         if viewport_frame.lasso_released {
             self.apply_lasso(viewport_frame.lasso_modifiers);
@@ -2384,13 +2408,14 @@ mod tests {
 
     use super::{
         format_count, format_points, loaded_scene_choice, op_for, request_for_path, selection_text,
-        still_awaiting_first_draw, unsaved_step, UnsavedChoice, UnsavedStep,
+        still_awaiting_first_draw, unsaved_step, Tool, UnsavedChoice, UnsavedStep,
     };
     use crate::open_jobs::OpenRequest;
     use crate::scene::color_availability;
 
     #[test]
-    fn op_for_maps_modifiers() {
+    fn op_for_mode_and_modifiers() {
+        use super::SelectMode;
         use cirrus_core::edits::{LayerKind, PlaneGeometry, SelectOp};
         use eframe::egui::Modifiers;
         let kind = LayerKind::Plane(PlaneGeometry {
@@ -2398,18 +2423,48 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
             tolerance: 0.01,
         });
-        assert_eq!(
-            op_for(kind.clone(), Modifiers::NONE),
-            (SelectOp::Add(kind.clone()), true)
-        );
-        assert_eq!(
-            op_for(kind.clone(), Modifiers::SHIFT),
-            (SelectOp::Add(kind.clone()), false)
-        );
-        assert_eq!(
-            op_for(kind.clone(), Modifiers::ALT),
-            (SelectOp::Subtract(kind), false)
-        );
+        let add = || SelectOp::Add(kind.clone());
+        let subtract = || SelectOp::Subtract(kind.clone());
+        for (mode, expected) in [
+            (SelectMode::Replace, (add(), true)),
+            (SelectMode::Add, (add(), false)),
+            (SelectMode::Subtract, (subtract(), false)),
+        ] {
+            assert_eq!(op_for(kind.clone(), Modifiers::NONE, mode), expected);
+            assert_eq!(op_for(kind.clone(), Modifiers::SHIFT, mode), (add(), false));
+            assert_eq!(
+                op_for(kind.clone(), Modifiers::ALT, mode),
+                (subtract(), false)
+            );
+        }
+    }
+
+    #[test]
+    fn tool_hints_are_short_and_unprefixed() {
+        use crate::commands::Command;
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        for tool in [
+            Tool::Navigate,
+            Tool::Transform,
+            Tool::Clip,
+            Tool::Inspect,
+            Tool::Measure,
+            Tool::Lasso,
+            Tool::Plane,
+        ] {
+            app.set_tool(tool);
+            let label = Command::Tool(tool).label();
+            for picks in 0..=3 {
+                app.edit_tool.picks = vec![glam::DVec3::ZERO; picks];
+                for missed in [false, true] {
+                    app.measure_missed = missed;
+                    let hint = app.tool_hint().expect("every tool has a hint");
+                    assert!(hint.chars().count() <= 70, "{hint}");
+                    assert!(!hint.starts_with(&*label), "{hint}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -48,7 +48,7 @@ File: [03-viewport-tools.md](03-viewport-tools.md)
 | 1 | Viewport background and the capture flag | done | `1fd997b` |
 | 2 | Pending selection bar and class rows | done | `40d3b82` |
 | 3 | View bar and Display popover | done | `6669732` |
-| 4 | Lasso and Plane | pending | |
+| 4 | Lasso and Plane | done | |
 | 5 | Transform and Clip box | pending | |
 | 6 | Measure label and inspect card | pending | |
 | 7 | View cube and viewport context menu | pending | |

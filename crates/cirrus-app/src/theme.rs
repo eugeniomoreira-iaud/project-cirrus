@@ -109,6 +109,12 @@ pub const PROGRESS_HEIGHT: f32 = 4.0;
 pub const PROGRESS_RADIUS: f32 = 2.0;
 /// Overlay inset from the viewport edge.
 pub const VIEWPORT_INSET: f32 = 12.0;
+/// Plane pick disc radius, its number's size, and the dashed guide's width, dash and gap.
+pub const PICK_RADIUS: f32 = 7.0;
+pub const PICK_TEXT: f32 = 11.0;
+pub const GUIDE_WIDTH: f32 = 1.5;
+pub const GUIDE_DASH: f32 = 6.0;
+pub const GUIDE_GAP: f32 = 4.0;
 /// Transparent fill for buttons and rows that show no background at rest.
 pub const NO_FILL: Color32 = Color32::TRANSPARENT;
 /// View bar padding around its buttons.
