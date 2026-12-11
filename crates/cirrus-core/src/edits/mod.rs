@@ -6,6 +6,7 @@ mod filter;
 mod layer;
 mod members;
 mod select;
+mod tiles;
 
 pub use filter::{FilterHits, FilterSpec};
 pub use layer::{
@@ -14,3 +15,4 @@ pub use layer::{
 };
 pub use members::{Members, NodeMembers};
 pub use select::{plane_from_points, select};
+pub use tiles::{region, tiles, RegionPoint, Tile, TILE_POINTS};
