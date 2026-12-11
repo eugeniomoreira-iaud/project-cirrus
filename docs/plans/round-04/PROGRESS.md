@@ -69,3 +69,18 @@ File: [04-dialogs-states.md](04-dialogs-states.md)
 | 6 | Command palette and keyboard sheet | done | `bb0e622` |
 | 7 | Check | done | `cc21c96` |
 | 8 | Checkpoint | done | `7dc2187` |
+
+## Plan 05 — Reconciliation
+
+File: [05-reconciliation.md](05-reconciliation.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Divergence sweep | pending | |
+| 2 | Plan 02 leftovers in the menu bar, rail and options bar | pending | |
+| 3 | Boards Main, Icons and Curl | pending | |
+| 4 | Boards Workspace, Menus and Selection | pending | |
+| 5 | Boards Tools, Dialogs and States | pending | |
+| 6 | Check and acceptance record | pending | |
+| 7 | Checkpoint | pending | |
+| 8 | Owner acceptance and round close (owner at the GPU laptop) | pending | |
