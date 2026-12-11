@@ -2098,12 +2098,14 @@ impl eframe::App for CirrusApp {
             .scene
             .measurements
             .iter()
-            .filter_map(|measurement| {
+            .enumerate()
+            .filter_map(|(index, measurement)| {
                 let ends = measurement.world_ends(&self.scene)?;
+                let selected = self.selected_measurement == Some(measurement.id);
                 Some(crate::viewport::MeasureMark {
                     ends,
-                    label: format!("{:.3}", ends[0].distance(ends[1])),
-                    selected: self.selected_measurement == Some(measurement.id),
+                    label: crate::measurements::measure_label(index + 1, ends, selected),
+                    selected,
                 })
             })
             .collect::<Vec<_>>();
@@ -2211,6 +2213,7 @@ impl eframe::App for CirrusApp {
                     viewport_frame.rect,
                     &self.inspector,
                     &self.scene.clouds,
+                    &self.scene.classes,
                 );
             }
         }

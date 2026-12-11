@@ -1024,13 +1024,10 @@ impl CirrusApp {
                     }
                 });
                 match ends {
-                    Some([a, b]) => {
-                        let delta = b - a;
-                        ui.label(theme::mono(
-                            format!("ΔX {:.3}  ΔY {:.3}  ΔZ {:.3}", delta.x, delta.y, delta.z),
-                            theme::COUNT_TEXT,
-                        ))
-                    }
+                    Some([a, b]) => ui.label(theme::mono(
+                        crate::measurements::delta_text(b - a),
+                        theme::COUNT_TEXT,
+                    )),
                     None => ui.small("A measured cloud is missing or its source changed."),
                 };
             }

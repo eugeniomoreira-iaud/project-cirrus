@@ -101,12 +101,29 @@ impl Measurement {
     }
 }
 
+/// Per-axis delta line shown under a highlighted measure and in the Measures list.
+pub fn delta_text(delta: DVec3) -> String {
+    format!("Δx {:.2} · Δy {:.2} · Δz {:.2}", delta.x, delta.y, delta.z)
+}
+
+/// Viewport label: "#n · length", plus the delta line when highlighted.
+pub fn measure_label(number: usize, ends: [DVec3; 2], selected: bool) -> String {
+    let mut label = format!("#{number} · {:.3}", ends[0].distance(ends[1]));
+    if selected {
+        label.push('\n');
+        label.push_str(&delta_text(ends[1] - ends[0]));
+    }
+    label
+}
+
 #[cfg(test)]
 mod tests {
     use cirrus_render::{Camera, PointRef, Transform};
     use glam::{DQuat, DVec3};
 
-    use super::{endpoint, endpoint_distance, Measurement, MeasurementTool};
+    use super::{
+        delta_text, endpoint, endpoint_distance, measure_label, Measurement, MeasurementTool,
+    };
     use crate::scene::project_segment;
     use crate::scene::tests::two_cloud_scene;
     use crate::viewport::Inspector;
@@ -118,6 +135,17 @@ mod tests {
             record_index: 7,
             local_position: local,
         }
+    }
+
+    #[test]
+    fn measure_label_formats() {
+        let ends = [DVec3::ZERO, DVec3::new(3.0, 4.0, 0.0)];
+        assert_eq!(delta_text(ends[1]), "Δx 3.00 · Δy 4.00 · Δz 0.00");
+        assert_eq!(measure_label(3, ends, false), "#3 · 5.000");
+        assert_eq!(
+            measure_label(3, ends, true),
+            "#3 · 5.000\nΔx 3.00 · Δy 4.00 · Δz 0.00"
+        );
     }
 
     #[test]

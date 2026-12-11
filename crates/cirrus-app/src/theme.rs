@@ -109,6 +109,9 @@ pub const PROGRESS_HEIGHT: f32 = 4.0;
 pub const PROGRESS_RADIUS: f32 = 2.0;
 /// Overlay inset from the viewport edge.
 pub const VIEWPORT_INSET: f32 = 12.0;
+/// Measure label background radius and padding (x, y).
+pub const LABEL_RADIUS: f32 = 4.0;
+pub const LABEL_PAD: egui::Vec2 = egui::vec2(4.0, 2.0);
 /// Plane pick disc radius, its number's size, and the dashed guide's width, dash and gap.
 pub const PICK_RADIUS: f32 = 7.0;
 pub const PICK_TEXT: f32 = 11.0;

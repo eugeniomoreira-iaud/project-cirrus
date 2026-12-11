@@ -92,27 +92,85 @@ pub fn show_inspect_card(
     viewport: egui::Rect,
     inspector: &Inspector,
     clouds: &[crate::scene::CloudState],
+    classes: &crate::classes::ClassTable,
 ) {
     egui::Area::new(egui::Id::new("inspect_card"))
         .pivot(egui::Align2::LEFT_BOTTOM)
-        .fixed_pos(viewport.left_bottom() + egui::vec2(12.0, -12.0))
+        .fixed_pos(
+            viewport.left_bottom()
+                + egui::vec2(crate::theme::VIEWPORT_INSET, -crate::theme::VIEWPORT_INSET),
+        )
         .movable(false)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| inspect_card(ui, inspector, clouds));
+            crate::theme::popover_frame()
+                .show(ui, |ui| inspect_card(ui, inspector, clouds, classes));
         });
 }
 
-fn inspect_card(ui: &mut egui::Ui, inspector: &Inspector, clouds: &[crate::scene::CloudState]) {
-    ui.set_max_width(320.0);
-    ui.small("Picks use the currently loaded detail, not a full-resolution nearest-point search.");
+/// Name and value rows of a pick; rows the hit lacks are left out.
+fn inspect_rows(
+    hit: &PickHit,
+    cloud_name: &str,
+    world: DVec3,
+    classes: &crate::classes::ClassTable,
+) -> Vec<(String, String)> {
+    let mut rows = vec![
+        ("X".to_owned(), format!("{:.3}", world.x)),
+        ("Y".to_owned(), format!("{:.3}", world.y)),
+        ("Z".to_owned(), format!("{:.3}", world.z)),
+    ];
+    if let Some([r, g, b]) = hit.rgb {
+        rows.push(("RGB".to_owned(), format!("{r} {g} {b}")));
+    }
+    if let Some(intensity) = hit.intensity {
+        rows.push(("Intensity".to_owned(), intensity.to_string()));
+    }
+    let code = hit
+        .extras
+        .iter()
+        .find(|(name, _)| name == "classification")
+        .map(|(_, value)| *value as u32);
+    if let Some(code) = code {
+        let class = classes.entries().find(|entry| entry.index == code);
+        rows.push((
+            "Class".to_owned(),
+            class.map_or(code.to_string(), |entry| format!("{code} {}", entry.name)),
+        ));
+    }
+    rows.push(("Cloud".to_owned(), cloud_name.to_owned()));
+    if let Some([x, y, z]) = hit.normal {
+        rows.push(("Normal".to_owned(), format!("{x:.3} {y:.3} {z:.3}")));
+    }
+    rows.extend(
+        hit.extras
+            .iter()
+            .filter(|(name, _)| name != "classification")
+            .map(|(name, value)| (name.clone(), value.to_string())),
+    );
+    rows
+}
+
+fn inspect_card(
+    ui: &mut egui::Ui,
+    inspector: &Inspector,
+    clouds: &[crate::scene::CloudState],
+    classes: &crate::classes::ClassTable,
+) {
+    use crate::theme;
+    ui.set_width(theme::POPOVER_WIDTH);
+    let footer = |ui: &mut egui::Ui, text: String| {
+        ui.label(egui::RichText::new(text).small().color(theme::INK_3));
+    };
+    let disclaimer =
+        "Picks use the currently loaded detail, not a full-resolution nearest-point search.";
     let hit = match &inspector.result {
         None => {
             ui.label("Click a displayed point.");
-            return;
+            return footer(ui, disclaimer.to_owned());
         }
         Some(None) => {
             ui.label("No displayed point there.");
-            return;
+            return footer(ui, disclaimer.to_owned());
         }
         Some(Some(hit)) => hit,
     };
@@ -124,27 +182,26 @@ fn inspect_card(ui: &mut egui::Ui, inspector: &Inspector, clouds: &[crate::scene
         hit.point.local_position,
         DVec3::from_array(cloud.metadata.offset),
     );
-    ui.label(&cloud.name);
-    ui.label(format!(
-        "World X {:.3}  Y {:.3}  Z {:.3} (source units)",
-        world.x, world.y, world.z
-    ));
-    ui.small(format!(
-        "Node {} record {}",
-        hit.point.node_name, hit.point.record_index
-    ));
-    if let Some([r, g, b]) = hit.rgb {
-        ui.label(format!("RGB {r} {g} {b}"));
-    }
-    if let Some(intensity) = hit.intensity {
-        ui.label(format!("Intensity {intensity}"));
-    }
-    if let Some([x, y, z]) = hit.normal {
-        ui.label(format!("Normal {x:.3} {y:.3} {z:.3}"));
-    }
-    for (name, value) in &hit.extras {
-        ui.label(format!("{name} {value}"));
-    }
+    let rows = inspect_rows(hit, &cloud.name, world, classes);
+    egui::Grid::new("inspect_rows")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            for (name, value) in rows {
+                ui.label(egui::RichText::new(name).color(theme::INK_3));
+                ui.label(theme::mono(value, theme::CHROME_TEXT));
+                ui.end_row();
+            }
+        });
+    ui.add_space(4.0);
+    footer(
+        ui,
+        format!(
+            "Node {} record {}",
+            hit.point.node_name, hit.point.record_index
+        ),
+    );
+    footer(ui, disclaimer.to_owned());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -425,12 +482,20 @@ fn paint_measurements(
             painter.circle_stroke(point, 4.0, stroke);
         }
         if let Some(middle) = project((start + end) * 0.5).filter(|_| !mark.label.is_empty()) {
-            painter.text(
-                middle - egui::vec2(0.0, 4.0),
-                egui::Align2::CENTER_BOTTOM,
-                &mark.label,
-                egui::FontId::monospace(12.0),
-                color,
+            // A backing plate keeps the label legible over bright points.
+            let galley = painter.layout_no_wrap(
+                mark.label.clone(),
+                egui::FontId::monospace(crate::theme::CHROME_TEXT),
+                crate::theme::viewport_text(),
+            );
+            let plate = egui::Align2::CENTER_BOTTOM
+                .anchor_size(middle - egui::vec2(0.0, 4.0), galley.size())
+                .expand2(crate::theme::LABEL_PAD);
+            painter.rect_filled(plate, crate::theme::LABEL_RADIUS, crate::theme::VIEWPORT);
+            painter.galley(
+                plate.min + crate::theme::LABEL_PAD,
+                galley,
+                crate::theme::viewport_text(),
             );
         }
     }
@@ -438,7 +503,50 @@ fn paint_measurements(
 
 #[cfg(test)]
 mod tests {
-    use super::push_lasso_point;
+    use super::{inspect_rows, push_lasso_point};
+    use cirrus_render::{PickHit, PointRef};
+    use glam::DVec3;
+
+    #[test]
+    fn inspect_rows_name_class_and_skip_missing() {
+        let mut classes = crate::classes::ClassTable::default();
+        classes.register_histogram(&[0, 0, 5]);
+        let mut hit = PickHit {
+            point: PointRef {
+                cloud: cirrus_render::CloudKey {
+                    id: 1,
+                    generation: 1,
+                },
+                node_name: "r0".to_owned(),
+                record_index: 7,
+                local_position: DVec3::ZERO,
+            },
+            rgb: None,
+            intensity: Some(9),
+            normal: None,
+            extras: vec![("classification".to_owned(), 2.0), ("gps".to_owned(), 1.5)],
+        };
+        let rows = inspect_rows(&hit, "Site", DVec3::new(1.0, 2.0, 3.0), &classes);
+        let rows = rows
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                ("X", "1.000"),
+                ("Y", "2.000"),
+                ("Z", "3.000"),
+                ("Intensity", "9"),
+                ("Class", "2 Ground"),
+                ("Cloud", "Site"),
+                ("gps", "1.5"),
+            ]
+        );
+        hit.extras[0].1 = 40.0;
+        let rows = inspect_rows(&hit, "Site", DVec3::ZERO, &classes);
+        assert!(rows.contains(&("Class".to_owned(), "40".to_owned())));
+    }
 
     #[test]
     fn lasso_polygon_drops_duplicate_points() {
