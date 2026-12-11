@@ -6,8 +6,7 @@ task 2); divergence log: `docs/design/divergences.md`.
 
 Plans are written one at a time, each after the previous plan's owner
 checkpoint: 01 foundation, 02 chrome, 03 viewport and tools, 04 dialogs and
-states, 05 reconciliation. Plans 02 and later start after `feat/filters`
-merges to `main`.
+states, 05 reconciliation. `feat/filters` merged to `main` in 1cd85ed.
 
 Update the row's status and short SHA in the same commit as the task.
 
@@ -24,3 +23,18 @@ File: [01-foundation.md](01-foundation.md)
 | 5 | Ring mark assets and the window icon | done | `fdd0946` |
 | 6 | Check | done | `9418236` |
 | 7 | Owner checkpoint and revision | done | `b116794` |
+
+## Plan 02 — Chrome
+
+File: [02-chrome.md](02-chrome.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Command registry, dispatcher and shortcuts | todo | |
+| 2 | Menu bar | todo | |
+| 3 | Tool rail and options bar | todo | |
+| 4 | Left panel and Inspector | todo | |
+| 5 | Status line, performance indicator and popovers | todo | |
+| 6 | Context menus | todo | |
+| 7 | Check | todo | |
+| 8 | Owner checkpoint | todo | |
