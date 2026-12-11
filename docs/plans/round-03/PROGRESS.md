@@ -41,5 +41,5 @@ File: [03-select-first-editing.md](03-select-first-editing.md)
 | 2 | Colour-override flag for the highlight | done | `1780d6b` |
 | 3 | Pending selection, commit, restore, files | done | `da69f46` |
 | 4 | Classes on the fly | done | `b3f69c5` |
-| 5 | Class tree | todo | — |
+| 5 | Class tree | done | `445da8b` |
 | 6 | Select-first tools, navigation, shortcuts | todo | — |
