@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
-use super::{request_for_path, CirrusApp, Proceed, UnsavedChoice};
+use super::{request_for_path, CirrusApp, DialogKind, Proceed, UnsavedChoice};
 use crate::theme;
 
 /// Sources waiting in the Open dialog for conversion and opening.
@@ -44,16 +44,10 @@ pub(super) fn dialog_title(ui: &mut egui::Ui, icon: &str, title: &str) {
     });
 }
 
-fn footer_focus_id(dialog: &str) -> egui::Id {
-    egui::Id::new(("dialog_footer_focus", dialog))
-}
-
-/// Draws the footer of `dialog`; also records whether one of its buttons has keyboard focus.
-pub(super) fn footer(ui: &mut egui::Ui, dialog: &str, footer: &Footer) -> Option<DialogChoice> {
+/// Draws a dialog's footer; returns the button that was clicked.
+pub(super) fn footer(ui: &mut egui::Ui, footer: &Footer) -> Option<DialogChoice> {
     let mut choice = None;
-    let mut focused = false;
     let mut pick = |response: egui::Response, pick| {
-        focused |= response.has_focus();
         if response.clicked() {
             choice = Some(pick);
         }
@@ -85,13 +79,13 @@ pub(super) fn footer(ui: &mut egui::Ui, dialog: &str, footer: &Footer) -> Option
             }
         });
     });
-    ui.data_mut(|data| data.insert_temp(footer_focus_id(dialog), focused));
     choice
 }
 
 /// A modal with the dialog frame, a title, `body` and `footer`. Enter picks the
-/// primary when it is enabled, the topmost modal has the keys and no button has
-/// focus (a focused button already takes Enter); Esc and a backdrop click cancel.
+/// primary when it is enabled, the topmost modal has the keys and no widget has
+/// focus (a focused button or header already takes Enter, and a text field lets go
+/// of focus on Enter); Esc and a backdrop click cancel.
 pub(super) fn modal(
     ctx: &egui::Context,
     id: &str,
@@ -111,15 +105,12 @@ pub(super) fn modal(
             dialog_title(ui, icon, title);
             body(ui);
             ui.add_space(theme::DIALOG_PADDING.into());
-            choice = footer(ui, id, &footer_row);
+            choice = footer(ui, &footer_row);
         });
-    let button_focused = ctx
-        .data(|data| data.get_temp(footer_focus_id(id)))
-        .unwrap_or(false);
     if choice.is_none()
         && response.is_top_modal
         && footer_row.primary_state.is_ok()
-        && !button_focused
+        && ctx.memory(|memory| memory.focused()).is_none()
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
     {
         choice = Some(DialogChoice::Primary);
@@ -200,6 +191,8 @@ impl CirrusApp {
             Ok(())
         };
         let manager = &mut self.open_manager;
+        let can_add = self.engine.is_some() && self.picker.is_none();
+        let mut add_files = false;
         let choice = modal(
             ctx,
             "open_clouds",
@@ -228,6 +221,9 @@ impl CirrusApp {
                                 .on_hover_text(path.display().to_string());
                         }
                     });
+                add_files = ui
+                    .add_enabled(can_add, egui::Button::new("Add files…"))
+                    .clicked();
                 ui.label(
                     egui::RichText::new(
                         "Files without a cache are converted first. Clouds appear as they are ready.",
@@ -280,6 +276,9 @@ impl CirrusApp {
                 });
             },
         );
+        if add_files {
+            self.start_picker(ctx, DialogKind::File);
+        }
         match choice {
             Some(DialogChoice::Primary) => {
                 for path in self
@@ -407,6 +406,26 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_a_focused_header_does_not_open() {
+        use std::path::Path;
+        let mut harness = queued(&[Path::new("a.las")]);
+        harness.get_by_label("Advanced").focus();
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(harness.state().open_dialog.is_some());
+        assert_eq!(harness.state().open_manager.submitted(), 0);
+    }
+
+    #[test]
+    fn empty_open_dialog_offers_add_files() {
+        let mut harness = app_harness();
+        harness.state_mut().open_conversion_settings();
+        harness.run();
+        harness.get_by_label("Add files…");
+    }
+
+    #[test]
     fn empty_open_dialog_has_no_primary() {
         use egui_kittest::kittest::NodeT;
         let mut harness = app_harness();
@@ -526,6 +545,13 @@ mod tests {
     fn snapshot_first_conversion() {
         let mut harness = app_harness();
         harness.state_mut().startup_error = None;
+        harness.state_mut().submitted_requests.insert(
+            1,
+            crate::open_jobs::OpenRequest::Source {
+                input: "north.laz".into(),
+                output: None,
+            },
+        );
         harness.state_mut().jobs.insert(
             1,
             crate::app::JobStatus {

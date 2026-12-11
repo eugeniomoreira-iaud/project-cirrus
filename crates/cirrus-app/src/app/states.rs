@@ -6,7 +6,7 @@ use egui_phosphor::regular as icons;
 use super::panels::{icon_button, lockup, progress_bar};
 use super::{CirrusApp, DialogKind};
 use crate::commands::Command;
-use crate::open_jobs::OpenErrorKind;
+use crate::open_jobs::{OpenErrorKind, OpenRequest};
 use crate::theme;
 
 /// Start and end (0 to 1) of the sliding segment of an indeterminate bar.
@@ -30,6 +30,11 @@ impl CirrusApp {
                 status.name.clone(),
                 status.fraction,
                 status.message.clone(),
+                // Only a source file builds a cache; a converted folder just opens.
+                matches!(
+                    self.submitted_requests.get(id),
+                    Some(OpenRequest::Source { .. })
+                ),
             )
         });
         let welcome = job.is_none()
@@ -50,8 +55,8 @@ impl CirrusApp {
                     ui.set_width(theme::CARD_CONTENT_WIDTH);
                     match &job {
                         None => run = self.welcome_card(ui),
-                        Some((id, name, fraction, message)) => {
-                            if conversion_card(ui, name, *fraction, message) {
+                        Some((id, name, fraction, message, building)) => {
+                            if conversion_card(ui, name, *fraction, message, *building) {
                                 cancel = Some(*id);
                             }
                         }
@@ -76,6 +81,9 @@ impl CirrusApp {
             .as_ref()
             .is_some_and(|error| error.kind == OpenErrorKind::MemoryAdmission);
         let (mut destination, mut settings, mut dismiss) = (false, false, false);
+        // A dialog's backdrop covers the toast, so its actions wait for the dialog.
+        let locked = self.modal_open();
+        let wait = "Close the dialog first";
         egui::Area::new(egui::Id::new("error_toast"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_BOTTOM)
@@ -97,17 +105,27 @@ impl CirrusApp {
                     });
                     ui.horizontal_wrapped(|ui| {
                         if self.failed_destination.is_some() {
-                            destination = ui
-                                .add_enabled(
-                                    self.picker.is_none(),
-                                    egui::Button::new("Choose destination…"),
-                                )
-                                .clicked();
+                            let button = ui.add_enabled(
+                                self.picker.is_none() && !locked,
+                                egui::Button::new("Choose destination…"),
+                            );
+                            destination = if locked {
+                                button.on_disabled_hover_text(wait)
+                            } else {
+                                button
+                            }
+                            .clicked();
                         }
                         if memory {
-                            settings = ui.button("Conversion settings…").clicked();
+                            settings = ui
+                                .add_enabled(!locked, egui::Button::new("Conversion settings…"))
+                                .on_disabled_hover_text(wait)
+                                .clicked();
                         }
-                        dismiss = ui.button("Dismiss").clicked();
+                        dismiss = ui
+                            .add_enabled(!locked, egui::Button::new("Dismiss"))
+                            .on_disabled_hover_text(wait)
+                            .clicked();
                     });
                 });
             });
@@ -157,15 +175,26 @@ impl CirrusApp {
     }
 }
 
-/// Progress for the first cloud's cache; true when Cancel was clicked.
-fn conversion_card(ui: &mut egui::Ui, name: &str, fraction: Option<f32>, message: &str) -> bool {
+/// Progress for the first cloud's cache (`building`) or open; true when Cancel was clicked.
+fn conversion_card(
+    ui: &mut egui::Ui,
+    name: &str,
+    fraction: Option<f32>,
+    message: &str,
+    building: bool,
+) -> bool {
+    let (verb, ready) = if building {
+        ("building cache", "its cache is")
+    } else {
+        ("opening", "it is")
+    };
     let mut cancel = false;
     egui::Sides::new().shrink_left().truncate().show(
         ui,
         |ui| {
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(format!("{name} · building cache"))
+                    egui::RichText::new(format!("{name} · {verb}"))
                         .size(theme::NAME_TEXT)
                         .family(egui::FontFamily::Name(theme::SEMIBOLD.into())),
                 )
@@ -177,7 +206,7 @@ fn conversion_card(ui: &mut egui::Ui, name: &str, fraction: Option<f32>, message
     progress_bar(ui, fraction);
     ui.add(egui::Label::new(egui::RichText::new(message).small().color(theme::INK_3)).truncate());
     ui.label(
-        egui::RichText::new("The cloud appears when its cache is ready.")
+        egui::RichText::new(format!("The cloud appears when {ready} ready."))
             .small()
             .color(theme::INK_3),
     );
@@ -236,16 +265,52 @@ mod tests {
     }
 
     #[test]
-    fn toast_works_above_a_modal() {
+    fn opening_an_octree_is_not_building_a_cache() {
+        use crate::app::JobStatus;
+        use crate::open_jobs::OpenRequest;
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        let app = harness.state_mut();
+        app.jobs.insert(
+            1,
+            JobStatus {
+                name: "a".to_owned(),
+                fraction: None,
+                message: String::new(),
+            },
+        );
+        app.submitted_requests
+            .insert(1, OpenRequest::Existing("a.octree".into()));
+        harness.step();
+        harness.get_by_label("a · opening");
+        harness.state_mut().submitted_requests.insert(
+            1,
+            OpenRequest::Source {
+                input: "a.las".into(),
+                output: None,
+            },
+        );
+        harness.step();
+        harness.get_by_label("a · building cache");
+    }
+
+    #[test]
+    fn toast_waits_for_a_modal() {
+        use egui_kittest::kittest::NodeT;
         let mut harness = app_harness();
         let app = harness.state_mut();
         app.startup_error = None;
         app.transient_error = Some("Disk full".to_owned());
         app.unsaved_prompt = Some(crate::app::Proceed::OpenScene);
         harness.run();
+        assert!(harness
+            .get_by_label("Dismiss")
+            .accesskit_node()
+            .is_disabled());
+        harness.state_mut().unsaved_prompt = None;
+        harness.run();
         harness.get_by_label("Dismiss").click();
         harness.run();
         assert_eq!(harness.state().transient_error, None);
-        assert!(harness.state().unsaved_prompt.is_some());
     }
 }

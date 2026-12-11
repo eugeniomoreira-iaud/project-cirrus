@@ -749,7 +749,7 @@ impl CirrusApp {
                         self.open_manager.close_cloud(key);
                         self.unresolved_clouds.extend(saved);
                     }
-                    self.last_open_error = None;
+                    self.clear_open_error();
                 }
                 OpenJobEvent::Failed { job, error } => {
                     // A saved cloud that fails to open stays unresolved for relinking.
@@ -888,7 +888,7 @@ impl CirrusApp {
                         message: format!("Waiting for {} to close before rebuilding", cloud.name),
                     },
                 );
-                self.last_open_error = None;
+                self.clear_open_error();
                 self.transient_error = None;
             }
             Err(error) => self.last_open_error = Some(error),
@@ -1447,6 +1447,12 @@ impl CirrusApp {
             || self.scene_load.is_some()
             || self.replacing.is_some()
             || self.shutdown.is_some()
+    }
+
+    /// Forgets the last open error and the fix action that went with it.
+    fn clear_open_error(&mut self) {
+        self.last_open_error = None;
+        self.failed_destination = None;
     }
 
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
@@ -2774,6 +2780,21 @@ mod tests {
         harness.run();
         assert!(harness.state().current_error().is_none());
         assert!(harness.state().failed_destination.is_none());
+    }
+
+    #[test]
+    fn clearing_the_open_error_drops_its_fix_action() {
+        let mut harness = error_harness();
+        let app = harness.state_mut();
+        app.failed_destination = Some((
+            1,
+            OpenRequest::Source {
+                input: "a.las".into(),
+                output: None,
+            },
+        ));
+        app.clear_open_error();
+        assert!(app.failed_destination.is_none() && app.last_open_error.is_none());
     }
 
     #[test]

@@ -92,7 +92,6 @@ impl CirrusApp {
                     };
                     match footer(
                         ui,
-                        "filter_dialog",
                         &Footer {
                             note: Some("Result becomes a pending selection"),
                             secondary: &[],

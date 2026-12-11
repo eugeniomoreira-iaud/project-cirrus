@@ -136,6 +136,11 @@ impl CirrusApp {
             .iter()
             .map(|entry| self.command_state(entry.command))
             .collect();
+        // Another dialog over the palette keeps the focus it has.
+        let alone = self.unsaved_prompt.is_none()
+            && self.class_form.is_none()
+            && self.open_dialog.is_none()
+            && !self.shortcut_sheet;
         let Some(palette) = &mut self.palette else {
             return;
         };
@@ -167,7 +172,9 @@ impl CirrusApp {
                             .desired_width(f32::INFINITY),
                     );
                     // Enter makes the field let go; keep typing possible after a refusal.
-                    field.request_focus();
+                    if alone {
+                        field.request_focus();
+                    }
                     if field.changed() {
                         palette.highlight = 0;
                     }
@@ -516,6 +523,29 @@ mod tests {
         harness.get_by_label("Done").click();
         harness.run();
         assert!(!harness.state().shortcut_sheet);
+    }
+
+    #[test]
+    fn palette_keeps_out_of_a_dialog_over_it() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = app_harness();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().open_class_form(false);
+        harness.run();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::CommandPalette);
+        harness.run();
+        let focused: Vec<f32> = harness
+            .get_all_by_role(egui::accesskit::Role::TextInput)
+            .filter(|node| node.accesskit_node().is_focused())
+            .map(|node| node.rect().top())
+            .collect();
+        // Only a field in the dialog may hold focus, not the palette's, which sits higher.
+        assert!(
+            focused.iter().all(|top| *top > theme::PALETTE_TOP + 100.0),
+            "{focused:?}"
+        );
     }
 
     #[test]
