@@ -80,6 +80,8 @@ Column values:
 | D-060 | 03 | Lasso options bar (design-system section 7) | A Depth choice, "All points inside" or "Front surface only", sits beside the mode radios. | No Depth choice; the lasso always selects every point inside the shape. | missing feature | defer | |
 | D-061 | 03 | Lasso overlay (design-system section 9) | The lasso outline stays on screen after release. | The outline clears on release, because a screen-space outline is wrong once the view orbits. | behaviour | defer | |
 | D-062 | 03 | Plane overlay (design-system section 9) | The dashed preview line follows the cursor, and the slab has a translucent fill. | The preview joins placed picks only, since following the cursor needs hover picking, and the slab is an outline with no fill. | missing feature | defer | |
+| D-063 | 03 | Transform tool (design-system section 7) | The tool draws an axis gizmo with X, Y and Z letters and a delta label, and the options bar has Move/Rotate, Space and Snap settings. | None of these exist; the Inspector Move, Rotate and Pivot fields are the only way to transform. | missing feature | defer | |
+| D-064 | 03 | Clip box tool (design-system section 7) | Face handles with a "+X face · 0.84 m" label, clipped points dimmed while the tool is open, and a "Fit to selection" button. | None of these exist; the box is edited by the Inspector Min and Max fields and drawn as `SKY` edges only. | missing feature | defer | |
 
 ## Owner real-app checklist
 

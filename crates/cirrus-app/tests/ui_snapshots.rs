@@ -77,3 +77,13 @@ fn plane_tool() {
     h.run();
     snap(&mut h, "plane_tool");
 }
+
+#[test]
+#[ignore]
+fn clip_tool() {
+    use eframe::egui::Key;
+    let mut h = harness(1.0);
+    h.key_press(Key::C);
+    h.run();
+    snap(&mut h, "clip_tool");
+}

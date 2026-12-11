@@ -350,6 +350,8 @@ impl CirrusApp {
         );
         let mut retune = false;
         let mut invert = false;
+        let mut keep_inside = None;
+        let mut reset_clip = false;
         ui.horizontal_centered(|ui| {
             ui.add_space(4.0);
             let command = Command::Tool(self.tool);
@@ -389,6 +391,30 @@ impl CirrusApp {
                     .on_disabled_hover_text(state.err().unwrap_or_default())
                     .clicked();
             }
+            if self.tool == Tool::Clip {
+                ui.separator();
+                let clip = self.scene.selected().map(|cloud| cloud.view.clip);
+                let reason = match clip {
+                    None => "Select a cloud first",
+                    Some(None) => "Turn on the clip box in the Inspector",
+                    Some(Some(_)) => "",
+                };
+                let current = clip.flatten().is_none_or(|clip| clip.keep_inside);
+                ui.add_enabled_ui(reason.is_empty(), |ui| {
+                    for (value, name) in [(true, "Keep inside"), (false, "Keep outside")] {
+                        let mut keep = current;
+                        let radio = ui.radio_value(&mut keep, value, name);
+                        if radio.on_disabled_hover_text(reason).changed() {
+                            keep_inside = Some(value);
+                        }
+                    }
+                });
+                let state = self.command_state(Command::ResetClip);
+                reset_clip = ui
+                    .add_enabled(state.is_ok(), egui::Button::new("Reset"))
+                    .on_disabled_hover_text(state.err().unwrap_or_default())
+                    .clicked();
+            }
             if self.tool == Tool::Plane {
                 ui.separator();
                 ui.label(format!("{} of 3 points", self.edit_tool.picks.len()));
@@ -408,6 +434,21 @@ impl CirrusApp {
         }
         if retune {
             self.retune_plane();
+        }
+        if reset_clip {
+            self.run_command(ui.ctx(), Command::ResetClip);
+        }
+        if let (Some(keep), Some(cloud)) = (keep_inside, self.scene.selected()) {
+            let key = cloud.key;
+            let clip = cloud.view.clip.map(|mut clip| {
+                clip.keep_inside = keep;
+                clip
+            });
+            let edit = self.scene.preview_clip(key, clip);
+            self.scene.commit_preview();
+            if let Err(error) = edit {
+                self.transient_error = Some(error);
+            }
         }
     }
 
@@ -880,72 +921,51 @@ impl CirrusApp {
         egui::CollapsingHeader::new("Transform")
             .open(open_transform)
             .show(ui, |ui| {
-                ui.add_enabled_ui(tool == Tool::Transform, |ui| {
-                    ui.small("Source units, degrees XYZ");
-                    // ponytail: Euler angles are re-derived from the quaternion each
-                    // frame, so editing one axis near Y = ±90° can jump orientation;
-                    // keep the Euler triple in UI state while a field is focused if
-                    // that matters.
-                    let mut degrees = rotation_degrees(transform.rotation);
-                    let mut pivot = transform.pivot;
-                    moved = edit_vec3(ui, "Move", &mut transform.translation, speed);
-                    turned = edit_vec3(ui, "Rotate", &mut degrees, 0.5);
-                    pivoted = edit_vec3(ui, "Pivot", &mut pivot, speed);
-                    if turned.0 {
-                        transform.rotation = rotation_from_degrees(degrees);
-                    }
-                    if pivoted.0 {
-                        transform = move_pivot(transform, pivot);
-                    }
-                    reset_transform = ui.button("Reset transform").clicked();
-                });
-                if tool != Tool::Transform {
-                    ui.small("Select the Transform tool to edit.");
+                ui.small("Source units, degrees XYZ");
+                // ponytail: Euler angles are re-derived from the quaternion each
+                // frame, so editing one axis near Y = ±90° can jump orientation;
+                // keep the Euler triple in UI state while a field is focused if
+                // that matters.
+                let mut degrees = rotation_degrees(transform.rotation);
+                let mut pivot = transform.pivot;
+                moved = edit_vec3(ui, "Move", &mut transform.translation, speed);
+                turned = edit_vec3(ui, "Rotate", &mut degrees, 0.5);
+                pivoted = edit_vec3(ui, "Pivot", &mut pivot, speed);
+                if turned.0 {
+                    transform.rotation = rotation_from_degrees(degrees);
                 }
+                if pivoted.0 {
+                    transform = move_pivot(transform, pivot);
+                }
+                reset_transform = ui.button("Reset transform").clicked();
             });
 
         let mut clip = cloud.view.clip;
         let mut clipped = (false, false);
-        let mut reset_clip = false;
         egui::CollapsingHeader::new("Clip box")
             .open(open_clip)
             .show(ui, |ui| {
-                ui.add_enabled_ui(tool == Tool::Clip, |ui| {
-                    let mut clipping = clip.is_some();
-                    let toggled = ui
-                        .checkbox(&mut clipping, "Clip (cloud-local source units)")
-                        .changed();
-                    if toggled {
-                        clip = clipping.then(|| default_clip(&cloud.metadata));
+                let mut clipping = clip.is_some();
+                let toggled = ui
+                    .checkbox(&mut clipping, "Clip (cloud-local source units)")
+                    .changed();
+                if toggled {
+                    clip = clipping.then(|| default_clip(&cloud.metadata));
+                }
+                clipped = (toggled, toggled);
+                if let Some(clip) = &mut clip {
+                    let mut min = DVec3::from_array(clip.bounds.min);
+                    let mut max = DVec3::from_array(clip.bounds.max);
+                    let low = edit_vec3(ui, "Min", &mut min, speed);
+                    let high = edit_vec3(ui, "Max", &mut max, speed);
+                    if low.0 {
+                        min = min.min(max);
                     }
-                    clipped = (toggled, toggled);
-                    if let Some(clip) = &mut clip {
-                        let mut min = DVec3::from_array(clip.bounds.min);
-                        let mut max = DVec3::from_array(clip.bounds.max);
-                        let low = edit_vec3(ui, "Min", &mut min, speed);
-                        let high = edit_vec3(ui, "Max", &mut max, speed);
-                        if low.0 {
-                            min = min.min(max);
-                        }
-                        if high.0 {
-                            max = max.max(min);
-                        }
-                        clipped = (clipped.0 || low.0 || high.0, clipped.1 || low.1 || high.1);
-                        clip.bounds = Aabb::new(min.to_array(), max.to_array());
-                        ui.horizontal(|ui| {
-                            let inside = ui.radio_value(&mut clip.keep_inside, true, "Inside");
-                            let outside = ui.radio_value(&mut clip.keep_inside, false, "Outside");
-                            if inside.changed() || outside.changed() {
-                                clipped = (true, true);
-                            }
-                        });
+                    if high.0 {
+                        max = max.max(min);
                     }
-                    reset_clip = ui
-                        .add_enabled(clip.is_some(), egui::Button::new("Reset clip"))
-                        .clicked();
-                });
-                if tool != Tool::Clip {
-                    ui.small("Select the Clip box tool to edit.");
+                    clipped = (clipped.0 || low.0 || high.0, clipped.1 || low.1 || high.1);
+                    clip.bounds = Aabb::new(min.to_array(), max.to_array());
                 }
             });
 
@@ -971,9 +991,6 @@ impl CirrusApp {
         }
         if reset_transform {
             edits = edits.and(self.scene.reset_transform(key));
-        }
-        if reset_clip {
-            edits = edits.and(self.scene.reset_clip(key));
         }
         if let Err(error) = edits {
             self.transient_error = Some(error);
