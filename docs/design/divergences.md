@@ -32,3 +32,4 @@ Column values:
 | D-012 | 02 | Icons, icon map (design-system section 5) | Eye-dome lighting toggle icon is `CIRCLE_HALF`. | EDL toggle uses `SUN`. | behaviour | | |
 | D-013 | 02 | Icons, icon map (design-system section 5) | Undo icon is `ARROW_U_UP_LEFT` and redo icon is `ARROW_U_UP_RIGHT`. | Undo uses `ARROW_COUNTER_CLOCKWISE` and redo uses `ARROW_CLOCKWISE`. | behaviour | | |
 | D-014 | 02 | Icons, icon map (design-system section 5) | Perspective icon is `CUBE`. | Perspective toggle uses `PERSPECTIVE`. | behaviour | | |
+| D-015 | release | 08 Brand (design-system section 14) | The mark is the app icon everywhere: window, taskbar, Windows .exe resource and installer. | Only the window icon is set (from the 256 px PNG). The .exe resource icon and installer icons are not embedded. | missing feature | defer | |

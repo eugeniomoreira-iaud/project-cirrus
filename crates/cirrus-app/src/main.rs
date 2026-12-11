@@ -23,6 +23,12 @@ fn main() {
     };
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("Cirrus")
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
+                    .expect("bundled icon is a valid PNG"),
+            ),
         ..Default::default()
     };
     if let Err(error) = eframe::run_native(
