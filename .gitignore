@@ -33,3 +33,4 @@ Thumbs.db
 crates/cirrus-app/tests/snapshots/*.new.png
 crates/cirrus-app/tests/snapshots/*.diff.png
 crates/cirrus-app/tests/snapshots/*.old.png
+__pycache__/
