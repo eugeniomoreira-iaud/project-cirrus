@@ -76,7 +76,7 @@ File: [05-reconciliation.md](05-reconciliation.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Divergence sweep | done | |
+| 1 | Divergence sweep | done | fd25afb |
 | 2 | Plan 02 leftovers in the menu bar, rail and options bar | pending | |
 | 3 | Boards Main, Icons and Curl | pending | |
 | 4 | Boards Workspace, Menus and Selection | pending | |
