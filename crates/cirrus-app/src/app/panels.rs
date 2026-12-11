@@ -281,22 +281,24 @@ impl CirrusApp {
     }
 
     pub(super) fn tool_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.y = theme::RAIL_GAP;
+        ui.add_space(theme::RAIL_PADDING);
         for (index, (tool, icon, name, key)) in TOOLS.into_iter().enumerate() {
             if TOOL_GROUP_STARTS.contains(&index) {
                 ui.add_space(4.0);
                 let y = ui.cursor().top();
                 let rect = ui.max_rect();
                 ui.painter().hline(
-                    rect.x_range().shrink(8.0),
+                    rect.x_range().shrink(theme::RAIL_PADDING),
                     y,
                     egui::Stroke::new(1.0_f32, theme::DIVIDER),
                 );
                 ui.add_space(5.0);
             }
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+            let (rect, response) = ui.allocate_exact_size(
+                egui::vec2(theme::TOOL_BUTTON, theme::TOOL_BUTTON),
+                egui::Sense::click(),
+            );
             let active = self.tool == tool;
             let fill = if active {
                 theme::SELECTED
@@ -305,7 +307,7 @@ impl CirrusApp {
             } else {
                 egui::Color32::TRANSPARENT
             };
-            ui.painter().rect_filled(rect, 6.0, fill);
+            ui.painter().rect_filled(rect, theme::BUTTON_RADIUS, fill);
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -317,6 +319,16 @@ impl CirrusApp {
                     theme::INK_2
                 },
             );
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+            if response.has_focus() {
+                ui.painter().rect_stroke(
+                    rect,
+                    theme::BUTTON_RADIUS,
+                    egui::Stroke::new(2.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if response.on_hover_text(format!("{name}  {key}")).clicked() {
                 self.run_command(ctx, Command::Tool(tool));
             }
@@ -340,12 +352,16 @@ impl CirrusApp {
             ui.label(icon_text(icon, theme::ICON_CHROME).color(theme::INK_2));
             ui.label(
                 egui::RichText::new(*name)
-                    .size(12.0)
+                    .size(theme::CHROME_TEXT)
                     .family(egui::FontFamily::Name(theme::SEMIBOLD.into()))
                     .color(theme::INK),
             );
             if let Some(hint) = self.tool_hint() {
-                ui.label(egui::RichText::new(hint).size(12.0).color(theme::INK_3));
+                ui.label(
+                    egui::RichText::new(hint)
+                        .size(theme::CHROME_TEXT)
+                        .color(theme::INK_3),
+                );
             }
             if self.tool == Tool::Plane {
                 ui.separator();

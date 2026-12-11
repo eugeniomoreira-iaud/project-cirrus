@@ -76,6 +76,17 @@ pub const ICON_CHROME: f32 = 16.0;
 pub const ICON_RAIL: f32 = 20.0;
 pub const ICON_EMPTY: f32 = 32.0;
 
+/// Chrome sizes in points (design-system section 4).
+pub const MENU_BAR_HEIGHT: f32 = 36.0;
+pub const OPTIONS_BAR_HEIGHT: f32 = 40.0;
+pub const OPTIONS_BAR_PADDING: i8 = 12;
+pub const RAIL_WIDTH: f32 = 48.0;
+pub const RAIL_PADDING: f32 = 8.0;
+pub const RAIL_GAP: f32 = 2.0;
+pub const TOOL_BUTTON: f32 = 32.0;
+pub const BUTTON_RADIUS: f32 = 6.0;
+pub const CHROME_TEXT: f32 = 12.0;
+
 /// Section label: 11 px semibold caps in `INK_3`.
 pub fn label_caps(text: &str) -> egui::RichText {
     egui::RichText::new(text.to_uppercase())

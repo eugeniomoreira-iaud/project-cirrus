@@ -1757,9 +1757,9 @@ impl CirrusApp {
             }
             Tool::Plane => match self.edit_tool.picks.len() {
                 3 => {
-                    "Plane: drag the tolerance to adjust, or click to start a new plane".to_owned()
+                    "Plane: drag the tolerance to adjust, or click to start a new plane (Shift adds, Alt subtracts)".to_owned()
                 }
-                n => format!("Plane: click point {} of 3", n + 1),
+                n => format!("Plane: click point {} of 3 (Shift adds, Alt subtracts)", n + 1),
             },
             Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
                 (true, _) => "Measure: no displayed point there, click again",
@@ -1887,21 +1887,19 @@ impl eframe::App for CirrusApp {
         }
 
         egui::TopBottomPanel::top("menu_bar")
-            .exact_height(36.0)
+            .exact_height(crate::theme::MENU_BAR_HEIGHT)
             .show(ctx, |ui| self.menu_bar(ui));
         egui::TopBottomPanel::top("options_bar")
-            .exact_height(40.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(crate::theme::CANVAS)
-                    .inner_margin(egui::Margin::symmetric(12, 0)),
-            )
+            .exact_height(crate::theme::OPTIONS_BAR_HEIGHT)
+            .frame(egui::Frame::NONE.fill(crate::theme::CANVAS).inner_margin(
+                egui::Margin::symmetric(crate::theme::OPTIONS_BAR_PADDING, 0),
+            ))
             .show(ctx, |ui| self.options_bar(ui));
         let status = self.status_text();
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui, &status));
         egui::SidePanel::left("tool_rail")
             .resizable(false)
-            .exact_width(48.0)
+            .exact_width(crate::theme::RAIL_WIDTH)
             .show(ctx, |ui| self.tool_rail(ctx, ui));
         egui::SidePanel::left("scene")
             .default_width(200.0)

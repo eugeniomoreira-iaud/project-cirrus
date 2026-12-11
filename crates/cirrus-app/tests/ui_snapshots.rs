@@ -41,3 +41,11 @@ fn lasso_tool() {
     h.run();
     h.snapshot("lasso_tool");
 }
+
+#[test]
+#[ignore]
+fn rail_buttons_are_labelled() {
+    use egui_kittest::kittest::Queryable;
+    let h = harness(1.0);
+    h.get_by_label("Lasso select");
+}
