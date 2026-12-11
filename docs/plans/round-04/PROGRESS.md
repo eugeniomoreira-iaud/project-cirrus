@@ -53,4 +53,4 @@ File: [03-viewport-tools.md](03-viewport-tools.md)
 | 6 | Measure label and inspect card | done | `34bc4c7` |
 | 7 | View cube and viewport context menu | done | `5588fc0` |
 | 8 | Check (no real-app captures: display unavailable; see divergences.md checklist) | done | `635067a` |
-| 9 | Checkpoint | done | |
+| 9 | Checkpoint | done | `3374e59` |
