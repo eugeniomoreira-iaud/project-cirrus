@@ -419,7 +419,7 @@ Rules:
 | Export LAS / LAZ | Clouds (N visible · change), Files (One per cloud, Merged), Format (LAS 1.4 PDRF 7 (RGB), PDRF 6) with LAZ checkbox. Classes to include (checkbox, swatch, code, name). Note: deleted layers are left out. Processing report checkbox. Folder with Choose…. Footer: size and file estimate, Cancel, "Export 4 files". |
 | Preferences | Page list left: General, Performance, Conversion, Navigation, New scene defaults, Keyboard, Diagnostics, Updates. Performance page: detected hardware line, Detail level radio group (Auto, High 2 M, Medium 1 M, Low 250 k no EDL), Point budget, GPU memory limit, CPU cache sliders, "Keep orbit smooth" checkbox. "Changes apply immediately." Buttons: Restore defaults, Done. |
 | Unsaved changes | Title "Save changes to <scene>?". Body counts the unsaved edits and says point data is never changed. Buttons: Don’t save, Cancel, Save. |
-| New class from selection | Name, Code (ASPRS standard hint), Colour swatches. Buttons: Cancel, "Create and assign". The title is "New class" and the primary reads "Create class" when the dialog opens from the class list with no pending selection. |
+| New class | Name, Code (ASPRS standard hint), Colour swatches. Buttons: Cancel, then "Create and assign" with a pending selection, or "Create class" when the dialog opens from the class list with none. The title is always "New class". |
 
 ## 11. Empty, progress and error states
 
