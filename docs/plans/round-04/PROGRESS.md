@@ -32,7 +32,7 @@ File: [02-chrome.md](02-chrome.md)
 |---|---|---|---|
 | 1 | Command registry, dispatcher and shortcuts | done | `848ff8f` |
 | 2 | Menu bar | done | `ab50e82` |
-| 3 | Tool rail and options bar | done | `SHA` |
+| 3 | Tool rail and options bar | done | `4c4cc78` |
 | 4 | Left panel and Inspector | todo | |
 | 5 | Status line, performance indicator and popovers | todo | |
 | 6 | Context menus | todo | |
