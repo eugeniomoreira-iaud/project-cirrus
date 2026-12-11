@@ -1,0 +1,401 @@
+//! The command registry: every action a menu, shortcut or button can run.
+//! `CirrusApp::run_command` is the single place that runs them.
+
+use cirrus_core::edits::FILTERS;
+use cirrus_render::ColorMode;
+use eframe::egui::{Key, KeyboardShortcut, Modifiers};
+use egui_phosphor::regular as icons;
+
+use crate::app::Tool;
+
+/// Menu index into `FILTERS`.
+pub type FilterKind = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    OpenCloud,
+    OpenOctree,
+    OpenScene,
+    SaveScene,
+    SaveSceneAs,
+    Quit,
+    Undo,
+    Redo,
+    DeleteSelection,
+    AssignLastClass,
+    AssignClass(u32),
+    NewClassFromSelection,
+    ResetTransform,
+    ResetClip,
+    InvertSelection,
+    /// Esc: cancels a measure endpoint, drops the pending selection or plane
+    /// picks, else returns to Navigate.
+    ClearSelection,
+    FitSelected,
+    FitAll,
+    ViewFront,
+    ViewSide,
+    ViewTop,
+    ToggleProjection,
+    ColorBy(ColorMode),
+    ToggleEdl,
+    NewClass,
+    RestoreAllDeleted,
+    Filter(FilterKind),
+    FiltersGuide,
+    Tool(Tool),
+    ToggleDebugMode,
+    OpenLogFolder,
+}
+
+impl Command {
+    pub fn label(self) -> String {
+        match self {
+            Self::OpenCloud => "Open cloud…".into(),
+            Self::OpenOctree => "Open .octree folder…".into(),
+            Self::OpenScene => "Open scene…".into(),
+            Self::SaveScene => "Save scene".into(),
+            Self::SaveSceneAs => "Save scene as…".into(),
+            Self::Quit => "Quit".into(),
+            Self::Undo => "Undo".into(),
+            Self::Redo => "Redo".into(),
+            Self::DeleteSelection => "Delete selection".into(),
+            Self::AssignLastClass => "Assign last class".into(),
+            Self::AssignClass(code) => format!("Assign class {code}"),
+            Self::NewClassFromSelection => "New class from selection…".into(),
+            Self::ResetTransform => "Reset transform".into(),
+            Self::ResetClip => "Reset clip box".into(),
+            Self::InvertSelection => "Invert selection".into(),
+            Self::ClearSelection => "Clear selection".into(),
+            Self::FitSelected => "Fit selected".into(),
+            Self::FitAll => "Fit all".into(),
+            Self::ViewFront => "Front view".into(),
+            Self::ViewSide => "Side view".into(),
+            Self::ViewTop => "Top view".into(),
+            Self::ToggleProjection => "Perspective / orthographic".into(),
+            Self::ColorBy(mode) => match mode {
+                ColorMode::Rgb => "RGB",
+                ColorMode::Intensity => "Intensity",
+                ColorMode::Classification => "Classification",
+                ColorMode::Elevation => "Elevation",
+                ColorMode::Uniform(_) => "Uniform",
+            }
+            .into(),
+            Self::ToggleEdl => "Eye-dome lighting".into(),
+            Self::NewClass => "New class…".into(),
+            Self::RestoreAllDeleted => "Restore all deleted".into(),
+            Self::Filter(kind) => format!("{}…", FILTERS[kind].name),
+            Self::FiltersGuide => "Filters guide…".into(),
+            Self::Tool(tool) => match tool {
+                Tool::Navigate => "Navigate",
+                Tool::Transform => "Transform",
+                Tool::Clip => "Clip box",
+                Tool::Inspect => "Inspect",
+                Tool::Measure => "Measure",
+                Tool::Lasso => "Lasso select",
+                Tool::Plane => "Plane select",
+            }
+            .into(),
+            Self::ToggleDebugMode => "Debug mode".into(),
+            Self::OpenLogFolder => "Open log folder".into(),
+        }
+    }
+
+    /// The key that runs this command. `Esc` is not here: it runs
+    /// `ClearSelection`, whose fallback ends in Navigate.
+    pub fn shortcut(self) -> Option<KeyboardShortcut> {
+        let (modifiers, key) = match self {
+            Self::OpenCloud => (Modifiers::COMMAND, Key::O),
+            Self::SaveScene => (Modifiers::COMMAND, Key::S),
+            Self::SaveSceneAs => (Modifiers::COMMAND | Modifiers::SHIFT, Key::S),
+            Self::Quit => (Modifiers::COMMAND, Key::Q),
+            Self::Undo => (Modifiers::COMMAND, Key::Z),
+            Self::Redo => (Modifiers::COMMAND, Key::Y),
+            Self::DeleteSelection => (Modifiers::NONE, Key::Delete),
+            Self::AssignLastClass => (Modifiers::NONE, Key::Enter),
+            Self::InvertSelection => (Modifiers::COMMAND, Key::I),
+            Self::FitSelected => (Modifiers::NONE, Key::F),
+            Self::FitAll => (Modifiers::SHIFT, Key::F),
+            Self::ViewFront => (Modifiers::NONE, Key::Num1),
+            Self::ViewSide => (Modifiers::NONE, Key::Num3),
+            Self::ViewTop => (Modifiers::NONE, Key::Num7),
+            Self::ToggleProjection => (Modifiers::NONE, Key::Num5),
+            Self::ToggleEdl => (Modifiers::NONE, Key::E),
+            Self::Tool(Tool::Transform) => (Modifiers::NONE, Key::T),
+            Self::Tool(Tool::Clip) => (Modifiers::NONE, Key::C),
+            Self::Tool(Tool::Inspect) => (Modifiers::NONE, Key::I),
+            Self::Tool(Tool::Measure) => (Modifiers::NONE, Key::M),
+            Self::Tool(Tool::Lasso) => (Modifiers::NONE, Key::L),
+            Self::Tool(Tool::Plane) => (Modifiers::NONE, Key::P),
+            _ => return None,
+        };
+        Some(KeyboardShortcut::new(modifiers, key))
+    }
+
+    /// The design-system spelling of the key, for menus and tooltips.
+    pub fn shortcut_text(self) -> Option<&'static str> {
+        Some(match self {
+            Self::OpenCloud => "Ctrl O",
+            Self::SaveScene => "Ctrl S",
+            Self::SaveSceneAs => "Ctrl Shift S",
+            Self::Quit => "Ctrl Q",
+            Self::Undo => "Ctrl Z",
+            Self::Redo => "Ctrl Y",
+            Self::DeleteSelection => "Del",
+            Self::AssignLastClass => "Enter",
+            Self::InvertSelection => "Ctrl I",
+            Self::ClearSelection | Self::Tool(Tool::Navigate) => "Esc",
+            Self::FitSelected => "F",
+            Self::FitAll => "Shift F",
+            Self::ViewFront => "1",
+            Self::ViewSide => "3",
+            Self::ViewTop => "7",
+            Self::ToggleProjection => "5",
+            Self::ToggleEdl => "E",
+            Self::Tool(Tool::Transform) => "T",
+            Self::Tool(Tool::Clip) => "C",
+            Self::Tool(Tool::Inspect) => "I",
+            Self::Tool(Tool::Measure) => "M",
+            Self::Tool(Tool::Lasso) => "L",
+            Self::Tool(Tool::Plane) => "P",
+            _ => return None,
+        })
+    }
+
+    pub fn icon(self) -> Option<&'static str> {
+        Some(match self {
+            Self::OpenCloud => icons::FILE,
+            Self::OpenOctree => icons::FOLDER,
+            Self::OpenScene => icons::FILE_CLOUD,
+            Self::SaveScene => icons::FLOPPY_DISK,
+            Self::SaveSceneAs => icons::FLOPPY_DISK_BACK,
+            Self::Undo => icons::ARROW_U_UP_LEFT,
+            Self::Redo => icons::ARROW_U_UP_RIGHT,
+            Self::OpenLogFolder => icons::FOLDER_OPEN,
+            Self::Tool(Tool::Navigate) => icons::HAND,
+            Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
+            Self::Tool(Tool::Clip) => icons::BOUNDING_BOX,
+            Self::Tool(Tool::Inspect) => icons::INFO,
+            Self::Tool(Tool::Measure) => icons::RULER,
+            Self::Tool(Tool::Lasso) => icons::LASSO,
+            Self::Tool(Tool::Plane) => icons::POLYGON,
+            _ => return None,
+        })
+    }
+}
+
+/// Every command with a shortcut; `handle_shortcuts` loops over it.
+pub const KEYED: &[Command] = &[
+    Command::OpenCloud,
+    Command::SaveScene,
+    Command::SaveSceneAs,
+    Command::Quit,
+    Command::Undo,
+    Command::Redo,
+    Command::DeleteSelection,
+    Command::AssignLastClass,
+    Command::InvertSelection,
+    Command::FitSelected,
+    Command::FitAll,
+    Command::ViewFront,
+    Command::ViewSide,
+    Command::ViewTop,
+    Command::ToggleProjection,
+    Command::ToggleEdl,
+    Command::Tool(Tool::Transform),
+    Command::Tool(Tool::Clip),
+    Command::Tool(Tool::Inspect),
+    Command::Tool(Tool::Measure),
+    Command::Tool(Tool::Lasso),
+    Command::Tool(Tool::Plane),
+];
+
+pub enum MenuItem {
+    Command(Command),
+    /// Assign-class entries, one per class; expands at draw time.
+    Classes,
+    /// One `ColorBy` entry per color mode; expands at draw time.
+    ColorModes,
+    /// One `Filter` entry per filter; expands at draw time.
+    Filters,
+    /// `ToggleDebugMode` and `OpenLogFolder`.
+    Diagnostics,
+    Separator,
+}
+
+pub struct Menu {
+    pub title: &'static str,
+    pub items: &'static [MenuItem],
+}
+
+use Command as C;
+use MenuItem::{Command as I, Separator as S};
+
+pub const MENUS: &[Menu] = &[
+    Menu {
+        title: "File",
+        items: &[
+            I(C::OpenCloud),
+            I(C::OpenOctree),
+            I(C::OpenScene),
+            S,
+            I(C::SaveScene),
+            I(C::SaveSceneAs),
+            S,
+            I(C::Quit),
+        ],
+    },
+    Menu {
+        title: "Edit",
+        items: &[
+            I(C::Undo),
+            I(C::Redo),
+            S,
+            I(C::InvertSelection),
+            I(C::ClearSelection),
+            I(C::DeleteSelection),
+            S,
+            I(C::AssignLastClass),
+            MenuItem::Classes,
+            I(C::NewClassFromSelection),
+            I(C::NewClass),
+            I(C::RestoreAllDeleted),
+            S,
+            I(C::ResetTransform),
+            I(C::ResetClip),
+        ],
+    },
+    Menu {
+        title: "View",
+        items: &[
+            I(C::FitSelected),
+            I(C::FitAll),
+            S,
+            I(C::ViewFront),
+            I(C::ViewSide),
+            I(C::ViewTop),
+            I(C::ToggleProjection),
+            S,
+            MenuItem::ColorModes,
+            I(C::ToggleEdl),
+        ],
+    },
+    Menu {
+        title: "Tools",
+        items: &[
+            I(C::Tool(Tool::Navigate)),
+            I(C::Tool(Tool::Transform)),
+            I(C::Tool(Tool::Clip)),
+            I(C::Tool(Tool::Inspect)),
+            I(C::Tool(Tool::Measure)),
+            I(C::Tool(Tool::Lasso)),
+            I(C::Tool(Tool::Plane)),
+        ],
+    },
+    Menu {
+        title: "Filters",
+        items: &[MenuItem::Filters],
+    },
+    Menu {
+        title: "Help",
+        items: &[I(C::FiltersGuide), S, MenuItem::Diagnostics],
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spelled(shortcut: KeyboardShortcut) -> String {
+        let mut parts = Vec::new();
+        if shortcut.modifiers.command {
+            parts.push("Ctrl");
+        }
+        if shortcut.modifiers.shift {
+            parts.push("Shift");
+        }
+        parts.push(match shortcut.logical_key {
+            Key::Delete => "Del",
+            key => key.symbol_or_name(),
+        });
+        parts.join(" ")
+    }
+
+    #[test]
+    fn shortcut_text_matches_shortcut() {
+        for &command in KEYED {
+            let shortcut = command.shortcut().unwrap();
+            assert_eq!(command.shortcut_text(), Some(spelled(shortcut).as_str()));
+        }
+        assert_eq!(Command::OpenCloud.shortcut_text(), Some("Ctrl O"));
+        assert_eq!(Command::SaveSceneAs.shortcut_text(), Some("Ctrl Shift S"));
+        assert_eq!(Command::FitAll.shortcut_text(), Some("Shift F"));
+        assert_eq!(Command::DeleteSelection.shortcut_text(), Some("Del"));
+        assert_eq!(Command::Tool(Tool::Navigate).shortcut(), None);
+    }
+
+    #[test]
+    fn shortcuts_are_unique() {
+        for (index, a) in KEYED.iter().enumerate() {
+            for b in &KEYED[index + 1..] {
+                assert_ne!(a.shortcut(), b.shortcut(), "{a:?} and {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_in_one_menu() {
+        // AssignClass, ColorBy and Filter come from the dynamic entries, and
+        // ToggleDebugMode and OpenLogFolder from Diagnostics.
+        let all = [
+            C::OpenCloud,
+            C::OpenOctree,
+            C::OpenScene,
+            C::SaveScene,
+            C::SaveSceneAs,
+            C::Quit,
+            C::Undo,
+            C::Redo,
+            C::DeleteSelection,
+            C::AssignLastClass,
+            C::NewClassFromSelection,
+            C::ResetTransform,
+            C::ResetClip,
+            C::InvertSelection,
+            C::ClearSelection,
+            C::FitSelected,
+            C::FitAll,
+            C::ViewFront,
+            C::ViewSide,
+            C::ViewTop,
+            C::ToggleProjection,
+            C::ToggleEdl,
+            C::NewClass,
+            C::RestoreAllDeleted,
+            C::FiltersGuide,
+            C::Tool(Tool::Navigate),
+            C::Tool(Tool::Transform),
+            C::Tool(Tool::Clip),
+            C::Tool(Tool::Inspect),
+            C::Tool(Tool::Measure),
+            C::Tool(Tool::Lasso),
+            C::Tool(Tool::Plane),
+        ];
+        let listed: Vec<Command> = MENUS
+            .iter()
+            .flat_map(|menu| menu.items)
+            .filter_map(|item| match item {
+                MenuItem::Command(command) => Some(*command),
+                _ => None,
+            })
+            .collect();
+        for command in all {
+            assert_eq!(
+                listed.iter().filter(|c| **c == command).count(),
+                1,
+                "{command:?}"
+            );
+        }
+        assert_eq!(listed.len(), all.len());
+    }
+}

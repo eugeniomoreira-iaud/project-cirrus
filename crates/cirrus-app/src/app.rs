@@ -11,6 +11,7 @@ use cirrus_render::{
 };
 use eframe::egui;
 
+use crate::commands::Command;
 use crate::dev_log::DevLog;
 use crate::edits::{EditEvent, EditJobs};
 use crate::gpu_memory::{self, GpuMemory};
@@ -19,7 +20,10 @@ use crate::open_jobs::{
     ShutdownReport,
 };
 use crate::performance::{Choice, Performance, Tier};
-use crate::scene::{clip_edges, into_cloud_state, pivot_world, rebuild_source, Scene};
+use crate::scene::{
+    clip_edges, color_availability, color_supported, into_cloud_state, pivot_world, rebuild_source,
+    Scene,
+};
 use crate::scene_file::{
     edl_settings, open_from, restore_cloud, save_to, scene_from_file, snapshot, CloudDto,
     SceneFileV1,
@@ -86,7 +90,7 @@ struct SceneSave {
 
 /// What a left click in the viewport does and which property section opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tool {
+pub enum Tool {
     Navigate,
     Transform,
     Clip,
@@ -1194,6 +1198,151 @@ impl CirrusApp {
         }
     }
 
+    /// Why `command` cannot run now; the reason shows on a greyed item.
+    pub(crate) fn command_state(&self, command: Command) -> Result<(), &'static str> {
+        const BUSY: &str = "Wait for the scene save or open to finish";
+        const NO_CLOUD: &str = "Select a cloud first";
+        let cloud = self.scene.selected();
+        match command {
+            Command::OpenCloud
+            | Command::OpenOctree
+            | Command::OpenScene
+            | Command::SaveScene
+            | Command::SaveSceneAs
+            | Command::Quit
+                if self.scene_busy() =>
+            {
+                Err(BUSY)
+            }
+            Command::DeleteSelection
+            | Command::AssignLastClass
+            | Command::AssignClass(_)
+            | Command::NewClassFromSelection
+                if self.scene.selection.is_none() =>
+            {
+                Err("Select points first")
+            }
+            Command::ResetTransform
+            | Command::InvertSelection
+            | Command::FitSelected
+            | Command::ColorBy(_)
+            | Command::Filter(_)
+                if cloud.is_none() =>
+            {
+                Err(NO_CLOUD)
+            }
+            Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
+                Err("No clip box to reset")
+            }
+            Command::FitAll if self.scene.clouds.is_empty() => Err("Open a cloud first"),
+            Command::ColorBy(mode) => {
+                let a = color_availability(&cloud.expect("checked").metadata.attributes);
+                if color_supported(mode, a.rgb, a.intensity, a.classification) {
+                    Ok(())
+                } else {
+                    Err("This cloud has no data for that color mode")
+                }
+            }
+            Command::RestoreAllDeleted if self.scene.edits.deletions().is_empty() => {
+                Err("Nothing deleted")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The one place commands run, from menus, shortcuts and buttons alike.
+    pub(crate) fn run_command(&mut self, ctx: &egui::Context, command: Command) {
+        if self.command_state(command).is_err() {
+            return;
+        }
+        let key = self.scene.selected_cloud;
+        let mut edit = Ok(());
+        match command {
+            Command::OpenCloud => self.start_picker(ctx, DialogKind::File),
+            Command::OpenOctree => self.start_picker(ctx, DialogKind::Directory),
+            Command::OpenScene => self.proceed(ctx, Proceed::OpenScene, None),
+            Command::SaveScene => self.save_scene(ctx, false),
+            Command::SaveSceneAs => self.save_scene(ctx, true),
+            Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Command::Undo => self.undo(),
+            Command::Redo => self.redo(),
+            Command::DeleteSelection => self.commit_pending(None),
+            Command::AssignLastClass => {
+                // A scene replace or a class removal can leave it without an entry.
+                let class = self.edit_tool.last_class.filter(|class| {
+                    self.scene
+                        .classes
+                        .entries()
+                        .any(|entry| entry.index == *class)
+                });
+                match class {
+                    Some(class) => self.commit_pending(Some(class)),
+                    None => {
+                        self.edit_tool.message =
+                            Some("Assign a class once to use Enter.".to_owned())
+                    }
+                }
+            }
+            Command::AssignClass(class) => self.commit_pending(Some(class)),
+            Command::NewClassFromSelection => self.open_class_form(true),
+            Command::NewClass => self.open_class_form(false),
+            Command::ResetTransform => edit = self.scene.reset_transform(key.expect("checked")),
+            Command::ResetClip => edit = self.scene.reset_clip(key.expect("checked")),
+            Command::InvertSelection => self.select(cirrus_core::edits::SelectOp::Invert, false),
+            Command::ClearSelection => {
+                if self.measure.pending.is_some() {
+                    self.measure.cancel();
+                    self.measure_missed = false;
+                } else if self.scene.selection.is_some() {
+                    self.clear_pending();
+                } else if self.tool == Tool::Plane && !self.edit_tool.picks.is_empty() {
+                    self.edit_tool.picks.clear();
+                    self.edit_tool.message = None;
+                } else {
+                    self.set_tool(Tool::Navigate);
+                }
+            }
+            Command::FitSelected => self.scene.fit_selected(self.viewport),
+            Command::FitAll => self.scene.fit_all(self.viewport),
+            Command::ViewFront => self.scene.front(),
+            Command::ViewSide => self.scene.side(),
+            Command::ViewTop => self.scene.top(),
+            Command::ToggleProjection => {
+                panels::toggle_projection(&mut self.scene.camera.projection)
+            }
+            Command::ColorBy(mode) => edit = self.scene.set_color_mode(mode),
+            Command::ToggleEdl => self.edl.enabled = !self.edl.enabled,
+            Command::RestoreAllDeleted => {
+                let layers: Vec<u64> = self
+                    .scene
+                    .edits
+                    .deletions()
+                    .into_iter()
+                    .map(|(layer, ..)| layer)
+                    .collect();
+                self.restore(&layers);
+            }
+            Command::Filter(kind) => self.filter_dialog.open(kind),
+            Command::FiltersGuide => self.filter_dialog.help = true,
+            Command::Tool(tool) => self.set_tool(tool),
+            Command::ToggleDebugMode => {
+                let on = self.dev_log.is_none();
+                self.set_debug_mode(on);
+                if on {
+                    self.log_startup();
+                }
+            }
+            Command::OpenLogFolder => {
+                if let Err(error) = crate::dev_log::open_log_dir() {
+                    self.transient_error = Some(format!("Open log folder failed: {error}"));
+                }
+            }
+        }
+        if let Err(error) = edit {
+            self.transient_error = Some(error);
+        }
+    }
+
     fn scene_busy(&self) -> bool {
         self.scene_save.is_some()
             || self.scene_load.is_some()
@@ -1722,7 +1871,6 @@ impl eframe::App for CirrusApp {
         let escape_idle = !egui::Popup::is_any_open(ctx)
             && self.scene.preview.is_none()
             && self.unsaved_prompt.is_none();
-        let measuring = self.measure.pending.is_some();
         if keyboard_free {
             self.handle_shortcuts(ctx);
         }
@@ -1751,17 +1899,7 @@ impl eframe::App for CirrusApp {
         self.filter_dialogs(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
-            if measuring {
-                self.measure.cancel();
-                self.measure_missed = false;
-            } else if self.scene.selection.is_some() {
-                self.clear_pending();
-            } else if self.tool == Tool::Plane && !self.edit_tool.picks.is_empty() {
-                self.edit_tool.picks.clear();
-                self.edit_tool.message = None;
-            } else {
-                self.set_tool(Tool::Navigate);
-            }
+            self.run_command(ctx, Command::ClearSelection);
         }
 
         let dropped = ctx.input(|input| {
@@ -2113,6 +2251,7 @@ mod tests {
     use cirrus_core::format::layout::RecordLayout;
     use cirrus_core::format::metadata::{Attribute, AttributeType};
     use cirrus_render::ColorMode;
+    use eframe::egui;
 
     use super::{
         format_points, loaded_scene_choice, op_for, request_for_path, still_awaiting_first_draw,
@@ -2245,5 +2384,68 @@ mod tests {
         // The decoder ignores other casings and types, so the picker must too.
         assert!(!with("Classification", AttributeType::Uint8));
         assert!(!with("classification", AttributeType::Float));
+    }
+
+    fn app_harness() -> egui_kittest::Harness<'static, super::CirrusApp> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1440.0, 900.0))
+            .build_eframe(|cc| super::CirrusApp::new(cc));
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn disabled_commands_do_not_run() {
+        use crate::commands::Command;
+        let mut harness = app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        assert_eq!(
+            app.command_state(Command::DeleteSelection),
+            Err("Select points first")
+        );
+        let before = app.scene.history.undo_len();
+        app.run_command(&ctx, Command::DeleteSelection);
+        assert_eq!(app.scene.history.undo_len(), before);
+    }
+
+    #[test]
+    fn scene_commands_wait_for_busy_scene() {
+        use crate::commands::Command;
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.scene_save = Some(super::SceneSave {
+            job: crate::open_jobs::FileJob::spawn(|| {}, || Ok(())).unwrap(),
+            path: PathBuf::new(),
+            revision: 0,
+            epoch: 0,
+            started: std::time::Instant::now(),
+        });
+        for command in [
+            Command::SaveScene,
+            Command::OpenScene,
+            Command::OpenCloud,
+            Command::Quit,
+        ] {
+            assert_eq!(
+                app.command_state(command),
+                Err("Wait for the scene save or open to finish")
+            );
+        }
+    }
+
+    #[test]
+    fn letter_shortcuts_skip_focused_text() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = app_harness();
+        harness.state_mut().open_class_form(false);
+        harness.run();
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .focus();
+        harness.run();
+        harness.key_press(egui::Key::L);
+        harness.run();
+        assert_eq!(harness.state().tool, super::Tool::Navigate);
     }
 }

@@ -50,6 +50,11 @@ impl UndoStack {
         }
     }
 
+    #[cfg(test)]
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
     pub fn undo(&mut self) -> Option<EditCommand> {
         let command = self.undo.pop()?;
         self.redo.push(command.clone());

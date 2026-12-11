@@ -30,7 +30,7 @@ File: [02-chrome.md](02-chrome.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Command registry, dispatcher and shortcuts | todo | |
+| 1 | Command registry, dispatcher and shortcuts | done | `SHORTSHA` |
 | 2 | Menu bar | todo | |
 | 3 | Tool rail and options bar | todo | |
 | 4 | Left panel and Inspector | todo | |

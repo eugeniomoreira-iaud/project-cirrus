@@ -458,7 +458,7 @@ impl CirrusApp {
 
     /// Restores edits; a pending selection restarts because the eligible
     /// points changed.
-    fn restore(&mut self, layers: &[u64]) {
+    pub(super) fn restore(&mut self, layers: &[u64]) {
         for layer in layers {
             self.scene.restore_edit(*layer);
         }

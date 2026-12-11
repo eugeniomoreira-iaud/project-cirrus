@@ -126,3 +126,39 @@ fn icon_buttons_have_tooltips() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+fn keyboard_map_is_bound_or_logged() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let design = fs::read_to_string(root.join("docs/design/design-system.md")).unwrap();
+    let section = design
+        .split("## 13.")
+        .nth(1)
+        .and_then(|rest| rest.split("## 14.").next())
+        .unwrap();
+    let commands = fs::read_to_string(root.join("crates/cirrus-app/src/commands.rs")).unwrap();
+    let log = fs::read_to_string(root.join("docs/design/divergences.md")).unwrap();
+    let rows: Vec<Vec<&str>> = log
+        .lines()
+        .filter(|line| line.starts_with("| D-"))
+        .map(|line| line.split('|').map(str::trim).collect())
+        .collect();
+    let mut keys = Vec::new();
+    for line in section.lines().filter(|line| line.starts_with("| ")) {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        match cells[1] {
+            "Command" => {}
+            "Front / side / top" => keys.extend(["1", "3", "7"]),
+            _ => keys.push(cells[2]),
+        }
+    }
+    assert!(keys.len() > 20, "keyboard table not parsed: {keys:?}");
+    for key in keys {
+        let bound = commands.contains(&format!("\"{key}\""));
+        let logged = rows.iter().any(|row| {
+            // Columns: "", ID, Plan, Board, Says, Does, Cause, Decision, Commit.
+            row[4].contains(&format!("`{key}`")) && matches!(row[7], "defer" | "won't fix")
+        });
+        assert!(bound || logged, "{key} is neither bound nor logged");
+    }
+}

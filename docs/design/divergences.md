@@ -21,12 +21,12 @@ Column values:
 | D-001 | 02 | Workspace, menu bar (design-system section 6 and 7) | Menu bar 36 high with File, Edit, Select, View, Classes, Filters, Tools, Help, scene name and unsaved dot, and the Search commands button. | No menu bar. A title bar holds icon buttons for open, save, undo and redo. | missing feature | defer | |
 | D-002 | 02 | Workspace, options bar (design-system section 6 and 9) | Options bar 40 high under the menu bar shows the active tool's settings and hints. | No options bar. Tool settings are in the Properties panel sections. | missing feature | defer | |
 | D-003 | 02 | Menus, command palette (design-system section 7) | Ctrl K opens a command palette that finds any command, with recent commands. | No command palette. | missing feature | defer | |
-| D-004 | 03 | Icons, keyboard map (design-system section 13) | Shortcuts T (Transform), C (Clip box), I (Inspect) and R (Register) select tools. | Not bound. Tools are chosen from the rail. | missing feature | defer | |
-| D-005 | 02 | Icons, keyboard map (design-system section 13) | Ctrl K opens the command palette. | Not bound. | missing feature | defer | |
+| D-004 | 02 | Icons, keyboard map (design-system section 13) | `T` (Transform), `C` (Clip box) and `I` (Inspect) select tools. | Not bound. Tools are chosen from the rail. | missing feature | fix app | |
+| D-005 | 02 | Icons, keyboard map (design-system section 13) | `Ctrl K` opens the command palette. | Not bound. | missing feature | defer | |
 | D-006 | 03 | Colour tokens, Viewport (design-system section 2) | Viewport background is `VIEWPORT` #20252B. | The renderer clears to rgb 0.015, 0.02, 0.03 (`cirrus-render` `gpu.rs`), near black, not taken from the app's tokens. | behaviour | defer | |
 | D-007 | 03 | Colour tokens, Viewport (design-system section 2 and 9) | Pending selection points are drawn in `PENDING` #FB923C. | The pending-selection highlight colour is hard-coded in `points.wgsl`, not taken from the app's tokens. | behaviour | defer | |
 | D-008 | 04 | Dialogs, Preferences (design-system section 10) | A Preferences dialog with pages General, Performance, Conversion, Navigation, New scene defaults, Keyboard, Diagnostics, Updates. | No preferences dialog. Settings live in the Properties panel. | missing feature | defer | |
-| D-009 | 04 | Icons, keyboard map (design-system section 13) | Ctrl E opens the Export LAS/LAZ dialog and Ctrl , opens Preferences. | Not bound. | missing feature | defer | |
+| D-009 | 04 | Icons, keyboard map (design-system section 13) | `Ctrl E` opens the Export LAS/LAZ dialog and `Ctrl ,` opens Preferences. | Not bound. | missing feature | defer | |
 | D-010 | 02 | Icons, icon map (design-system section 5) | Navigate tool icon is `GLOBE`. | Navigate tool uses `HAND`. | behaviour | revise design | b116794 |
 | D-011 | 02 | Icons, icon map (design-system section 5) | Inspect tool icon is `INFO`. | Inspect tool uses `CROSSHAIR`. | behaviour | fix app | 15c18ac |
 | D-012 | 02 | Icons, icon map (design-system section 5) | Eye-dome lighting toggle icon is `CIRCLE_HALF`. | EDL toggle uses `SUN`. | behaviour | fix app | 15c18ac |
@@ -45,6 +45,7 @@ Column values:
 | D-025 | 02 | Status indicators (design-system section 12 and 1) | Compact status line: message, Activity button, performance indicator with points, fps and a health badge. Debug mode and log folder live in Help > Diagnostics. | The status line shows a Debug mode toggle, a log folder button and the long readout "0 / 2.0 M pts, CPU 0 / 78640 MiB, GPU 0 / 131067 MiB". No Activity button, no health badge. | missing feature | defer | |
 | D-026 | 02 | Layout regions, panels (design-system section 3 and 6) | Panel headings are label caps (Inter SemiBold 11, uppercase). | The Scene panel heading is "Scene" in 14 SemiBold sentence case, while "CLASSES" is label caps. | behaviour | fix app | 15c18ac |
 | D-027 | 05 | Type (design-system section 3) | "Fonts are SIL OFL 1.1." | Roboto Slab is Apache License 2.0, as shipped (`LICENSE-RobotoSlab.txt`). The spec and plan 01 wording is corrected; this file still carries the old sentence. | design error | revise design | b116794 |
+| D-028 | 02 | Icons, keyboard map (design-system section 13) | `R` selects the Register tool. | Not bound. The app has no Register feature. | missing feature | defer | |
 
 ## Owner real-app checklist
 

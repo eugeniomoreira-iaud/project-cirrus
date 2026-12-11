@@ -11,6 +11,7 @@ use super::{
     format_points, render_counters, CirrusApp, DialogKind, EdlSettings, Proceed, Tool,
     UnsavedChoice,
 };
+use crate::commands::{Command, KEYED};
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
@@ -90,71 +91,18 @@ impl CirrusApp {
                 input.modifiers.matches_exact(modifiers) && input.consume_key(modifiers, key)
             })
         };
-        if pressed(Modifiers::COMMAND, Key::O) {
-            self.start_picker(ctx, DialogKind::File);
-        }
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
-            self.save_scene(ctx, true);
-        } else if pressed(Modifiers::COMMAND, Key::S) {
-            self.save_scene(ctx, false);
-        }
-        let shift_redo = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-        if pressed(Modifiers::COMMAND, Key::Z) {
-            self.undo();
-        }
-        if shift_redo || pressed(Modifiers::COMMAND, Key::Y) {
-            self.redo();
-        }
-        if pressed(Modifiers::SHIFT, Key::F) {
-            self.scene.fit_all(self.viewport);
-        } else if pressed(Modifiers::NONE, Key::F) {
-            self.scene.fit_selected(self.viewport);
-        }
-        if pressed(Modifiers::NONE, Key::Num1) {
-            self.scene.front();
-        }
-        if pressed(Modifiers::NONE, Key::Num3) {
-            self.scene.side();
-        }
-        if pressed(Modifiers::NONE, Key::Num7) {
-            self.scene.top();
-        }
-        if pressed(Modifiers::NONE, Key::Num5) {
-            toggle_projection(&mut self.scene.camera.projection);
-        }
-        if pressed(Modifiers::NONE, Key::E) {
-            self.edl.enabled = !self.edl.enabled;
-        }
-        if pressed(Modifiers::NONE, Key::M) {
-            self.set_tool(Tool::Measure);
-        }
-        if pressed(Modifiers::NONE, Key::L) {
-            self.set_tool(Tool::Lasso);
-        }
-        if pressed(Modifiers::NONE, Key::P) {
-            self.set_tool(Tool::Plane);
-        }
-        if pressed(Modifiers::COMMAND, Key::I) {
-            self.select(cirrus_core::edits::SelectOp::Invert, false);
-        }
-        let delete = pressed(Modifiers::NONE, Key::Delete);
-        if (delete || pressed(Modifiers::NONE, Key::Backspace)) && self.scene.selection.is_some() {
-            self.commit_pending(None);
-        }
-        if pressed(Modifiers::NONE, Key::Enter) && self.scene.selection.is_some() {
-            // A scene replace or a class removal can leave it without an entry.
-            let class = self.edit_tool.last_class.filter(|class| {
-                self.scene
-                    .classes
-                    .entries()
-                    .any(|entry| entry.index == *class)
-            });
-            match class {
-                Some(class) => self.commit_pending(Some(class)),
-                None => {
-                    self.edit_tool.message = Some("Assign a class once to use Enter.".to_owned())
+        for &command in KEYED {
+            if let Some(shortcut) = command.shortcut() {
+                if pressed(shortcut.modifiers, shortcut.logical_key) {
+                    self.run_command(ctx, command);
                 }
             }
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
+            self.run_command(ctx, Command::Redo);
+        }
+        if pressed(Modifiers::NONE, Key::Backspace) {
+            self.run_command(ctx, Command::DeleteSelection);
         }
     }
 
@@ -1020,7 +968,7 @@ fn icon_button(ui: &mut egui::Ui, enabled: bool, icon: &str, hint: &str) -> egui
     .on_disabled_hover_text(hint)
 }
 
-fn toggle_projection(projection: &mut Projection) {
+pub(super) fn toggle_projection(projection: &mut Projection) {
     *projection = match projection {
         Projection::Perspective => Projection::Orthographic,
         Projection::Orthographic => Projection::Perspective,
