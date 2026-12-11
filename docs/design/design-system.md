@@ -35,6 +35,8 @@ Control homes: render settings (colour mode, point size, EDL) in the Display pop
 
 Board: Icons (Colour tokens, Colour roles).
 
+Boards were revised to these tokens (D-018).
+
 - Every colour in chrome comes from the tables below. No colour literal outside `theme.rs` (allow-list in plan 01 task 3).
 - Text tokens on white reach 4.5:1. `MUTED` and lighter are for borders, icons and disabled text only.
 - Selection orange (`PENDING`) and accent blue (`ACCENT`) differ in lightness as well as hue, so they stay distinct for colour-blind users and on RGB scans.
@@ -118,7 +120,7 @@ Rules:
 - Inter Regular and Inter SemiBold carry all UI text. JetBrains Mono Regular carries numbers and coordinates. Roboto Slab Bold carries the wordmark only.
 - egui has no weight axis. Each weight is its own named font family. No other weights are bundled (the boards use weight 500 in places; render it as Regular).
 - Dense UI stays in Inter so 12 px labels remain legible. The slab is for identity only.
-- Fonts are SIL OFL 1.1. Each font file ships with its `OFL.txt`.
+- Inter and JetBrains Mono: SIL OFL 1.1. Roboto Slab: Apache License 2.0. Inter is bundled with its private-use character mappings removed so the Phosphor icon font is not shadowed.
 - Key caps (`kbd`): JetBrains Mono 10, 1 px `LINE` border, radius 4, `SURFACE` fill, `INK_3` text, padding 1 px 5 px.
 
 ## 4. Spacing, radius, elevation and chrome sizes
@@ -178,7 +180,7 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 
 | Design glyph id | Label | Phosphor constant | Shortcut | Note |
 |---|---|---|---|---|
-| `nav` | Navigate | `egui_phosphor::regular::GLOBE` | Esc | Board glyph is a globe. |
+| `nav` | Navigate | `egui_phosphor::regular::HAND` | Esc | Board glyph revised to a hand. |
 | `lasso` | Lasso | `egui_phosphor::regular::LASSO` | L | |
 | `plane` | Plane | `egui_phosphor::regular::POLYGON` | P | Board glyph is a slab (parallelogram with two posts); POLYGON is the closest. |
 | `move` | Transform | `egui_phosphor::regular::ARROWS_OUT_CARDINAL` | T | |
@@ -192,7 +194,7 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 | Design glyph id | Label | Phosphor constant | Shortcut | Note |
 |---|---|---|---|---|
 | `fit` | Fit | `egui_phosphor::regular::CORNERS_OUT` | F | |
-| `cube` | Perspective | `egui_phosphor::regular::CUBE` | 5 toggles | Board glyph is a cube. |
+| `cube` | Perspective | `egui_phosphor::regular::PERSPECTIVE` | 5 toggles | Board glyph revised. |
 | `ortho` | Orthographic | `egui_phosphor::regular::SQUARE` | 5 toggles | |
 | `edl` | Eye-dome light | `egui_phosphor::regular::CIRCLE_HALF` | E | Board glyph is a circle with shading lines on one side. |
 | `palette` | Color by | `egui_phosphor::regular::PALETTE` | | |
@@ -256,6 +258,7 @@ Rules:
 
 - A menu item shows an icon only where the same icon appears on the tool rail or a bar.
 - 12 px inline icons on the Icons board are not adopted. The app uses 16 and 20 only.
+- Collapsing headers and combo boxes keep egui's built-in triangle markers; Phosphor carets are used only in custom controls.
 
 ## 6. Layout regions
 
@@ -440,7 +443,7 @@ Rules: each state says what is happening, what it costs, and what to do next. Lo
 
 Board: Icons (Performance indicator, Status never colour alone), Tools (Compact status line).
 
-The performance indicator sits after the point count in the status line. Shape, colour and word change together. Click opens Preferences > Performance (the Performance popover in the status line shows the live numbers).
+The performance indicator sits after the point count in the status line. Shape, colour and word change together. Click opens the Performance popover in the status line, which shows the live numbers and has an "Open Preferences" link to Preferences > Performance.
 
 | State | Shape | Token | When |
 |---|---|---|---|
@@ -494,7 +497,7 @@ Rules:
 - Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Scene panel Ctrl 1, Inspector Ctrl 2, Full screen F11, Show only selected Alt click.
 - Modifier keys while selecting: Shift adds, Alt subtracts.
 - Esc cancels the current tool operation, clears the pending selection and returns to Navigate. The boards do not define the order when several apply; open item for the owner.
-- Every shortcut in this table must be bound in the app. A conformance test checks it.
+- Every shortcut in this table is bound in the app, or listed as an open divergence. A conformance test checks it.
 
 ## 14. Brand
 
@@ -571,7 +574,7 @@ Notes:
 
 ### Mark in the app
 
-- Window and taskbar icon uses the 48 px cut; title bar and menu bar use the 16 px cut.
+- Window and taskbar icon is the 32 px cut drawn at 256 px (the OS shows window icons at 16 to 32 px); the .ico carries each size's own cut. Title bar and menu bar use the 16 px cut.
 - Assets live in `docs/design/brand/`: SVG at 512, 128, 64, 48, 32, 24, 16, plus PNG and ICO.
 
 ## 15. Registration (out of scope this round)
