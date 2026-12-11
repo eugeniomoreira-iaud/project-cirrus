@@ -174,12 +174,26 @@ impl CirrusApp {
 }
 
 impl CirrusApp {
+    /// Opens the Open dialog, empty if nothing is queued, to reach the conversion settings.
+    #[allow(dead_code)] // The error toast's action calls it (plan 04 task 5).
+    pub(super) fn open_conversion_settings(&mut self) {
+        self.open_dialog.get_or_insert_with(Default::default);
+    }
+
     /// Lists the queued sources and the conversion settings before opening them.
     pub(super) fn open_dialog_ui(&mut self, ctx: &egui::Context) {
         let Some(dialog) = &self.open_dialog else {
             return;
         };
-        let label = open_label(dialog.sources.len());
+        let label = match dialog.sources.len() {
+            0 => "Open clouds".to_owned(),
+            count => open_label(count),
+        };
+        let primary_state = if dialog.sources.is_empty() {
+            Err("Add a file to open")
+        } else {
+            Ok(())
+        };
         let manager = &mut self.open_manager;
         let choice = modal(
             ctx,
@@ -192,7 +206,7 @@ impl CirrusApp {
                 secondary: &[],
                 cancel: true,
                 primary: &label,
-                primary_state: Ok(()),
+                primary_state,
             },
             |ui| {
                 egui::ScrollArea::vertical()
@@ -224,6 +238,7 @@ impl CirrusApp {
                 egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
                     let gib = 1024_u64 * 1024 * 1024;
                     let mut memory_gib = manager.conversion_memory_budget / gib;
+                    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
                     let mut edited = false;
                     egui::Grid::new("open_advanced")
                         .num_columns(2)
@@ -238,7 +253,7 @@ impl CirrusApp {
                                 if memory.changed() {
                                     manager.conversion_memory_budget = memory_gib * gib;
                                 }
-                                edited |= memory.lost_focus();
+                                edited |= enter && memory.lost_focus();
                             });
                             ui.end_row();
                             ui.label("Threads");
@@ -247,7 +262,7 @@ impl CirrusApp {
                                     egui::DragValue::new(&mut manager.conversion_threads)
                                         .range(1..=256),
                                 );
-                                edited |= threads.lost_focus();
+                                edited |= enter && threads.lost_focus();
                             });
                         });
                     // Enter that commits a typed value must not also open the clouds.
@@ -383,6 +398,22 @@ mod tests {
         harness.step();
         assert!(harness.state().open_dialog.is_none());
         assert_eq!(harness.state().open_manager.submitted(), 2);
+    }
+
+    #[test]
+    fn empty_open_dialog_has_no_primary() {
+        use egui_kittest::kittest::NodeT;
+        let mut harness = app_harness();
+        harness.state_mut().open_conversion_settings();
+        harness.run();
+        // The title and the primary share their text; only the button is disabled.
+        assert!(harness
+            .get_all_by_label("Open clouds")
+            .any(|node| node.accesskit_node().is_disabled()));
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(harness.state().open_dialog.is_some());
+        assert_eq!(harness.state().open_manager.submitted(), 0);
     }
 
     #[test]

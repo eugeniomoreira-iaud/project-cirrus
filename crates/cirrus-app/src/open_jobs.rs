@@ -1334,7 +1334,7 @@ fn classify_core(
             OpenErrorKind::MemoryAdmission,
             true,
             format!(
-                "Not enough conversion memory to convert {} into {}: {error}. Open it again and raise Memory limit under Advanced",
+                "Not enough conversion memory to convert {} into {}: {error}. Raise Memory limit under Advanced in the Open dialog, then retry.",
                 input.display(),
                 output.display()
             ),
