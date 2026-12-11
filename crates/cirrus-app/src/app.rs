@@ -2474,5 +2474,28 @@ mod tests {
         let rect = harness.get_by_label_contains("nnnn").rect();
         assert!(rect.width() <= 360.0, "title is {} wide", rect.width());
         assert!(rect.width() > 100.0);
+        // The painted text, not the allocated box, must be cut with an ellipsis.
+        let painted: Vec<String> = harness
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(
+                    text.galley
+                        .rows
+                        .iter()
+                        .map(|row| row.text())
+                        .collect::<String>(),
+                ),
+                _ => None,
+            })
+            .filter(|text| text.starts_with("nnnn"))
+            .collect();
+        assert_eq!(painted.len(), 1);
+        assert!(
+            painted[0].ends_with('…') && painted[0].len() < 60,
+            "{}",
+            painted[0]
+        );
     }
 }
