@@ -325,7 +325,7 @@ impl CirrusApp {
                 ui.painter().rect_stroke(
                     rect,
                     theme::BUTTON_RADIUS,
-                    egui::Stroke::new(2.0, theme::ACCENT),
+                    egui::Stroke::new(2.0_f32, theme::ACCENT),
                     egui::StrokeKind::Inside,
                 );
             }
