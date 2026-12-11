@@ -11,7 +11,7 @@ How rows are used (round 04 spec, section 5):
 
 Column values:
 
-- Plan: the plan that owns the row (02 chrome, 03 viewport and tools, 04 dialogs and states, release for release and packaging work outside round 04).
+- Plan: the plan that owns the row (02 chrome, 03 viewport and tools, 04 dialogs and states, 05 reconciliation, release for release and packaging work outside round 04).
 - Cause: `egui` (the toolkit cannot draw it), `behaviour` (it breaks existing behaviour), `performance` (it costs frame time), `data` (the data cannot support it), `design error` (the design contradicts itself or asks for the impossible), `missing feature` (the app lacks the feature).
 - Decision: `fix app`, `revise design`, `defer`, `won't fix`, or empty until the owner decides.
 - Commit: short SHA of the commit that closed the row. Empty while open.
