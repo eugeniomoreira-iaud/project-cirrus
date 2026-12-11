@@ -19,9 +19,9 @@ use crate::scene::{
 
 const TOOLS: [(Tool, &str, &str); 7] = [
     (
-        Tool::Select,
-        icons::CURSOR,
-        "Select: navigate the view (Esc)",
+        Tool::Navigate,
+        icons::HAND,
+        "Navigate: orbit, pan and zoom (Esc)",
     ),
     (
         Tool::Transform,
@@ -46,12 +46,12 @@ const TOOLS: [(Tool, &str, &str); 7] = [
     (
         Tool::Lasso,
         icons::LASSO,
-        "Lasso: drag around points to assign a class or delete them",
+        "Lasso: drag around points to select them (L)",
     ),
     (
         Tool::Plane,
         icons::POLYGON,
-        "Plane: click three points to select a slab",
+        "Plane: click three points to select a slab (P)",
     ),
 ];
 
@@ -99,7 +99,7 @@ impl CirrusApp {
         }
         let shift_redo = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         if pressed(Modifiers::COMMAND, Key::Z) {
-            self.scene.undo();
+            self.undo();
         }
         if shift_redo || pressed(Modifiers::COMMAND, Key::Y) {
             self.scene.redo();
@@ -126,6 +126,27 @@ impl CirrusApp {
         }
         if pressed(Modifiers::NONE, Key::M) {
             self.set_tool(Tool::Measure);
+        }
+        if pressed(Modifiers::NONE, Key::L) {
+            self.set_tool(Tool::Lasso);
+        }
+        if pressed(Modifiers::NONE, Key::P) {
+            self.set_tool(Tool::Plane);
+        }
+        if pressed(Modifiers::COMMAND, Key::I) {
+            self.select(cirrus_core::edits::SelectOp::Invert, false);
+        }
+        let delete = pressed(Modifiers::NONE, Key::Delete);
+        if (delete || pressed(Modifiers::NONE, Key::Backspace)) && self.scene.selection.is_some() {
+            self.commit_pending(None);
+        }
+        if pressed(Modifiers::NONE, Key::Enter) && self.scene.selection.is_some() {
+            match self.edit_tool.last_class {
+                Some(class) => self.commit_pending(Some(class)),
+                None => {
+                    self.edit_tool.message = Some("Assign a class once to use Enter.".to_owned())
+                }
+            }
         }
     }
 
@@ -195,7 +216,7 @@ impl CirrusApp {
             .on_hover_text(if dirty { "Unsaved changes" } else { "Saved" });
             ui.separator();
             if icon_button(ui, true, icons::ARROW_COUNTER_CLOCKWISE, "Undo (Ctrl+Z)").clicked() {
-                self.scene.undo();
+                self.undo();
             }
             if icon_button(
                 ui,
@@ -456,73 +477,90 @@ impl CirrusApp {
         }
     }
 
-    /// Target class, Plane picks and tolerance, and the running edit job.
+    /// Plane picks and tolerance, or the lasso hint.
     fn edit_section(&mut self, ui: &mut egui::Ui) {
         let plane = self.tool == Tool::Plane;
+        let mut retune = false;
         egui::CollapsingHeader::new(if plane { "Plane" } else { "Lasso" })
             .default_open(true)
             .show(ui, |ui| {
                 let tool = &mut self.edit_tool;
-                let name = |target: Option<u32>| match target {
-                    None => "Delete".to_owned(),
-                    Some(index) => self
-                        .scene
-                        .classes
-                        .entries()
-                        .find(|entry| entry.index == index)
-                        .map_or(index.to_string(), |entry| entry.name.clone()),
-                };
-                ui.label("Assign to");
-                egui::ComboBox::from_id_salt("edit_target")
-                    .selected_text(name(tool.target))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut tool.target, None, "Delete");
-                        for entry in self
-                            .scene
-                            .classes
-                            .entries()
-                            .filter(|entry| entry.index < 256)
-                        {
-                            ui.selectable_value(&mut tool.target, Some(entry.index), &entry.name);
-                        }
-                    });
                 if plane {
                     ui.label("Tolerance (scene units)");
-                    ui.add(
+                    let field = ui.add(
                         egui::DragValue::new(&mut tool.tolerance)
                             .range(0.0001..=f64::MAX)
                             .speed(0.001),
                     );
+                    retune = field.drag_stopped() || field.lost_focus();
                     ui.label(format!("{} of 3 points picked", tool.picks.len()));
+                    ui.small("Shift adds, Alt subtracts; drags orbit.");
                 } else {
-                    ui.small("Drag around points to select them.");
-                }
-                if let Some(message) = &tool.message {
-                    ui.colored_label(ui.visuals().warn_fg_color, message);
-                }
-                if let Some((id, done, total)) = tool.progress {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32));
-                        if ui.button("Cancel").clicked() {
-                            self.edit_jobs.cancel(id);
-                        }
-                    });
+                    ui.small("Drag around points to select them. Shift adds, Alt subtracts; right-drag orbits.");
                 }
             });
-        if plane
-            && ui
-                .add_enabled(self.edit_tool.picks.len() == 3, egui::Button::new("Select"))
+        if retune {
+            self.retune_plane();
+        }
+    }
+
+    /// The selection's count and actions, shared by the Selection section
+    /// and the floating bar.
+    fn selection_actions(&mut self, ui: &mut egui::Ui) {
+        if let Some(count) = self.selection_count() {
+            ui.label(count);
+        }
+        let (mut commit, mut new_class, mut clear) = (None, false, false);
+        ui.horizontal(|ui| {
+            if ui
+                .button("Delete")
+                .on_hover_text("Delete (Delete)")
                 .clicked()
-        {
-            self.apply_plane();
+            {
+                commit = Some(None);
+            }
+            ui.menu_button(format!("Assign to {}", icons::CARET_DOWN), |ui| {
+                for entry in self
+                    .scene
+                    .classes
+                    .entries()
+                    .filter(|entry| entry.index < 256)
+                {
+                    if ui.button(&entry.name).clicked() {
+                        commit = Some(Some(entry.index));
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Enter repeats the last class");
+            new_class = ui.button("New class from selection…").clicked();
+            clear = ui.button("Clear").on_hover_text("Clear (Esc)").clicked();
+        });
+        if let Some(target) = commit {
+            self.commit_pending(target);
         }
-        // Bridge until the select-first UI: applies the target to the selection.
-        if ui
-            .add_enabled(self.scene.selection.is_some(), egui::Button::new("Apply"))
-            .clicked()
-        {
-            self.scene.commit_selection(self.edit_tool.target);
+        if new_class {
+            self.open_class_form(true);
         }
+        if clear {
+            self.clear_pending();
+        }
+    }
+
+    /// The selection's actions floating above the viewport pill.
+    pub(super) fn selection_bar(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
+        if self.scene.selection.is_none() {
+            return;
+        }
+        egui::Area::new(egui::Id::new("selection_bar"))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, 64.0))
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .corner_radius(12_u8)
+                    .show(ui, |ui| self.selection_actions(ui));
+            });
     }
 
     pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
@@ -533,6 +571,11 @@ impl CirrusApp {
             open_with(Tool::Clip),
             open_with(Tool::Measure),
         );
+        if self.scene.selection.is_some() {
+            egui::CollapsingHeader::new("Selection")
+                .default_open(true)
+                .show(ui, |ui| self.selection_actions(ui));
+        }
         if matches!(tool, Tool::Lasso | Tool::Plane) {
             self.edit_section(ui);
         }
@@ -793,6 +836,20 @@ impl CirrusApp {
             ui.label(status);
             if let Some(fraction) = self.jobs.values().next().and_then(|job| job.fraction) {
                 ui.add(egui::ProgressBar::new(fraction).desired_width(160.0));
+            }
+            if let Some((id, done, total)) = self.edit_tool.progress {
+                ui.add(
+                    egui::ProgressBar::new(done as f32 / total.max(1) as f32).desired_width(160.0),
+                );
+                if ui.button("Cancel").clicked() {
+                    // A pending selection stops silently; a committed edit
+                    // is dropped through its Cancelled event.
+                    if self.scene.selection == Some(id) {
+                        self.clear_pending();
+                    } else {
+                        self.edit_jobs.cancel(id);
+                    }
+                }
             }
             if let Some((job, request)) = self.failed_destination.clone() {
                 if ui

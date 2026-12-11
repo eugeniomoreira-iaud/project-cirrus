@@ -37,6 +37,8 @@ pub struct ViewportFrame {
     pub render_ms: f64,
     /// The lasso drag ended this frame.
     pub lasso_released: bool,
+    /// Modifiers held when the current or last lasso drag started.
+    pub lasso_modifiers: egui::Modifiers,
 }
 
 /// Appends a lasso vertex in physical pixels, skipping a repeat of the last.
@@ -168,6 +170,7 @@ pub fn show(
         rect: egui::Rect::NOTHING,
         render_ms: 0.0,
         lasso_released: false,
+        lasso_modifiers: egui::Modifiers::NONE,
     };
     egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(message) = startup_error {
@@ -194,10 +197,11 @@ pub fn show(
         } else {
             0.0
         };
-        let (left_down, middle_down) = ctx.input(|input| {
+        let (left_down, middle_down, right_down) = ctx.input(|input| {
             (
                 input.pointer.button_down(egui::PointerButton::Primary),
                 input.pointer.button_down(egui::PointerButton::Middle),
+                input.pointer.button_down(egui::PointerButton::Secondary),
             )
         });
         apply_navigation(
@@ -214,13 +218,19 @@ pub fn show(
                 middle_down,
                 // The lasso tool draws with the left button instead of orbiting.
                 left_down: left_down && lasso.is_none(),
+                right_down,
             },
             viewport,
         );
         if let Some(polygon) = lasso.as_deref_mut() {
+            let modifiers_id = egui::Id::new("lasso_modifiers");
             if response.drag_started_by(egui::PointerButton::Primary) {
                 polygon.clear();
+                let modifiers = ctx.input(|input| input.modifiers);
+                ctx.data_mut(|data| data.insert_temp(modifiers_id, modifiers));
             }
+            frame.lasso_modifiers =
+                ctx.data(|data| data.get_temp(modifiers_id).unwrap_or_default());
             if response.dragged_by(egui::PointerButton::Primary) {
                 if let Some(position) = response.interact_pointer_pos() {
                     let pixel = (position - rect.min) * pixels_per_point;

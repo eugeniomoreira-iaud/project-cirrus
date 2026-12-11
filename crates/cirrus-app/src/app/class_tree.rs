@@ -258,7 +258,7 @@ impl CirrusApp {
                     Ok(()) => {
                         self.scene.mark_dirty();
                         if form.assign_after {
-                            self.scene.commit_selection(Some(u32::from(form.code)));
+                            self.commit_pending(Some(u32::from(form.code)));
                         }
                     }
                     Err(error) => {
@@ -426,9 +426,7 @@ impl CirrusApp {
             self.scene.mark_dirty();
         }
         match action {
-            Some(Action::Assign(index)) => {
-                self.scene.commit_selection(Some(index));
-            }
+            Some(Action::Assign(index)) => self.commit_pending(Some(index)),
             Some(Action::Remove(index)) => {
                 self.scene.classes.remove(index);
                 self.scene.mark_dirty();

@@ -147,6 +147,14 @@ impl EditStack {
             .map(|edit| (edit.cloud, edit.layer.spec.clone()))
     }
 
+    /// A layer's member count and whether its job finished.
+    pub fn count(&self, id: u64) -> Option<(u64, bool)> {
+        self.read()
+            .iter()
+            .find(|edit| edit.layer.spec.id == id)
+            .map(|edit| (edit.layer.members.point_count(), edit.layer.complete))
+    }
+
     /// Node names the layer has members in.
     pub fn node_names(&self, id: u64) -> Vec<String> {
         self.read()
