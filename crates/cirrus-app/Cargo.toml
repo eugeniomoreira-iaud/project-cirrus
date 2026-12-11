@@ -30,3 +30,4 @@ metal = "0.32"
 
 [dev-dependencies]
 pollster = "0.4"
+egui_kittest = { version = "0.33", features = ["wgpu", "snapshot", "eframe"] }
