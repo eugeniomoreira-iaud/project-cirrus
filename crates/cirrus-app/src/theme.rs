@@ -162,6 +162,8 @@ pub const DIALOG_RADIUS: u8 = 10;
 pub const DIALOG_PADDING: i8 = 16;
 pub const DIALOG_NARROW: f32 = 360.0;
 pub const DIALOG_WIDE: f32 = 420.0;
+/// Tallest the Open dialog's file list grows before it scrolls.
+pub const OPEN_LIST_HEIGHT: f32 = 160.0;
 /// `INK` at 25 % behind a dialog.
 pub const BACKDROP: Color32 = Color32::from_rgba_premultiplied(8, 9, 10, 64);
 /// Deeper than a popover: `INK` at 20 %, premultiplied.

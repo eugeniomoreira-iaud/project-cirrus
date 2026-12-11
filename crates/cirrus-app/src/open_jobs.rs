@@ -441,6 +441,12 @@ impl OpenManager {
         }
     }
 
+    /// How many submissions were made, whatever became of them.
+    #[cfg(test)]
+    pub(crate) fn submitted(&self) -> u64 {
+        self.next_job
+    }
+
     pub fn submit(&mut self, request: OpenRequest) -> Result<u64, OpenError> {
         let job = self.next_job.checked_add(1).ok_or_else(|| OpenError {
             cloud: None,
@@ -1328,7 +1334,7 @@ fn classify_core(
             OpenErrorKind::MemoryAdmission,
             true,
             format!(
-                "Not enough conversion memory to convert {} into {}: {error}. Raise the conversion memory budget and retry",
+                "Not enough conversion memory to convert {} into {}: {error}. Open it again and raise Memory limit under Advanced",
                 input.display(),
                 output.display()
             ),
@@ -2433,6 +2439,9 @@ mod tests {
                 assert!(!error.message.contains(other_phrase), "{}", error.message);
             }
         }
+        assert!(cases.iter().any(|(error, kind, _)| {
+            *kind == OpenErrorKind::MemoryAdmission && error.message.contains("Advanced")
+        }));
         assert!(cases[0].0.retryable && cases[6].0.retryable);
         assert!(!cases[3].0.retryable && !cases[4].0.retryable && !cases[5].0.retryable);
         assert!(!cases[8].0.retryable && !cases[9].0.retryable);

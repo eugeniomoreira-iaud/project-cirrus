@@ -1,10 +1,22 @@
 //! Dialog frame, footer and the dialogs built on them (design-system section 10).
 
+use std::path::PathBuf;
+
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
-use super::{CirrusApp, Proceed, UnsavedChoice};
+use super::{request_for_path, CirrusApp, Proceed, UnsavedChoice};
 use crate::theme;
+
+/// Sources waiting in the Open dialog for conversion and opening.
+#[derive(Default)]
+pub(super) struct OpenDialog {
+    pub sources: Vec<PathBuf>,
+}
+
+pub(super) fn open_label(count: usize) -> String {
+    format!("Open {count} cloud{}", if count == 1 { "" } else { "s" })
+}
 
 #[derive(Debug, PartialEq)]
 pub(super) enum DialogChoice {
@@ -161,6 +173,109 @@ impl CirrusApp {
     }
 }
 
+impl CirrusApp {
+    /// Lists the queued sources and the conversion settings before opening them.
+    pub(super) fn open_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &self.open_dialog else {
+            return;
+        };
+        let label = open_label(dialog.sources.len());
+        let manager = &mut self.open_manager;
+        let choice = modal(
+            ctx,
+            "open_clouds",
+            theme::DIALOG_WIDE,
+            icons::FILE,
+            &label,
+            Footer {
+                note: None,
+                secondary: &[],
+                cancel: true,
+                primary: &label,
+                primary_state: Ok(()),
+            },
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(theme::OPEN_LIST_HEIGHT)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for path in &dialog.sources {
+                            let name = path.file_name().map_or_else(
+                                || path.display().to_string(),
+                                |name| name.to_string_lossy().into_owned(),
+                            );
+                            ui.add(egui::Label::new(name).truncate())
+                                .on_hover_text(path.display().to_string());
+                        }
+                    });
+                ui.label(
+                    egui::RichText::new(
+                        "Files without a cache are converted first. Clouds appear as they are ready.",
+                    )
+                    .size(theme::NAME_TEXT)
+                    .color(theme::INK_2),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Cache folder");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new("Next to each source").color(theme::INK_3));
+                    });
+                });
+                egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
+                    let gib = 1024_u64 * 1024 * 1024;
+                    let mut memory_gib = manager.conversion_memory_budget / gib;
+                    let mut edited = false;
+                    egui::Grid::new("open_advanced")
+                        .num_columns(2)
+                        .show(ui, |ui| {
+                            ui.label("Memory limit");
+                            theme::with_mono_numbers(ui, |ui| {
+                                let memory = ui.add(
+                                    egui::DragValue::new(&mut memory_gib)
+                                        .range(1..=1024)
+                                        .suffix(" GiB"),
+                                );
+                                if memory.changed() {
+                                    manager.conversion_memory_budget = memory_gib * gib;
+                                }
+                                edited |= memory.lost_focus();
+                            });
+                            ui.end_row();
+                            ui.label("Threads");
+                            theme::with_mono_numbers(ui, |ui| {
+                                let threads = ui.add(
+                                    egui::DragValue::new(&mut manager.conversion_threads)
+                                        .range(1..=256),
+                                );
+                                edited |= threads.lost_focus();
+                            });
+                        });
+                    // Enter that commits a typed value must not also open the clouds.
+                    if edited {
+                        ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                        });
+                    }
+                });
+            },
+        );
+        match choice {
+            Some(DialogChoice::Primary) => {
+                for path in self
+                    .open_dialog
+                    .take()
+                    .map(|dialog| dialog.sources)
+                    .unwrap_or_default()
+                {
+                    self.submit(request_for_path(path));
+                }
+            }
+            Some(_) => self.open_dialog = None,
+            None => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::app_harness;
@@ -213,6 +328,77 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().unsaved_prompt, None);
         assert_eq!(harness.state().tool, Tool::Lasso);
+    }
+
+    fn queued(
+        sources: &[&std::path::Path],
+    ) -> egui_kittest::Harness<'static, crate::app::CirrusApp> {
+        let mut harness = app_harness();
+        harness
+            .state_mut()
+            .queue_open(sources.iter().map(|path| path.to_path_buf()).collect());
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn open_label_counts() {
+        assert_eq!(super::open_label(1), "Open 1 cloud");
+        assert_eq!(super::open_label(3), "Open 3 clouds");
+    }
+
+    #[test]
+    fn queue_open_splits_sources() {
+        use std::path::Path;
+        let mut harness = queued(&[Path::new("a.las")]);
+        harness.state_mut().queue_open(
+            ["a.las", "b.e57", "c.octree"]
+                .map(std::path::PathBuf::from)
+                .to_vec(),
+        );
+        let app = harness.state();
+        let sources = &app.open_dialog.as_ref().unwrap().sources;
+        assert_eq!(sources, &[Path::new("a.las"), Path::new("b.e57")]);
+        // Only the octree went to the manager.
+        assert_eq!(app.open_manager.submitted(), 1);
+    }
+
+    #[test]
+    fn open_dialog_cancel_and_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let sources = ["a.ply", "b.ply"].map(|name| dir.path().join(name));
+        for source in &sources {
+            crate::test_support::write_test_ply(source);
+        }
+        let refs = [sources[0].as_path(), sources[1].as_path()];
+        let mut harness = queued(&refs);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(harness.state().open_dialog.is_none());
+        assert_eq!(harness.state().open_manager.submitted(), 0);
+        harness.state_mut().queue_open(sources.to_vec());
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        // The conversions keep the app repainting, so `run` would not settle.
+        harness.step();
+        assert!(harness.state().open_dialog.is_none());
+        assert_eq!(harness.state().open_manager.submitted(), 2);
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_open_dialog() {
+        use std::path::Path;
+        let mut harness = queued(&[
+            Path::new("C:/scans/survey-north.laz"),
+            Path::new("C:/scans/yard.e57"),
+        ]);
+        harness.get_by_label("Advanced").click();
+        harness.run();
+        harness.snapshot_options(
+            "open_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 
     #[test]

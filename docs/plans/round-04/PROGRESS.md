@@ -63,7 +63,7 @@ File: [04-dialogs-states.md](04-dialogs-states.md)
 |---|---|---|---|
 | 1 | Dialog frame, footer and the unsaved changes dialog | done | `6d6bc24` |
 | 2 | New class and filter dialogs | done | `6b60dc2` |
-| 3 | Open dialog and conversion settings | pending | |
+| 3 | Open dialog and conversion settings | done | |
 | 4 | Welcome card and progress | pending | |
 | 5 | Error toast and missing-source banner | pending | |
 | 6 | Command palette and keyboard sheet | pending | |

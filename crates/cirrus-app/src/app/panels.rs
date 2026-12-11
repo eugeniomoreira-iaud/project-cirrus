@@ -876,7 +876,6 @@ impl CirrusApp {
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
         let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
         let Some(cloud) = self.scene.selected() else {
-            self.conversion_section(ui);
             ui.label("Open a cloud to view its properties");
             return;
         };
@@ -986,8 +985,6 @@ impl CirrusApp {
                 }
             });
 
-        self.conversion_section(ui);
-
         let mut edits = Ok(());
         let finished = moved.1 || turned.1 || pivoted.1 || clipped.1;
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -1060,30 +1057,6 @@ impl CirrusApp {
             }
             None => {}
         }
-    }
-
-    fn conversion_section(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Conversion").show(ui, |ui| {
-            theme::with_mono_numbers(ui, |ui| {
-                let gib = 1024_u64 * 1024 * 1024;
-                let mut memory_gib = self.open_manager.conversion_memory_budget / gib;
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut memory_gib)
-                            .range(1..=1024)
-                            .suffix(" GiB"),
-                    )
-                    .changed()
-                {
-                    self.open_manager.conversion_memory_budget = memory_gib * gib;
-                }
-                ui.add(
-                    egui::DragValue::new(&mut self.open_manager.conversion_threads)
-                        .range(1..=256)
-                        .prefix("Threads "),
-                );
-            });
-        });
     }
 
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, status: &str) {

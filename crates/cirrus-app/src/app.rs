@@ -245,6 +245,7 @@ pub struct CirrusApp {
     dev_log: Option<DevLog>,
     edit_tool: EditTool,
     class_form: Option<class_tree::ClassForm>,
+    open_dialog: Option<dialogs::OpenDialog>,
     edit_jobs: EditJobs,
     /// Readers of the open clouds, for selection jobs.
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
@@ -408,6 +409,7 @@ impl CirrusApp {
             dev_log: None,
             edit_tool: EditTool::default(),
             class_form: None,
+            open_dialog: None,
             edit_jobs: {
                 let repaint = cc.egui_ctx.clone();
                 EditJobs::new(move || repaint.request_repaint())
@@ -606,7 +608,7 @@ impl CirrusApp {
                     };
                     self.track(retried, request);
                 }
-                DialogKind::File | DialogKind::Directory => self.submit(request_for_path(path)),
+                DialogKind::File | DialogKind::Directory => self.queue_open(vec![path]),
                 DialogKind::OpenScene => self.start_scene_load(ctx, path),
                 DialogKind::SaveScene => self.start_scene_save(ctx, path),
                 DialogKind::Relink { id } => {
@@ -615,6 +617,21 @@ impl CirrusApp {
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
+        }
+    }
+
+    /// Existing octrees open at once; sources join the Open dialog's list.
+    pub(super) fn queue_open(&mut self, paths: Vec<PathBuf>) {
+        for path in paths {
+            match request_for_path(path) {
+                OpenRequest::Source { input, .. } => {
+                    let dialog = self.open_dialog.get_or_insert_with(Default::default);
+                    if !dialog.sources.contains(&input) {
+                        dialog.sources.push(input);
+                    }
+                }
+                existing => self.submit(existing),
+            }
         }
     }
 
@@ -1420,7 +1437,7 @@ impl CirrusApp {
 
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
     fn modal_open(&self) -> bool {
-        self.unsaved_prompt.is_some() || self.class_form.is_some()
+        self.unsaved_prompt.is_some() || self.class_form.is_some() || self.open_dialog.is_some()
     }
 
     /// The scene file's name, for the menu bar and dialogs.
@@ -2041,6 +2058,7 @@ impl eframe::App for CirrusApp {
             });
         self.unsaved_dialog(ctx);
         self.class_dialog(ctx);
+        self.open_dialog_ui(ctx);
         self.filter_dialogs(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
@@ -2064,9 +2082,7 @@ impl eframe::App for CirrusApp {
             self.transient_error =
                 Some("Cannot open dropped files: the renderer is unavailable.".to_owned());
         } else {
-            for path in dropped {
-                self.submit(request_for_path(path));
-            }
+            self.queue_open(dropped);
         }
         self.continue_close(ctx);
         self.drain_detach_requests();
