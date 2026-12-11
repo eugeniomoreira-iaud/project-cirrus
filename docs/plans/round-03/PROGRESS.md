@@ -65,3 +65,15 @@ File: [04-filters.md](04-filters.md)
 | 4 | Small-cluster removal | done | `21fa71a` |
 | 5 | Filter jobs in the app | done | `11c0e4c` |
 | 6 | Filters menu, dialog and declared science | done, smoke pending | `e9b6809` |
+
+## Plan 05 — LAS export
+
+File: [05-las-export.md](05-las-export.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Quantized positions and the LAS writer | pending | |
+| 2 | Deleted points and code 12 | pending | |
+| 3 | Processing report | pending | |
+| 4 | Export job | pending | |
+| 5 | Export dialog, File menu and report command | pending | |
