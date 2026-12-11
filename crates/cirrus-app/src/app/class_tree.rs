@@ -61,6 +61,11 @@ pub(super) fn solo(classes: &mut ClassTable, index: u32) {
     }
 }
 
+/// `suggest_class`, with the form's error text when no code is free.
+fn suggestion(name: &str, classes: &ClassTable) -> Result<(u8, [u8; 3]), String> {
+    suggest_class(name, classes).ok_or_else(|| "No free class codes (64\u{2013}255).".to_owned())
+}
+
 /// An eye or export toggle; `None` draws the mixed state of a group row.
 fn toggle(
     ui: &mut egui::Ui,
@@ -188,14 +193,16 @@ impl CirrusApp {
     /// Opens the create-class form; with `assign_after` the new class takes
     /// the pending selection.
     pub(super) fn open_class_form(&mut self, assign_after: bool) {
-        let (code, color) = suggest_class("", &self.scene.classes).unwrap_or((0, [170; 3]));
+        let suggestion = suggestion("", &self.scene.classes);
+        let error = suggestion.clone().err();
+        let (code, color) = suggestion.unwrap_or((0, [170; 3]));
         self.class_form = Some(ClassForm {
             name: String::new(),
             code,
             color,
             follow: true,
             assign_after,
-            error: None,
+            error,
         });
     }
 
@@ -213,11 +220,9 @@ impl CirrusApp {
                     .desired_width(120.0),
             );
             if name.changed() && form.follow {
-                match suggest_class(&form.name, classes) {
-                    Some((code, color)) => {
-                        (form.code, form.color, form.error) = (code, color, None)
-                    }
-                    None => form.error = Some("No free class codes (64\u{2013}255).".to_owned()),
+                match suggestion(&form.name, classes) {
+                    Ok((code, color)) => (form.code, form.color, form.error) = (code, color, None),
+                    Err(error) => form.error = Some(error),
                 }
             }
         });
@@ -487,6 +492,17 @@ mod tests {
             user: false,
             highlight: false,
         }
+    }
+
+    #[test]
+    fn suggestion_errors_when_no_code_is_free() {
+        assert!(suggestion("", &ClassTable::default()).is_ok());
+        let mut classes = ClassTable::default();
+        classes.register_histogram(&[1; 256]);
+        assert_eq!(
+            suggestion("", &classes),
+            Err("No free class codes (64\u{2013}255).".to_owned())
+        );
     }
 
     #[test]
