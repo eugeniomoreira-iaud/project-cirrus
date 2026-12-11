@@ -1,5 +1,5 @@
 //! Menu bar, tool rail, scene and properties panels, status bar and the
-//! viewport pill.
+//! view bar.
 
 use cirrus_core::Aabb;
 use cirrus_render::{ColorMode, Projection, RenderStats, ViewerEngine};
@@ -97,7 +97,7 @@ impl CirrusApp {
             ui.add_space(12.0);
             let widgets = &mut ui.style_mut().visuals.widgets;
             widgets.inactive.bg_stroke = egui::Stroke::NONE;
-            widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+            widgets.inactive.weak_bg_fill = theme::NO_FILL;
             let size = egui::vec2(theme::ICON_CHROME, theme::ICON_CHROME);
             ui.add(egui::Image::new((theme::mark_texture(&ctx).id(), size)));
             ui.label(
@@ -310,7 +310,7 @@ impl CirrusApp {
             } else if response.hovered() {
                 theme::HOVER
             } else {
-                egui::Color32::TRANSPARENT
+                theme::NO_FILL
             };
             ui.painter().rect_filled(rect, theme::BUTTON_RADIUS, fill);
             ui.painter().text(
@@ -476,7 +476,7 @@ impl CirrusApp {
             let fill = if selected {
                 theme::SELECTED
             } else {
-                egui::Color32::TRANSPARENT
+                theme::NO_FILL
             };
             egui::Frame::new()
                 .fill(fill)
@@ -771,7 +771,7 @@ impl CirrusApp {
             .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, theme::SELECTION_BAR_LIFT))
             .movable(false)
             .show(ctx, |ui| {
-                popover_frame().show(ui, |ui| self.selection_actions(ui));
+                theme::popover_frame().show(ui, |ui| self.selection_actions(ui));
             });
     }
 
@@ -793,18 +793,11 @@ impl CirrusApp {
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
         let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
         let Some(cloud) = self.scene.selected() else {
-            egui::CollapsingHeader::new("Color")
-                .default_open(true)
-                .show(ui, |ui| {
-                    edl_controls(ui, &mut self.edl);
-                });
             self.conversion_section(ui);
             ui.label("Open a cloud to view its properties");
             return;
         };
         let key = cloud.key;
-        let availability = color_availability(&cloud.metadata.attributes);
-        let las_source = rebuilds_from_las(&cloud.metadata.sources);
 
         ui.label(
             egui::RichText::new(&cloud.name)
@@ -855,26 +848,6 @@ impl CirrusApp {
                     }
                 };
             });
-        let mut color = cloud.view.color;
-        let mut point_size = cloud.view.point_size;
-        let mut size_changed = false;
-        egui::CollapsingHeader::new("Color")
-            .default_open(true)
-            .show(ui, |ui| {
-                color_choices(ui, &mut color, availability, las_source);
-                ui.label("Point size (physical pixels)");
-                size_changed = theme::with_mono_numbers(ui, |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut point_size)
-                            .range(1.0..=20.0)
-                            .speed(0.25),
-                    )
-                    .changed()
-                });
-                ui.separator();
-                edl_controls(ui, &mut self.edl);
-            });
-
         let speed = cloud.metadata.spacing.max(1e-3);
         let mut transform = cloud.view.transform;
         let (mut moved, mut turned, mut pivoted) = ((false, false), (false, false), (false, false));
@@ -951,20 +924,9 @@ impl CirrusApp {
                 }
             });
 
-        let color_changed = color != cloud.view.color;
         self.conversion_section(ui);
 
-        let size_edit = if size_changed {
-            self.scene.set_point_size(key, point_size)
-        } else {
-            Ok(())
-        };
-        let color_edit = if color_changed {
-            self.scene.set_color_mode(color)
-        } else {
-            Ok(())
-        };
-        let mut edits = size_edit.and(color_edit);
+        let mut edits = Ok(());
         let finished = moved.1 || turned.1 || pivoted.1 || clipped.1;
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.edit_cancelled = self.scene.preview.is_some() && !finished;
@@ -1157,7 +1119,7 @@ impl CirrusApp {
         Popup::from_toggle_button_response(&response)
             .align(egui::RectAlign::TOP_END)
             .width(theme::POPOVER_WIDTH)
-            .frame(popover_frame())
+            .frame(theme::popover_frame())
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.label(theme::label_caps("Activity"));
@@ -1190,7 +1152,7 @@ impl CirrusApp {
         Popup::from_toggle_button_response(badge)
             .align(egui::RectAlign::TOP_END)
             .width(theme::POPOVER_WIDTH)
-            .frame(popover_frame())
+            .frame(theme::popover_frame())
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.horizontal(|ui| {
@@ -1255,75 +1217,143 @@ impl CirrusApp {
     }
 
     /// Floating view controls at the bottom center of the viewport.
-    pub(super) fn viewport_pill(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
-        let mut color = self.scene.selected().map(|cloud| {
+    pub(super) fn view_bar(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
+        let cloud = self.scene.selected().map(|cloud| {
             (
+                cloud.key,
+                cloud.name.clone(),
                 cloud.view.color,
+                cloud.view.point_size,
                 color_availability(&cloud.metadata.attributes),
                 rebuilds_from_las(&cloud.metadata.sources),
             )
         });
-        let before = color.map(|(mode, ..)| mode);
-        egui::Area::new(egui::Id::new("viewport_pill"))
+        let mut edited = cloud.as_ref().map(|c| (c.2, c.3));
+        let display = egui::Area::new(egui::Id::new("view_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, 12.0))
+            .fixed_pos(viewport.center_bottom() - egui::vec2(0.0, theme::VIEWPORT_INSET))
             .movable(false)
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .corner_radius(12_u8)
+                theme::view_bar_frame()
                     .show(ui, |ui| {
+                        view_bar_style(ui);
                         ui.horizontal(|ui| {
                             let any_visible =
                                 self.scene.clouds.iter().any(|cloud| cloud.view.visible);
-                            if icon_button(ui, any_visible, icons::CORNERS_OUT, "Fit all  Shift F")
-                                .clicked()
+                            if view_bar_button(
+                                ui,
+                                any_visible,
+                                false,
+                                icons::CORNERS_OUT,
+                                "Fit all  Shift F",
+                            )
+                            .clicked()
                             {
                                 self.run_command(ctx, Command::FitAll);
                             }
-                            let projection = &self.scene.camera.projection;
-                            let (icon, hint) = match projection {
-                                Projection::Perspective => {
-                                    (icons::PERSPECTIVE, "Perspective: switch to orthographic  5")
+                            let perspective =
+                                self.scene.camera.projection == Projection::Perspective;
+                            let projections = [
+                                (perspective, icons::PERSPECTIVE, "Perspective  5"),
+                                (!perspective, icons::SQUARE, "Orthographic  5"),
+                            ];
+                            for (active, icon, hint) in projections {
+                                if view_bar_button(ui, true, active, icon, hint).clicked()
+                                    && !active
+                                {
+                                    self.run_command(ctx, Command::ToggleProjection);
                                 }
-                                Projection::Orthographic => {
-                                    (icons::SQUARE, "Orthographic: switch to perspective  5")
-                                }
-                            };
-                            if icon_button(ui, true, icon, hint).clicked() {
-                                self.run_command(ctx, Command::ToggleProjection);
                             }
-                            if ui
-                                .selectable_label(
-                                    self.edl.enabled,
-                                    icon_text(icons::CIRCLE_HALF, theme::ICON_CHROME),
-                                )
-                                .on_hover_text("Eye-dome lighting  E")
-                                .clicked()
+                            if view_bar_button(
+                                ui,
+                                true,
+                                self.edl.enabled,
+                                icons::CIRCLE_HALF,
+                                "Eye-dome lighting  E",
+                            )
+                            .clicked()
                             {
                                 self.run_command(ctx, Command::ToggleEdl);
                             }
-                            ui.add_enabled_ui(color.is_some(), |ui| {
-                                ui.menu_button(
-                                    icon_text(icons::PALETTE, theme::ICON_CHROME),
-                                    |ui| {
-                                        if let Some((mode, availability, las_source)) = &mut color {
-                                            color_choices(ui, mode, *availability, *las_source);
-                                        }
-                                    },
-                                )
-                                .response
-                                .on_hover_text("Color mode")
-                                .on_disabled_hover_text("Color mode: select a cloud first");
-                            });
-                        });
-                    });
+                            view_bar_button(ui, true, false, icons::PALETTE, "Display")
+                        })
+                        .inner
+                    })
+                    .inner
+            })
+            .inner;
+        Popup::from_toggle_button_response(&display)
+            .align(egui::RectAlign::TOP)
+            .width(theme::POPOVER_WIDTH)
+            .frame(theme::popover_frame())
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let title = cloud
+                    .as_ref()
+                    .map_or("Display".to_owned(), |c| format!("Display \u{b7} {}", c.1));
+                ui.label(egui::RichText::new(title).strong());
+                let selected = cloud
+                    .as_ref()
+                    .zip(edited.as_mut())
+                    .map(|(c, (mode, size))| (mode, size, c.4, c.5));
+                display_controls(
+                    ui,
+                    selected,
+                    &mut self.edl,
+                    &mut self.performance.adaptive_points,
+                );
             });
-        if let Some((mode, ..)) = color.filter(|(mode, ..)| Some(*mode) != before) {
-            if let Err(error) = self.scene.set_color_mode(mode) {
+        if let (Some((key, _, mode, size, ..)), Some((new_mode, new_size))) = (&cloud, edited) {
+            let mode_edit = if new_mode != *mode {
+                self.scene.set_color_mode(new_mode)
+            } else {
+                Ok(())
+            };
+            let size_edit = if new_size != *size {
+                self.scene.set_point_size(*key, new_size)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = mode_edit.and(size_edit) {
                 self.transient_error = Some(error);
             }
         }
     }
+}
+
+/// Dark-bar button look: light text, `INK_2` hover, `INK_3` fill with a `SKY` icon when selected.
+fn view_bar_style(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.x = theme::RAIL_GAP;
+    let visuals = ui.visuals_mut();
+    let text = egui::Stroke::new(1.0_f32, theme::viewport_text());
+    for (state, fill) in [
+        (&mut visuals.widgets.inactive, theme::NO_FILL),
+        (&mut visuals.widgets.hovered, theme::INK_2),
+        (&mut visuals.widgets.active, theme::INK_3),
+    ] {
+        state.weak_bg_fill = fill;
+        state.bg_stroke = egui::Stroke::NONE;
+        state.fg_stroke = text;
+        state.expansion = 0.0;
+    }
+    visuals.selection.bg_fill = theme::INK_3;
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, theme::SKY);
+}
+
+/// Square icon button for the view bar; the tooltip names it and its shortcut.
+fn view_bar_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    selected: bool,
+    icon: &str,
+    hint: &str,
+) -> egui::Response {
+    let button = egui::Button::selectable(selected, icon_text(icon, theme::ICON_CHROME))
+        .min_size(egui::vec2(theme::TOOL_BUTTON, theme::TOOL_BUTTON))
+        .corner_radius(theme::BUTTON_RADIUS);
+    ui.add_enabled(enabled, button)
+        .on_hover_text(hint)
+        .on_disabled_hover_text(hint)
 }
 
 fn icon_text(icon: &str, size: f32) -> egui::RichText {
@@ -1345,14 +1375,6 @@ pub(super) fn toggle_projection(projection: &mut Projection) {
         Projection::Perspective => Projection::Orthographic,
         Projection::Orthographic => Projection::Perspective,
     };
-}
-
-fn popover_frame() -> egui::Frame {
-    egui::Frame::new()
-        .fill(theme::SURFACE)
-        .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
-        .corner_radius(theme::POPOVER_RADIUS)
-        .inner_margin(theme::POPOVER_PADDING)
 }
 
 /// 4 px track with an accent fill.
@@ -1465,66 +1487,105 @@ fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_
         "While moving: {} pts (auto, aims for 30 fps)",
         format_points(performance.moving_cap())
     ));
-    ui.checkbox(&mut performance.adaptive_points, "Adaptive point size")
-        .on_hover_text(
-            "Coarse data draws as large splats that shrink as finer levels load. \
-             Point size is the minimum.",
-        );
 }
 
-fn edl_controls(ui: &mut egui::Ui, edl: &mut EdlSettings) {
-    ui.checkbox(&mut edl.enabled, "Eye-dome lighting (E)");
-    ui.add_enabled_ui(edl.enabled, |ui| {
-        ui.add(egui::Slider::new(&mut edl.strength, 0.0..=5.0).text("Strength"));
-        ui.add(egui::Slider::new(&mut edl.radius, 1.0..=3.0).text("Radius (px)"));
-    });
-}
-
-/// Color mode choices; modes the cloud has no data for stay disabled.
-fn color_choices(
+/// Color mode, point size, adaptive size and eye-dome settings. `cloud` is the
+/// selected cloud's color mode, point size, availability and LAS-source flag.
+fn display_controls(
     ui: &mut egui::Ui,
-    color: &mut ColorMode,
-    availability: ColorAvailability,
-    las_source: bool,
+    cloud: Option<(&mut ColorMode, &mut f32, ColorAvailability, bool)>,
+    edl: &mut EdlSettings,
+    adaptive: &mut bool,
 ) {
-    ui.add_enabled_ui(availability.rgb, |ui| {
-        ui.radio_value(color, ColorMode::Rgb, "RGB");
-    });
-    ui.add_enabled_ui(availability.intensity, |ui| {
-        ui.radio_value(color, ColorMode::Intensity, "Intensity");
-    });
-    ui.add_enabled_ui(availability.classification, |ui| {
-        ui.radio_value(color, ColorMode::Classification, "Classification");
-    });
-    ui.radio_value(color, ColorMode::Elevation, "Elevation");
+    let selected = cloud.is_some();
+    let mut none = (ColorMode::Rgb, 2.0);
+    let (color, size, availability, las_source) = match cloud {
+        Some((color, size, availability, las_source)) => (color, size, availability, las_source),
+        None => (
+            &mut none.0,
+            &mut none.1,
+            ColorAvailability::default(),
+            false,
+        ),
+    };
+    if !selected {
+        ui.small("Select a cloud first");
+    }
     let mut uniform = match *color {
         ColorMode::Uniform(color) => color,
         _ => [0.82, 0.82, 0.82],
     };
-    if ui
-        .radio(matches!(color, ColorMode::Uniform(_)), "Uniform")
-        .clicked()
-    {
-        *color = ColorMode::Uniform(uniform);
-    }
-    if matches!(color, ColorMode::Uniform(_)) && ui.color_edit_button_rgb(&mut uniform).changed() {
-        *color = ColorMode::Uniform(uniform);
-    }
-    if availability.rgb_all_zero {
-        ui.small("RGB disabled: this cloud's recorded RGB range is all zero.");
-    } else if !availability.rgb {
-        ui.small("RGB disabled: this cloud has no RGB attribute.");
-    }
-    if !availability.intensity {
-        ui.small("Intensity disabled: this cloud has no intensity attribute.");
-    }
-    if !availability.classification {
-        ui.small(if las_source {
-            "No classification in this cloud. Rebuild cache to import it from a LAS source."
-        } else {
-            "No classification in this cloud."
+    let width = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
+    egui::Grid::new("color_modes")
+        .num_columns(3)
+        .min_col_width(width)
+        .show(ui, |ui| {
+            let modes = [
+                (ColorMode::Rgb, "RGB", availability.rgb),
+                (ColorMode::Intensity, "Intensity", availability.intensity),
+                (
+                    ColorMode::Classification,
+                    "Class",
+                    availability.classification,
+                ),
+                (ColorMode::Elevation, "Elevation", true),
+            ];
+            for (index, (mode, name, available)) in modes.into_iter().enumerate() {
+                let button =
+                    egui::Button::selectable(*color == mode, name).min_size(egui::vec2(width, 0.0));
+                if ui.add_enabled(selected && available, button).clicked() {
+                    *color = mode;
+                }
+                if index == 2 {
+                    ui.end_row();
+                }
+            }
+            let is_uniform = matches!(color, ColorMode::Uniform(_));
+            let button =
+                egui::Button::selectable(is_uniform, "Uniform").min_size(egui::vec2(width, 0.0));
+            if ui.add_enabled(selected, button).clicked() {
+                *color = ColorMode::Uniform(uniform);
+            }
+            if is_uniform && ui.color_edit_button_rgb(&mut uniform).changed() {
+                *color = ColorMode::Uniform(uniform);
+            }
         });
+    if selected {
+        if availability.rgb_all_zero {
+            ui.small("RGB disabled: this cloud's recorded RGB range is all zero.");
+        } else if !availability.rgb {
+            ui.small("RGB disabled: this cloud has no RGB attribute.");
+        }
+        if !availability.intensity {
+            ui.small("Intensity disabled: this cloud has no intensity attribute.");
+        }
+        if !availability.classification {
+            ui.small(if las_source {
+                "No classification in this cloud. Rebuild cache to import it from a LAS source."
+            } else {
+                "No classification in this cloud."
+            });
+        }
     }
+    ui.add_enabled(
+        selected,
+        egui::Slider::new(size, 1.0..=20.0).text("Point size"),
+    )
+    .on_disabled_hover_text("Select a cloud first");
+    ui.checkbox(adaptive, "Adaptive size")
+        .on_hover_text("Size follows point spacing and zoom; the slider sets the minimum.");
+    ui.separator();
+    let hint = "Turn on eye-dome lighting  E";
+    ui.add_enabled(
+        edl.enabled,
+        egui::Slider::new(&mut edl.strength, 0.0..=5.0).text("Strength"),
+    )
+    .on_disabled_hover_text(hint);
+    ui.add_enabled(
+        edl.enabled,
+        egui::Slider::new(&mut edl.radius, 1.0..=3.0).text("Radius (px)"),
+    )
+    .on_disabled_hover_text(hint);
 }
 
 /// Three numeric fields on one row. Returns whether a value changed and
@@ -1543,4 +1604,48 @@ fn edit_vec3(ui: &mut egui::Ui, label: &str, value: &mut DVec3, speed: f64) -> (
         edit
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    #[test]
+    fn display_controls_without_cloud() {
+        let mut edl = EdlSettings {
+            enabled: false,
+            strength: 1.0,
+            radius: 1.0,
+        };
+        let mut adaptive = true;
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            display_controls(ui, None, &mut edl, &mut adaptive);
+        });
+        harness.run();
+        harness.get_by_label("Select a cloud first");
+        assert!(harness.get_by_label("RGB").accesskit_node().is_disabled());
+        assert!(!harness
+            .get_by_label("Adaptive size")
+            .accesskit_node()
+            .is_disabled());
+    }
+
+    #[test]
+    fn view_bar_buttons_fill_the_view_bar_height() {
+        let mut height = 0.0;
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            height = theme::view_bar_frame()
+                .show(ui, |ui| {
+                    view_bar_style(ui);
+                    ui.horizontal(|ui| view_bar_button(ui, true, false, icons::PALETTE, "Display"))
+                })
+                .response
+                .rect
+                .height();
+        });
+        harness.run();
+        drop(harness);
+        assert_eq!(height, theme::VIEW_BAR_HEIGHT);
+    }
 }

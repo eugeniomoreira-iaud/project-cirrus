@@ -993,7 +993,7 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ColorAvailability {
     pub rgb: bool,
     pub rgb_all_zero: bool,

@@ -2179,7 +2179,7 @@ impl eframe::App for CirrusApp {
             self.edit_tool.pick_modifiers = ctx.input(|input| input.modifiers);
         }
         if viewport_frame.rect.is_positive() {
-            self.viewport_pill(ctx, viewport_frame.rect);
+            self.view_bar(ctx, viewport_frame.rect);
             self.selection_bar(ctx, viewport_frame.rect);
             if self.tool == Tool::Inspect {
                 crate::viewport::show_inspect_card(

@@ -109,10 +109,32 @@ pub const PROGRESS_HEIGHT: f32 = 4.0;
 pub const PROGRESS_RADIUS: f32 = 2.0;
 /// Overlay inset from the viewport edge.
 pub const VIEWPORT_INSET: f32 = 12.0;
-/// View bar: 32 button plus 3 padding each side.
-pub const VIEW_BAR_HEIGHT: f32 = 38.0;
+/// Transparent fill for buttons and rows that show no background at rest.
+pub const NO_FILL: Color32 = Color32::TRANSPARENT;
+/// View bar padding around its buttons.
+pub const VIEW_BAR_PADDING: i8 = 3;
+/// View bar outer height: button, padding each side and the 1 px border each side.
+pub const VIEW_BAR_HEIGHT: f32 = TOOL_BUTTON + 2.0 * VIEW_BAR_PADDING as f32 + 2.0;
 /// Selection bar above the viewport bottom: inset, view bar, 8 gap.
 pub const SELECTION_BAR_LIFT: f32 = VIEWPORT_INSET + VIEW_BAR_HEIGHT + 8.0;
+
+/// Dark container of the view bar.
+pub fn view_bar_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(INK)
+        .stroke(Stroke::new(1.0_f32, INK_2))
+        .corner_radius(POPOVER_RADIUS)
+        .inner_margin(VIEW_BAR_PADDING)
+}
+
+/// Popover surface: 12 px padding, 1 px `LINE` border, radius 8.
+pub fn popover_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0_f32, LINE))
+        .corner_radius(POPOVER_RADIUS)
+        .inner_margin(POPOVER_PADDING)
+}
 
 /// Section label: 11 px semibold caps in `INK_3`.
 pub fn label_caps(text: &str) -> egui::RichText {
