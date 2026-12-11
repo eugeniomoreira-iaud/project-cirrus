@@ -35,6 +35,14 @@ const TOOLS: [Tool; 7] = [
 ];
 const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
 
+/// An item of the viewport's right-click menu.
+#[derive(Clone, Copy)]
+pub(super) enum ViewportAction {
+    InspectPoint,
+    MeasureFrom,
+    ClearSelection,
+}
+
 enum RowAction {
     Select,
     Fit,
@@ -60,6 +68,65 @@ impl CirrusApp {
         self.tool_changed = true;
         if tool == Tool::Measure {
             self.left_tab = LeftTab::Measures;
+        }
+    }
+
+    /// The viewport's right-click menu, in design order.
+    pub(super) fn viewport_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let pixel = self.context_pixel.unwrap_or_default();
+        for (label, command, action) in [
+            (
+                "Inspect point",
+                Command::Tool(Tool::Inspect),
+                ViewportAction::InspectPoint,
+            ),
+            (
+                "Measure from here",
+                Command::Tool(Tool::Measure),
+                ViewportAction::MeasureFrom,
+            ),
+            (
+                "Clear selection",
+                Command::ClearSelection,
+                ViewportAction::ClearSelection,
+            ),
+        ] {
+            let state = self.command_state(command);
+            let mut button = egui::Button::new(label);
+            if let Some(text) = command.shortcut_text() {
+                button = button.shortcut_text(egui::RichText::new(text).color(theme::INK_3));
+            }
+            let response = ui
+                .add_enabled(state.is_ok(), button)
+                .on_disabled_hover_text(state.err().unwrap_or_default());
+            if response.clicked() {
+                self.viewport_action(ctx, action, pixel);
+                ui.close();
+            }
+        }
+    }
+
+    /// Runs a viewport menu item; the pick items request the point under the click.
+    pub(super) fn viewport_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: ViewportAction,
+        pixel: [u32; 2],
+    ) {
+        match action {
+            ViewportAction::InspectPoint => self.run_command(ctx, Command::Tool(Tool::Inspect)),
+            ViewportAction::MeasureFrom => {
+                self.run_command(ctx, Command::Tool(Tool::Measure));
+                // `set_tool` returns early when already measuring, so a pending endpoint stays.
+                self.measure.cancel();
+                self.measure_missed = false;
+            }
+            ViewportAction::ClearSelection => {
+                return self.run_command(ctx, Command::ClearSelection);
+            }
+        }
+        if let Some(engine) = self.engine.as_mut() {
+            self.inspector.request(engine, pixel);
         }
     }
 

@@ -182,6 +182,8 @@ pub struct CirrusApp {
     measure: crate::measurements::MeasurementTool,
     /// The last measure click hit no displayed point.
     measure_missed: bool,
+    /// Physical pixel of the last right click without drag, for the viewport menu.
+    context_pixel: Option<[u32; 2]>,
     /// Measurement highlighted in the viewport; UI state, not scene state.
     selected_measurement: Option<u64>,
     open_manager: OpenManager,
@@ -361,6 +363,7 @@ impl CirrusApp {
             inspector: Default::default(),
             measure: Default::default(),
             measure_missed: false,
+            context_pixel: None,
             selected_measurement: None,
             open_manager: OpenManager::new(),
             picker: None,
@@ -2204,6 +2207,13 @@ impl eframe::App for CirrusApp {
             self.inspector.request(engine, pixel);
             self.edit_tool.pick_modifiers = ctx.input(|input| input.modifiers);
         }
+        if let Some(response) = &viewport_frame.response {
+            // egui reports a secondary click only without a drag, so right-drag orbit never opens it.
+            if response.secondary_clicked() {
+                self.context_pixel = viewport_frame.pointer_pixel;
+            }
+            response.context_menu(|ui| self.viewport_menu(ui, ctx));
+        }
         if viewport_frame.rect.is_positive() {
             self.view_bar(ctx, viewport_frame.rect);
             self.selection_bar(ctx, viewport_frame.rect);
@@ -2440,6 +2450,25 @@ mod tests {
                 (subtract(), false)
             );
         }
+    }
+
+    #[test]
+    fn measure_from_here_starts_fresh() {
+        use super::panels::ViewportAction;
+        let mut harness = app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.set_tool(Tool::Measure);
+        app.measure.pending = Some(crate::measurements::MeasurementEndpoint {
+            persistent_cloud_id: 1,
+            source_identity: crate::scene::SourceIdentity { files: Vec::new() },
+            node_name: String::new(),
+            record_index: 0,
+            local_position: glam::DVec3::ZERO,
+        });
+        app.viewport_action(&ctx, ViewportAction::MeasureFrom, [10, 10]);
+        assert!(app.measure.pending.is_none());
+        assert_eq!(app.tool, Tool::Measure);
     }
 
     #[test]

@@ -85,6 +85,7 @@ Column values:
 | D-065 | 03 | Measure labels and Measures list (design-system section 9) | Distances and deltas carry a unit: "#3 · 8.412 m". | Values show no unit suffix, because the cloud's unit is the source's and is not known. | data | defer | |
 | D-066 | 03 | Measure tool (design-system section 9) | A "± 4 mm at this zoom" line, a live dashed length that follows the cursor, a Snap to setting, framing on a Measures row click, Del for the highlighted measure, and "Copy as CSV" and "Delete all" in the list. | None of these exist; a row click only highlights, and a measure is deleted with its row button. | missing feature | defer | |
 | D-067 | 03 | Inspect card (design-system section 9) | The card has a Pin button and follows the picked point. | No Pin button; the card stays pinned at the viewport's bottom left. | missing feature | defer | |
+| D-068 | 03 | Viewport context menu (design-system section 1) | The menu also offers "Set pivot here" and "Fit to this area". | Neither item exists; the menu has Inspect point, Measure from here and Clear selection. | missing feature | defer | |
 
 ## Owner real-app checklist
 

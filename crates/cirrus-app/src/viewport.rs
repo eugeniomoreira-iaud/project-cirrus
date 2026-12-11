@@ -24,7 +24,7 @@ impl ViewportTexture {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct ViewportFrame {
     pub viewport: [u32; 2],
     pub pointer_pixel: Option<[u32; 2]>,
@@ -39,6 +39,8 @@ pub struct ViewportFrame {
     pub lasso_released: bool,
     /// Modifiers held when the current or last lasso drag started.
     pub lasso_modifiers: egui::Modifiers,
+    /// The viewport's response; `None` without an engine.
+    pub response: Option<egui::Response>,
 }
 
 /// Appends a lasso vertex in physical pixels, skipping a repeat of the last.
@@ -229,6 +231,7 @@ pub fn show(
         render_ms: 0.0,
         lasso_released: false,
         lasso_modifiers: egui::Modifiers::NONE,
+        response: None,
     };
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(crate::theme::VIEWPORT))
@@ -315,6 +318,7 @@ pub fn show(
                     .is_some_and(|position| rect.contains(position));
             frame.interacting =
                 (response.dragged() && !(lasso.is_some() && left_down)) || wheel != 0.0;
+            frame.response = Some(response);
 
             // Decided here, not from the previous frame: on a slow adapter one
             // frame outlasts the whole settle window.

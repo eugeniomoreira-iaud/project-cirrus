@@ -4,10 +4,8 @@ use glam::{DVec3, Vec3Swizzles};
 
 use crate::scene::Scene;
 
-const SIZE: f32 = 64.0;
-const MARGIN: f32 = 12.0;
-/// Points per face unit (half a face width): fits the cube in `SIZE`.
-const SCALE: f32 = SIZE / (2.0 * 1.732_050_8);
+/// Points per face unit (half a face width): fits the cube in `VIEW_CUBE_SIZE`.
+const SCALE: f32 = crate::theme::VIEW_CUBE_SIZE / (2.0 * 1.732_050_8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
@@ -43,12 +41,12 @@ impl Face {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Top => "Top",
-            Self::Bottom => "Bottom",
-            Self::Front => "Front",
-            Self::Back => "Back",
-            Self::Left => "Left",
-            Self::Right => "Right",
+            Self::Top => "TOP",
+            Self::Bottom => "BTM",
+            Self::Front => "FRONT",
+            Self::Back => "BACK",
+            Self::Left => "L",
+            Self::Right => "R",
         }
     }
 
@@ -139,8 +137,11 @@ pub fn show(
     click: Option<egui::Pos2>,
 ) -> Option<Face> {
     let rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.right() - SIZE - MARGIN, viewport.top() + MARGIN),
-        egui::Vec2::splat(SIZE),
+        egui::pos2(
+            viewport.right() - crate::theme::VIEW_CUBE_SIZE - crate::theme::VIEW_CUBE_INSET,
+            viewport.top() + crate::theme::VIEW_CUBE_INSET,
+        ),
+        egui::Vec2::splat(crate::theme::VIEW_CUBE_SIZE),
     );
     let scale = SCALE;
     let faces = visible_faces(camera, rect.center(), scale);
@@ -195,7 +196,7 @@ fn label_on_face(
 ) -> egui::Mesh {
     let galley = painter.layout_no_wrap(
         label.to_owned(),
-        egui::FontId::proportional(11.0),
+        egui::FontId::new(11.0, egui::FontFamily::Name(crate::theme::SEMIBOLD.into())),
         crate::theme::viewport_text(),
     );
     let size = galley.size();
@@ -238,6 +239,13 @@ mod tests {
             pitch,
             ..Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0)
         }
+    }
+
+    #[test]
+    fn face_labels_match_design() {
+        // The design names five faces; BACK labels the sixth.
+        let labels = Face::ALL.map(Face::label);
+        assert_eq!(labels, ["TOP", "BTM", "FRONT", "BACK", "L", "R"]);
     }
 
     #[test]

@@ -109,6 +109,9 @@ pub const PROGRESS_HEIGHT: f32 = 4.0;
 pub const PROGRESS_RADIUS: f32 = 2.0;
 /// Overlay inset from the viewport edge.
 pub const VIEWPORT_INSET: f32 = 12.0;
+/// View cube size and its inset from the viewport's top-right corner.
+pub const VIEW_CUBE_SIZE: f32 = 74.0;
+pub const VIEW_CUBE_INSET: f32 = 14.0;
 /// Measure label background radius and padding (x, y).
 pub const LABEL_RADIUS: f32 = 4.0;
 pub const LABEL_PAD: egui::Vec2 = egui::vec2(4.0, 2.0);
