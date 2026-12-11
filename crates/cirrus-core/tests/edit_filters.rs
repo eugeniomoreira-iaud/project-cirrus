@@ -310,3 +310,52 @@ fn cancel_stops_the_filter() {
         assert!(matches!(error, Error::Cancelled));
     }
 }
+
+#[test]
+fn bad_parameters_are_rejected() {
+    let (_dir, octree) = fixture(&random_cloud(50, 31, cube(10.0)), 4.0);
+    let bad = [
+        FilterSpec::StatisticalOutlier { k: 0, n: 1.0 },
+        FilterSpec::StatisticalOutlier { k: 6, n: f64::NAN },
+        FilterSpec::RadiusOutlier {
+            radius: 0.0,
+            min_neighbours: 4,
+        },
+        FilterSpec::RadiusOutlier {
+            radius: f64::INFINITY,
+            min_neighbours: 4,
+        },
+        FilterSpec::RadiusOutlier {
+            radius: 1.0,
+            min_neighbours: 0,
+        },
+        FilterSpec::SmallCluster {
+            voxel: 1.0,
+            min_points: 1,
+        },
+    ];
+    for spec in bad {
+        let error = run_filter(&octree, &spec, &all, TILE_POINTS, &cancel(), &|_, _| {});
+        assert!(matches!(error, Err(Error::Invalid(_))), "{spec:?}");
+    }
+}
+
+#[test]
+fn ror_counts_neighbours_at_exactly_r() {
+    // A 5 x 5 x 5 lattice of spacing r: the 27 inner points have six
+    // neighbours at exactly r, every other point fewer.
+    let mut points = Vec::new();
+    for i in 0..125 {
+        let xyz = [(i % 5) as f64, (i / 5 % 5) as f64, (i / 25) as f64];
+        points.push(TestPoint {
+            xyz,
+            ..random_cloud(1, 32, cube(1.0))[0]
+        });
+    }
+    let (_dir, octree) = fixture(&points, 4.0);
+    let spec = FilterSpec::RadiusOutlier {
+        radius: 1.0,
+        min_neighbours: 6,
+    };
+    assert_eq!(filter(&octree, &spec, TILE_POINTS).len(), 125 - 27);
+}

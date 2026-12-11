@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -34,7 +34,8 @@ impl FilterSpec {
 pub type FilterHits = [(FilterSpec, Arc<Members>)];
 
 type Eligible<'a> = &'a (dyn Fn(&str, &NodeData) -> Vec<bool> + Sync);
-type Hit = (Arc<str>, u32);
+/// A tile's hits, grouped by node in region order.
+type Hits = Vec<(Arc<str>, Vec<u32>)>;
 /// A point's SOR mean, `None` with no neighbour.
 type Mean = (Arc<str>, u32, Option<f64>);
 type Grid = HashMap<[i64; 3], Vec<u32>>;
@@ -51,6 +52,25 @@ pub fn run_filter(
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Members> {
+    let edge = octree.metadata().cube_edge();
+    let length = |v: f64| v.is_finite() && v > 0.0 && v <= edge;
+    let valid = match *filter {
+        FilterSpec::StatisticalOutlier { k, n } => {
+            (1..=100).contains(&k) && (0.1..=10.0).contains(&n)
+        }
+        FilterSpec::RadiusOutlier {
+            radius,
+            min_neighbours,
+        } => length(radius) && (1..=1000).contains(&min_neighbours),
+        FilterSpec::SmallCluster { voxel, min_points } => {
+            length(voxel) && (2..=1_000_000).contains(&min_points)
+        }
+    };
+    if !valid {
+        return Err(Error::Invalid(format!(
+            "filter parameters out of range: {filter:?}"
+        )));
+    }
     let tiles = tiles(octree, tile_points)?;
     let mut nodes = Vec::new();
     let mut stack = vec![octree.root()];
@@ -78,18 +98,24 @@ pub fn run_filter(
             total,
         )
     };
-    let hits: Vec<Vec<Hit>> = match *filter {
+    let by_node = Mutex::new(HashMap::<Arc<str>, Vec<u32>>::new());
+    let merge = |hits: Hits| {
+        let mut by_node = by_node.lock().unwrap();
+        for (node, indices) in hits {
+            by_node.entry(node).or_default().extend(indices);
+        }
+    };
+    match *filter {
         FilterSpec::RadiusOutlier {
             radius,
             min_neighbours,
-        } => tiles
-            .par_iter()
-            .map(|tile| {
-                let hits = radius_tile(octree, tile, radius, min_neighbours, eligible, cancel)?;
-                step(hits.1, eligible_points);
-                Ok(hits.0)
-            })
-            .collect::<Result<_>>()?,
+        } => tiles.par_iter().try_for_each(|tile| -> Result<()> {
+            let (hits, owned) =
+                radius_tile(octree, tile, radius, min_neighbours, eligible, cancel)?;
+            step(owned, eligible_points);
+            merge(hits);
+            Ok(())
+        })?,
         FilterSpec::StatisticalOutlier { k, n } => {
             let total = 2 * eligible_points;
             let start = 2.0
@@ -120,33 +146,31 @@ pub fn run_filter(
             tiles
                 .par_iter()
                 .zip(&first)
-                .map(|(tile, &(margin, _))| {
+                .try_for_each(|(tile, &(margin, _))| -> Result<()> {
                     let (_, means) = mean_distances(octree, tile, k, margin, eligible, cancel)?;
                     step(means.len(), total);
-                    Ok(means
-                        .into_iter()
-                        .filter(|m| m.2.is_none_or(|mean| mean > threshold))
-                        .map(|m| (m.0, m.1))
-                        .collect())
-                })
-                .collect::<Result<_>>()?
+                    let mut hits = Hits::new();
+                    for (node, index, mean) in means {
+                        if mean.is_none_or(|mean| mean > threshold) {
+                            push(&mut hits, node, index);
+                        }
+                    }
+                    merge(hits);
+                    Ok(())
+                })?
         }
         FilterSpec::SmallCluster { .. } => {
             return Err(Error::Invalid(
                 "small-cluster removal is not implemented".to_string(),
             ))
         }
-    };
+    }
     let points: HashMap<String, u32> = nodes
         .iter()
         .map(|&id| (octree.node_name(id), octree.node(id).num_points))
         .collect();
-    let mut by_node: HashMap<Arc<str>, Vec<u32>> = HashMap::new();
-    for (node, index) in hits.into_iter().flatten() {
-        by_node.entry(node).or_default().push(index);
-    }
     let mut members = Members::default();
-    for (node, indices) in by_node {
+    for (node, indices) in by_node.into_inner().unwrap() {
         members.insert(&node, points[&*node], indices);
     }
     Ok(members)
@@ -161,15 +185,23 @@ fn radius_tile(
     min: u32,
     eligible: Eligible,
     cancel: &CancelToken,
-) -> Result<(Vec<Hit>, usize)> {
-    // Slack covers the global-to-local rounding of the region's box.
-    let points = region(octree, tile, radius * (1.0 + 1e-6), eligible, cancel)?;
+) -> Result<(Hits, usize)> {
+    // Slack covers the global-to-local rounding of the region's box, also for
+    // a small r on large (UTM) coordinates.
+    let slack = 1e-6 * octree.metadata().cube_edge();
+    let points = region(
+        octree,
+        tile,
+        radius * (1.0 + 1e-6) + slack,
+        eligible,
+        cancel,
+    )?;
     // A cell a hair wider than r keeps every neighbour within the 27 cells
     // despite rounding in `floor(p / cell)`.
     let cell = radius * (1.0 + 1e-9);
     let grid = grid(&points, cell);
     let mut owned = 0;
-    let mut hits = Vec::new();
+    let mut hits = Hits::new();
     for (i, p) in points.iter().enumerate().filter(|(_, p)| p.owned) {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
@@ -197,7 +229,7 @@ fn radius_tile(
             }
         }
         if near < min {
-            hits.push((p.node.clone(), p.index));
+            push(&mut hits, p.node.clone(), p.index);
         }
     }
     Ok((hits, owned))
@@ -239,6 +271,8 @@ fn mean_distances(
         // Mean spacing over the region's box, halved while cells average more
         // than 2k points (surfaces fill little of a box) and halving still
         // splits them (coincident points never split).
+        // ponytail: many coincident duplicates leave large ring-0 cells, each
+        // scanned per point; dedupe positions first if real clouds hit it.
         let mut cell = (volume / points.len() as f64).cbrt();
         let mut grid = grid(&points, cell);
         while points.len() > 2 * k * grid.len() {
@@ -258,6 +292,8 @@ fn mean_distances(
             let boundary = (0..3)
                 .map(|a| (p.position[a] - low[a]).min(high[a] - p.position[a]))
                 .fold(f64::INFINITY, f64::min);
+            // ponytail: one far point regrows the whole tile, up to the root
+            // box; per-point k-heaps streamed over the nodes if that bites.
             if far > boundary * (1.0 - 1e-9) {
                 margin *= 2.0;
                 continue 'grow;
@@ -313,9 +349,20 @@ fn nearest(points: &[RegionPoint], grid: &Grid, cell: f64, i: usize, k: usize) -
             break;
         }
     }
+    if d.len() > k {
+        d.select_nth_unstable_by(k - 1, f64::total_cmp);
+        d.truncate(k);
+    }
     d.sort_by(f64::total_cmp);
-    d.truncate(k);
     d
+}
+
+/// Appends a hit; region points come grouped by node.
+fn push(hits: &mut Hits, node: Arc<str>, index: u32) {
+    match hits.last_mut() {
+        Some((last, indices)) if *last == node => indices.push(index),
+        _ => hits.push((node, vec![index])),
+    }
 }
 
 fn grid(points: &[RegionPoint], cell: f64) -> Grid {
