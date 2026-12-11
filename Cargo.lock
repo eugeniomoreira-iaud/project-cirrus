@@ -606,6 +606,7 @@ dependencies = [
 name = "cirrus-app"
 version = "0.1.1"
 dependencies = [
+ "ash",
  "cirrus-core",
  "cirrus-render",
  "clap",
@@ -613,12 +614,15 @@ dependencies = [
  "egui-phosphor",
  "env_logger",
  "glam",
+ "metal",
+ "pollster",
  "rfd",
  "serde",
  "serde_json",
  "sysinfo",
  "tempfile",
  "wgpu",
+ "windows 0.58.0",
 ]
 
 [[package]]
