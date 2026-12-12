@@ -38,4 +38,19 @@ File: [02-registration-engine.md](02-registration-engine.md)
 | 3 | Normals and the fine alignment loop | done | |
 | 4 | Scores and the never-worse guard | done | |
 | 5 | Bootstrap σ, degeneracy and bounded scale | done | |
-| 6 | Determinism and performance | todo | |
+| 6 | Determinism and performance | done | |
+
+### Plan 02 release timings (`register_performance`, 64-thread dev machine, default parameters)
+
+Scene: 1.5 M point TLS target (octree root spacing 0.4 m, 166 k points read, 107 k finest samples) and a 330 k point drone cloud with trees (0.5 m, 163 k read, 138 k finest samples), pair result 1 degree and a few centimetres off. The acceptance laptop is not measured.
+
+| Measure | Target | Measured |
+|---|---|---|
+| Pair solve, 100 pairs | under 50 ms | 0.05 ms |
+| First event after the call | under 1 s | 2 ms |
+| `load *` + `level * sampling` + `level * normals` | under 3 s | 0.28 s |
+| Sum of `level {k}` (converged after 2, 2 and 1 iterations) | under 5 s | 0.07 s |
+| Sum of `level {k}` at the iteration limit (30 per level) | under 5 s | 0.67 s |
+| Cancel on the first finest-level iteration | under 500 ms | 8 ms |
+
+The 5 s target holds with the own hash grid, so `kiddo` stays unneeded. Peak memory is not measured.

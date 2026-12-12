@@ -5,6 +5,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use cirrus_core::register::{
     load, refine, refine_points, solve_pairs, CloudInput, CloudPoints, Direction, Event, Pair,
@@ -1143,4 +1144,178 @@ fn scale_sigma_is_calibrated() {
         reported > spread / 2.0 && reported < spread * 2.0,
         "reported {reported}, spread {spread}"
     );
+}
+
+/// The octree TLS case with scale on, on a `threads`-thread pool; the record
+/// as JSON, timings cleared.
+fn octree_run_json(threads: usize) -> String {
+    let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
+    let (_a, moving) = synth::octree(&small.moving, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    let setup = small.setup(Params {
+        sample: 50_000,
+        levels: 2,
+        estimate_scale: true,
+        ..params()
+    });
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap();
+    let (mut refinement, _) = pool
+        .install(|| {
+            refine(
+                &octree_input(&moving),
+                &octree_input(&target),
+                &setup,
+                &cancel(),
+                &|_| {},
+            )
+        })
+        .unwrap();
+    assert!(refinement.scale.is_some() && !refinement.log.is_empty());
+    refinement.timings.clear();
+    serde_json::to_string(&refinement).unwrap()
+}
+
+#[test]
+fn runs_are_bit_identical_across_threads() {
+    let one = octree_run_json(1);
+    assert_eq!(one, octree_run_json(1));
+    assert_eq!(one, octree_run_json(8));
+}
+
+/// Seconds of the phases the spec budgets: loads, sampling and normals, and
+/// the alignment levels.
+fn phase_seconds(refinement: &Refinement) -> (f64, f64) {
+    let (mut prepare, mut align) = (0.0, 0.0);
+    for (name, seconds) in &refinement.timings {
+        if name.starts_with("load ") || name.ends_with(" sampling") || name.ends_with(" normals") {
+            prepare += seconds;
+        } else if name
+            .strip_prefix("level ")
+            .is_some_and(|k| k.parse::<u32>().is_ok())
+        {
+            align += seconds;
+        }
+    }
+    (prepare, align)
+}
+
+/// Spec 11.1 on a 1.5 M point terrestrial target and a 330 k point drone cloud
+/// with trees, default parameters. Release builds assert the budgets; debug
+/// builds only print.
+#[test]
+#[ignore]
+fn register_performance() {
+    let truth = rigid([0.0, 0.0, 1.0], 0.2, [0.5, -0.3, 0.1]);
+    let back = inverse(&truth);
+    let target = synth::building_tls(1_500_000, [-8.0, -6.0, 1.5], 0.002, 1);
+    let moving: Vec<Vec3> = synth::building_drone(300_000, 0.02, 3)
+        .into_iter()
+        .chain(synth::trees(30_000, 4))
+        .map(|p| back.apply(p))
+        .collect();
+    let (_a, moving) = synth::octree(&moving, 0.5);
+    let (_b, target_tree) = synth::octree(&target, 0.4);
+
+    let corners = [
+        [0.0, 0.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [0.0, 12.0, 0.0],
+        [0.0, 0.0, 6.0],
+    ];
+    let pair = |target: Vec3| Pair {
+        moving: back.apply(target),
+        target,
+        sigma_moving: 0.002,
+        sigma_target: 0.002,
+    };
+    let pairs: Vec<Pair> = corners.map(pair).to_vec();
+    let many: Vec<Pair> = (0..100)
+        .map(|i| {
+            let t = f64::from(i);
+            pair([t % 20.0, (t * 7.0) % 12.0, (t * 3.0) % 6.0])
+        })
+        .collect();
+    let started = Instant::now();
+    solve_pairs(&many, PairOptions::default()).unwrap();
+    let pair_solve = started.elapsed().as_secs_f64();
+
+    let centre = [10.0, 6.0, 3.0];
+    let off = shift(centre.map(|c| -c))
+        .then(&rigid(
+            [0.0, 0.0, 1.0],
+            1.0_f64.to_radians(),
+            [0.04, -0.05, 0.02],
+        ))
+        .then(&shift(centre));
+    let setup = Setup {
+        region: Default::default(),
+        start: solve_of(truth.then(&off), &pairs),
+        pairs,
+        params: Params::default(),
+    };
+
+    let started = Instant::now();
+    let first = Mutex::new(None);
+    let (refinement, _) = refine(
+        &octree_input(&moving),
+        &octree_input(&target_tree),
+        &setup,
+        &cancel(),
+        &|_| {
+            first
+                .lock()
+                .unwrap()
+                .get_or_insert(started.elapsed().as_secs_f64());
+        },
+    )
+    .unwrap();
+    let first = first.into_inner().unwrap().expect("an event");
+    let (prepare, align) = phase_seconds(&refinement);
+
+    // A second run, cancelled on its first finest-level iteration.
+    let finest = setup.params.levels - 1;
+    let stop = cancel();
+    let asked = Mutex::new(None);
+    let result = refine(
+        &octree_input(&moving),
+        &octree_input(&target_tree),
+        &setup,
+        &stop,
+        &|event| {
+            if matches!(event, Event::Iteration(row, _) if row.level == finest) {
+                asked.lock().unwrap().get_or_insert_with(Instant::now);
+                stop.store(true, Ordering::Release);
+            }
+        },
+    );
+    let cancel_latency = asked
+        .into_inner()
+        .unwrap()
+        .expect("the finest level iterated")
+        .elapsed()
+        .as_secs_f64();
+    assert!(matches!(result, Err(Error::Cancelled)));
+
+    for (name, seconds) in &refinement.timings {
+        println!("{name:>22} {seconds:8.3} s");
+    }
+    println!(
+        "pair solve (100 pairs) {:.3} ms | first event {first:.3} s | load+sampling+normals {prepare:.3} s | levels {align:.3} s | cancel {cancel_latency:.3} s",
+        pair_solve * 1000.0
+    );
+    println!(
+        "levels {:?}\nsampling {:?}\nwarnings {:?}",
+        refinement.levels, refinement.sampling, refinement.warnings
+    );
+    if cfg!(debug_assertions) {
+        return;
+    }
+    assert!(pair_solve < 0.05, "pair solve {pair_solve} s");
+    assert!(first < 1.0, "first event {first} s");
+    assert!(prepare < 3.0, "load, sampling, normals {prepare} s");
+    assert!(align < 5.0, "alignment levels {align} s");
+    assert!(cancel_latency < 0.5, "cancel {cancel_latency} s");
 }
