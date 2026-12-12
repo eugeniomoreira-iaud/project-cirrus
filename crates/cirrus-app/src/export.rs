@@ -15,11 +15,11 @@ use cirrus_core::edits::{filter_info, ClassIndex, FilterInfo, LayerKind, SelectO
 use cirrus_core::export::{export_las, ExportCloud, ExportOptions, ExportSummary};
 use cirrus_core::{CancelToken, Error, Octree};
 use cirrus_render::Transform;
-use glam::{DMat4, DVec3};
+use glam::DVec3;
 
 use crate::classes::ClassTable;
 use crate::edits::{EditLayer, EditStack, LayerState};
-use crate::scene::{rotation_degrees, SourceIdentity};
+use crate::scene::{ppm_text, rotation_degrees, SourceIdentity};
 
 /// One cloud of the scene as an export or report reads it.
 #[derive(Clone)]
@@ -106,7 +106,7 @@ fn export_section(out: &mut String, classes: &ClassTable, file: &ExportFile) {
     let [ox, oy, oz] = summary.offset;
     let _ = writeln!(
         out,
-        "- Coordinates: scale {sx} {sy} {sz}, offset {ox:.4} {oy:.4} {oz:.4}. Scale is the finest octree step of the clouds in this file; offset is the first cloud's origin in world coordinates."
+        "- Coordinates: scale {sx} {sy} {sz}, offset {ox:.4} {oy:.4} {oz:.4}. Scale is the finest octree step of the clouds in this file, after their transforms; offset is the first cloud's origin in world coordinates."
     );
     let (deleted, kept): (Vec<_>, Vec<_>) = options.classes.iter().partition(|&&c| c >= 256);
     let _ = writeln!(
@@ -153,8 +153,18 @@ fn source_section(out: &mut String, source: &ExportSource) {
     let r = rotation_degrees(t.rotation).map(|degrees| (degrees * 1000.0).round() / 1000.0 + 0.0);
     let _ = writeln!(
         out,
-        "- Transform: translation {:.4} {:.4} {:.4}, rotation {:.3}° {:.3}° {:.3}° (XYZ) about pivot {:.4} {:.4} {:.4}\n",
-        t.translation.x, t.translation.y, t.translation.z, r.x, r.y, r.z, t.pivot.x, t.pivot.y, t.pivot.z
+        "- Transform: translation {:.4} {:.4} {:.4}, rotation {:.3}° {:.3}° {:.3}° (XYZ) about pivot {:.4} {:.4} {:.4}, scale {:.7} ({})\n",
+        t.translation.x,
+        t.translation.y,
+        t.translation.z,
+        r.x,
+        r.y,
+        r.z,
+        t.pivot.x,
+        t.pivot.y,
+        t.pivot.z,
+        t.scale,
+        ppm_text(t.scale)
     );
 }
 
@@ -238,13 +248,11 @@ pub fn report(
 }
 
 /// Column-major matrix, as `LassoGeometry::local_to_clip`, taking local metres
-/// to world: `translate(offset + pivot + translation) · rotate · translate(−pivot)`,
-/// the frame of `Transform::local_to_world`.
+/// to world: `Transform::local_to_world_matrix`.
 pub fn local_to_world(transform: &Transform, offset: [f64; 3]) -> [[f64; 4]; 4] {
-    (DMat4::from_translation(DVec3::from_array(offset) + transform.pivot + transform.translation)
-        * DMat4::from_quat(transform.rotation)
-        * DMat4::from_translation(-transform.pivot))
-    .to_cols_array_2d()
+    transform
+        .local_to_world_matrix(DVec3::from_array(offset))
+        .to_cols_array_2d()
 }
 
 /// `{name}.las|.laz` per name in `folder`, made safe for Windows: forbidden
@@ -667,7 +675,7 @@ mod tests {
             "- Source: `{}`, {} bytes, modified {} (Unix time)",
             fingerprint.path, fingerprint.size, fingerprint.mtime
         )));
-        assert!(text.contains("- Transform: translation 0.0000 0.0000 0.0000, rotation 0.000° 0.000° 0.000° (XYZ) about pivot 0.0000 0.0000 0.0000"));
+        assert!(text.contains("- Transform: translation 0.0000 0.0000 0.0000, rotation 0.000° 0.000° 0.000° (XYZ) about pivot 0.0000 0.0000 0.0000, scale 1.0000000 (0 ppm)"));
         let row1 = text
             .find("| 1 | Scan | + lasso, 4 corners | 6 Building | 3 |")
             .unwrap();
@@ -681,6 +689,15 @@ mod tests {
             filter_info(&FilterSpec::StatisticalOutlier { k: 6, n: 1.0 }).citations[0].title;
         assert_eq!(text.matches(title).count(), 1);
         assert!(!text.contains("## Export"));
+    }
+
+    #[test]
+    fn report_prints_scale() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = source(dir.path());
+        source.transform.scale = 1.0127;
+        let text = report("Site", &[&source], &[], &classes(), None);
+        assert!(text.contains("scale 1.0127000 (+12,700 ppm)"));
     }
 
     #[test]
@@ -719,6 +736,7 @@ mod tests {
         assert!(text.contains("point format 7, LAZ"));
         assert!(text.contains("Points written: 42"));
         assert!(text.contains("scale 0.001 0.001 0.001"));
+        assert!(text.contains("after their transforms"));
         assert!(text.contains("- Classes: 2 Ground, 6 Building\n"));
         assert!(text.contains(
             "- Deleted points written with the withheld flag: Deleted — Statistical outlier #2"
@@ -737,7 +755,7 @@ mod tests {
             translation: DVec3::new(5.0, -2.0, 0.5),
             rotation: glam::DQuat::from_euler(glam::EulerRot::XYZ, 0.4, -1.1, 2.0),
             pivot: DVec3::new(1.0, 2.0, 3.0),
-            scale: 1.0,
+            scale: 1.3,
         };
         let offset = [100.0, 200.0, -50.0];
         let matrix = local_to_world(&transform, offset);

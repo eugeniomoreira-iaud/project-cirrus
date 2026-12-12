@@ -115,11 +115,13 @@ fn write_part(
     let first = clouds
         .first()
         .ok_or_else(|| Error::Invalid("Nothing to export".to_string()))?;
-    // The finest octree step per axis; the first cloud's origin in world space.
-    let mut scale = first.octree.metadata().scale;
+    // The finest octree step per axis, as the cloud's transform scales it; the
+    // first cloud's origin in world space.
+    let mut scale = [f64::INFINITY; 3];
     for cloud in clouds {
         for (axis, step) in cloud.octree.metadata().scale.iter().enumerate() {
-            scale[axis] = scale[axis].min(*step);
+            let [x, y, z, _] = cloud.local_to_world[axis];
+            scale[axis] = scale[axis].min(step * (x * x + y * y + z * z).sqrt());
         }
     }
     let m = &first.local_to_world;

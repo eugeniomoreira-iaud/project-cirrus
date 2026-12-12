@@ -125,6 +125,17 @@ pub fn rotation_degrees(rotation: DQuat) -> DVec3 {
     DVec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
 }
 
+/// A cloud's scale as parts per million off 1: `+12,700 ppm`, `−20,000 ppm`, `0 ppm`.
+pub fn ppm_text(scale: f64) -> String {
+    let ppm = ((scale - 1.0) * 1e6).round() as i64;
+    let sign = match ppm.signum() {
+        1 => "+",
+        -1 => "−",
+        _ => "",
+    };
+    format!("{sign}{} ppm", crate::app::format_count(ppm.unsigned_abs()))
+}
+
 /// Moves the rotation pivot while keeping every point in place, by
 /// compensating translation: `t' = t + (I - s·R)(p - p')`.
 pub fn move_pivot(mut transform: Transform, pivot: DVec3) -> Transform {
@@ -1076,9 +1087,9 @@ pub(crate) mod tests {
     use glam::{DQuat, DVec3};
 
     use super::{
-        clip_edges, color_supported, default_clip, move_pivot, pivot_world, project_segment,
-        rebuild_source, rebuilds_from_las, rotation_degrees, rotation_from_degrees,
-        transformed_bounds, CloudState, Scene, SourceIdentity,
+        clip_edges, color_supported, default_clip, move_pivot, pivot_world, ppm_text,
+        project_segment, rebuild_source, rebuilds_from_las, rotation_degrees,
+        rotation_from_degrees, transformed_bounds, CloudState, Scene, SourceIdentity,
     };
     use crate::undo::UndoStack;
 
@@ -1354,6 +1365,13 @@ pub(crate) mod tests {
                 .local_to_world(local, offset)
                 .abs_diff_eq(transform.local_to_world(local, offset), 1e-9));
         }
+    }
+
+    #[test]
+    fn ppm_text_signs_and_groups() {
+        assert_eq!(ppm_text(1.0127), "+12,700 ppm");
+        assert_eq!(ppm_text(0.98), "\u{2212}20,000 ppm");
+        assert_eq!(ppm_text(1.0), "0 ppm");
     }
 
     #[test]

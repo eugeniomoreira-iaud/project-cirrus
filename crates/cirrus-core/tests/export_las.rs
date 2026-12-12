@@ -213,6 +213,69 @@ fn merged_clouds_use_the_finest_scale() {
     assert_eq!(points.len() as u64, total);
 }
 
+/// `translate(offset) * scale(s)`, column-major.
+fn scaled(offset: [f64; 3], s: f64) -> [[f64; 4]; 4] {
+    let mut m = translate(offset);
+    for (axis, column) in m.iter_mut().take(3).enumerate() {
+        column[axis] = s;
+    }
+    m
+}
+
+#[test]
+fn scaled_clouds_round_trip_within_the_step() {
+    for s in [0.98, 1.02] {
+        let (dir, octree) = fixture(&random_cloud(2_000, 7, cube(10.0)), 1.0);
+        let metadata = octree.metadata().clone();
+        let mut c = cloud(octree, Vec::new());
+        c.local_to_world = scaled(metadata.offset, s);
+        let path = dir.path().join("out.las");
+        let summary = export(std::slice::from_ref(&c), &path, &all_classes(true, false)).unwrap();
+        let (header, points) = read_points(&path);
+        let t = header.transforms();
+        let step = [t.x.scale, t.y.scale, t.z.scale];
+        for axis in 0..3 {
+            let want = metadata.scale[axis] * s;
+            assert!((step[axis] - want).abs() <= 1e-15 * want);
+            assert_eq!(summary.scale[axis], step[axis]);
+        }
+        assert_eq!(points.len() as u64, metadata.points);
+
+        let mut i = 0;
+        for id in nodes_in_order(&c.octree) {
+            for q in c.octree.read_positions(id).unwrap() {
+                let p = &points[i];
+                for (axis, got) in [p.x, p.y, p.z].into_iter().enumerate() {
+                    let want =
+                        metadata.offset[axis] + s * f64::from(q[axis]) * metadata.scale[axis];
+                    assert!((got - want).abs() <= step[axis] / 2.0 + 1e-9);
+                }
+                i += 1;
+            }
+        }
+        assert_eq!(i, points.len());
+    }
+}
+
+#[test]
+fn merged_scale_takes_the_finest_scaled_step() {
+    let (dir, octree) = fixture(&random_cloud(1_000, 8, cube(10.0)), 1.0);
+    let metadata = octree.metadata().clone();
+    let octree = Arc::new(octree);
+    let clouds = [0.5, 1.0].map(|s| ExportCloud {
+        octree: octree.clone(),
+        layers: Vec::new(),
+        local_to_world: scaled(metadata.offset, s),
+    });
+    let path = dir.path().join("out.las");
+    let summary = export(&clouds, &path, &all_classes(true, false)).unwrap();
+    let (header, _) = read_points(&path);
+    let t = header.transforms();
+    let want = metadata.scale.map(|step| step * 0.5);
+    assert_eq!([t.x.scale, t.y.scale, t.z.scale], want);
+    assert_eq!(summary.scale, want);
+}
+
 #[test]
 fn pdrf6_and_laz_round_trip() {
     let (dir, octree) = fixture(&random_cloud(2_000, 6, cube(10.0)), 1.0);
