@@ -1143,7 +1143,11 @@ impl CirrusApp {
         let Some(id) = self.scene.selection else {
             return;
         };
-        let tolerance = self.edit_tool.tolerance;
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
+        // Typed in world units; stored in the cloud's local units.
+        let tolerance = self.edit_tool.tolerance / cloud.view.transform.scale;
         let mut changed = false;
         self.scene.edits.update(id, |layer| {
             if let Some(
@@ -2566,6 +2570,35 @@ mod tests {
                 (subtract(), false)
             );
         }
+    }
+
+    #[test]
+    fn retuning_a_plane_stores_cloud_units_on_a_scaled_cloud() {
+        use cirrus_core::edits::{LayerKind, PlaneGeometry, SelectOp};
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let key = app.scene.clouds[1].key;
+        app.scene.selected_cloud = Some(key);
+        let mut transform = app.scene.clouds[1].view.transform;
+        transform.scale = 2.0;
+        app.scene.set_transform(key, transform).unwrap();
+        let plane = PlaneGeometry {
+            point: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            tolerance: 0.05,
+        };
+        app.scene
+            .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)
+            .unwrap();
+        app.edit_tool.tolerance = 0.2;
+        app.retune_plane();
+        let id = app.scene.selection.unwrap();
+        let (_, spec) = app.scene.edits.spec(id).unwrap();
+        let [SelectOp::Add(LayerKind::Plane(plane))] = &spec.ops[..] else {
+            panic!("{:?}", spec.ops);
+        };
+        assert_eq!(plane.tolerance, 0.1);
     }
 
     #[test]
