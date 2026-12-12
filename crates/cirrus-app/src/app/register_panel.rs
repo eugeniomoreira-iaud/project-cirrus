@@ -132,15 +132,19 @@ impl CirrusApp {
         }
         if !session.log.is_empty() {
             let chart = convergence(&session.log);
-            plot_chart(ui, "refine_convergence", &chart, 120.0, false);
+            plot_chart(ui, "refine_convergence", &chart, 120.0, false, false);
         }
 
         if run {
             let ctx = ui.ctx().clone();
-            if let Err(error) =
-                session.run(&self.scene, &self.octrees, move || ctx.request_repaint())
-            {
-                self.edit_tool.message = Some(error);
+            match session.run(&self.scene, &self.octrees, move || ctx.request_repaint()) {
+                // An open charts window starts again, with fresh plot bounds.
+                Ok(()) => {
+                    if let Some(tab) = &mut self.charts {
+                        tab.clear();
+                    }
+                }
+                Err(error) => self.edit_tool.message = Some(error),
             }
         }
         if skip {
@@ -743,9 +747,12 @@ impl CirrusApp {
     /// The residual ramp, its range and the no-match grey at the viewport's
     /// bottom left, while the overlay is installed.
     pub(super) fn residual_legend(&self, ctx: &egui::Context, viewport: egui::Rect) {
+        // Not with Show = Target, which hides the moving cloud it describes.
+        let session = self.register.as_ref().filter(|s| s.show != Show::Target);
         let Some(limit) = self
             .residual_shown
-            .and_then(|_| self.register.as_ref()?.refined(&self.scene))
+            .and(session)
+            .and_then(|session| session.refined(&self.scene))
             .map(|refined| refined.d_final)
         else {
             return;
@@ -1699,6 +1706,15 @@ mod tests {
         assert_eq!(residual_shown(&harness), Some((moving, shown(&harness))));
         let checkbox = harness.get_by_role_and_label(Role::CheckBox, "Colour by residual");
         assert_eq!(checkbox.accesskit_node().toggled(), Some(Toggled::True));
+        harness.get_by_label("grey: no match");
+        // Show = Target hides the moving cloud, and so its legend.
+        let set_show = |harness: &mut Harness<'static, CirrusApp>, show| {
+            harness.state_mut().register.as_mut().unwrap().show = show;
+            harness.run();
+        };
+        set_show(&mut harness, Show::Target);
+        assert!(harness.query_by_label("grey: no match").is_none());
+        set_show(&mut harness, Show::Both);
         harness.get_by_label("grey: no match");
         let range = harness
             .get_by_label_contains(" mm … +")

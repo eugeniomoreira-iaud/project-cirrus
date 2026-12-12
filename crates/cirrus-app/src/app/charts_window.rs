@@ -3,7 +3,7 @@
 
 use eframe::egui;
 use egui_phosphor::regular as icons;
-use egui_plot::{Legend, Line, LineStyle, Plot, Points, Polygon, VLine};
+use egui_plot::{Corner, Legend, Line, LineStyle, Plot, Points, Polygon, VLine};
 
 use super::dialogs::dialog_title;
 use super::CirrusApp;
@@ -37,6 +37,8 @@ impl CirrusApp {
             && !ctx.wants_keyboard_input()
             && !egui::Popup::is_any_open(ctx)
             && ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        // Opening, or a new run, leaves the tab empty: the plots start afresh.
+        let fresh = selected.is_empty();
         let mut picked = None;
         egui::Window::new("Registration charts")
             .id(egui::Id::new("charts_window"))
@@ -55,7 +57,14 @@ impl CirrusApp {
                         }
                     }
                 });
-                plot_chart(ui, &format!("chart_{}", shown.title), shown, HEIGHT, true);
+                plot_chart(
+                    ui,
+                    &format!("chart_{}", shown.title),
+                    shown,
+                    HEIGHT,
+                    true,
+                    fresh,
+                );
                 ui.add_space(theme::DIALOG_PADDING.into());
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -67,32 +76,44 @@ impl CirrusApp {
             self.charts = None;
         } else if picked.is_some() {
             self.charts = picked;
+        } else if fresh {
+            self.charts = Some(shown.title.clone());
         }
     }
 }
 
 /// `chart` as a plot that starts at, and double click returns to, `Chart::axes`.
-/// Not `interactive` it keeps those bounds and ignores the pointer.
+/// Not `interactive` it keeps those bounds and ignores the pointer. `reset`
+/// forgets any zoom and pan the plot remembers.
 pub(super) fn plot_chart(
     ui: &mut egui::Ui,
     id: &str,
     chart: &Chart,
     height: f32,
     interactive: bool,
+    reset: bool,
 ) {
     let (x, y) = chart.axes();
     // `default_x_bounds` would undo every drag and zoom (egui_plot 0.34.1), so the
-    // axes are the bounds to fit, with no margin: the data lies inside them.
+    // axes are the bounds to fit; the default margin keeps edge items whole.
+    // The small fixed plot has its data at the right, so its legend goes left.
+    let corner = if interactive {
+        Corner::RightTop
+    } else {
+        Corner::LeftTop
+    };
     let mut plot = Plot::new(id)
         .height(height)
         .x_axis_label(chart.x_label.as_str())
         .y_axis_label(chart.y_label.as_str())
-        .legend(Legend::default())
+        .legend(Legend::default().position(corner))
         .include_x(x.min)
         .include_x(x.max)
         .include_y(y.min)
-        .include_y(y.max)
-        .set_margin_fraction(egui::Vec2::ZERO);
+        .include_y(y.max);
+    if reset {
+        plot = plot.reset();
+    }
     if !interactive {
         plot = plot
             .allow_zoom(false)
@@ -160,7 +181,7 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(600.0, 400.0))
             .build_ui(move |ui| {
-                plot_chart(ui, "p", &shown, 300.0, interactive);
+                plot_chart(ui, "p", &shown, 300.0, interactive, false);
                 let id = ui.make_persistent_id(egui::Id::new("p"));
                 sink.set(PlotMemory::load(ui.ctx(), id).map(|memory| *memory.bounds()));
             });
@@ -203,13 +224,24 @@ mod tests {
         (chart, [first, dragged, zoomed, reset])
     }
 
+    /// `Chart::axes` plus egui_plot's default 5 % margin on each side.
+    fn assert_start_view(chart: &Chart, bounds: PlotBounds) {
+        let (x, y) = chart.axes();
+        let pad = |a: &crate::report::Axis| (a.max - a.min) * 0.05;
+        let want = [
+            [x.min - pad(&x), y.min - pad(&y)],
+            [x.max + pad(&x), y.max + pad(&y)],
+        ];
+        for (got, want) in [bounds.min(), bounds.max()].iter().zip(want) {
+            assert!((got[0] - want[0]).abs() < 1e-4 && (got[1] - want[1]).abs() < 1e-4);
+        }
+    }
+
     #[test]
     fn plots_start_at_the_axes_and_double_click_goes_back() {
         let (chart, [first, dragged, zoomed, reset]) = bounds_after_pointer(true);
-        let (x, y) = chart.axes();
         for bounds in [first, reset] {
-            assert_eq!(bounds.min(), [x.min, y.min]);
-            assert_eq!(bounds.max(), [x.max, y.max]);
+            assert_start_view(&chart, bounds);
         }
         assert_ne!(dragged, first);
         assert_ne!(zoomed, dragged);
@@ -218,10 +250,8 @@ mod tests {
     #[test]
     fn a_fixed_plot_ignores_the_pointer() {
         let (chart, bounds) = bounds_after_pointer(false);
-        let (x, y) = chart.axes();
         for bounds in bounds {
-            assert_eq!(bounds.min(), [x.min, y.min]);
-            assert_eq!(bounds.max(), [x.max, y.max]);
+            assert_start_view(&chart, bounds);
         }
     }
 }
