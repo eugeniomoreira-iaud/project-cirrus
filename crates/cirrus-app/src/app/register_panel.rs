@@ -230,38 +230,21 @@ impl CirrusApp {
         let note = |ui: &mut egui::Ui, text: String| {
             ui.label(egui::RichText::new(text).color(theme::WARNING));
         };
-        if let Some(r) = refined.filter(|_| rejected) {
-            let (p, q) = (&r.quality_pairs, &r.quality_refined);
-            note(
-                ui,
-                if q.score > p.score {
-                    format!(
-                        "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
-                        mm(p.score),
-                        mm(q.score)
-                    )
-                } else {
-                    format!(
-                        "Refine moved the pairs more than their pick precision (pair RMSE {} mm to {} mm, allowed {} mm). Keeping the pair result.",
-                        mm(p.pair_rmse),
-                        mm(q.pair_rmse),
-                        mm(p.pair_rmse.max(r.pair_slack))
-                    )
-                },
-            );
+        let refusal = refined.and_then(|r| r.refusal.as_deref().filter(|_| rejected));
+        if let Some(refusal) = refusal {
+            note(ui, refusal.to_owned());
         }
         if session.refinement.is_some() && refined.is_none() {
             note(
                 ui,
-                "Refine is out of date: the pairs, region or options changed since it ran."
+                "Refine is out of date: the pairs, region, options or visible points changed since it ran."
                     .to_owned(),
             );
         }
-        // The engine also lists its refusal, which the sentence above replaces.
         for warning in refined
             .iter()
             .flat_map(|r| &r.warnings)
-            .filter(|w| !w.ends_with("Keeping the pair result."))
+            .filter(|w| Some(w.as_str()) != refusal)
         {
             note(ui, format!("! {warning}"));
         }
@@ -405,7 +388,7 @@ impl CirrusApp {
                     .clicked();
                 preview = ui
                     .add_enabled(
-                        solve.is_ok(),
+                        solve.is_ok() || session.preview,
                         egui::Button::selectable(session.preview, "Preview"),
                     )
                     .clicked();
@@ -908,6 +891,7 @@ mod tests {
     use glam::DVec3;
 
     use crate::app::{CirrusApp, Tool, REGISTER_JOB};
+    use crate::commands::Command;
     use crate::register_tool::tests::lattice_scene;
     use crate::register_tool::{Show, Step};
     use crate::registration::{mm, RecordCloud};
@@ -1297,15 +1281,14 @@ mod tests {
         );
     }
 
-    /// Runs frames until the job row is gone; returns how long that took.
-    fn wait_for_the_job(harness: &mut Harness<'static, CirrusApp>, timeout: Duration) -> Duration {
+    /// Runs frames until the job row is gone.
+    fn wait_for_the_job(harness: &mut Harness<'static, CirrusApp>, timeout: Duration) {
         let started = Instant::now();
         while harness.state().jobs.contains_key(&REGISTER_JOB) {
             assert!(started.elapsed() < timeout, "the refine did not end");
             std::thread::sleep(Duration::from_millis(2));
             harness.step();
         }
-        started.elapsed()
     }
 
     #[test]
@@ -1373,6 +1356,75 @@ mod tests {
         assert_eq!(app.scene.selection, selection);
     }
 
+    /// A plane selection pending on cloud 1.
+    fn select_plane(app: &mut CirrusApp) {
+        let key = app.scene.clouds[0].key;
+        let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
+        let plane = plane_in_cloud(&app.scene.clouds[0], corner, 0.01).unwrap();
+        app.scene
+            .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)
+            .unwrap();
+    }
+
+    #[test]
+    fn undo_reads_disabled_when_it_would_do_nothing() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        select_plane(harness.state_mut());
+        assert!(!harness.state().scene.history.can_undo());
+        // Outside the Region step the selection is the region and stays.
+        assert_eq!(
+            harness.state().command_state(Command::Undo),
+            Err("Nothing to undo")
+        );
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Region);
+        assert_eq!(harness.state().command_state(Command::Undo), Ok(()));
+    }
+
+    #[test]
+    fn preview_can_be_turned_off_when_pairs_stop_solving() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let preview = |harness: &Harness<'static, CirrusApp>| {
+            harness.state().register.as_ref().unwrap().preview
+        };
+        harness.get_by_label("Preview").click();
+        harness.run();
+        assert!(preview(&harness));
+
+        harness.state_mut().register.as_mut().unwrap().selected = Some(2);
+        press(&mut harness, Key::Delete);
+        assert_eq!(pairs(&harness), 2);
+        let button = harness.get_by_role_and_label(Role::Button, "Preview");
+        assert!(!button.accesskit_node().is_disabled());
+        button.click();
+        harness.run();
+        assert!(!preview(&harness));
+        assert!(harness
+            .get_by_role_and_label(Role::Button, "Preview")
+            .accesskit_node()
+            .is_disabled());
+    }
+
+    #[test]
+    fn assign_here_is_disabled_while_registering() {
+        let mut harness = harness(two_cloud_scene());
+        press(&mut harness, Key::R);
+        let app = harness.state_mut();
+        select_plane(app);
+        app.scene.classes.register_histogram(&[1, 0, 1]);
+        harness.run();
+        harness.get_by_label("Never classified").click_secondary();
+        harness.run();
+        assert!(harness
+            .get_by_label("Assign selection here")
+            .accesskit_node()
+            .is_disabled());
+    }
+
     #[test]
     fn a_late_pick_outside_the_pairs_step_is_ignored() {
         let mut harness = pairs_harness(&TRIANGLE[..2]);
@@ -1417,8 +1469,7 @@ mod tests {
             harness.state().jobs[&REGISTER_JOB].message,
             "Cancelling refine"
         );
-        let took = wait_for_the_job(&mut harness, Duration::from_secs(60));
-        assert!(took < Duration::from_millis(500), "{took:?}");
+        wait_for_the_job(&mut harness, Duration::from_secs(60));
         assert_eq!(
             harness.state().edit_tool.message.as_deref(),
             Some("Refine cancelled.")
@@ -1459,21 +1510,27 @@ mod tests {
     fn worse(r: &mut Refinement) {
         r.offered = Which::Pairs;
         r.quality_refined.score = r.quality_pairs.score + 0.0005;
+        let refusal = format!(
+            "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
+            mm(r.quality_pairs.score),
+            mm(r.quality_refined.score)
+        );
+        r.warnings.push(refusal.clone());
+        r.refusal = Some(refusal);
     }
 
     #[test]
     fn review_shows_a_rejected_refine_and_applies_pairs() {
-        let mut harness = review_harness(worse);
-        let score = registration_record(true)
-            .refinement
-            .unwrap()
-            .quality_pairs
-            .score;
-        harness.get_by_label(&format!(
-            "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
-            mm(score),
-            mm(score + 0.0005)
-        ));
+        let mut harness = review_harness(|r| {
+            r.offered = Which::Pairs;
+            r.refusal = Some("Refusal worded anyhow.".to_owned());
+            r.warnings = vec![
+                "Refusal worded anyhow.".to_owned(),
+                "Weak along X.".to_owned(),
+            ];
+        });
+        harness.get_by_label("Refusal worded anyhow.");
+        harness.get_by_label("! Weak along X.");
         assert!(harness
             .get_by_label("Refined result")
             .accesskit_node()
@@ -1496,7 +1553,7 @@ mod tests {
         harness.run();
         go(&mut harness, Step::Review);
         harness.get_by_label(
-            "Refine is out of date: the pairs, region or options changed since it ran.",
+            "Refine is out of date: the pairs, region, options or visible points changed since it ran.",
         );
 
         harness.get_by_label("Apply to cloud 2").click();

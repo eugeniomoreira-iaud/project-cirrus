@@ -396,7 +396,7 @@ impl CirrusApp {
         let deleted_rows: Vec<u32> = deletions.iter().map(|(_, index, _)| *index).collect();
         let targets = self.scene.edits.targets();
         let in_data = data_codes(&self.scene.clouds);
-        let can_assign = self.scene.selection.is_some();
+        let can_assign = self.command_state(Command::AssignClass(0)).is_ok();
         let mut action = None;
 
         let state = |classes: &ClassTable, rows: &[u32], flag: fn(&ClassEntry) -> bool| {

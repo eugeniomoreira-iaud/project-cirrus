@@ -637,6 +637,7 @@ fn guard_accepts_an_improvement() {
     assert_eq!(pairs.pair_errors.len(), 4);
     assert!(refined.pair_rmse <= pairs.pair_rmse.max(refinement.pair_slack));
     assert!(refinement.warnings.is_empty());
+    assert!(refinement.refusal.is_none());
 }
 
 /// A corridor 0.5 m square and 30 m long along X (floor and two walls), with a
@@ -716,14 +717,19 @@ fn guard_rejects_a_drifting_corridor() {
         .collect();
     assert_eq!(refusals.len(), 1, "{:?}", refinement.warnings);
     let warning = refusals[0];
+    assert_eq!(
+        refinement.refusal.as_deref(),
+        refinement.warnings.last().map(String::as_str)
+    );
+    assert!(warning.starts_with("Refine "));
     assert!(
         warning.starts_with(
-            "Refine moved the pairs beyond their pick precision (pair RMSE 0.0 mm to "
+            "Refine moved the pairs more than their pick precision (pair RMSE 0.0 mm to "
         ),
         "{warning}"
     );
     assert!(
-        warning.ends_with(" mm). Keeping the pair result."),
+        warning.ends_with(" mm). Keeping the pair result.") && warning.contains(" mm, allowed "),
         "{warning}"
     );
 }

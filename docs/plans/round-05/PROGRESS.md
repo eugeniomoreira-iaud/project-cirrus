@@ -197,7 +197,7 @@ File: [05-register-charts.md](05-register-charts.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Plan 04 leftovers | | |
+| 1 | Plan 04 leftovers | done | |
 | 2 | Charts window and the live convergence plot | | |
 | 3 | Export a report before Apply | | |
 | 4 | Scalar colour mode in the renderer | | |

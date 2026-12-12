@@ -1134,12 +1134,7 @@ impl CirrusApp {
     /// step the selection is the region, kept as drawn: Ctrl+Z undoes the
     /// last scene edit, such as an Apply.
     pub(super) fn undo(&mut self) {
-        let drawing_region = self.tool != Tool::Register
-            || self
-                .register
-                .as_ref()
-                .is_none_or(|s| s.step == crate::register_tool::Step::Region);
-        let Some(id) = self.scene.selection.filter(|_| drawing_region) else {
+        let Some(id) = self.scene.selection.filter(|_| self.undo_pops_selection()) else {
             if self.scene.undo() {
                 self.refresh_pending();
             }
@@ -1154,6 +1149,17 @@ impl CirrusApp {
                 }
             }
         }
+    }
+
+    /// A pending selection exists and Ctrl+Z edits it: the tool is not
+    /// Register, or the session is in the Region step.
+    fn undo_pops_selection(&self) -> bool {
+        self.scene.selection.is_some()
+            && (self.tool != Tool::Register
+                || self
+                    .register
+                    .as_ref()
+                    .is_none_or(|s| s.step == crate::register_tool::Step::Region))
     }
 
     /// Redoes the last undone scene edit.
@@ -1393,7 +1399,7 @@ impl CirrusApp {
                 Err("No clip box to reset")
             }
             Command::Undo
-                if self.scene.selection.is_none()
+                if !self.undo_pops_selection()
                     && self.scene.preview.is_none()
                     && !self.scene.history.can_undo() =>
             {

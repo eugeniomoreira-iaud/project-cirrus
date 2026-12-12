@@ -203,6 +203,10 @@ pub struct Refinement {
     pub pair_result: Similarity,
     pub refined: Similarity,
     pub offered: Which,
+    /// Why the guard kept the pair result: the sentence also ending `warnings`.
+    /// `None` when `offered` is `Refined`.
+    #[serde(default)]
+    pub refusal: Option<String>,
     /// The level-0 starting threshold; the cutoff of the residual field.
     pub d_eval: f64,
     /// The threshold of the last correspondence search.
@@ -1162,9 +1166,10 @@ pub fn refine_points(
         ))
     } else if quality_refined.pair_rmse > quality_pairs.pair_rmse.max(pair_slack) {
         Some(format!(
-            "Refine moved the pairs beyond their pick precision (pair RMSE {} mm to {} mm). Keeping the pair result.",
+            "Refine moved the pairs more than their pick precision (pair RMSE {} mm to {} mm, allowed {} mm). Keeping the pair result.",
             mm(quality_pairs.pair_rmse),
-            mm(quality_refined.pair_rmse)
+            mm(quality_refined.pair_rmse),
+            mm(quality_pairs.pair_rmse.max(pair_slack))
         ))
     } else {
         None
@@ -1174,11 +1179,12 @@ pub fn refine_points(
     } else {
         Which::Refined
     };
-    warnings.extend(refused);
+    warnings.extend(refused.clone());
     let refinement = Refinement {
         pair_result: start.transform,
         refined: estimate,
         offered,
+        refusal: refused,
         d_eval,
         d_final: d_used,
         quality_pairs,
