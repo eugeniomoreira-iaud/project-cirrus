@@ -1,16 +1,24 @@
 //! Export: the processing report that accompanies exported or saved work.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use cirrus_core::edits::{filter_info, ClassIndex, FilterInfo, LayerKind, SelectOp};
-use cirrus_core::export::{ExportOptions, ExportSummary};
-use cirrus_core::Octree;
+use cirrus_core::export::{export_las, ExportCloud, ExportOptions, ExportSummary};
+use cirrus_core::{CancelToken, Error, Octree};
 use cirrus_render::Transform;
+use glam::{DMat4, DVec3};
 
 use crate::classes::ClassTable;
-use crate::edits::{EditLayer, LayerState};
+use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::scene::{rotation_degrees, SourceIdentity};
 
 /// One cloud of the scene as an export or report reads it.
@@ -229,6 +237,250 @@ pub fn report(
     out
 }
 
+/// Column-major matrix, as `LassoGeometry::local_to_clip`, taking local metres
+/// to world: `translate(offset + pivot + translation) · rotate · translate(−pivot)`,
+/// the frame of `Transform::local_to_world`.
+pub fn local_to_world(transform: &Transform, offset: [f64; 3]) -> [[f64; 4]; 4] {
+    (DMat4::from_translation(DVec3::from_array(offset) + transform.pivot + transform.translation)
+        * DMat4::from_quat(transform.rotation)
+        * DMat4::from_translation(-transform.pivot))
+    .to_cols_array_2d()
+}
+
+/// `{name}.las|.laz` per name in `folder`; a repeated name gets ` (2)`, ` (3)`, …
+/// before the extension.
+pub fn file_paths(folder: &Path, names: &[String], laz: bool) -> Vec<PathBuf> {
+    let extension = if laz { "laz" } else { "las" };
+    let mut used = HashSet::new();
+    names
+        .iter()
+        .map(|name| {
+            let mut stem = name.clone();
+            let mut number = 1;
+            while !used.insert(stem.clone()) {
+                number += 1;
+                stem = format!("{name} ({number})");
+            }
+            folder.join(format!("{stem}.{extension}"))
+        })
+        .collect()
+}
+
+/// `a.las` → `a.report.md`.
+pub fn report_path(file: &Path) -> PathBuf {
+    file.with_extension("report.md")
+}
+
+/// The first target that already exists: each file, then its report when `report`.
+pub fn export_conflict(files: &[PathBuf], report: bool) -> Option<PathBuf> {
+    files.iter().find_map(|file| {
+        let targets = [Some(file.clone()), report.then(|| report_path(file))];
+        targets.into_iter().flatten().find(|path| path.exists())
+    })
+}
+
+pub struct ExportRequest {
+    pub sources: Vec<ExportSource>,
+    /// One file per source, or one file that takes every source.
+    pub files: Vec<PathBuf>,
+    pub options: ExportOptions,
+    /// Write `{file}.report.md` next to each file.
+    pub report: bool,
+    pub classes: ClassTable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExportEvent {
+    /// Layers of an exported cloud are still filling.
+    Waiting,
+    Progress {
+        done: u64,
+        total: u64,
+    },
+    Finished {
+        points: u64,
+        files: usize,
+    },
+    Failed(String),
+    Cancelled,
+}
+
+/// A running export. Dropping it cancels the export and waits for the thread.
+pub struct ExportJob {
+    cancel: CancelToken,
+    events: Receiver<ExportEvent>,
+    thread: Option<JoinHandle<()>>,
+}
+
+fn taken(path: &Path) -> Error {
+    Error::Invalid(format!("{} already exists", path.display()))
+}
+
+/// Runs the export; every file and report it creates is pushed to `written`.
+fn run(
+    request: &ExportRequest,
+    stack: &EditStack,
+    cancel: &CancelToken,
+    send: &dyn Fn(ExportEvent),
+    written: &mut Vec<PathBuf>,
+) -> cirrus_core::Result<(u64, usize)> {
+    let mut waiting = false;
+    while request
+        .sources
+        .iter()
+        .any(|source| !stack.incomplete(source.id).is_empty())
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        if !std::mem::replace(&mut waiting, true) {
+            send(ExportEvent::Waiting);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let layers = stack.layers();
+    let groups: Vec<(&Path, Vec<&ExportSource>)> = if request.files.len() == 1 {
+        vec![(&request.files[0], request.sources.iter().collect())]
+    } else {
+        request
+            .files
+            .iter()
+            .zip(&request.sources)
+            .map(|(file, source)| (file.as_path(), vec![source]))
+            .collect()
+    };
+    let points_of = |sources: &[&ExportSource]| -> u64 {
+        sources
+            .iter()
+            .map(|source| source.octree.metadata().points)
+            .sum()
+    };
+    let total: u64 = groups.iter().map(|(_, sources)| points_of(sources)).sum();
+    let mut before = 0;
+    let mut points = 0;
+    for (file, sources) in &groups {
+        // Checked here, not only when the dialog opened: the folder may have changed.
+        if let Some(path) = export_conflict(&[file.to_path_buf()], request.report) {
+            return Err(taken(&path));
+        }
+        let clouds: Vec<ExportCloud> = sources
+            .iter()
+            .map(|source| ExportCloud {
+                octree: source.octree.clone(),
+                layers: layers
+                    .iter()
+                    .filter(|edit| edit.cloud == source.id && edit.state == LayerState::Active)
+                    .map(|edit| edit.layer.clone())
+                    .collect(),
+                local_to_world: local_to_world(&source.transform, source.offset),
+            })
+            .collect();
+        let summary = export_las(&clouds, file, &request.options, cancel, &|done, _| {
+            send(ExportEvent::Progress {
+                done: before + done,
+                total,
+            });
+        })?;
+        written.push(file.to_path_buf());
+        points += summary.points;
+        before += points_of(sources);
+        if request.report {
+            let title = match sources.as_slice() {
+                [only] => only.name.clone(),
+                _ => file
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into(),
+            };
+            let text = report(
+                &title,
+                sources,
+                &layers,
+                &request.classes,
+                Some(ExportFile {
+                    path: file,
+                    options: &request.options,
+                    summary: &summary,
+                }),
+            );
+            let path = report_path(file);
+            // `create_new` never replaces a report that appeared since the check.
+            let mut out = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|_| taken(&path))?;
+            written.push(path);
+            out.write_all(text.as_bytes())?;
+        }
+    }
+    Ok((points, groups.len()))
+}
+
+impl ExportJob {
+    /// Starts the export on its own thread; `wake` runs after every event.
+    pub fn start(
+        request: ExportRequest,
+        stack: EditStack,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<ExportJob, String> {
+        let files = request.files.len();
+        if request.sources.is_empty() || (files != 1 && files != request.sources.len()) {
+            return Err("Export needs one file per cloud, or one file for all".to_owned());
+        }
+        let cancel = CancelToken::new(AtomicBool::new(false));
+        let (tx, events) = mpsc::channel();
+        let thread_cancel = cancel.clone();
+        let thread = std::thread::Builder::new()
+            .name("export".to_owned())
+            .spawn(move || {
+                let send = |event| {
+                    let _ = tx.send(event);
+                    wake();
+                };
+                let mut written = Vec::new();
+                let last = match run(&request, &stack, &thread_cancel, &send, &mut written) {
+                    Ok((points, files)) => ExportEvent::Finished { points, files },
+                    Err(error) => {
+                        for path in &written {
+                            let _ = fs::remove_file(path);
+                        }
+                        match error {
+                            Error::Cancelled => ExportEvent::Cancelled,
+                            error => ExportEvent::Failed(error.to_string()),
+                        }
+                    }
+                };
+                send(last);
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(ExportJob {
+            cancel,
+            events,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// The events since the last call.
+    pub fn poll(&mut self) -> Vec<ExportEvent> {
+        self.events.try_iter().collect()
+    }
+}
+
+impl Drop for ExportJob {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,5 +630,284 @@ mod tests {
         assert!(text.contains(
             "- Deleted points written with the withheld flag: Deleted — Statistical outlier #2"
         ));
+    }
+
+    fn world_of(matrix: &[[f64; 4]; 4], p: DVec3) -> DVec3 {
+        let row =
+            |r: usize| matrix[0][r] * p.x + matrix[1][r] * p.y + matrix[2][r] * p.z + matrix[3][r];
+        DVec3::new(row(0), row(1), row(2))
+    }
+
+    #[test]
+    fn local_to_world_matches_the_transform() {
+        let transform = Transform {
+            translation: DVec3::new(5.0, -2.0, 0.5),
+            rotation: glam::DQuat::from_euler(glam::EulerRot::XYZ, 0.4, -1.1, 2.0),
+            pivot: DVec3::new(1.0, 2.0, 3.0),
+        };
+        let offset = [100.0, 200.0, -50.0];
+        let matrix = local_to_world(&transform, offset);
+        for local in [
+            DVec3::ZERO,
+            DVec3::new(1.0, 2.0, 3.0),
+            DVec3::new(-7.5, 4.25, 9.0),
+        ] {
+            let expected = transform.local_to_world(local, DVec3::from_array(offset));
+            assert!((world_of(&matrix, local) - expected).length() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn file_paths_number_duplicates() {
+        let names = ["a", "a", "b"].map(str::to_owned);
+        let dir = Path::new("out");
+        assert_eq!(
+            file_paths(dir, &names, false),
+            [dir.join("a.las"), dir.join("a (2).las"), dir.join("b.las")]
+        );
+        assert_eq!(file_paths(dir, &names[2..], true), [dir.join("b.laz")]);
+        assert_eq!(
+            report_path(Path::new("x/a.las")),
+            Path::new("x").join("a.report.md")
+        );
+    }
+
+    #[test]
+    fn conflict_names_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [dir.path().join("a.las"), dir.path().join("b.las")];
+        assert_eq!(export_conflict(&files, true), None);
+        std::fs::write(dir.path().join("a.report.md"), b"x").unwrap();
+        assert_eq!(
+            export_conflict(&files, true),
+            Some(dir.path().join("a.report.md"))
+        );
+        assert_eq!(export_conflict(&files, false), None);
+        std::fs::write(&files[1], b"x").unwrap();
+        assert_eq!(export_conflict(&files, false), Some(files[1].clone()));
+    }
+
+    fn tree_source(dir: &Path, id: u64, name: &str) -> ExportSource {
+        let octree_path = dir.join(format!("tree-{id}"));
+        write_test_tree(&octree_path, None, 2);
+        ExportSource {
+            id,
+            name: name.to_owned(),
+            octree: Arc::new(Octree::open(&octree_path).unwrap()),
+            identity: SourceIdentity::from_cache(&octree_path).unwrap(),
+            octree_path,
+            transform: Transform::identity(DVec3::ZERO),
+            offset: [0.0; 3],
+        }
+    }
+
+    fn request(
+        sources: Vec<ExportSource>,
+        files: Vec<PathBuf>,
+        classes_on: Vec<ClassIndex>,
+    ) -> ExportRequest {
+        ExportRequest {
+            sources,
+            files,
+            options: ExportOptions {
+                classes: classes_on,
+                rgb: false,
+                laz: false,
+            },
+            report: true,
+            classes: classes(),
+        }
+    }
+
+    /// Polls until a final event or `timeout`; every event seen.
+    fn drain(job: &mut ExportJob, timeout: Duration) -> Vec<ExportEvent> {
+        let end = std::time::Instant::now() + timeout;
+        let mut seen = Vec::new();
+        while std::time::Instant::now() < end {
+            seen.extend(job.poll());
+            if seen.iter().any(|event| {
+                matches!(
+                    event,
+                    ExportEvent::Finished { .. } | ExportEvent::Failed(_) | ExportEvent::Cancelled
+                )
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        seen
+    }
+
+    fn codes(path: &Path) -> Vec<u8> {
+        let mut reader = las::Reader::from_path(path).unwrap();
+        reader.read_all().unwrap().classification().collect()
+    }
+
+    fn folder_is_empty(dir: &Path) -> bool {
+        std::fs::read_dir(dir).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn per_cloud_export_writes_files_and_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let sources = vec![
+            tree_source(dir.path(), 1, "North"),
+            tree_source(dir.path(), 2, "South"),
+        ];
+        let names = ["North", "South"].map(str::to_owned);
+        let files = file_paths(out.path(), &names, false);
+        let mut job = ExportJob::start(
+            request(sources, files.clone(), vec![0]),
+            EditStack::default(),
+            || {},
+        )
+        .unwrap();
+        let events = drain(&mut job, Duration::from_secs(10));
+        assert_eq!(
+            events.last(),
+            Some(&ExportEvent::Finished {
+                points: 6,
+                files: 2
+            })
+        );
+        for (file, name) in files.iter().zip(&names) {
+            assert_eq!(codes(file).len(), 3);
+            let text = std::fs::read_to_string(report_path(file)).unwrap();
+            assert!(text.contains(name.as_str()));
+        }
+    }
+
+    #[test]
+    fn export_waits_for_incomplete_layers() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut edit = layer(1, lasso(), 6, LayerState::Active);
+        edit.layer.complete = false;
+        // Every point of the three one-point nodes.
+        edit.layer.members.insert("r0", 1, vec![0]);
+        edit.layer.members.insert("r1", 1, vec![0]);
+        let stack = EditStack::from_layers(vec![edit]);
+        let file = out.path().join("Scan.las");
+        let mut job = ExportJob::start(
+            request(
+                vec![tree_source(dir.path(), 7, "Scan")],
+                vec![file.clone()],
+                vec![6],
+            ),
+            stack.clone(),
+            || {},
+        )
+        .unwrap();
+        let events = drain(&mut job, Duration::from_millis(200));
+        assert!(events.contains(&ExportEvent::Waiting));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, ExportEvent::Finished { .. })));
+        stack.update(1, |layer| layer.complete = true);
+        let events = drain(&mut job, Duration::from_secs(10));
+        assert_eq!(
+            events.last(),
+            Some(&ExportEvent::Finished {
+                points: 3,
+                files: 1
+            })
+        );
+        assert_eq!(codes(&file), [6, 6, 6]);
+    }
+
+    #[test]
+    fn pending_selection_is_not_exported() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let stack = EditStack::from_layers(vec![layer(1, lasso(), 6, LayerState::Pending)]);
+        let file = out.path().join("Scan.las");
+        let mut job = ExportJob::start(
+            request(
+                vec![tree_source(dir.path(), 7, "Scan")],
+                vec![file.clone()],
+                vec![0],
+            ),
+            stack,
+            || {},
+        )
+        .unwrap();
+        let events = drain(&mut job, Duration::from_secs(10));
+        assert_eq!(
+            events.last(),
+            Some(&ExportEvent::Finished {
+                points: 3,
+                files: 1
+            })
+        );
+        assert_eq!(codes(&file), [0, 0, 0]);
+    }
+
+    #[test]
+    fn failed_second_file_removes_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let sources = vec![
+            tree_source(dir.path(), 1, "North"),
+            tree_source(dir.path(), 2, "South"),
+        ];
+        let files = vec![
+            out.path().join("North.las"),
+            out.path().join("missing").join("South.las"),
+        ];
+        let mut job = ExportJob::start(
+            request(sources, files, vec![0]),
+            EditStack::default(),
+            || {},
+        )
+        .unwrap();
+        let events = drain(&mut job, Duration::from_secs(10));
+        assert!(matches!(events.last(), Some(ExportEvent::Failed(_))));
+        assert!(folder_is_empty(out.path()));
+    }
+
+    #[test]
+    fn existing_target_fails_the_export_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("Scan.las");
+        std::fs::write(&file, b"mine").unwrap();
+        let mut job = ExportJob::start(
+            request(
+                vec![tree_source(dir.path(), 7, "Scan")],
+                vec![file.clone()],
+                vec![0],
+            ),
+            EditStack::default(),
+            || {},
+        )
+        .unwrap();
+        let events = drain(&mut job, Duration::from_secs(10));
+        assert!(matches!(events.last(), Some(ExportEvent::Failed(_))));
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn cancel_while_waiting_leaves_the_folder_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut edit = layer(1, lasso(), 6, LayerState::Active);
+        edit.layer.complete = false;
+        let mut job = ExportJob::start(
+            request(
+                vec![tree_source(dir.path(), 7, "Scan")],
+                vec![out.path().join("Scan.las")],
+                vec![6],
+            ),
+            EditStack::from_layers(vec![edit]),
+            || {},
+        )
+        .unwrap();
+        let events = drain(&mut job, Duration::from_millis(150));
+        assert!(events.contains(&ExportEvent::Waiting));
+        job.cancel();
+        let events = drain(&mut job, Duration::from_secs(10));
+        assert_eq!(events.last(), Some(&ExportEvent::Cancelled));
+        assert!(folder_is_empty(out.path()));
     }
 }
