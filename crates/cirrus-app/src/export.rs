@@ -247,7 +247,8 @@ pub fn local_to_world(transform: &Transform, offset: [f64; 3]) -> [[f64; 4]; 4] 
     .to_cols_array_2d()
 }
 
-/// `{name}.las|.laz` per name in `folder`; a repeated name gets ` (2)`, ` (3)`, …
+/// `{name}.las|.laz` per name in `folder`, characters Windows forbids in file
+/// names replaced by `_`; a repeated name (ignoring case) gets ` (2)`, ` (3)`, …
 /// before the extension.
 pub fn file_paths(folder: &Path, names: &[String], laz: bool) -> Vec<PathBuf> {
     let extension = if laz { "laz" } else { "las" };
@@ -255,9 +256,19 @@ pub fn file_paths(folder: &Path, names: &[String], laz: bool) -> Vec<PathBuf> {
     names
         .iter()
         .map(|name| {
+            let name: String = name
+                .chars()
+                .map(|c| {
+                    if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
             let mut stem = name.clone();
             let mut number = 1;
-            while !used.insert(stem.clone()) {
+            while !used.insert(stem.to_lowercase()) {
                 number += 1;
                 stem = format!("{name} ({number})");
             }
@@ -310,6 +321,8 @@ pub struct ExportJob {
     cancel: CancelToken,
     events: Receiver<ExportEvent>,
     thread: Option<JoinHandle<()>>,
+    /// A final event was polled.
+    ended: bool,
 }
 
 fn taken(path: &Path) -> Error {
@@ -324,21 +337,29 @@ fn run(
     send: &dyn Fn(ExportEvent),
     written: &mut Vec<PathBuf>,
 ) -> cirrus_core::Result<(u64, usize)> {
+    let filling = || {
+        request
+            .sources
+            .iter()
+            .any(|source| !stack.incomplete(source.id).is_empty())
+    };
     let mut waiting = false;
-    while request
-        .sources
-        .iter()
-        .any(|source| !stack.incomplete(source.id).is_empty())
-    {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Error::Cancelled);
+    let layers = loop {
+        while filling() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            if !std::mem::replace(&mut waiting, true) {
+                send(ExportEvent::Waiting);
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        if !std::mem::replace(&mut waiting, true) {
-            send(ExportEvent::Waiting);
+        let layers = stack.layers();
+        // A layer may have been committed between the wait and the snapshot.
+        if !filling() {
+            break layers;
         }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let layers = stack.layers();
+    };
     let groups: Vec<(&Path, Vec<&ExportSource>)> = if request.files.len() == 1 {
         vec![(&request.files[0], request.sources.iter().collect())]
     } else {
@@ -459,6 +480,7 @@ impl ExportJob {
             cancel,
             events,
             thread: Some(thread),
+            ended: false,
         })
     }
 
@@ -466,9 +488,30 @@ impl ExportJob {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
-    /// The events since the last call.
+    /// The events since the last call. A thread that died without a final
+    /// event yields `Failed` once.
     pub fn poll(&mut self) -> Vec<ExportEvent> {
-        self.events.try_iter().collect()
+        let mut events: Vec<ExportEvent> = self.events.try_iter().collect();
+        let last = events.iter().any(|event| {
+            matches!(
+                event,
+                ExportEvent::Finished { .. } | ExportEvent::Failed(_) | ExportEvent::Cancelled
+            )
+        });
+        if !self.ended
+            && !last
+            && matches!(
+                self.events.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected)
+            )
+        {
+            events.push(ExportEvent::Failed(
+                "Export stopped unexpectedly".to_owned(),
+            ));
+            self.ended = true;
+        }
+        self.ended |= last;
+        events
     }
 }
 
@@ -666,6 +709,15 @@ mod tests {
             [dir.join("a.las"), dir.join("a (2).las"), dir.join("b.las")]
         );
         assert_eq!(file_paths(dir, &names[2..], true), [dir.join("b.laz")]);
+        let cased = ["North", "north"].map(str::to_owned);
+        assert_eq!(
+            file_paths(dir, &cased, false),
+            [dir.join("North.las"), dir.join("north (2).las")]
+        );
+        assert_eq!(
+            file_paths(dir, &["a/b:c".to_owned()], false),
+            [dir.join("a_b_c.las")]
+        );
         assert_eq!(
             report_path(Path::new("x/a.las")),
             Path::new("x").join("a.report.md")
@@ -776,6 +828,27 @@ mod tests {
             let text = std::fs::read_to_string(report_path(file)).unwrap();
             assert!(text.contains(name.as_str()));
         }
+    }
+
+    #[test]
+    fn a_dead_thread_fails_the_job_once() {
+        let (tx, events) = mpsc::channel();
+        let mut job = ExportJob {
+            cancel: CancelToken::new(AtomicBool::new(false)),
+            events,
+            thread: None,
+            ended: false,
+        };
+        tx.send(ExportEvent::Waiting).unwrap();
+        drop(tx);
+        assert_eq!(
+            job.poll(),
+            [
+                ExportEvent::Waiting,
+                ExportEvent::Failed("Export stopped unexpectedly".to_owned())
+            ]
+        );
+        assert!(job.poll().is_empty());
     }
 
     #[test]

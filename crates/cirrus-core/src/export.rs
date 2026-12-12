@@ -88,6 +88,10 @@ pub fn export_las(
     part.push(".part");
     let part = PathBuf::from(part);
     let result = write_part(clouds, &part, options, cancel, progress).and_then(|summary| {
+        // Rename replaces an existing file on Windows; never overwrite one.
+        if path.exists() {
+            return Err(Error::Invalid(format!("{} already exists", path.display())));
+        }
         fs::rename(&part, path)
             .map(|()| summary)
             .map_err(Error::from)

@@ -257,6 +257,7 @@ fn layers_set_classes_and_unexported_classes_are_dropped() {
     let (_, points) = read_points(&path);
     assert_eq!(points.len(), root as usize);
     assert!(points.iter().all(|p| u8::from(p.classification) == 6));
+    std::fs::remove_file(&path).unwrap();
 
     let options = ExportOptions {
         classes: vec![0],
@@ -292,6 +293,25 @@ fn cancel_removes_the_partial_file() {
         "a .part existed before the cancel"
     );
     assert!(!path.exists());
+    assert!(!part.exists());
+}
+
+#[test]
+fn existing_target_is_never_replaced() {
+    let (dir, octree) = multi_node(10);
+    let clouds = [cloud(octree, Vec::new())];
+    let path = dir.path().join("out.las");
+    let part = dir.path().join("out.las.part");
+    let result = export_las(
+        &clouds,
+        &path,
+        &all_classes(true, false),
+        &cancel(),
+        // Someone creates the target while the export runs.
+        &|_, _| std::fs::write(&path, b"mine").unwrap(),
+    );
+    assert!(matches!(result, Err(Error::Invalid(_))));
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
     assert!(!part.exists());
 }
 
@@ -360,6 +380,7 @@ fn deleted_points_are_withheld_with_their_kept_code() {
         let code = if i < 10 { 6 } else { 0 };
         assert_eq!(u8::from(p.classification), code, "point {i}");
     }
+    std::fs::remove_file(&path).unwrap();
 
     let options = ExportOptions {
         classes: vec![0, 6],
