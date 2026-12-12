@@ -672,7 +672,9 @@ mod tests {
         );
         let md = &files[0].1;
         assert!(md.starts_with("# T\n\n- Date: d\n\n## Intro\n\n"));
-        assert!(md.find("![Convergence](chart-1-convergence.svg)") < md.find("**"));
+        assert!(
+            md.find("![Convergence](chart-1-convergence.svg)").unwrap() < md.find("**").unwrap()
+        );
     }
 
     #[test]
