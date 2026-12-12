@@ -7,11 +7,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cirrus_core::register::{
-    load, refine, refine_points, CloudInput, CloudPoints, Event, Pair, PairSolve, Params,
-    Refinement, ResidualField, Setup, Similarity, Stop, Vec3, Which,
+    load, refine, refine_points, solve_pairs, CloudInput, CloudPoints, Event, Pair, PairOptions,
+    PairSolve, Params, Refinement, Region, ResidualField, Setup, Similarity, Stop, Vec3, Which,
 };
 use cirrus_core::{Aabb, CancelToken, Error, NodeData, Octree};
-use common::synth;
+use common::{synth, Rng};
 
 fn cancel() -> CancelToken {
     Arc::new(AtomicBool::new(false))
@@ -619,4 +619,237 @@ fn residuals_are_signed_and_missing_is_nan() {
     let far = field.residuals(&[[-10.0, 6.0, 3.0]], &matrix);
     assert!(far[0].is_nan());
     assert!(field.cutoff() > 0.0);
+}
+
+#[test]
+fn guard_accepts_an_improvement() {
+    let refinement = &reference().0;
+    assert_eq!(refinement.offered, Which::Refined);
+    let (pairs, refined) = (&refinement.quality_pairs, &refinement.quality_refined);
+    assert!(
+        refined.score < pairs.score,
+        "{} {}",
+        refined.score,
+        pairs.score
+    );
+    assert_eq!(pairs.pair_errors.len(), 4);
+    assert!(refined.pair_rmse <= pairs.pair_rmse.max(refinement.pair_slack));
+    assert!(refinement.warnings.is_empty());
+}
+
+/// A corridor 0.5 m square and 30 m long along X (floor and two walls), with a
+/// cross wall at x `cross`, on a 0.02 m lattice that keeps points off the
+/// sampling cell edges.
+fn corridor(cross: f64) -> Vec<Vec3> {
+    let h = 0.02;
+    let steps = |len: f64| -> Vec<f64> {
+        (0..(len / h).round() as usize)
+            .map(|i| (i as f64 + 0.37) * h)
+            .collect()
+    };
+    let mut points = Vec::new();
+    for x in steps(30.0) {
+        for s in steps(0.5) {
+            points.extend([[x, s, 0.0], [x, 0.0, s], [x, 0.5, s]]);
+        }
+    }
+    for y in steps(0.5) {
+        for z in steps(0.5) {
+            points.push([cross, y, z]);
+        }
+    }
+    points
+}
+
+#[test]
+fn guard_rejects_a_drifting_corridor() {
+    // Only the cross wall holds the corridor along X, and the two clouds
+    // disagree on where it stands, so the refine slides 5 cm away from the
+    // exact pairs.
+    let target = synth::cloud(corridor(15.0), 0.02);
+    let moving = synth::cloud(corridor(15.05), 0.02);
+    let pairs: Vec<Pair> = [
+        [2.0, 0.0, 0.25],
+        [28.0, 0.0, 0.25],
+        [2.0, 0.5, 0.25],
+        [28.0, 0.5, 0.25],
+    ]
+    .map(|p| Pair {
+        moving: p,
+        target: p,
+        sigma_moving: 0.002,
+        sigma_target: 0.002,
+    })
+    .to_vec();
+    let setup = Setup {
+        region: Default::default(),
+        start: solve_of(Similarity::IDENTITY, &pairs),
+        pairs,
+        params: Params {
+            anchor_weight: 0.0,
+            levels: 1,
+            ..params()
+        },
+    };
+    let (refinement, _) = refine_points(&moving, &target, &setup, &cancel(), &|_| {}).unwrap();
+    let (pairs, refined) = (&refinement.quality_pairs, &refinement.quality_refined);
+    assert_eq!(
+        refinement.offered,
+        Which::Pairs,
+        "{:#?}",
+        refinement.warnings
+    );
+    assert!(refined.score < pairs.score, "the score arm accepts it");
+    assert!(
+        refined.pair_rmse > refinement.pair_slack,
+        "{} {}",
+        refined.pair_rmse,
+        refinement.pair_slack
+    );
+    assert_eq!(refinement.warnings.len(), 1);
+    let warning = &refinement.warnings[0];
+    assert!(
+        warning.starts_with(
+            "Refine moved the pairs beyond their pick precision (pair RMSE 0.0 mm to "
+        ),
+        "{warning}"
+    );
+    assert!(
+        warning.ends_with(" mm). Keeping the pair result."),
+        "{warning}"
+    );
+}
+
+fn range(rng: &mut Rng, low: f64, high: f64) -> f64 {
+    low + (high - low) * rng.next_unit()
+}
+
+/// Uniform noise of standard deviation `sigma`.
+fn noise(rng: &mut Rng, sigma: f64) -> f64 {
+    sigma * 3f64.sqrt() * range(rng, -1.0, 1.0)
+}
+
+/// Side of the plates, metres.
+const PLATE: f64 = 0.6;
+/// Lift of the façade and wall plates, so no two plates touch.
+const GAP: f64 = 0.3;
+
+/// Three plates of the hall between x `a` and `b`: floor, façade and, when
+/// `wall` lies between them, a wall facing X; `density` points per m², 2 mm
+/// noise. The plates stand clear of each other (more than the evaluation
+/// cutoff), so no point has a target on another plane within reach.
+fn plates(rng: &mut Rng, (a, b): (f64, f64), wall: f64, density: f64) -> Vec<Vec3> {
+    let side = (b - a) * PLATE;
+    let area = 2.0 * side
+        + if (a..=b).contains(&wall) {
+            PLATE * PLATE
+        } else {
+            0.0
+        };
+    (0..(density * area) as usize)
+        .map(|_| {
+            let t = rng.next_unit() * area;
+            let (u, v) = (rng.next_unit(), rng.next_unit());
+            let p = if t < side {
+                [a + u * (b - a), v * PLATE, 0.0]
+            } else if t < 2.0 * side {
+                [a + u * (b - a), 0.0, GAP + v * PLATE]
+            } else {
+                [wall, GAP + u * PLATE, GAP + v * PLATE]
+            };
+            p.map(|c| c + noise(rng, 0.002))
+        })
+        .collect()
+}
+
+/// The moving cloud, the target and the setup of one random case: a yaw of up
+/// to 3 degrees and a shift of up to 10 cm between the clouds, picks with 1 to
+/// 5 mm of error, an overlap of 10 to 80 % of the scene along X (the region
+/// clips to it and holds an X wall), the target 1 to 50 times denser.
+fn random_case(seed: u64) -> (CloudPoints, CloudPoints, Setup) {
+    let mut rng = Rng::new(seed + 1);
+    let yaw = range(&mut rng, -3.0, 3.0).to_radians();
+    let by = [(); 3].map(|_| range(&mut rng, -0.057, 0.057));
+    let sigma = range(&mut rng, 0.001, 0.005);
+    let ratio = range(&mut rng, 1.0, 50.0);
+    let spacing = range(&mut rng, 0.035, 0.045);
+
+    // The scene is 1.5 m long; the target sees its left part, the moving cloud
+    // the right one.
+    let width = 1.5 * range(&mut rng, 0.1, 0.8);
+    let wall = range(&mut rng, 0.3, 1.2);
+    let low = (wall - rng.next_unit() * width).clamp(0.0, 1.5 - width);
+    let high = low + width;
+    let density = 1.0 / (spacing * spacing);
+    let moving = plates(&mut rng, (low, 1.5), wall, density);
+    let target = plates(&mut rng, (0.0, high), wall, density * ratio);
+    // `back` takes the scene to the moving cloud's frame.
+    let back = inverse(&rigid([0.0, 0.0, 1.0], yaw, by));
+    let moving: Vec<Vec3> = moving.iter().map(|&p| back.apply(p)).collect();
+
+    // A pick's 3-D error has standard deviation `sigma`.
+    let mut jitter = |p: Vec3| -> Vec3 { p.map(|c| c + noise(&mut rng, sigma / 3f64.sqrt())) };
+    let pairs: Vec<Pair> = [
+        [low, 0.0, 0.0],
+        [high, 0.0, 0.0],
+        [low, PLATE, 0.0],
+        [low, 0.0, GAP + PLATE],
+    ]
+    .map(|c| Pair {
+        moving: jitter(back.apply(c)),
+        target: jitter(c),
+        sigma_moving: sigma,
+        sigma_target: sigma,
+    })
+    .to_vec();
+    let options = PairOptions {
+        keep_vertical: true,
+        estimate_scale: false,
+    };
+    let setup = Setup {
+        region: Region {
+            ops: Vec::new(),
+            clip: Some(([low, -1.0, -1.0], [high, 1.0, 1.0], true)),
+        },
+        start: solve_pairs(&pairs, options).unwrap(),
+        pairs,
+        params: Params {
+            levels: 2,
+            ..Params::default()
+        },
+    };
+    (
+        synth::cloud(moving, spacing),
+        synth::cloud(target, spacing / ratio.sqrt()),
+        setup,
+    )
+}
+
+// ponytail: the plan's 20 m hall with at most 3 000 points a cloud leaves
+// 3 to 10 cm of spacing against a 20 cm cutoff: every case ended with too
+// little overlap and S saturated. Three small plates keep the spacing well
+// under the cutoff; the moving cloud stays under 3 000 points (the sparser
+// side), the target takes the density ratio.
+#[test]
+fn never_worse_over_200_cases() {
+    let mut better = 0;
+    for seed in 0..200 {
+        let (moving, target, setup) = random_case(seed);
+        let (refinement, _) = refine_points(&moving, &target, &setup, &cancel(), &|_| {}).unwrap();
+        let (pairs, refined) = (&refinement.quality_pairs, &refinement.quality_refined);
+        let offered = match refinement.offered {
+            Which::Pairs => pairs,
+            Which::Refined => refined,
+        };
+        assert!(offered.score <= pairs.score, "case {seed}");
+        if refinement.offered == Which::Pairs {
+            let warning = refinement.warnings.last().unwrap();
+            assert!(
+                warning.ends_with(" mm). Keeping the pair result."),
+                "{warning}"
+            );
+        }
+        better += usize::from(refined.score < pairs.score);
+    }
+    assert!(better >= 190, "refined beat the pairs in {better} of 200");
 }

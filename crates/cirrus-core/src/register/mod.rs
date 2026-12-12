@@ -4,6 +4,7 @@
 mod align;
 mod linalg;
 mod pairs;
+mod quality;
 mod sample;
 
 use linalg::{mat_vec, quat_matrix, quat_mul};
@@ -14,6 +15,7 @@ pub use align::{
     SamplingRow, Setup, Stop, Which,
 };
 pub use pairs::{solve_pairs, Pair, PairOptions, PairSolve};
+pub use quality::{Histogram, Quality};
 pub use sample::{load, CloudInput, CloudPoints, Event, Region};
 
 pub type Vec3 = [f64; 3];

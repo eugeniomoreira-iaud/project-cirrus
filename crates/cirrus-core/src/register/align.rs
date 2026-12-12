@@ -11,6 +11,7 @@ use super::linalg::{
     cholesky_solve, invert_similarity, mat_vec, quat_matrix, sym_eigen, transform_point,
 };
 use super::pairs::{precision, Pair, PairSolve};
+use super::quality::{quality, Quality};
 use super::sample::{
     box_through, check_region, load, local_box, sample_level, CloudInput, CloudPoints, Event,
     Region,
@@ -195,6 +196,11 @@ pub struct Refinement {
     pub d_eval: f64,
     /// The threshold of the last correspondence search.
     pub d_final: f64,
+    /// Scores of the pair result and of the refined result, on the same `E`.
+    pub quality_pairs: Quality,
+    pub quality_refined: Quality,
+    /// `2 · √(mean p_j²)`: how far refining may move the pairs, metres.
+    pub pair_slack: f64,
     pub levels: Vec<LevelRun>,
     pub log: Vec<IterationRow>,
     pub sampling: Vec<SamplingRow>,
@@ -212,9 +218,9 @@ struct Normal {
 /// Planar target samples with their normals, oriented away from the centroid
 /// of the target samples.
 #[derive(Clone, Debug, Default)]
-struct Planes {
-    points: Vec<Vec3>,
-    normals: Vec<Vec3>,
+pub(super) struct Planes {
+    pub(super) points: Vec<Vec3>,
+    pub(super) normals: Vec<Vec3>,
 }
 
 /// The finest-level planar target samples, for signed point-to-plane
@@ -227,7 +233,7 @@ pub struct ResidualField {
 }
 
 impl ResidualField {
-    fn new(planes: Planes, cutoff: f64) -> Self {
+    pub(super) fn new(planes: Planes, cutoff: f64) -> Self {
         ResidualField {
             grid: build_grid(&planes.points, cutoff),
             planes,
@@ -247,12 +253,17 @@ impl ResidualField {
             .par_iter()
             .map(|p| {
                 let w = transform_point(local_to_world, p.map(f64::from));
-                match nearest(&self.grid, self.cutoff, &self.planes.points, w, self.cutoff) {
-                    Some(j) => dot(self.planes.normals[j], sub(w, self.planes.points[j])) as f32,
-                    None => f32::NAN,
-                }
+                self.probe(w).map_or(f32::NAN, |(r, _)| r as f32)
             })
             .collect()
+    }
+
+    /// The signed residual and the distance of `w` to the nearest planar
+    /// target sample within the cutoff.
+    pub(super) fn probe(&self, w: Vec3) -> Option<(f64, f64)> {
+        let j = nearest(&self.grid, self.cutoff, &self.planes.points, w, self.cutoff)?;
+        let d = sub(w, self.planes.points[j]);
+        Some((dot(self.planes.normals[j], d), norm(d)))
     }
 }
 
@@ -632,6 +643,20 @@ pub fn refine_points(
     let (fine_planes, fine_info) = target_level(target, region, h_final, params);
     let field = ResidualField::new(fine_planes, d_eval);
     check()?;
+    // E: the finest-level moving samples at the pair result, fixed for the
+    // run, in the frame the pairs and both transforms apply to.
+    let back = invert_similarity(&start.transform.matrix());
+    let e: Vec<Vec3> = sample_level(
+        moving,
+        &start.transform,
+        &target.local_to_world,
+        region,
+        h_final,
+    )
+    .into_iter()
+    .map(|w| transform_point(&back, w))
+    .collect();
+    check()?;
 
     let inverse_square: Vec<f64> = pairs.iter().map(|p| 1.0 / precision(p).powi(2)).collect();
     let total_inverse: f64 = inverse_square.iter().sum();
@@ -780,12 +805,41 @@ pub fn refine_points(
             break;
         }
     }
+    let quality_pairs = quality(&field, &e, &start.transform, d_used, pairs);
+    let quality_refined = quality(&field, &e, &estimate, d_used, pairs);
+    let mean_square = pairs.iter().map(|p| precision(p).powi(2)).sum::<f64>();
+    let pair_slack = 2.0 * (mean_square / pairs.len().max(1) as f64).sqrt();
+    let mm = |x: f64| format!("{:.1}", x * 1000.0);
+    let refused = if quality_refined.score > quality_pairs.score {
+        Some(format!(
+            "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
+            mm(quality_pairs.score),
+            mm(quality_refined.score)
+        ))
+    } else if quality_refined.pair_rmse > quality_pairs.pair_rmse.max(pair_slack) {
+        Some(format!(
+            "Refine moved the pairs beyond their pick precision (pair RMSE {} mm to {} mm). Keeping the pair result.",
+            mm(quality_pairs.pair_rmse),
+            mm(quality_refined.pair_rmse)
+        ))
+    } else {
+        None
+    };
+    let offered = if refused.is_some() {
+        Which::Pairs
+    } else {
+        Which::Refined
+    };
+    warnings.extend(refused);
     let refinement = Refinement {
         pair_result: start.transform,
         refined: estimate,
-        offered: Which::Refined,
+        offered,
         d_eval,
         d_final: d_used,
+        quality_pairs,
+        quality_refined,
+        pair_slack,
         levels: runs,
         log,
         sampling,
