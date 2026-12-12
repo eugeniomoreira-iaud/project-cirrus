@@ -267,13 +267,18 @@ pub fn file_paths(folder: &Path, names: &[String], laz: bool) -> Vec<PathBuf> {
                     }
                 })
                 .collect();
-            let name = name.trim_end_matches(['.', ' ']);
-            let device = name.split('.').next().unwrap_or_default().to_uppercase();
+            let name = name.trim_end_matches(['.', ' ']).trim_start();
+            let device = name
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim_end()
+                .to_uppercase();
             let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str())
                 || (device.len() == 4
                     && (device.starts_with("COM") || device.starts_with("LPT"))
                     && device.ends_with(|c: char| ('1'..='9').contains(&c)));
-            let name = match name.trim_start() {
+            let name = match name {
                 "" => "cloud".to_owned(),
                 name if reserved => format!("{name}_"),
                 name => name.to_owned(),
@@ -448,7 +453,10 @@ fn run(
                 .write(true)
                 .create_new(true)
                 .open(&path)
-                .map_err(|_| taken(&path))?;
+                .map_err(|error| match error.kind() {
+                    std::io::ErrorKind::AlreadyExists => taken(&path),
+                    _ => Error::from(error),
+                })?;
             written.push(path);
             out.write_all(text.as_bytes())?;
         }
@@ -752,6 +760,11 @@ mod tests {
                 dir.join("aux_.las"),
             ]
         );
+        let spaced = [" con", "con .txt"].map(str::to_owned);
+        assert_eq!(
+            file_paths(dir, &spaced, false),
+            [dir.join("con_.las"), dir.join("con .txt_.las")]
+        );
         assert_eq!(
             report_path(Path::new("x/a.las")),
             Path::new("x").join("a.report.md")
@@ -984,6 +997,8 @@ mod tests {
         )
         .unwrap();
         let events = drain(&mut job, Duration::from_secs(10));
+        // The first file was written before the second failed.
+        assert!(events.contains(&ExportEvent::Progress { done: 3, total: 6 }));
         assert!(matches!(events.last(), Some(ExportEvent::Failed(_))));
         assert!(folder_is_empty(out.path()));
     }

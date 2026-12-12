@@ -121,7 +121,7 @@ Column values:
 | D-101 | 05 | States, Missing source and stale cache (design-system section 11) | The stale-cache banner is a warning banner: `WARNING` text and icon on `WARNING_FILL`. | The board fills it with `ERROR_FILL` and sets the text in `INK`. | design error | revise design | `7d07103` |
 | D-102 | 05 | States, Toasts (design-system section 11) | The error toast sets `ERROR` text and icon on `ERROR_FILL`. | The board shows a white card with only the icon in `ERROR`. | design error | revise design | `7d07103` |
 | D-103 | 05 | Tools, Measure labels; States, measure label (design-system section 9) | Overlay text on the viewport is light text on `VIEWPORT`, never `INK`. The app draws measure labels in light text on a dark backing plate. | The boards draw measure labels as white chips with `INK` text. | design error | revise design | `7d07103` |
-| D-104 | later | Dialogs, Export LAS / LAZ (design-system section 10) | Footer shows the size and file estimate. | LAZ exports show the file count only; LAZ size depends on the data. | data | | |
+| D-104 | later | Dialogs, Export LAS / LAZ (design-system section 10) | Footer shows the size and file estimate. | LAZ exports show the file count only; LAZ size depends on the data. | data | defer | |
 
 ## Plan 03 rulings
 

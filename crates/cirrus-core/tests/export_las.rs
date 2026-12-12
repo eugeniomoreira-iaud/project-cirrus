@@ -316,6 +316,19 @@ fn existing_target_is_never_replaced() {
 }
 
 #[test]
+fn existing_part_is_never_touched() {
+    let (dir, octree) = multi_node(11);
+    let clouds = [cloud(octree, Vec::new())];
+    let path = dir.path().join("out.las");
+    let part = dir.path().join("out.las.part");
+    std::fs::write(&part, b"mine").unwrap();
+    let result = export(&clouds, &path, &all_classes(true, false));
+    assert!(matches!(result, Err(Error::Io(_))));
+    assert_eq!(std::fs::read(&part).unwrap(), b"mine");
+    assert!(!path.exists());
+}
+
+#[test]
 fn progress_reaches_the_total() {
     let (dir, octree) = multi_node(9);
     let total = octree.metadata().points;

@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::BufWriter;
+use std::io::{BufWriter, Seek, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -87,7 +88,9 @@ pub fn export_las(
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let result = write_part(clouds, &part, options, cancel, progress).and_then(|summary| {
+    // create_new: a `.part` that is not ours is never truncated or removed.
+    let file = File::create_new(&part)?;
+    let result = write_part(clouds, file, options, cancel, progress).and_then(|summary| {
         // Rename replaces an existing file on Windows; never overwrite one.
         if path.exists() {
             return Err(Error::Invalid(format!("{} already exists", path.display())));
@@ -104,7 +107,7 @@ pub fn export_las(
 
 fn write_part(
     clouds: &[ExportCloud],
-    part: &Path,
+    file: File,
     options: &ExportOptions,
     cancel: &CancelToken,
     progress: &dyn Fn(u64, u64),
@@ -138,8 +141,7 @@ fn write_part(
         z: transform(2),
     };
     let header = builder.into_header().map_err(las_error)?;
-    let mut writer =
-        las::Writer::new(BufWriter::new(File::create(part)?), header).map_err(las_error)?;
+    let mut writer = las::Writer::new(BufWriter::new(file), header).map_err(las_error)?;
 
     let wanted: BTreeSet<ClassIndex> = options.classes.iter().copied().collect();
     let mut written = 0u64;
@@ -158,9 +160,7 @@ fn write_part(
             },
         )
     });
-    // Close explicitly: the writer's Drop panics when closing fails.
-    let closed = writer.close().map_err(las_error);
-    drop(writer);
+    let closed = finish(writer);
     outcome?;
     closed?;
     Ok(ExportSummary {
@@ -168,6 +168,17 @@ fn write_part(
         scale,
         offset,
     })
+}
+
+/// Closes `writer`. A failed `close` leaves the writer open, and its `Drop`
+/// closes it again and panics on failure; swallow that panic so the caller can
+/// still remove the `.part` and report the error.
+fn finish<W: 'static + Seek + Write + Send + Sync>(mut writer: las::Writer<W>) -> Result<()> {
+    let closed = writer.close().map_err(las_error);
+    if closed.is_err() {
+        let _ = catch_unwind(AssertUnwindSafe(move || drop(writer)));
+    }
+    closed
 }
 
 /// Visits one cloud depth-first, pre-order. `done(visited, written)` follows each node.
@@ -252,4 +263,41 @@ fn write_cloud(
         done(count, written);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{self, Cursor, SeekFrom};
+    use std::sync::atomic::AtomicBool;
+
+    /// A sink that starts failing once `broken` is set.
+    struct Flaky(Cursor<Vec<u8>>, Arc<AtomicBool>);
+
+    impl Write for Flaky {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.1.load(Ordering::Relaxed) {
+                return Err(io::Error::other("disk full"));
+            }
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for Flaky {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    #[test]
+    fn failed_close_returns_error_without_panicking() {
+        let broken = Arc::new(AtomicBool::new(false));
+        let sink = Flaky(Cursor::new(Vec::new()), broken.clone());
+        let writer = las::Writer::new(sink, las::Header::default()).unwrap();
+        broken.store(true, Ordering::Relaxed);
+        assert!(matches!(finish(writer), Err(Error::Invalid(_))));
+    }
 }
