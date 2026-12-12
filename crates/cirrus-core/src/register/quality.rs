@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::align::ResidualField;
-use super::pairs::Pair;
+use super::pairs::{pair_errors, rms, Pair};
 use super::{Similarity, Vec3};
 
 /// Bins of a histogram over `±half_width`.
@@ -113,18 +113,8 @@ pub(crate) fn quality(
             correspondences as f64 / e.len() as f64,
         )
     };
-    let pair_errors: Vec<f64> = pairs
-        .iter()
-        .map(|p| {
-            let t = transform.apply(p.moving);
-            (0..3)
-                .map(|k| (t[k] - p.target[k]).powi(2))
-                .sum::<f64>()
-                .sqrt()
-        })
-        .collect();
-    let pair_rmse =
-        (pair_errors.iter().map(|e| e * e).sum::<f64>() / pair_errors.len().max(1) as f64).sqrt();
+    let pair_errors = pair_errors(transform, pairs);
+    let pair_rmse = rms(&pair_errors);
     Quality {
         score,
         rmse,

@@ -80,17 +80,8 @@ pub fn solve_pairs(pairs: &[Pair], options: PairOptions) -> Result<PairSolve> {
         scale,
     };
 
-    let errors: Vec<f64> = pairs
-        .iter()
-        .map(|p| {
-            let t = transform.apply(p.moving);
-            (0..3)
-                .map(|k| (t[k] - p.target[k]).powi(2))
-                .sum::<f64>()
-                .sqrt()
-        })
-        .collect();
-    let rmse = (errors.iter().map(|e| e * e).sum::<f64>() / n as f64).sqrt();
+    let errors = pair_errors(&transform, pairs);
+    let rmse = rms(&errors);
     let flagged = if n >= 4 {
         let mut sorted = errors.clone();
         sorted.sort_by(f64::total_cmp);
@@ -111,6 +102,25 @@ pub fn solve_pairs(pairs: &[Pair], options: PairOptions) -> Result<PairSolve> {
         implied_tilt_deg,
         implied_scale,
     })
+}
+
+/// `|T(m_j) - r_j|` per pair.
+pub(super) fn pair_errors(transform: &Similarity, pairs: &[Pair]) -> Vec<f64> {
+    pairs
+        .iter()
+        .map(|p| {
+            let t = transform.apply(p.moving);
+            (0..3)
+                .map(|k| (t[k] - p.target[k]).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        })
+        .collect()
+}
+
+/// Root mean square; 0 for no values.
+pub(super) fn rms(values: &[f64]) -> f64 {
+    (values.iter().map(|v| v * v).sum::<f64>() / values.len().max(1) as f64).sqrt()
 }
 
 /// Pick precision `p_j`, floored at 0.1 mm so a zero sigma cannot make a
