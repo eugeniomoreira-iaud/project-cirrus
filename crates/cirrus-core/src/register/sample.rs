@@ -7,10 +7,11 @@ use std::sync::Mutex;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::align::IterationRow;
 use super::linalg::{invert_similarity, transform_point};
 use super::{Similarity, Vec3};
 use crate::edits::{in_lasso, in_plane, LayerKind, SelectOp};
-use crate::{Aabb, CancelToken, Error, NodeData, Octree, Result};
+use crate::{Aabb, CancelToken, Error, NodeData, NodeId, Octree, Result};
 
 /// One cloud to read: its octree, its cloud-local to world matrix, and which
 /// points take part. `eligible` bakes in the visible effective classes and the
@@ -46,10 +47,13 @@ pub struct Region {
 pub enum Event {
     /// Points read so far out of the points of the nodes to read.
     Read { done: u64, total: u64 },
+    /// An alignment iteration finished: its log row and the estimate after it
+    /// (a world similarity on the moving cloud's current transform).
+    Iteration(IterationRow, Similarity),
 }
 
 /// Box of the 8 corners of `local` mapped through `m`.
-fn box_through(m: &[[f64; 4]; 4], local: &Aabb) -> Aabb {
+pub(super) fn box_through(m: &[[f64; 4]; 4], local: &Aabb) -> Aabb {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for corner in 0..8 {
@@ -69,6 +73,15 @@ fn box_through(m: &[[f64; 4]; 4], local: &Aabb) -> Aabb {
     Aabb::new(min, max)
 }
 
+/// The cloud-local box of a node.
+pub(super) fn local_box(octree: &Octree, id: NodeId) -> Aabb {
+    let (node, offset) = (octree.node(id), octree.metadata().offset);
+    Aabb::new(
+        std::array::from_fn(|a| node.bbox.min[a] - offset[a]),
+        std::array::from_fn(|a| node.bbox.max[a] - offset[a]),
+    )
+}
+
 /// Reads the finest levels of `cloud` whose nodes touching `world_box` hold at
 /// most `sample` points (always level 0), keeps the eligible points and
 /// orders them by node name. Counts come from the hierarchy; only the chosen
@@ -82,7 +95,6 @@ pub fn load(
 ) -> Result<CloudPoints> {
     let cancelled = || cancel.load(Ordering::Acquire);
     let octree = cloud.octree;
-    let offset = octree.metadata().offset;
     let mut touching = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
@@ -90,11 +102,7 @@ pub fn load(
             return Err(Error::Cancelled);
         }
         let node = octree.node(id);
-        let local = Aabb::new(
-            std::array::from_fn(|a| node.bbox.min[a] - offset[a]),
-            std::array::from_fn(|a| node.bbox.max[a] - offset[a]),
-        );
-        if !box_through(&cloud.local_to_world, &local).intersects(world_box) {
+        if !box_through(&cloud.local_to_world, &local_box(octree, id)).intersects(world_box) {
             continue;
         }
         touching.push((id, node.level, node.num_points));
@@ -155,7 +163,6 @@ pub fn load(
 }
 
 /// A region takes lasso and plane shapes only; filters need a whole octree.
-#[allow(dead_code)] // consumed by the fine alignment (plan 02 task 3)
 pub(crate) fn check_region(region: &Region) -> Result<()> {
     let has_filter = region.ops.iter().any(|op| {
         matches!(
@@ -194,7 +201,6 @@ pub(crate) fn in_region(region: &Region, p: Vec3) -> bool {
 /// World positions (`estimate ∘ local_to_world`) of the in-region points,
 /// thinned to one per cell of a grid of edge `h` anchored at the world origin:
 /// the point nearest the cell centre, ties to the lower index. Index order.
-#[allow(dead_code)] // consumed by the fine alignment (plan 02 task 3)
 pub(crate) fn sample_level(
     cloud: &CloudPoints,
     estimate: &Similarity,

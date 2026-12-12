@@ -115,7 +115,7 @@ pub fn solve_pairs(pairs: &[Pair], options: PairOptions) -> Result<PairSolve> {
 
 /// Pick precision `p_j`, floored at 0.1 mm so a zero sigma cannot make a
 /// perfect fit look like an outlier.
-fn precision(p: &Pair) -> f64 {
+pub(super) fn precision(p: &Pair) -> f64 {
     p.sigma_moving.hypot(p.sigma_target).max(1e-4)
 }
 

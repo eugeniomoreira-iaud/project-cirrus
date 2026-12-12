@@ -60,7 +60,7 @@ type Eligible<'a> = &'a (dyn Fn(&str, &NodeData) -> Vec<bool> + Sync);
 type Hits = Vec<(Arc<str>, Vec<u32>)>;
 /// A point's SOR mean, `None` with no neighbour.
 type Mean = (Arc<str>, u32, Option<f64>);
-type Grid = HashMap<[i64; 3], Vec<u32>>;
+pub(crate) type Grid = HashMap<[i64; 3], Vec<u32>>;
 
 /// Tiles filtered at once. Each holds up to `TILE_POINTS` owned points plus
 /// its margin (roughly 300 MB), so the peak stays near 1.2 GB whatever the
@@ -485,7 +485,7 @@ fn grid(points: &[RegionPoint], cell: f64) -> Grid {
     grid
 }
 
-fn key(p: [f64; 3], cell: f64) -> [i64; 3] {
+pub(crate) fn key(p: [f64; 3], cell: f64) -> [i64; 3] {
     p.map(|v| (v / cell).floor() as i64)
 }
 

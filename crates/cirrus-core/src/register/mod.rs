@@ -1,6 +1,7 @@
 //! Registration engine: aligns one cloud to another from picked point pairs.
 //! Everything here works on world points as plain `f64` arrays.
 
+mod align;
 mod linalg;
 mod pairs;
 mod sample;
@@ -8,6 +9,10 @@ mod sample;
 use linalg::{mat_vec, quat_matrix, quat_mul};
 use serde::{Deserialize, Serialize};
 
+pub use align::{
+    refine, refine_points, IterationRow, LevelRun, Params, Refinement, ResidualField, Role,
+    SamplingRow, Setup, Stop, Which,
+};
 pub use pairs::{solve_pairs, Pair, PairOptions, PairSolve};
 pub use sample::{load, CloudInput, CloudPoints, Event, Region};
 

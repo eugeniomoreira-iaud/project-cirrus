@@ -64,7 +64,6 @@ pub(crate) fn sym_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
 
 /// Solves `A x = b` for the symmetric row-major `a`; `None` unless `a` is
 /// positive definite (a pivot at or below 1e-12 of its own diagonal fails).
-#[allow(dead_code)] // consumed by later plan 02 tasks; drop once used
 pub(crate) fn cholesky_solve(a: &[f64], b: &[f64], n: usize) -> Option<Vec<f64>> {
     let mut l = vec![0.0; n * n];
     for i in 0..n {

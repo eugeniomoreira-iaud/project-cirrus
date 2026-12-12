@@ -9,6 +9,7 @@ mod members;
 mod select;
 mod tiles;
 
+pub(crate) use filter::{key, Grid};
 pub use filter::{
     run_filter, FilterHits, FilterSpec, K_RANGE, MIN_NEIGHBOURS_RANGE, MIN_POINTS_RANGE, N_RANGE,
 };

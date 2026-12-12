@@ -35,7 +35,7 @@ File: [02-registration-engine.md](02-registration-engine.md)
 |---|---|---|---|
 | 1 | Linear algebra, similarities and the pair solve | done | |
 | 2 | Synthetic scenes, cloud loading, region and common-spacing sampling | done | |
-| 3 | Normals and the fine alignment loop | todo | |
+| 3 | Normals and the fine alignment loop | done | |
 | 4 | Scores and the never-worse guard | todo | |
 | 5 | Bootstrap σ, degeneracy and bounded scale | todo | |
 | 6 | Determinism and performance | todo | |
