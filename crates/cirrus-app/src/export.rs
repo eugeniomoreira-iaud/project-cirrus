@@ -247,9 +247,10 @@ pub fn local_to_world(transform: &Transform, offset: [f64; 3]) -> [[f64; 4]; 4] 
     .to_cols_array_2d()
 }
 
-/// `{name}.las|.laz` per name in `folder`, characters Windows forbids in file
-/// names replaced by `_`; a repeated name (ignoring case) gets ` (2)`, ` (3)`, …
-/// before the extension.
+/// `{name}.las|.laz` per name in `folder`, made safe for Windows: forbidden
+/// characters become `_`, trailing dots and spaces go, an empty name becomes
+/// `cloud` and a device name (`CON`, `COM1`, …) gets a trailing `_`. A repeated
+/// name (ignoring case) gets ` (2)`, ` (3)`, … before the extension.
 pub fn file_paths(folder: &Path, names: &[String], laz: bool) -> Vec<PathBuf> {
     let extension = if laz { "laz" } else { "las" };
     let mut used = HashSet::new();
@@ -266,6 +267,17 @@ pub fn file_paths(folder: &Path, names: &[String], laz: bool) -> Vec<PathBuf> {
                     }
                 })
                 .collect();
+            let name = name.trim_end_matches(['.', ' ']);
+            let device = name.split('.').next().unwrap_or_default().to_uppercase();
+            let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str())
+                || (device.len() == 4
+                    && (device.starts_with("COM") || device.starts_with("LPT"))
+                    && device.ends_with(|c: char| ('1'..='9').contains(&c)));
+            let name = match name.trim_start() {
+                "" => "cloud".to_owned(),
+                name if reserved => format!("{name}_"),
+                name => name.to_owned(),
+            };
             let mut stem = name.clone();
             let mut number = 1;
             while !used.insert(stem.to_lowercase()) {
@@ -356,7 +368,12 @@ fn run(
         }
         let layers = stack.layers();
         // A layer may have been committed between the wait and the snapshot.
-        if !filling() {
+        let committed = layers.iter().any(|edit| {
+            edit.state == LayerState::Active
+                && !edit.layer.complete
+                && request.sources.iter().any(|source| source.id == edit.cloud)
+        });
+        if !committed {
             break layers;
         }
     };
@@ -491,26 +508,29 @@ impl ExportJob {
     /// The events since the last call. A thread that died without a final
     /// event yields `Failed` once.
     pub fn poll(&mut self) -> Vec<ExportEvent> {
-        let mut events: Vec<ExportEvent> = self.events.try_iter().collect();
-        let last = events.iter().any(|event| {
-            matches!(
-                event,
-                ExportEvent::Finished { .. } | ExportEvent::Failed(_) | ExportEvent::Cancelled
-            )
-        });
-        if !self.ended
-            && !last
-            && matches!(
-                self.events.try_recv(),
-                Err(mpsc::TryRecvError::Disconnected)
-            )
-        {
-            events.push(ExportEvent::Failed(
-                "Export stopped unexpectedly".to_owned(),
-            ));
-            self.ended = true;
+        let mut events = Vec::new();
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => {
+                    self.ended |= matches!(
+                        event,
+                        ExportEvent::Finished { .. }
+                            | ExportEvent::Failed(_)
+                            | ExportEvent::Cancelled
+                    );
+                    events.push(event);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if !std::mem::replace(&mut self.ended, true) {
+                        events.push(ExportEvent::Failed(
+                            "Export stopped unexpectedly".to_owned(),
+                        ));
+                    }
+                    break;
+                }
+            }
         }
-        self.ended |= last;
         events
     }
 }
@@ -718,6 +738,20 @@ mod tests {
             file_paths(dir, &["a/b:c".to_owned()], false),
             [dir.join("a_b_c.las")]
         );
+        let odd = ["", "  ", "x. .", "con", "Com1", "lpt9.old", "COM0", "aux"].map(str::to_owned);
+        assert_eq!(
+            file_paths(dir, &odd, false),
+            [
+                dir.join("cloud.las"),
+                dir.join("cloud (2).las"),
+                dir.join("x.las"),
+                dir.join("con_.las"),
+                dir.join("Com1_.las"),
+                dir.join("lpt9.old_.las"),
+                dir.join("COM0.las"),
+                dir.join("aux_.las"),
+            ]
+        );
         assert_eq!(
             report_path(Path::new("x/a.las")),
             Path::new("x").join("a.report.md")
@@ -848,6 +882,21 @@ mod tests {
                 ExportEvent::Failed("Export stopped unexpectedly".to_owned())
             ]
         );
+        assert!(job.poll().is_empty());
+    }
+
+    #[test]
+    fn a_final_event_before_the_sender_drops_is_kept() {
+        let (tx, events) = mpsc::channel();
+        let mut job = ExportJob {
+            cancel: CancelToken::new(AtomicBool::new(false)),
+            events,
+            thread: None,
+            ended: false,
+        };
+        tx.send(ExportEvent::Cancelled).unwrap();
+        drop(tx);
+        assert_eq!(job.poll(), [ExportEvent::Cancelled]);
         assert!(job.poll().is_empty());
     }
 
