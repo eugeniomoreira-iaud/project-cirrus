@@ -18,6 +18,8 @@ pub enum Command {
     OpenScene,
     SaveScene,
     SaveSceneAs,
+    ExportLas,
+    ExportReport,
     Quit,
     Undo,
     Redo,
@@ -60,6 +62,8 @@ impl Command {
             Self::OpenScene => "Open scene…".into(),
             Self::SaveScene => "Save scene".into(),
             Self::SaveSceneAs => "Save scene as…".into(),
+            Self::ExportLas => "Export LAS/LAZ…".into(),
+            Self::ExportReport => "Export processing report…".into(),
             Self::Quit => "Quit".into(),
             Self::Undo => "Undo".into(),
             Self::Redo => "Redo".into(),
@@ -116,6 +120,7 @@ impl Command {
             Self::OpenCloud => (Modifiers::COMMAND, Key::O),
             Self::SaveScene => (Modifiers::COMMAND, Key::S),
             Self::SaveSceneAs => (Modifiers::COMMAND | Modifiers::SHIFT, Key::S),
+            Self::ExportLas => (Modifiers::COMMAND, Key::E),
             Self::Quit => (Modifiers::COMMAND, Key::Q),
             Self::CommandPalette => (Modifiers::COMMAND, Key::K),
             Self::KeyboardShortcuts => (Modifiers::COMMAND, Key::Slash),
@@ -149,6 +154,7 @@ impl Command {
             Self::OpenCloud => "Ctrl O",
             Self::SaveScene => "Ctrl S",
             Self::SaveSceneAs => "Ctrl Shift S",
+            Self::ExportLas => "Ctrl E",
             Self::Quit => "Ctrl Q",
             Self::CommandPalette => "Ctrl K",
             Self::KeyboardShortcuts => "Ctrl /",
@@ -183,6 +189,8 @@ impl Command {
             Self::OpenScene => icons::FILE_CLOUD,
             Self::SaveScene => icons::FLOPPY_DISK,
             Self::SaveSceneAs => icons::FLOPPY_DISK_BACK,
+            Self::ExportLas => icons::EXPORT,
+            Self::ExportReport => icons::FILE_TEXT,
             Self::Undo => icons::ARROW_U_UP_LEFT,
             Self::Redo => icons::ARROW_U_UP_RIGHT,
             Self::OpenLogFolder => icons::FOLDER_OPEN,
@@ -220,6 +228,7 @@ pub const KEYED: &[Command] = &[
     Command::ViewSide,
     Command::ViewTop,
     Command::ToggleProjection,
+    Command::ExportLas,
     Command::ToggleEdl,
     Command::Tool(Tool::Transform),
     Command::Tool(Tool::Clip),
@@ -268,6 +277,9 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::SaveScene),
             I(C::SaveSceneAs),
+            S,
+            I(C::ExportLas),
+            I(C::ExportReport),
             S,
             I(C::Quit),
         ],
@@ -434,6 +446,8 @@ mod tests {
             C::OpenLogFolder => 31,
             C::CommandPalette => 32,
             C::KeyboardShortcuts => 33,
+            C::ExportLas => 34,
+            C::ExportReport => 35,
         }
     }
 
@@ -471,6 +485,8 @@ mod tests {
             C::FiltersGuide,
             C::CommandPalette,
             C::KeyboardShortcuts,
+            C::ExportLas,
+            C::ExportReport,
             C::ToggleDebugMode,
             C::OpenLogFolder,
         ];
@@ -490,7 +506,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 34);
+        assert_eq!(seen.len(), 36);
     }
 
     #[test]
@@ -526,6 +542,8 @@ mod tests {
             C::FiltersGuide,
             C::CommandPalette,
             C::KeyboardShortcuts,
+            C::ExportLas,
+            C::ExportReport,
             C::Tool(Tool::Navigate),
             C::Tool(Tool::Transform),
             C::Tool(Tool::Clip),
@@ -561,6 +579,25 @@ mod tests {
             );
         }
         assert_eq!(listed.len(), all.len());
+    }
+
+    #[test]
+    fn export_commands_sit_in_the_file_menu() {
+        assert_eq!(Command::ExportLas.label(), "Export LAS/LAZ…");
+        assert_eq!(Command::ExportReport.label(), "Export processing report…");
+        assert_eq!(Command::ExportLas.shortcut_text(), Some("Ctrl E"));
+        let file: Vec<Command> = MENUS[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Command(command) => Some(*command),
+                _ => None,
+            })
+            .collect();
+        let at = |command| file.iter().position(|c| *c == command).unwrap();
+        assert!(at(C::SaveSceneAs) < at(C::ExportLas));
+        assert_eq!(at(C::ExportLas) + 1, at(C::ExportReport));
+        assert_eq!(at(C::ExportReport) + 1, at(C::Quit));
     }
 
     #[test]

@@ -513,7 +513,12 @@ impl CirrusApp {
 
     fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let mut cancel = None;
-        for (job, status) in &self.jobs {
+        // The export has its own status line and popover row.
+        for (job, status) in self
+            .jobs
+            .iter()
+            .filter(|(job, _)| **job != super::EXPORT_JOB)
+        {
             ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);
             ui.horizontal(|ui| {
@@ -1124,9 +1129,14 @@ impl CirrusApp {
                             if icon_button(ui, true, icons::X, "Cancel").clicked() {
                                 cancel = Some(*id);
                             }
+                            let waiting = if *id == super::EXPORT_JOB {
+                                "Waiting"
+                            } else {
+                                "Opening"
+                            };
                             ui.label(theme::mono(
                                 job.fraction
-                                    .map_or("Opening".to_owned(), |f| format!("{:.0}%", f * 100.0)),
+                                    .map_or(waiting.to_owned(), |f| format!("{:.0}%", f * 100.0)),
                                 theme::CHROME_TEXT,
                             ));
                         });

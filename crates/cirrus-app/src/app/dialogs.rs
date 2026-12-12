@@ -441,6 +441,169 @@ mod tests {
         assert_eq!(harness.state().open_manager.submitted(), 0);
     }
 
+    /// Two clouds with real one-point octrees and classes 0 and 6; the trees
+    /// live as long as the returned directory.
+    fn export_harness() -> (
+        egui_kittest::Harness<'static, crate::app::CirrusApp>,
+        tempfile::TempDir,
+    ) {
+        let mut harness = app_harness();
+        let trees = tempfile::tempdir().unwrap();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let mut histogram = vec![0; 256];
+        histogram[0] = 1;
+        histogram[6] = 1;
+        app.scene.classes.register_histogram(&histogram);
+        for (index, cloud) in app.scene.clouds.iter().enumerate() {
+            let path = trees.path().join(format!("tree{index}"));
+            crate::test_support::write_test_tree(&path, None, 0);
+            let octree = cirrus_core::Octree::open(&path).unwrap();
+            app.octrees.insert(cloud.key, std::sync::Arc::new(octree));
+        }
+        harness.run();
+        (harness, trees)
+    }
+
+    fn open_export(harness: &mut egui_kittest::Harness<'static, crate::app::CirrusApp>) {
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::E);
+        harness.run();
+    }
+
+    #[test]
+    fn ctrl_e_opens_the_export_dialog() {
+        let (mut harness, _trees) = export_harness();
+        let edl = harness.state().edl.enabled;
+        open_export(&mut harness);
+        let dialog = &harness.state().export_dialog;
+        assert!(dialog.open);
+        assert_eq!(dialog.clouds, [1, 2]);
+        harness.get_by_label("Clouds · 2 of 2");
+        // Ctrl E is not the E key: eye-dome lighting stays as it was.
+        assert_eq!(harness.state().edl.enabled, edl);
+    }
+
+    #[test]
+    fn the_export_dialog_blocks_shortcuts() {
+        let (mut harness, _trees) = export_harness();
+        open_export(&mut harness);
+        harness.key_press(egui::Key::L);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Navigate);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(!harness.state().export_dialog.open);
+    }
+
+    #[test]
+    fn export_needs_a_folder() {
+        use egui_kittest::kittest::NodeT;
+        let (mut harness, _trees) = export_harness();
+        open_export(&mut harness);
+        assert!(harness
+            .get_by_label("Export 2 files")
+            .accesskit_node()
+            .is_disabled());
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(harness.state().export.is_none());
+        assert!(harness.state().export_dialog.open);
+    }
+
+    #[test]
+    fn existing_file_blocks_export() {
+        use egui_kittest::kittest::NodeT;
+        let (mut harness, _trees) = export_harness();
+        let folder = tempfile::tempdir().unwrap();
+        let name = harness.state().scene.clouds[0].name.clone();
+        std::fs::write(folder.path().join(format!("{name}.las")), b"x").unwrap();
+        harness.state_mut().export_dialog.folder = Some(folder.path().to_path_buf());
+        open_export(&mut harness);
+        assert!(harness
+            .get_by_label("Export 2 files")
+            .accesskit_node()
+            .is_disabled());
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(harness.state().export.is_none());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn export_runs_and_reports() {
+        let (mut harness, _trees) = export_harness();
+        let folder = tempfile::tempdir().unwrap();
+        harness.state_mut().export_dialog.folder = Some(folder.path().to_path_buf());
+        open_export(&mut harness);
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert!(harness.state().jobs.contains_key(&super::super::EXPORT_JOB));
+        assert!(!harness.state().export_dialog.open);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while harness.state().jobs.contains_key(&super::super::EXPORT_JOB) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "export did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            harness.step();
+        }
+        for name in ["cloud 1", "cloud 2"] {
+            let las = folder.path().join(format!("{name}.las"));
+            let reader = las::Reader::from_path(&las).unwrap();
+            assert_eq!(reader.header().number_of_points(), 1);
+            assert!(folder.path().join(format!("{name}.report.md")).exists());
+        }
+        assert_eq!(
+            harness.state().status_text(),
+            "Exported 2 points to 2 files."
+        );
+    }
+
+    #[test]
+    fn the_export_row_is_not_an_opening_job() {
+        let (mut harness, _trees) = export_harness();
+        let job = super::super::EXPORT_JOB;
+        harness.state_mut().jobs.insert(
+            job,
+            crate::app::JobStatus {
+                name: "Export LAS".to_owned(),
+                fraction: None,
+                message: "Export waiting for edits".to_owned(),
+            },
+        );
+        harness.run();
+        assert!(harness
+            .query_by_label("Opening · no estimate yet")
+            .is_none());
+        assert_eq!(harness.state().status_text(), "Export waiting for edits");
+        harness.state_mut().cancel_job(job);
+        assert_eq!(harness.state().jobs[&job].message, "Cancelling export");
+    }
+
+    #[test]
+    fn report_command_writes_markdown() {
+        let (mut harness, _trees) = export_harness();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("report.md");
+        harness.state_mut().save_report(&path);
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.starts_with("# Processing report — Untitled scene"));
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_export_dialog() {
+        let (mut harness, _trees) = export_harness();
+        harness.state_mut().export_dialog.folder = Some("C:/exports".into());
+        open_export(&mut harness);
+        harness.snapshot_options(
+            "export_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
     #[test]
     #[ignore]
     fn snapshot_open_dialog() {

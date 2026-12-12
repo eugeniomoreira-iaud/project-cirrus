@@ -24,7 +24,9 @@ impl CirrusApp {
         if !self.scene.clouds.is_empty() || self.startup_error.is_some() {
             return;
         }
-        let job = self.jobs.iter().next().map(|(id, status)| {
+        // The export is not a first conversion.
+        let first_open = self.jobs.iter().find(|(id, _)| **id != super::EXPORT_JOB);
+        let job = first_open.map(|(id, status)| {
             (
                 *id,
                 status.name.clone(),

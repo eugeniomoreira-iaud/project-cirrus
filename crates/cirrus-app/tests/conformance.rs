@@ -17,6 +17,7 @@ const LITERALS: &[&str] = &[
 const ALLOWED: &[(&str, &str)] = &[
     ("viewport.rs", "Color32::WHITE"),
     ("class_tree.rs", "Color32::from_rgb("),
+    ("export_dialog.rs", "Color32::from_rgb("),
     ("classes.rs", "[170"),
     ("class_tree.rs", "[170"),
 ];

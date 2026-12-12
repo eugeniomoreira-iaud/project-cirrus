@@ -31,6 +31,7 @@ use crate::scene_file::{
 
 mod class_tree;
 mod dialogs;
+mod export_dialog;
 mod filter_dialog;
 mod palette;
 mod panels;
@@ -39,6 +40,8 @@ mod states;
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
 /// Saved clouds opened at once; the rest wait so the opening queue never fills.
 const SCENE_OPENS_IN_FLIGHT: usize = 8;
+/// The export's key in `jobs`; open jobs count up from 0.
+const EXPORT_JOB: u64 = u64::MAX;
 
 /// What needs the current scene saved or discarded first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +238,9 @@ pub struct CirrusApp {
     scene_opens: HashMap<u64, u64>,
     unsaved_prompt: Option<Proceed>,
     filter_dialog: filter_dialog::FilterDialog,
+    export_dialog: export_dialog::ExportDialog,
+    /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
+    export: Option<crate::export::ExportJob>,
     /// What to continue with once the running save succeeds.
     after_save: Option<Proceed>,
     /// Set only by `--acceptance-report`.
@@ -282,6 +288,10 @@ enum DialogKind {
     Relink {
         id: u64,
     },
+    /// The folder the export dialog writes to.
+    ExportFolder,
+    /// Where to write the processing report.
+    SaveReport,
 }
 
 struct JobStatus {
@@ -412,6 +422,8 @@ impl CirrusApp {
             scene_opens: HashMap::new(),
             unsaved_prompt: None,
             filter_dialog: Default::default(),
+            export_dialog: Default::default(),
+            export: None,
             after_save: None,
             acceptance: None,
             screenshot: None,
@@ -530,6 +542,7 @@ impl CirrusApp {
         let (sender, receiver) = mpsc::sync_channel(1);
         let repaint = ctx.clone();
         let stored = kind.clone();
+        let report_name = format!("{} report.md", self.scene_name());
         let spawn = std::thread::Builder::new()
             .name("cirrus-file-picker".to_owned())
             .spawn(move || {
@@ -565,6 +578,13 @@ impl CirrusApp {
                     DialogKind::Relink { .. } => rfd::FileDialog::new()
                         .set_title("Locate the moved .octree folder")
                         .pick_folder(),
+                    DialogKind::ExportFolder => rfd::FileDialog::new()
+                        .set_title("Export folder")
+                        .pick_folder(),
+                    DialogKind::SaveReport => rfd::FileDialog::new()
+                        .add_filter("Markdown", &["md"])
+                        .set_file_name(report_name)
+                        .save_file(),
                 };
                 let _ = sender.try_send(Ok(selected));
                 repaint.request_repaint();
@@ -597,7 +617,10 @@ impl CirrusApp {
         let kind = picker.kind;
         // A save or relink picked for a scene that was replaced meanwhile is stale.
         let stale = picker.epoch != self.scene_epoch
-            && matches!(kind, DialogKind::SaveScene | DialogKind::Relink { .. });
+            && matches!(
+                kind,
+                DialogKind::SaveScene | DialogKind::Relink { .. } | DialogKind::SaveReport
+            );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
         }
@@ -626,6 +649,8 @@ impl CirrusApp {
                 DialogKind::Relink { id } => {
                     self.submit_saved(id, OpenRequest::Existing(path));
                 }
+                DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
+                DialogKind::SaveReport => self.save_report(&path),
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -680,9 +705,17 @@ impl CirrusApp {
     }
 
     fn cancel_job(&mut self, job: u64) {
-        self.open_manager.cancel(job);
+        let message = if job == EXPORT_JOB {
+            if let Some(export) = &self.export {
+                export.cancel();
+            }
+            "Cancelling export"
+        } else {
+            self.open_manager.cancel(job);
+            "Cancelling opening"
+        };
         if let Some(status) = self.jobs.get_mut(&job) {
-            status.message = "Cancelling opening".to_owned();
+            status.message = message.to_owned();
         }
     }
 
@@ -1328,7 +1361,12 @@ impl CirrusApp {
             {
                 Err("Nothing to clear")
             }
-            Command::FitAll if self.scene.clouds.is_empty() => Err("Open a cloud first"),
+            Command::FitAll | Command::ExportLas | Command::ExportReport
+                if self.scene.clouds.is_empty() =>
+            {
+                Err("Open a cloud first")
+            }
+            Command::ExportLas if self.export.is_some() => Err("An export is running"),
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
                 if color_supported(mode, a.rgb, a.intensity, a.classification) {
@@ -1357,6 +1395,15 @@ impl CirrusApp {
             Command::OpenScene => self.proceed(ctx, Proceed::OpenScene, None),
             Command::SaveScene => self.save_scene(ctx, false),
             Command::SaveSceneAs => self.save_scene(ctx, true),
+            Command::ExportLas => {
+                let folder = self
+                    .scene_path
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .map(PathBuf::from);
+                self.export_dialog.open(&self.scene, folder);
+            }
+            Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
@@ -1469,6 +1516,7 @@ impl CirrusApp {
             || self.open_dialog.is_some()
             || self.palette.is_some()
             || self.shortcut_sheet
+            || self.export_dialog.open
     }
 
     /// The scene file's name, for the menu bar and dialogs.
@@ -2030,6 +2078,7 @@ impl eframe::App for CirrusApp {
         self.poll_picker(ctx);
         self.poll_open_jobs();
         self.poll_edit_jobs();
+        self.poll_export();
         self.poll_engine_events();
         self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
@@ -2091,6 +2140,7 @@ impl eframe::App for CirrusApp {
         self.palette_ui(ctx);
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
+        self.export_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
             // With nothing to clear, Escape leaves the tool.
@@ -2352,6 +2402,10 @@ impl eframe::App for CirrusApp {
             || !self.awaiting_first_draw.is_empty()
         {
             ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        if self.export.is_some() {
+            // Events wake the UI; this catches an export thread that died silently.
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
         // The status bar is drawn before the panels that act on it.
         if !completed_first_draw.is_empty() || self.status_text() != status {

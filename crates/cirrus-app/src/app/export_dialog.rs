@@ -1,0 +1,383 @@
+//! The Export LAS/LAZ dialog (design-system section 10), the export job's
+//! events and the processing report command.
+
+use std::path::{Path, PathBuf};
+
+use cirrus_core::export::ExportOptions;
+use eframe::egui;
+use egui_phosphor::regular as icons;
+
+use super::dialogs::{modal, DialogChoice, Footer};
+use super::{CirrusApp, DialogKind, JobStatus, EXPORT_JOB};
+use crate::classes::ClassEntry;
+use crate::export::{
+    export_conflict, file_paths, report, ExportEvent, ExportJob, ExportRequest, ExportSource,
+};
+use crate::scene::{color_availability, Scene};
+use crate::theme;
+
+/// What the dialog exports; everything but `open` and `clouds` persists for
+/// the session.
+pub(super) struct ExportDialog {
+    pub open: bool,
+    /// Persistent IDs of the clouds to export.
+    pub clouds: Vec<u64>,
+    /// One file for all clouds instead of one per cloud.
+    pub merged: bool,
+    /// Point format 7 (RGB) instead of 6.
+    pub rgb: bool,
+    pub laz: bool,
+    pub report: bool,
+    pub folder: Option<PathBuf>,
+}
+
+impl Default for ExportDialog {
+    fn default() -> Self {
+        Self {
+            open: false,
+            clouds: Vec::new(),
+            merged: false,
+            rgb: false,
+            laz: false,
+            report: true,
+            folder: None,
+        }
+    }
+}
+
+impl ExportDialog {
+    /// Opens with the visible clouds checked and RGB on when any has colour;
+    /// the folder is `default_folder` until one is chosen.
+    pub fn open(&mut self, scene: &Scene, default_folder: Option<PathBuf>) {
+        let visible = || scene.clouds.iter().filter(|cloud| cloud.view.visible);
+        self.clouds = visible().map(|cloud| cloud.persistent_cloud_id).collect();
+        self.rgb = visible().any(|cloud| color_availability(&cloud.metadata.attributes).rgb);
+        self.folder = self.folder.take().or(default_folder);
+        self.open = true;
+    }
+}
+
+/// `1 file`, `3 files`.
+fn files_text(count: usize) -> String {
+    format!("{count} file{}", if count == 1 { "" } else { "s" })
+}
+
+/// An upper bound for the size of a LAS file of `points`: `45 MB`, `1.2 GB`.
+fn size_text(points: u64, rgb: bool) -> String {
+    // Point formats 7 and 6 take 36 and 30 bytes per point.
+    let bytes = points as f64 * if rgb { 36.0 } else { 30.0 };
+    let gb = f64::from(1u32 << 30);
+    if bytes >= gb {
+        format!("{:.1} GB", bytes / gb)
+    } else {
+        format!("{:.0} MB", bytes / (gb / 1024.0))
+    }
+}
+
+fn swatch(ui: &mut egui::Ui, [r, g, b]: [u8; 3]) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 2.0, egui::Color32::from_rgb(r, g, b));
+}
+
+impl CirrusApp {
+    pub(super) fn export_dialog_ui(&mut self, ctx: &egui::Context) {
+        if !self.export_dialog.open {
+            return;
+        }
+        // (ID, name, points) of the clouds that can export.
+        let listed: Vec<(u64, String, u64)> = self
+            .scene
+            .clouds
+            .iter()
+            .filter(|cloud| self.octrees.contains_key(&cloud.key))
+            .map(|cloud| {
+                (
+                    cloud.persistent_cloud_id,
+                    cloud.name.clone(),
+                    cloud.metadata.points,
+                )
+            })
+            .collect();
+        let dialog = &self.export_dialog;
+        let chosen: Vec<&(u64, String, u64)> = listed
+            .iter()
+            .filter(|(id, ..)| dialog.clouds.contains(id))
+            .collect();
+        let files = if dialog.merged {
+            chosen.len().min(1)
+        } else {
+            chosen.len()
+        };
+        let names: Vec<String> = match (dialog.merged, chosen.is_empty()) {
+            (_, true) => Vec::new(),
+            (true, false) => vec![self.scene_name()],
+            (false, false) => chosen.iter().map(|cloud| cloud.1.clone()).collect(),
+        };
+        // ponytail: stats the targets every frame the dialog is open; cache them
+        // by (folder, names) if a slow network share ever stalls the dialog.
+        let taken = dialog
+            .folder
+            .as_deref()
+            .and_then(|folder| {
+                export_conflict(&file_paths(folder, &names, dialog.laz), dialog.report)
+            })
+            .map(|path| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                format!("{name} already exists there. Choose another folder.")
+            });
+        let primary_state = if dialog.folder.is_none() {
+            Err("Choose a folder")
+        } else if chosen.is_empty() {
+            Err("Pick at least one cloud")
+        } else if !self.scene.classes.entries().any(|entry| entry.export) {
+            Err("Check at least one class")
+        } else {
+            taken.as_deref().map_or(Ok(()), Err)
+        };
+        let points: u64 = chosen.iter().map(|cloud| cloud.2).sum();
+        let note = if dialog.laz {
+            files_text(files)
+        } else {
+            format!(
+                "{} · up to {}",
+                files_text(files),
+                size_text(points, dialog.rgb)
+            )
+        };
+        let primary = format!("Export {}", files_text(files));
+        let classes: Vec<ClassEntry> = self.scene.classes.entries().cloned().collect();
+        let header = format!("Clouds · {} of {}", chosen.len(), listed.len());
+        let can_choose = self.engine.is_some() && self.picker.is_none();
+        let (mut choose_folder, mut classes_changed) = (false, false);
+        let dialog = &mut self.export_dialog;
+        let table = &mut self.scene.classes;
+        let choice = modal(
+            ctx,
+            "export_las",
+            theme::DIALOG_WIDE,
+            icons::EXPORT,
+            "Export LAS/LAZ",
+            Footer {
+                note: Some(&note),
+                secondary: &[],
+                cancel: true,
+                primary: &primary,
+                primary_state,
+                primary_hint: None,
+            },
+            |ui| {
+                egui::CollapsingHeader::new(header).show(ui, |ui| {
+                    for (id, name, _) in &listed {
+                        let mut on = dialog.clouds.contains(id);
+                        if ui.checkbox(&mut on, name).changed() {
+                            dialog.clouds.retain(|cloud| cloud != id);
+                            if on {
+                                dialog.clouds.push(*id);
+                            }
+                        }
+                    }
+                });
+                ui.label(theme::label_caps("Files"));
+                ui.radio_value(&mut dialog.merged, false, "One per cloud");
+                ui.radio_value(&mut dialog.merged, true, "Merged");
+                ui.label(theme::label_caps("Format"));
+                ui.radio_value(&mut dialog.rgb, true, "LAS 1.4 PDRF 7 (RGB)");
+                ui.radio_value(&mut dialog.rgb, false, "LAS 1.4 PDRF 6");
+                ui.checkbox(&mut dialog.laz, "LAZ (compressed)");
+                ui.label(theme::label_caps("Classes to include"));
+                egui::ScrollArea::vertical()
+                    .max_height(theme::OPEN_LIST_HEIGHT)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for entry in &classes {
+                            ui.horizontal(|ui| {
+                                let mut on = entry.export;
+                                if ui.checkbox(&mut on, "").changed() {
+                                    if let Some(live) = table.entry_mut(entry.index) {
+                                        live.export = on;
+                                        classes_changed = true;
+                                    }
+                                }
+                                swatch(ui, entry.color);
+                                ui.monospace(
+                                    entry
+                                        .code
+                                        .map_or(String::new(), |code| format!("{code:>3}")),
+                                );
+                                ui.label(&entry.name);
+                            });
+                        }
+                    });
+                ui.label(
+                    egui::RichText::new(
+                        "Deleted points are left out unless checked; checked ones carry the withheld flag.",
+                    )
+                    .size(theme::COUNT_TEXT)
+                    .color(theme::INK_3),
+                );
+                ui.checkbox(&mut dialog.report, "Processing report");
+                ui.horizontal(|ui| {
+                    ui.label("Folder");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        choose_folder = ui
+                            .add_enabled(can_choose, egui::Button::new("Choose…"))
+                            .clicked();
+                        match &dialog.folder {
+                            Some(folder) => {
+                                ui.add(egui::Label::new(folder.display().to_string()).truncate());
+                            }
+                            None => {
+                                ui.label(
+                                    egui::RichText::new("No folder chosen").color(theme::INK_3),
+                                );
+                            }
+                        }
+                    });
+                });
+            },
+        );
+        if classes_changed {
+            self.scene.mark_dirty();
+        }
+        if choose_folder {
+            self.start_picker(ctx, DialogKind::ExportFolder);
+        }
+        match choice {
+            Some(DialogChoice::Primary) => self.start_export(ctx),
+            Some(_) => self.export_dialog.open = false,
+            None => {}
+        }
+    }
+
+    /// The scene's clouds with an octree, or only those in `ids`, in scene order.
+    fn export_sources(&self, ids: Option<&[u64]>) -> Vec<ExportSource> {
+        self.scene
+            .clouds
+            .iter()
+            .filter(|cloud| ids.is_none_or(|ids| ids.contains(&cloud.persistent_cloud_id)))
+            .filter_map(|cloud| {
+                Some(ExportSource {
+                    id: cloud.persistent_cloud_id,
+                    name: cloud.name.clone(),
+                    octree: self.octrees.get(&cloud.key)?.clone(),
+                    octree_path: cloud.output_path.clone(),
+                    identity: cloud.source_identity.clone(),
+                    transform: cloud.view.transform,
+                    offset: cloud.metadata.offset,
+                })
+            })
+            .collect()
+    }
+
+    /// Starts the export the dialog describes and closes the dialog.
+    fn start_export(&mut self, ctx: &egui::Context) {
+        let dialog = &self.export_dialog;
+        let Some(folder) = dialog.folder.clone() else {
+            return;
+        };
+        let sources = self.export_sources(Some(&dialog.clouds));
+        let names: Vec<String> = if dialog.merged {
+            vec![self.scene_name()]
+        } else {
+            sources.iter().map(|source| source.name.clone()).collect()
+        };
+        let request = ExportRequest {
+            files: file_paths(&folder, &names, dialog.laz),
+            options: ExportOptions {
+                classes: self
+                    .scene
+                    .classes
+                    .entries()
+                    .filter(|entry| entry.export)
+                    .map(|entry| entry.index)
+                    .collect(),
+                rgb: dialog.rgb,
+                laz: dialog.laz,
+            },
+            report: dialog.report,
+            classes: self.scene.classes.clone(),
+            sources,
+        };
+        let repaint = ctx.clone();
+        match ExportJob::start(request, self.scene.edits.clone(), move || {
+            repaint.request_repaint()
+        }) {
+            Ok(job) => {
+                self.export = Some(job);
+                self.jobs.insert(
+                    EXPORT_JOB,
+                    JobStatus {
+                        name: "Export LAS".to_owned(),
+                        fraction: None,
+                        message: "Exporting".to_owned(),
+                    },
+                );
+                self.export_dialog.open = false;
+                self.transient_error = None;
+            }
+            Err(error) => self.transient_error = Some(format!("Export failed: {error}")),
+        }
+    }
+
+    /// Applies the running export's events to its job row, status and messages.
+    pub(super) fn poll_export(&mut self) {
+        let Some(job) = self.export.as_mut() else {
+            return;
+        };
+        let mut ended = false;
+        for event in job.poll() {
+            let status = self.jobs.get_mut(&EXPORT_JOB);
+            match event {
+                ExportEvent::Waiting => {
+                    if let Some(status) = status {
+                        status.fraction = None;
+                        status.message = "Export waiting for edits".to_owned();
+                    }
+                }
+                ExportEvent::Progress { done, total } => {
+                    if let Some(status) = status {
+                        status.fraction = Some((done as f64 / total.max(1) as f64) as f32);
+                        status.message = "Exporting".to_owned();
+                    }
+                }
+                ExportEvent::Finished { points, files } => {
+                    self.edit_tool.message = Some(format!(
+                        "Exported {points} points to {}.",
+                        files_text(files)
+                    ));
+                    ended = true;
+                }
+                ExportEvent::Failed(reason) => {
+                    self.transient_error = Some(format!("Export failed: {reason}"));
+                    ended = true;
+                }
+                ExportEvent::Cancelled => {
+                    self.edit_tool.message = Some("Export cancelled.".to_owned());
+                    ended = true;
+                }
+            }
+        }
+        if ended {
+            self.jobs.remove(&EXPORT_JOB);
+            // The thread has sent its last event; dropping the job joins it.
+            self.export = None;
+        }
+    }
+
+    /// Writes the processing report of every cloud and edit in the scene to `path`.
+    pub(super) fn save_report(&mut self, path: &Path) {
+        let sources = self.export_sources(None);
+        let sources: Vec<&ExportSource> = sources.iter().collect();
+        let text = report(
+            &self.scene_name(),
+            &sources,
+            &self.scene.edits.layers(),
+            &self.scene.classes,
+            None,
+        );
+        if let Err(error) = std::fs::write(path, text) {
+            self.transient_error = Some(format!("Report not saved: {error}"));
+        }
+    }
+}
