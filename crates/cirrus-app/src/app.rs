@@ -35,6 +35,7 @@ mod export_dialog;
 mod filter_dialog;
 mod palette;
 mod panels;
+mod register_panel;
 mod states;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
@@ -111,6 +112,7 @@ pub enum Tool {
     Measure,
     Lasso,
     Plane,
+    Register,
 }
 
 /// What a shape does to the selection when no modifier is held.
@@ -259,6 +261,8 @@ pub struct CirrusApp {
     edit_jobs: EditJobs,
     /// Readers of the open clouds, for selection jobs.
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
+    /// The registration session; kept while another tool is active.
+    register: Option<crate::register_tool::Session>,
 }
 
 struct PickerJob {
@@ -445,6 +449,7 @@ impl CirrusApp {
                 EditJobs::new(move || repaint.request_repaint())
             },
             octrees: HashMap::new(),
+            register: None,
         }
     }
 
@@ -1329,6 +1334,16 @@ impl CirrusApp {
             {
                 Err(BUSY)
             }
+            Command::Tool(Tool::Register) if self.scene.clouds.len() < 2 => {
+                Err("Register needs two clouds")
+            }
+            // While registering, Del removes the selected pair.
+            Command::DeleteSelection if self.tool == Tool::Register => {
+                match self.register.as_ref().and_then(|s| s.selected) {
+                    Some(_) => Ok(()),
+                    None => Err("Select a pair first"),
+                }
+            }
             Command::DeleteSelection
             | Command::AssignLastClass
             | Command::AssignClass(_)
@@ -1336,6 +1351,11 @@ impl CirrusApp {
                 if self.scene.selection.is_none() =>
             {
                 Err("Select points first")
+            }
+            Command::AssignLastClass | Command::AssignClass(_) | Command::NewClassFromSelection
+                if self.tool == Tool::Register =>
+            {
+                Err("The selection is the registration region")
             }
             Command::ResetTransform
             | Command::SelectAll
@@ -1411,6 +1431,11 @@ impl CirrusApp {
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
+            Command::DeleteSelection if self.tool == Tool::Register => {
+                if let Some(session) = &mut self.register {
+                    session.remove_selected();
+                }
+            }
             Command::DeleteSelection => self.commit_pending(None),
             Command::AssignLastClass => {
                 // A scene replace or a class removal can leave it without an entry.
@@ -1450,6 +1475,7 @@ impl CirrusApp {
                     self.edit_tool.message = None;
                 }
             }
+            Command::FitSelected if self.tool == Tool::Register => self.register_fit(),
             Command::FitSelected => self.scene.fit_selected(self.viewport),
             Command::FitAll => self.scene.fit_all(self.viewport),
             Command::ViewFront => self.scene.front(),
@@ -1687,6 +1713,7 @@ impl CirrusApp {
         self.scene_queue.clear();
         self.scene_opens.clear();
         self.open_approved = None;
+        self.register = None;
         self.replacing = Some((file, path, Instant::now()));
     }
 
@@ -1963,6 +1990,7 @@ impl CirrusApp {
             }
             .to_owned(),
             Tool::Inspect => "Click a displayed point".to_owned(),
+            Tool::Register => self.register_hint(),
         }
     }
 
@@ -2083,6 +2111,7 @@ impl eframe::App for CirrusApp {
         self.poll_open_jobs();
         self.poll_edit_jobs();
         self.poll_export();
+        self.poll_register();
         self.poll_engine_events();
         self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
@@ -2136,7 +2165,13 @@ impl eframe::App for CirrusApp {
             .default_width(crate::theme::INSPECTOR_WIDTH)
             .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.inspector(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if self.tool == Tool::Register {
+                        self.register_panel(ui);
+                    } else {
+                        self.inspector(ui);
+                    }
+                });
             });
         self.unsaved_dialog(ctx);
         self.class_dialog(ctx);
@@ -2148,7 +2183,9 @@ impl eframe::App for CirrusApp {
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
             // With nothing to clear, Escape leaves the tool.
-            if self.command_state(Command::ClearSelection).is_ok() {
+            if self.tool == Tool::Register {
+                self.register_escape();
+            } else if self.command_state(Command::ClearSelection).is_ok() {
                 self.run_command(ctx, Command::ClearSelection);
             } else {
                 self.set_tool(Tool::Navigate);
@@ -2189,12 +2226,19 @@ impl eframe::App for CirrusApp {
             ctx.request_repaint_after(wait);
         }
 
-        let cloud_views = self
+        let mut cloud_views = self
             .scene
             .clouds
             .iter()
             .map(|cloud| cloud.view.clone())
             .collect::<Vec<_>>();
+        if let Some(session) = self
+            .register
+            .as_ref()
+            .filter(|_| self.tool == Tool::Register)
+        {
+            session.display(&self.scene, &mut cloud_views);
+        }
         let overlay = self
             .scene
             .selected()
@@ -2345,6 +2389,7 @@ impl eframe::App for CirrusApp {
         }
         if viewport_frame.rect.is_positive() {
             self.view_bar(ctx, viewport_frame.rect);
+            self.show_control(ctx, viewport_frame.rect);
             self.selection_bar(ctx, viewport_frame.rect);
             if self.tool == Tool::Inspect {
                 crate::viewport::show_inspect_card(
@@ -2657,6 +2702,7 @@ mod tests {
             Tool::Measure,
             Tool::Lasso,
             Tool::Plane,
+            Tool::Register,
         ] {
             app.set_tool(tool);
             let label = Command::Tool(tool).label();
@@ -2672,6 +2718,16 @@ mod tests {
                     }
                 }
             }
+        }
+        // Register's hint follows the session's step.
+        app.scene = crate::scene::tests::two_cloud_scene();
+        app.register = crate::register_tool::Session::new(&app.scene);
+        let label = Command::Tool(Tool::Register).label();
+        for step in crate::register_tool::Step::ALL {
+            app.register.as_mut().unwrap().step = step;
+            let hint = app.tool_hint();
+            assert!(hint.chars().count() <= 70, "{hint}");
+            assert!(!hint.starts_with(&*label), "{hint}");
         }
     }
 

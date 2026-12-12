@@ -34,6 +34,10 @@ pub const AXIS_Z: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
 /// Grey a cloud's uniform colour starts from (linear RGB, data not chrome).
 pub const UNIFORM_DEFAULT: [f32; 3] = [0.82; 3];
 
+/// The pair's data colours while registering with Tint on.
+pub const TINT_TARGET: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xD8);
+pub const TINT_MOVING: Color32 = Color32::from_rgb(0xA7, 0x8B, 0xFA);
+
 /// Every token by name, in design-system order.
 pub const TOKENS: &[(&str, Color32)] = &[
     ("INK", INK),
@@ -550,6 +554,8 @@ mod tests {
             icons::WARNING_OCTAGON,
             icons::MAGNIFYING_GLASS,
             icons::KEYBOARD,
+            icons::INTERSECT,
+            icons::CHECK,
         ];
         ctx.fonts_mut(|fonts| {
             // Inter ships private-use alternates over phosphor's codepoints; they are stripped

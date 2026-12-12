@@ -14,15 +14,16 @@ use cirrus_core::register::{
     refine, solve_pairs, CloudInput, Event, IterationRow, Pair, PairOptions, PairSolve, Params,
     Refinement, Region, Setup, Similarity, Which,
 };
-use cirrus_core::{CancelToken, Error, NodeData, Octree};
-use cirrus_render::{CloudKey, PointRef, Transform};
+use cirrus_core::{Aabb, CancelToken, Error, NodeData, Octree};
+use cirrus_render::{Camera, CloudKey, CloudView, ColorMode, PointRef, Transform};
 use glam::{DQuat, DVec3};
 
 use crate::edits::{eligible_mask, EditStack};
 use crate::export::local_to_world;
 use crate::registration::{PickRef, RecordCloud, RegistrationRecord};
-use crate::scene::{CloudState, Scene};
+use crate::scene::{transformed_bounds, CloudState, Scene};
 use crate::scene_file::TransformDto;
+use crate::theme::{TINT_MOVING, TINT_TARGET};
 
 /// Later estimates of a running refine wait this long to reach the preview.
 const LIVE_EVERY: Duration = Duration::from_millis(250);
@@ -53,6 +54,24 @@ impl Step {
             Step::Region => "Region (optional)",
             Step::Refine => "Refine",
             Step::Review => "Review",
+        }
+    }
+}
+
+/// Which clouds of the pair the viewport draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    Both,
+    Target,
+    Moving,
+}
+
+impl Show {
+    pub fn next(self) -> Show {
+        match self {
+            Show::Both => Show::Target,
+            Show::Target => Show::Moving,
+            Show::Moving => Show::Both,
         }
     }
 }
@@ -111,6 +130,12 @@ pub struct Session {
     pub last_row: Option<IterationRow>,
     /// Points read so far out of the points to read.
     pub read: Option<(u64, u64)>,
+    pub show: Show,
+    pub tint: bool,
+    /// The camera last used in each `Show` mode.
+    cameras: [Option<Camera>; 3],
+    /// Names of the pair clouds seen, for the message when one closes.
+    names: HashMap<u64, String>,
 }
 
 /// One cloud for the refine thread: what `CloudInput` needs, owned.
@@ -273,6 +298,10 @@ impl Session {
             .or_else(|| others.iter().copied().find(|c| !current(c)))
             .or_else(|| others.first().copied())?
             .persistent_cloud_id;
+        let names = [moving, target]
+            .into_iter()
+            .filter_map(|id| Some((id, cloud(scene, id)?.name.clone())))
+            .collect();
         Some(Session {
             moving,
             target,
@@ -292,6 +321,10 @@ impl Session {
             live: None,
             last_row: None,
             read: None,
+            show: Show::Both,
+            tint: true,
+            cameras: Default::default(),
+            names,
         })
     }
 
@@ -621,6 +654,89 @@ impl Session {
         }
     }
 
+    /// Overrides the views for the viewport: only the pair as `show` allows,
+    /// tinted when `tint`, and the moving cloud where `shown` puts it.
+    pub fn display(&self, scene: &Scene, views: &mut [CloudView]) {
+        let shown = self.shown(scene);
+        let uniform =
+            |c: [u8; 4]| ColorMode::Uniform([c[0], c[1], c[2]].map(|c| f32::from(c) / 255.0));
+        for (cloud, view) in scene.clouds.iter().zip(views) {
+            let id = cloud.persistent_cloud_id;
+            let (hidden_by, tint) = if id == self.target {
+                (Show::Moving, TINT_TARGET)
+            } else if id == self.moving {
+                (Show::Target, TINT_MOVING)
+            } else {
+                view.visible = false;
+                continue;
+            };
+            view.visible &= self.show != hidden_by;
+            if self.tint {
+                view.color = uniform(tint.to_array());
+            }
+            if let (true, Some(delta)) = (id == self.moving, &shown) {
+                view.transform = moved(&cloud.view.transform, cloud.metadata.offset, delta);
+            }
+        }
+    }
+
+    /// Stores `camera` as the current mode's and switches to `show`'s camera;
+    /// true when `show` has none yet, so the caller fits.
+    pub fn set_show(&mut self, show: Show, camera: &mut Camera) -> bool {
+        self.cameras[self.show as usize] = Some(camera.clone());
+        self.show = show;
+        match &self.cameras[show as usize] {
+            Some(saved) => {
+                *camera = saved.clone();
+                false
+            }
+            None => true,
+        }
+    }
+
+    /// The world box of the clouds `show` draws, the moving one where
+    /// `shown` puts it.
+    pub fn shown_bounds(&self, scene: &Scene) -> Option<Aabb> {
+        let shown = self.shown(scene);
+        let mut min = DVec3::INFINITY;
+        let mut max = DVec3::NEG_INFINITY;
+        for (id, hidden_by) in [(self.target, Show::Moving), (self.moving, Show::Target)] {
+            let Some(c) = cloud(scene, id).filter(|_| self.show != hidden_by) else {
+                continue;
+            };
+            let bounds = transformed_bounds(c);
+            for corner in 0..8 {
+                let mut p = [0.0; 3];
+                for (axis, value) in p.iter_mut().enumerate() {
+                    *value = if corner & (1 << axis) == 0 {
+                        bounds.min[axis]
+                    } else {
+                        bounds.max[axis]
+                    };
+                }
+                if let (true, Some(delta)) = (id == self.moving, &shown) {
+                    p = delta.apply(p);
+                }
+                min = min.min(DVec3::from_array(p));
+                max = max.max(DVec3::from_array(p));
+            }
+        }
+        (min.x <= max.x).then(|| Aabb::new(min.to_array(), max.to_array()))
+    }
+
+    /// The name of a pair cloud that is no longer open.
+    pub fn closed(&mut self, scene: &Scene) -> Option<String> {
+        for id in [self.moving, self.target] {
+            match cloud(scene, id) {
+                Some(c) => {
+                    self.names.entry(id).or_insert_with(|| c.name.clone());
+                }
+                None => return Some(self.names.get(&id).cloned().unwrap_or_default()),
+            }
+        }
+        None
+    }
+
     /// Moves the moving cloud as one undo step and records it; returns the
     /// record's ID.
     pub fn apply(&self, scene: &mut Scene) -> Result<u64, String> {
@@ -691,13 +807,14 @@ mod tests {
 
     use cirrus_core::edits::FilterSpec;
     use cirrus_core::register::Event;
-    use cirrus_render::{ClipBox, CloudKey, CloudView};
+    use cirrus_render::{ClipBox, CloudKey, CloudView, ColorMode};
     use glam::EulerRot;
 
     use super::*;
-    use crate::scene::plane_in_cloud;
     use crate::scene::tests::two_cloud_scene;
+    use crate::scene::{plane_in_cloud, transformed_bounds};
     use crate::test_support::{corner_lattice, lattice_cloud, lattice_offset, registration_record};
+    use crate::theme::{TINT_MOVING, TINT_TARGET};
 
     /// A pick on cloud `index` at the world point `world`.
     fn point(scene: &Scene, index: usize, node: &str, world: [f64; 3]) -> PointRef {
@@ -1077,6 +1194,68 @@ mod tests {
             matches!(events.as_slice(), [RefineEvent::Failed(m)] if m == "Refine stopped unexpectedly")
         );
         assert!(job.poll().is_empty());
+    }
+
+    #[test]
+    fn display_hides_others_tints_and_previews() {
+        let mut scene = two_cloud_scene();
+        scene
+            .clouds
+            .push(crate::scene::tests::cloud(3, 1.0, 3.0, Vec::new()));
+        let mut session = picked(&scene, &TRIANGLE);
+        let views = |session: &Session| {
+            let mut views: Vec<_> = scene.clouds.iter().map(|c| c.view.clone()).collect();
+            session.display(&scene, &mut views);
+            views
+        };
+        let tint =
+            |c: [u8; 4]| ColorMode::Uniform([c[0], c[1], c[2]].map(|c| f32::from(c) / 255.0));
+
+        let shown = views(&session);
+        assert!(shown[0].visible && shown[1].visible && !shown[2].visible);
+        assert_eq!(shown[0].color, tint(TINT_TARGET.to_array()));
+        assert_eq!(shown[1].color, tint(TINT_MOVING.to_array()));
+        assert_eq!(shown[1].transform, scene.clouds[1].view.transform);
+
+        session.show = Show::Target;
+        let shown = views(&session);
+        assert!(shown[0].visible && !shown[1].visible);
+        assert_eq!(
+            session.shown_bounds(&scene),
+            Some(transformed_bounds(&scene.clouds[0]))
+        );
+
+        session.show = Show::Both;
+        session.preview = true;
+        let base = scene.clouds[1].view.transform;
+        let delta = session.shown(&scene).unwrap();
+        let offset = scene.clouds[1].metadata.offset;
+        assert_eq!(views(&session)[1].transform, moved(&base, offset, &delta));
+        assert_eq!(scene.clouds[1].view.transform, base);
+    }
+
+    #[test]
+    fn each_show_mode_keeps_its_camera() {
+        let scene = two_cloud_scene();
+        let mut session = Session::new(&scene).unwrap();
+        let mut camera = scene.camera.clone();
+        let first = camera.yaw;
+        assert!(session.set_show(Show::Target, &mut camera));
+        camera.yaw = first + 1.0;
+        assert!(!session.set_show(Show::Both, &mut camera));
+        assert_eq!(camera.yaw, first);
+        assert!(!session.set_show(Show::Target, &mut camera));
+        assert_eq!(camera.yaw, first + 1.0);
+        assert_eq!(session.show, Show::Target);
+    }
+
+    #[test]
+    fn closed_names_the_pair_cloud_that_is_gone() {
+        let mut scene = two_cloud_scene();
+        let mut session = Session::new(&scene).unwrap();
+        assert_eq!(session.closed(&scene), None);
+        scene.clouds.remove(0);
+        assert_eq!(session.closed(&scene).as_deref(), Some("cloud 1"));
     }
 
     #[test]

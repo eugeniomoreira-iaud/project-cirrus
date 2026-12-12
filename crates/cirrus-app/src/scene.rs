@@ -822,7 +822,7 @@ impl Scene {
 
     /// Refits target and distance while keeping the current view direction
     /// and projection, so fitting after a preset stays in that preset.
-    fn fit(&mut self, bounds: Aabb, viewport: [u32; 2]) {
+    pub fn fit(&mut self, bounds: Aabb, viewport: [u32; 2]) {
         let aspect = f64::from(viewport[0].max(1)) / f64::from(viewport[1].max(1));
         self.camera = Camera {
             yaw: self.camera.yaw,
@@ -1139,7 +1139,7 @@ pub(crate) mod tests {
     };
     use crate::undo::UndoStack;
 
-    fn cloud(id: u64, min: f64, max: f64, attributes: Vec<Attribute>) -> CloudState {
+    pub(crate) fn cloud(id: u64, min: f64, max: f64, attributes: Vec<Attribute>) -> CloudState {
         let key = CloudKey { id, generation: 0 };
         let offset = [min; 3];
         CloudState {

@@ -24,7 +24,7 @@ use crate::theme;
 const MAX_TITLE_WIDTH: f32 = 360.0;
 
 /// Rail order by design group; a divider precedes each index in `TOOL_GROUP_STARTS`.
-const TOOLS: [Tool; 7] = [
+const TOOLS: [Tool; 8] = [
     Tool::Navigate,
     Tool::Lasso,
     Tool::Plane,
@@ -32,6 +32,7 @@ const TOOLS: [Tool; 7] = [
     Tool::Clip,
     Tool::Measure,
     Tool::Inspect,
+    Tool::Register,
 ];
 const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
 
@@ -45,6 +46,9 @@ enum RowAction {
 
 impl CirrusApp {
     pub(super) fn set_tool(&mut self, tool: Tool) {
+        if tool == Tool::Register {
+            self.start_register();
+        }
         if tool == self.tool {
             return;
         }
@@ -155,6 +159,13 @@ impl CirrusApp {
         }
         if pressed(Modifiers::NONE, Key::Backspace) {
             self.run_command(ctx, Command::DeleteSelection);
+        }
+        if self.tool == Tool::Register && pressed(Modifiers::NONE, Key::Tab) {
+            // Tab also asked egui to move the keyboard focus; it cycles Show instead.
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+            if let Some(show) = self.register.as_ref().map(|s| s.show.next()) {
+                self.register_show(show);
+            }
         }
     }
 
@@ -330,9 +341,10 @@ impl CirrusApp {
                 egui::Sense::click(),
             );
             let active = self.tool == tool;
+            let state = self.command_state(command);
             let fill = if active {
                 theme::SELECTED
-            } else if response.hovered() {
+            } else if response.hovered() && state.is_ok() {
                 theme::HOVER
             } else {
                 theme::NO_FILL
@@ -345,12 +357,15 @@ impl CirrusApp {
                 egui::FontId::proportional(theme::ICON_RAIL),
                 if active {
                     theme::ACCENT_TEXT
-                } else {
+                } else if state.is_ok() {
                     theme::INK_2
+                } else {
+                    theme::MUTED
                 },
             );
-            response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, state.is_ok(), &name)
+            });
             if response.has_focus() {
                 ui.painter().rect_stroke(
                     rect,
@@ -359,7 +374,10 @@ impl CirrusApp {
                     egui::StrokeKind::Inside,
                 );
             }
-            if response.on_hover_text(format!("{name}  {key}")).clicked() {
+            let hint = state
+                .err()
+                .map_or_else(|| format!("{name}  {key}"), str::to_owned);
+            if response.on_hover_text(hint).clicked() {
                 self.run_command(ctx, command);
             }
         }
@@ -390,6 +408,9 @@ impl CirrusApp {
                     .family(egui::FontFamily::Name(theme::SEMIBOLD.into()))
                     .color(theme::INK),
             );
+            if self.tool == Tool::Register {
+                self.step_bar(ui);
+            }
             ui.label(
                 egui::RichText::new(self.tool_hint())
                     .size(theme::CHROME_TEXT)
@@ -859,7 +880,8 @@ impl CirrusApp {
 
     /// The selection's actions floating above the view bar.
     pub(super) fn selection_bar(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
-        if self.scene.selection.is_none() {
+        // While registering the pending selection is the region, not an edit.
+        if self.scene.selection.is_none() || self.tool == Tool::Register {
             return;
         }
         egui::Area::new(egui::Id::new("selection_bar"))
@@ -1402,7 +1424,7 @@ impl CirrusApp {
 }
 
 /// Dark-bar button look: light text, `INK_2` hover, `INK_3` fill with a `SKY` icon when selected.
-fn view_bar_style(ui: &mut egui::Ui) {
+pub(super) fn view_bar_style(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = theme::RAIL_GAP;
     let visuals = ui.visuals_mut();
     let text = egui::Stroke::new(1.0_f32, theme::viewport_text());
