@@ -9,7 +9,7 @@ use crate::gpu::{FrameUploadBudget, FrameView, GpuState};
 use crate::picking::{PickId, PickSnapshot};
 use crate::streaming::{
     decrement_pending, next_revision, ClassOverlay, Control, DecodedNode, ScalarOverlay,
-    ViewUpdate, WorkerMessage, WorkerSystem,
+    ScalarSlot, ViewUpdate, WorkerMessage, WorkerSystem,
 };
 use crate::{
     Camera, ClassStyle, CloudKey, CloudView, DrawNode, EdlSettings, NodeKey, PickHit, RenderLimits,
@@ -169,7 +169,12 @@ impl ViewerEngine {
         self.reported_errors.retain(|(cloud, _)| *cloud != key);
         self.octrees.remove(&key);
         self.set_class_overlay(key, None);
-        self.set_scalar_overlay(key, None);
+        self.workers
+            .overlays
+            .scalar
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&key);
         self.abandon_picks(|cloud| cloud == key);
         let _ = self.workers.control.send(Control::Detach(key));
         let _ = self.publish_view();
@@ -260,19 +265,43 @@ impl ViewerEngine {
     }
 
     /// Sets the per-point display value of `cloud`'s nodes read from now on,
-    /// drawn by `ColorMode::Scalar`; `None` removes it. Nodes already loaded
-    /// keep their values until `reload_nodes`.
+    /// drawn by `ColorMode::Scalar`; `None` removes it. Resident nodes keep
+    /// their values until `reload_nodes`; nodes decoded but not yet resident,
+    /// or still being read, are read again.
     pub fn set_scalar_overlay(&mut self, cloud: CloudKey, overlay: Option<ScalarOverlay>) {
-        let mut overlays = self
+        let mut slots = self
             .workers
             .overlays
             .scalar
             .write()
             .unwrap_or_else(|poison| poison.into_inner());
-        match overlay {
-            Some(overlay) => overlays.insert(cloud, overlay),
-            None => overlays.remove(&cloud),
-        };
+        let stamp = slots.get(&cloud).map_or(1, |slot| slot.stamp + 1);
+        slots.insert(cloud, ScalarSlot { stamp, overlay });
+        drop(slots);
+        // Reads in flight carry the old stamp, which `poll` rejects.
+        let stale = self
+            .decoded
+            .keys()
+            .filter(|key| key.cloud == cloud)
+            .copied()
+            .collect::<HashSet<_>>();
+        for key in &stale {
+            self.drop_decoded(*key, true);
+        }
+        if let Some(gpu) = &mut self.gpu {
+            gpu.remove_nodes(&stale);
+        }
+    }
+
+    /// The stamp of `cloud`'s scalar overlay; 0 before one was ever set.
+    fn scalar_stamp(&self, cloud: CloudKey) -> u64 {
+        self.workers
+            .overlays
+            .scalar
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(&cloud)
+            .map_or(0, |slot| slot.stamp)
     }
 
     /// Names of `cloud`'s nodes on the GPU, so an edit job can do them first.
@@ -796,7 +825,7 @@ impl ViewerEngine {
                 break;
             };
             match message {
-                WorkerMessage::Decoded(node) => {
+                WorkerMessage::Decoded(node, stamp) => {
                     decrement_pending(&self.workers.pending_uploads);
                     if self.current_generations.get(&node.key.cloud.id)
                         != Some(&node.key.cloud.generation)
@@ -804,6 +833,12 @@ impl ViewerEngine {
                         continue;
                     }
                     let key = node.key;
+                    // Read under an overlay since replaced: read it again.
+                    if stamp != self.scalar_stamp(key.cloud) {
+                        let _ = self.workers.control.send(Control::Evicted(key));
+                        let _ = self.publish_view();
+                        continue;
+                    }
                     if let std::collections::hash_map::Entry::Vacant(entry) =
                         self.decoded.entry(key)
                     {

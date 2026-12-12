@@ -5,9 +5,10 @@ use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cirrus_core::{Aabb, NodeId};
+use cirrus_core::{Aabb, NodeData, NodeId};
 use cirrus_render::{
-    decoded_charge, Camera, CloudKey, NodeKey, RenderEvent, RenderLimits, ViewerEngine,
+    decoded_charge, Camera, CloudKey, NodeKey, RenderEvent, RenderLimits, ScalarOverlay,
+    ViewerEngine,
 };
 use glam::DQuat;
 
@@ -126,6 +127,45 @@ fn decoded_cache_deduplicates_requests_and_releases_only_after_last_owner() {
         decoded.extend(engine.drain_decoded());
         decoded.iter().any(|node| node.key == node_key)
     });
+}
+
+/// The first scalar of the next node `drain_decoded` hands out.
+fn next_scalar(engine: &mut ViewerEngine) -> f32 {
+    let mut nodes = Vec::new();
+    wait_until(|| {
+        nodes.extend(engine.drain_decoded());
+        !nodes.is_empty()
+    });
+    assert_eq!(nodes.len(), 1);
+    nodes[0].data.scalar.as_ref().unwrap()[0]
+}
+
+#[test]
+fn nodes_read_under_an_old_scalar_overlay_are_read_again() {
+    let fixture = test_octree(4, &[]);
+    let _directory = fixture.directory;
+    let key = CloudKey {
+        id: 41,
+        generation: 1,
+    };
+    let overlay = |value: f32| -> Option<ScalarOverlay> {
+        Some(Arc::new(move |_: &str, data: &NodeData| {
+            Some(vec![value; data.len()])
+        }))
+    };
+    let mut engine = ViewerEngine::streaming(limits(1 << 20));
+    engine.attach(key, fixture.octree);
+    engine.set_scalar_overlay(key, overlay(1.0));
+    set_test_view(&mut engine, key.id);
+
+    // Read under 1.0 and waiting in the channel, which nothing has polled.
+    wait_until(|| engine.stats().pending_uploads == 1);
+    engine.set_scalar_overlay(key, overlay(2.0));
+    assert_eq!(next_scalar(&mut engine), 2.0);
+
+    // Decoded and kept for its upload.
+    engine.set_scalar_overlay(key, overlay(3.0));
+    assert_eq!(next_scalar(&mut engine), 3.0);
 }
 
 #[test]

@@ -68,15 +68,24 @@ pub type ClassOverlay = Arc<dyn Fn(&str, &NodeData) -> Option<Vec<u32>> + Send +
 /// none, or `None` for no value. Runs on the read workers.
 pub type ScalarOverlay = Arc<dyn Fn(&str, &NodeData) -> Option<Vec<f32>> + Send + Sync>;
 
+/// A cloud's scalar overlay and its stamp, which changes with every overlay
+/// set, so a node read under an earlier overlay can be told from a current one.
+#[derive(Clone, Default)]
+pub(crate) struct ScalarSlot {
+    pub stamp: u64,
+    pub overlay: Option<ScalarOverlay>,
+}
+
 /// Per-cloud overlays the read workers apply to every node they read.
 #[derive(Clone, Default)]
 pub(crate) struct Overlays {
     pub class: Arc<RwLock<HashMap<CloudKey, ClassOverlay>>>,
-    pub scalar: Arc<RwLock<HashMap<CloudKey, ScalarOverlay>>>,
+    pub scalar: Arc<RwLock<HashMap<CloudKey, ScalarSlot>>>,
 }
 
 pub(crate) enum WorkerMessage {
-    Decoded(DecodedNode),
+    /// A node and the scalar stamp it was read under.
+    Decoded(DecodedNode, u64),
     Detached(CloudKey),
     Error {
         cloud: CloudKey,
@@ -1268,13 +1277,14 @@ fn execute_read(
     if let Some(overlay) = overlay {
         data.class_override = overlay(&job.octree.node_name(job.key.node), &data);
     }
-    let overlay = overlays
+    let scalar = overlays
         .scalar
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
         .get(&job.key.cloud)
-        .cloned();
-    if let Some(overlay) = overlay {
+        .cloned()
+        .unwrap_or_default();
+    if let Some(overlay) = scalar.overlay {
         data.scalar = overlay(&job.octree.node_name(job.key.node), &data);
     }
     let ReadJob {
@@ -1287,11 +1297,14 @@ fn execute_read(
     let _lease = lease;
     let _ = send_cancellable(
         messages,
-        WorkerMessage::Decoded(DecodedNode {
-            key,
-            data,
-            reservation,
-        }),
+        WorkerMessage::Decoded(
+            DecodedNode {
+                key,
+                data,
+                reservation,
+            },
+            scalar.stamp,
+        ),
         &cancelled,
         shutdown,
         pending_uploads,
@@ -1307,7 +1320,7 @@ fn send_cancellable(
     pending_uploads: &AtomicU32,
     wake: &WakeNotifier,
 ) -> bool {
-    let counts_upload = matches!(&message, WorkerMessage::Decoded(_));
+    let counts_upload = matches!(&message, WorkerMessage::Decoded(..));
     loop {
         if cancelled.load(Ordering::Acquire) || shutdown.load(Ordering::Acquire) {
             return false;
