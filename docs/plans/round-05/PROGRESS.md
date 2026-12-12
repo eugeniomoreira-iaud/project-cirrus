@@ -197,15 +197,54 @@ File: [05-register-charts.md](05-register-charts.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Plan 04 leftovers | done | |
-| 2 | Charts window and the live convergence plot | done | |
-| 3 | Export a report before Apply | done | |
-| 4 | Scalar colour mode in the renderer | done | |
-| 5 | Residual colour map in Review | done | |
-| 6 | Bounded real-app capture | done | |
-| 7 | Design-system pass and release prep | done | |
+| 1 | Plan 04 leftovers | done | ea176d1 |
+| 2 | Charts window and the live convergence plot | done | dab196d |
+| 3 | Export a report before Apply | done | ac3d668 |
+| 4 | Scalar colour mode in the renderer | done | 887e5a3 |
+| 5 | Residual colour map in Review | done | cf7d89e, 509e543 |
+| 6 | Bounded real-app capture | done | 941f4b3 |
+| 7 | Design-system pass and release prep | done | d78702b, 62533c6 |
+
+Final review fix: a935f5d (tests for the refused draft report and the refusal not repeated as a warning; viewer guide and design-system wording matched to the code; scalar overlay docs; D-106 to D-113 commit cells).
 
 ### Plan 05 rulings and parked items (owner to review)
+
+Rulings (controller, during execution):
+
+- Ruling: `GpuPoint` stays 36 bytes. While a scalar overlay is installed on a cloud, the read workers set `NodeData.scalar` and `pack_node_range` writes it into `rgb_intensity[3]` (the intensity slot), as the class overlay replaces `class_index`; NaN means no value; Scalar mode reads that slot; removing the overlay reloads the nodes. This overrides the plan's "Scalar storage" decision (40-byte record, `@location(4)`). Why: the app is built for speed, a 10 % point-budget loss for a Review-only overlay is not acceptable, and spec 13 wants scalar memory only while the map is on. Cost if wrong: Intensity mode on the moving cloud would show residuals during Review only.
+- Ruling: Task 4 tests adapted to the intensity slot: the pack test checks `rgb_intensity[3]` (raw intensity when no overlay), `gpu_record_has_exact_budgeted_size` stays 36, and the GPU "overlay removed" step asserts the pixels are no longer `SCALAR_NONE`. The CPU NodeData budget still counts the scalar vector. Cost if wrong: a weaker removal check.
+- Ruling: each task commit set its row to `done`; SHAs are filled here. A commit cannot hold its own SHA. Cost if wrong: none.
+- Ruling: register snapshots were allowed to go stale in Tasks 1 to 3 and were refreshed in Task 5. This avoided reviewing the same PNGs three times. Cost if wrong: a stale snapshot found late (none was).
+- Ruling: `plot_chart` sets its start view with `include_x`/`include_y` at the chart axes and a zero margin, not `default_x_bounds`/`default_y_bounds`. In egui_plot 0.34.1 the default bounds reset every frame, so drag and zoom never persist. The start view and the double-click reset still equal `Chart::axes()` (tested). Cost if wrong: none in behaviour.
+- Ruling: the charts window also closes when the pairs stop solving, because `charts()` needs a `Setup`. Cost if wrong: the user reopens it after fixing the pairs.
+- Ruling: a refinement with scale estimated shows five chart tabs (Scale is the fifth), per the plan's chart-tab decision. Cost if wrong: none.
+- Ruling: commit trailers follow each agent's own attribution (Sonnet or Opus); no amends. Cost if wrong: none.
+- Ruling: read workers take one `Overlays { class, scalar }` value instead of two maps, to stay under clippy's argument limit. Cost if wrong: a small refactor of overlay plumbing.
+- Ruling: the GPU scalar check is a named section of `class_palette_colours_and_hides_points`, not a separate `scalar_overlay_colours_points` function. It shares that test's fixture. Run it with `cargo test -p cirrus-render class_palette_colours_and_hides_points -- --ignored`. Cost if wrong: one test name fewer in the output.
+- Ruling: the residual legend is drawn right after the Show control block, at `viewport_frame.area`, because that block is skipped headless and the required test could not see the legend. `area` equals the viewport rect in the real app. Cost if wrong: the legend moves if they ever differ.
+- Ruling: the legend has a `NO_MATCH` swatch before `grey: no match`, giving the required `theme::NO_MATCH` a consumer. Cost if wrong: one swatch to remove.
+- Ruling: a Pairs/Refined flip on the same cloud installs the new overlay with one reload, not a clear and an install. Cost if wrong: none (same result, half the reloads).
+- Ruling: Task 5 fix (review finding): each cloud's scalar overlay carries a stamp. `set_scalar_overlay` bumps it and purges the cloud's decoded nodes and queued uploads, and `poll` drops nodes read under an old stamp so the streamer reads them again. Before this fix, a node decoded under an old overlay could keep the wrong scalar indefinitely. Cost if wrong: a little extra re-reading on each toggle or flip.
+- Ruling: Task 6 run 2 collected debug logs instead of the `WGPU_BACKEND=vulkan` retry. The brief's retries are for a surface-timeout signature, which never appeared, and Vulkan cannot present on this machine. Cost if wrong: one untried variant; the owner checks the real app.
+- Ruling: the capture give-up line adds the path in parentheses after the exact plan copy. Cost if wrong: none.
+- Ruling: Task 7 did not compare board 07 visually; "Compare the Register snapshots with board 07" is on the owner list. The board is a claude.ai artifact and an agent's image comparison is unreliable. Cost if wrong: the owner does the comparison.
+
+Parked (owner to review; none blocks the release):
+
+- Saved records with `offered == Pairs` from before plan 05 have no `refusal`, so a report shows the refusal as a `!` warning. No migration; round 05 is unreleased. The plan 02 file still quotes the old pair-precision wording (plans stay unchanged).
+- Task 1 tests: `starts_with("Refine ")` on an already-filtered warning is tautological (the `refusal == last warning` assertion does the work), and the pair-precision test does not check the allowed value.
+- Charts: a zero plot margin half-clips items on the axis edges (the Threshold line, the first and last Pairs dots); the default legend covers the Threshold peak in the 120 pt Refine plot; a plot's zoom (`PlotMemory`, id `chart_{title}`) persists across reopen and re-runs until a double click; the double-click test relies on kittest's 0.25 s step; the `set_clouds` log clear has no test.
+- The stored-record report path clones the record before writing (negligible).
+- `ColorMode::Scalar` passes a non-finite `limit` through unsanitised (`d_final` is finite by construction; the shader maps `limit <= 0` to grey). No tests for detach clearing the scalar overlay, `limit <= 0` or an infinite value; the GPU Rgb step checks white only (no RGB fixture).
+- `set_scalar_overlay(None)` on an already-detached cloud leaves a small slot entry; `publish_view` runs once per purged node; `refined()` rebuilds the `Setup` several times per frame; no real-engine test of the Review install and clear; the upload-queue purge is covered only by the ignored GPU suite.
+- Every Show flip or Colour by residual toggle blanks the moving cloud while it re-streams (owner acceptance item above).
+- Pre-existing: the "send `Evicted`, then `publish_view`" ordering can delay a re-request until the next view change (a microsecond window); the Task 5 poll gate uses that path more often.
+- Capture: the "60 s" is written twice (message and `Duration`); no test for a give-up when no request went out; the give-up needs the frame loop, so a hang before the first frame still needs an external `timeout`, and AGENTS.md does not say the 60 s counts from `--screenshot-after`.
+- Export report… builds the draft when the folder is picked, and the picker does not block the window. Apply or Discard while it is open gives "Report not saved: …", and a Show flip exports the other result. This is deliberate.
+- The residual legend stays visible when Show = Target hides the moving cloud.
+- A hand-edited scene record with id 0 collides with `DRAFT`, so its Inspector export would write the session draft. The app never writes id 0.
+- Docs: D-111 and D-113 "Design says" cells are not quotes from the board or spec; reword them after the board 07 comparison. D-028 and D-036 keep Plan `later` with decision `fix app`, and D-036 is closed although its Preferences button stays with D-008. The viewer guide says aligned clouds show a tick in every list, but the reference shows "(reference)" instead. desktop-viewer.md has one long line. README's Releasing example still tags `v0.1.0`.
+- Out of plan scope: the charts window stays open after leaving the Register tool, since the session is kept; and `ResidualField::residuals` uses rayon inside the read workers, competing with edit jobs for the global pool (this matters only if an edit runs during Review).
 
 - Task 6 capture environment: the dev machine's Windows session was a disconnected remote-desktop session (`query session`: Disc, LogonUI running) on the Microsoft Basic Display Adapter; wgpu's only adapter was DX12 "Microsoft Basic Render Driver" (WARP, CPU). Vulkan has no `VK_KHR_surface`/`VK_KHR_win32_surface` and GL is 1.1, so the `WGPU_BACKEND=vulkan` variant cannot present here and was not run.
 - Task 6 run 1 (the brief's command, release build, `timeout 120`): exit 2 after 76 s with the give-up line. No `Dropped frame`, no `Screen can't be captured`, and the frame loop ran until the give-up, so neither a surface timeout, a startup failure nor a surface format. Likely cause: no frame reaches the screen in a disconnected session.
