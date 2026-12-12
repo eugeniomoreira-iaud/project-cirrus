@@ -2,7 +2,8 @@
 
 Spec: [registration-design.md](../../specs/round-05/registration-design.md).
 Plans are written one at a time: 01 transform scale, 02 registration engine
-in `cirrus-core`, 03 operation report and charts, 04 the Register tool UI.
+in `cirrus-core`, 03 operation report and charts, 04 the Register tool UI,
+05 charts window, residual map and the design-system pass.
 
 Update the row's status and short SHA in the same commit as the task.
 
@@ -143,3 +144,26 @@ Final review fix: a36b0ad (the transform tolerance test now fails without the 1e
   - Task 4:
     - The record lookup `find` is duplicated in `export_dialog.rs` and `panels.rs`.
     - The picker wiring is untested, like `SaveReport`'s.
+
+## Plan 04 — Register tool
+
+File: [04-register-tool.md](04-register-tool.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Reference cloud and plan 03 leftovers | pending | |
+| 2 | The registration session | pending | |
+| 3 | Refine as a background job | pending | |
+| 4 | The Register tool and its Clouds step | pending | |
+| 5 | Pairs and Region steps | pending | |
+| 6 | Refine, Review and Apply | pending | |
+
+## Plan 05 — remainder (not written yet)
+
+Write after plan 04 is merged and verified.
+
+- Charts window (spec 7.2.5, 10.3): non-modal, tabs Convergence, Residuals, Pairs, Scale, drawing `registration::charts()` with `egui_plot = "0.34.1"` (requires `egui ^0.33.0`; 0.35 needs egui 0.34) and the bounds from `Chart::axes()`. A one-point series draws as points, as the SVG does since plan 04. Adds Review's "Charts…" button and the Refine step's live convergence plot.
+- Review "Export report…" before Apply (record ID 0, "not applied yet", per plan 03).
+- Residual colour map (spec 8.10, builder-check 6): keep `refine`'s `ResidualField`, a per-node scalar computed on the read workers (class overlay pattern), a renderer "Scalar" colour mode with a diverging ramp clamped at ±d_final and grey for "no match", the legend at the viewport's bottom left, and Review's "Colour by residual". The ramp must avoid the tints `#D4D4D8` and `#A78BFA` and the pair colours.
+- Design-system pass (spec 7.5): rewrite section 15; fill the `reg` icon row (`INTERSECT`), the tool table and section 9 Register rows, the ramp in the data colour table, and `R` and `Tab` in the keyboard map. Log divergence rows for every difference from board 07 and for plan 04's list ("Divergences for plan 05" in its Decisions). Add Scale to D-063 (plan 01 parked).
+- Owner acceptance on the 2B+ project (spec 11.1): orbit p95 while refining, cancel within 500 ms, first progress within 1 s, peak job memory, and the `load moving` and `load target` timings in the registration report (plan 02 parked: `load` walks the whole hierarchy under the box). If orbit p95 misses, lower the job's thread count first. Then compare the result with CloudCompare on the same picks.
