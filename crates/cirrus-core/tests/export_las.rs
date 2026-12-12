@@ -313,3 +313,92 @@ fn progress_reaches_the_total() {
     assert!(calls.len() > 1);
     assert_eq!(*calls.last().unwrap(), (total, total));
 }
+
+/// A complete layer over the root node's `range`, classing it as `target`.
+fn root_layer(id: u64, target: u32, root: u32, range: std::ops::Range<u32>) -> Layer {
+    let mut members = Members::default();
+    members.insert("r", root, range.collect());
+    Layer {
+        spec: LayerSpec {
+            id,
+            ops: Vec::new(),
+            target,
+            visible: Vec::new(),
+            clip: None,
+        },
+        members,
+        complete: true,
+    }
+}
+
+#[test]
+fn deleted_points_are_withheld_with_their_kept_code() {
+    let (dir, octree) = multi_node(10);
+    let root = octree.node(octree.root()).num_points;
+    assert!(root >= 15);
+    let total = octree.metadata().points;
+    let clouds = [cloud(
+        octree,
+        vec![
+            root_layer(1, 6, root, 0..10),
+            root_layer(2, 256, root, 5..15),
+        ],
+    )];
+    let path = dir.path().join("out.las");
+
+    let options = ExportOptions {
+        classes: vec![0, 6, 256],
+        ..all_classes(true, false)
+    };
+    export(&clouds, &path, &options).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len() as u64, total);
+    // The root is written first.
+    for (i, p) in points.iter().enumerate() {
+        let deleted = (5..15).contains(&i);
+        assert_eq!(p.is_withheld, deleted, "point {i}");
+        let code = if i < 10 { 6 } else { 0 };
+        assert_eq!(u8::from(p.classification), code, "point {i}");
+    }
+
+    let options = ExportOptions {
+        classes: vec![0, 6],
+        ..all_classes(true, false)
+    };
+    export(&clouds, &path, &options).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len() as u64, total - 10);
+    assert!(points.iter().all(|p| !p.is_withheld));
+}
+
+#[test]
+fn code_12_becomes_overlap() {
+    let (dir, octree) = multi_node(11);
+    let root = octree.node(octree.root()).num_points;
+    let clouds = [cloud(octree, vec![root_layer(1, 12, root, 0..root)])];
+    let path = dir.path().join("out.las");
+    let options = ExportOptions {
+        classes: vec![12],
+        ..all_classes(true, false)
+    };
+    export(&clouds, &path, &options).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len(), root as usize);
+    assert!(points
+        .iter()
+        .all(|p| p.is_overlap && p.classification == las::point::Classification::Unclassified));
+}
+
+#[test]
+fn nothing_exported_writes_an_empty_file() {
+    let (dir, octree) = fixture(&random_cloud(2_000, 12, cube(10.0)), 1.0);
+    let clouds = [cloud(octree, Vec::new())];
+    let path = dir.path().join("out.las");
+    let options = ExportOptions {
+        classes: Vec::new(),
+        ..all_classes(true, false)
+    };
+    let summary = export(&clouds, &path, &options).unwrap();
+    assert_eq!(summary.points, 0);
+    assert_eq!(read_points(&path).1.len(), 0);
+}

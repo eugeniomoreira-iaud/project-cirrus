@@ -40,12 +40,38 @@ fn las_error(error: las::Error) -> Error {
     Error::Invalid(format!("LAS write failed: {error}"))
 }
 
-/// The LAS class code a point is written with, or `None` when it is left out.
-fn export_code(class: ClassIndex, wanted: &BTreeSet<ClassIndex>) -> Option<u8> {
+/// How a point is written: its LAS class code and whether it is withheld (deleted).
+struct Code {
+    classification: las::point::Classification,
+    overlap: bool,
+    withheld: bool,
+}
+
+/// The way a point is written, or `None` when its class is left out. A deletion
+/// class (index >= 256) is written withheld with the code it would keep, `kept`;
+/// code 12 has no LAS class and becomes unclassified with the overlap flag.
+fn export_code(
+    class: ClassIndex,
+    wanted: &BTreeSet<ClassIndex>,
+    kept: impl FnOnce() -> ClassIndex,
+) -> Result<Option<Code>> {
     if !wanted.contains(&class) {
-        return None;
+        return Ok(None);
     }
-    u8::try_from(class).ok()
+    let withheld = class >= 256;
+    let code = u8::try_from(if withheld { kept() } else { class })
+        .map_err(|_| Error::Invalid(format!("Class {class} has no LAS code")))?;
+    let overlap = code == 12;
+    let classification = if overlap {
+        las::point::Classification::Unclassified
+    } else {
+        las::point::Classification::new(code).map_err(las_error)?
+    };
+    Ok(Some(Code {
+        classification,
+        overlap,
+        withheld,
+    }))
 }
 
 /// Writes every point of every cloud whose effective class is toggled on to
@@ -151,6 +177,11 @@ fn write_cloud(
 ) -> Result<()> {
     let octree = &cloud.octree;
     let layers: Vec<&Layer> = cloud.layers.iter().collect();
+    let keeping: Vec<&Layer> = layers
+        .iter()
+        .copied()
+        .filter(|layer| layer.spec.target < 256)
+        .collect();
     let m = &cloud.local_to_world;
     let step = octree.metadata().scale;
     let mut stack = vec![octree.root()];
@@ -169,10 +200,19 @@ fn write_cloud(
             .classification
             .clone()
             .unwrap_or_else(|| vec![0; positions.len()]);
-        let classes = merge_classes(&base, &octree.node_name(id), &layers);
+        let name = octree.node_name(id);
+        let classes = merge_classes(&base, &name, &layers);
+        // The merge without deletions, only for nodes with a deleted point to write.
+        let kept = classes
+            .iter()
+            .any(|class| *class >= 256 && wanted.contains(class))
+            .then(|| merge_classes(&base, &name, &keeping));
         let mut written = 0;
         for (i, q) in positions.iter().enumerate() {
-            let Some(code) = export_code(classes[i], wanted) else {
+            let Some(code) = export_code(classes[i], wanted, || {
+                kept.as_ref().map_or(0, |kept| kept[i])
+            })?
+            else {
                 continue;
             };
             let local = [
@@ -195,7 +235,9 @@ fn write_cloud(
                     intensity: data.intensity.as_ref().map_or(0, |v| v[i]),
                     return_number: 1,
                     number_of_returns: 1,
-                    classification: las::point::Classification::new(code).map_err(las_error)?,
+                    classification: code.classification,
+                    is_overlap: code.overlap,
+                    is_withheld: code.withheld,
                     gps_time: Some(0.0),
                     color,
                     ..Default::default()
