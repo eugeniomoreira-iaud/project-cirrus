@@ -84,12 +84,13 @@ pub struct OperationReport {
     pub blocks: Vec<Block>,
 }
 
-/// Markdown number: 7 significant digits, trailing zeros trimmed.
+/// Markdown number: 7 significant digits, but never fewer than 3 decimals
+/// (millimetres on georeferenced metres), trailing zeros trimmed.
 fn short(v: f64) -> String {
     if v == 0.0 {
         return "0".into();
     }
-    let decimals = (6 - v.abs().log10().floor() as i32).max(0) as usize;
+    let decimals = (6 - v.abs().log10().floor() as i32).max(3) as usize;
     let s = format!("{v:.decimals$}");
     if s.contains('.') {
         s.trim_end_matches('0').trim_end_matches('.').into()
@@ -623,6 +624,7 @@ mod tests {
             (42.0, "42"),
             (-0.0, "0"),
             (1234.56789, "1234.568"),
+            (4123456.789, "4123456.789"),
         ] {
             assert_eq!(short(v), want);
         }

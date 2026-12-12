@@ -1022,15 +1022,19 @@ mod tests {
 
     #[test]
     fn reloaded_transform_stays_current() {
-        let t = Transform {
+        let mut t = Transform {
             translation: DVec3::new(1e6, 2e6, 50.0),
             rotation: DQuat::from_axis_angle(DVec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
             pivot: DVec3::new(10.5, -3.25, 7.0),
             scale: 1.0127,
         };
+        // Un-normalised, as a transform that was only ever in memory.
+        t.rotation *= 1.0 + 1e-15;
         let mut record = registration_record(true);
         record.result = TransformDto::from(&t);
-        let reloaded = Transform::from(&TransformDto::from(&t));
+        assert!(record.is_current(&t));
+        let saved = Transform::from(&TransformDto::from(&t));
+        let reloaded = Transform::from(&TransformDto::from(&saved));
         assert!(record.is_current(&reloaded));
         let mut moved = reloaded;
         moved.translation.z += 0.001;
