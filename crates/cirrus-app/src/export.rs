@@ -33,6 +33,8 @@ pub struct ExportSource {
     pub identity: SourceIdentity,
     pub transform: Transform,
     pub offset: [f64; 3],
+    /// The registration record's `source_line`, when the transform is still its result.
+    pub registration: Option<String>,
 }
 
 /// An exported LAS/LAZ file the report describes.
@@ -57,7 +59,10 @@ fn class_label(classes: &ClassTable, index: ClassIndex) -> String {
 fn kind_text(kind: &LayerKind) -> String {
     match kind {
         LayerKind::Lasso(lasso) => format!("lasso, {} corners", lasso.polygon.len()),
-        LayerKind::Plane(plane) => format!("plane, tolerance {:.3}", plane.tolerance),
+        LayerKind::Plane(plane) => format!(
+            "plane, tolerance {:.3} (cloud-local source units)",
+            plane.tolerance
+        ),
         LayerKind::Filter(spec) => {
             use cirrus_core::edits::FilterSpec::*;
             let parameters = match *spec {
@@ -186,7 +191,11 @@ fn source_section(out: &mut String, source: &ExportSource) {
         &source.octree.metadata().sources,
         &source.identity,
     ));
-    let _ = writeln!(out, "- Transform: {}\n", transform_text(&source.transform));
+    let _ = writeln!(out, "- Transform: {}", transform_text(&source.transform));
+    if let Some(line) = &source.registration {
+        let _ = writeln!(out, "- {line}");
+    }
+    out.push('\n');
 }
 
 /// The Markdown processing report for `sources`: the files read, their
@@ -620,6 +629,7 @@ mod tests {
             octree_path,
             transform: Transform::identity(DVec3::ZERO),
             offset: [0.0; 3],
+            registration: None,
         }
     }
 
@@ -706,6 +716,28 @@ mod tests {
             filter_info(&FilterSpec::StatisticalOutlier { k: 6, n: 1.0 }).citations[0].title;
         assert_eq!(text.matches(title).count(), 1);
         assert!(!text.contains("## Export"));
+    }
+
+    #[test]
+    fn report_lists_registration_and_tolerance_unit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = source(dir.path());
+        let plane = LayerKind::Plane(cirrus_core::edits::PlaneGeometry {
+            point: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            tolerance: 0.05,
+        });
+        let layers = [layer(1, plane, 2, LayerState::Active)];
+        let plain = report("Site", &[&source], &layers, &classes(), None);
+        assert!(plain.contains("plane, tolerance 0.050 (cloud-local source units)"));
+        assert!(!plain.contains("Registered"));
+
+        let line = "Registered to TLS_01, score 6.1 mm, see registration report #4";
+        source.registration = Some(line.to_owned());
+        let text = report("Site", &[&source], &layers, &classes(), None);
+        let transform = text.find("- Transform: ").unwrap();
+        let end = transform + text[transform..].find('\n').unwrap();
+        assert!(text[end..].starts_with(&format!("\n- {line}\n\n")));
     }
 
     #[test]
@@ -855,6 +887,7 @@ mod tests {
             octree_path,
             transform: Transform::identity(DVec3::ZERO),
             offset: [0.0; 3],
+            registration: None,
         }
     }
 

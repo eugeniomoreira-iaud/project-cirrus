@@ -1,5 +1,5 @@
 //! The Export LAS/LAZ dialog (design-system section 10), the export job's
-//! events and the processing report command.
+//! events and the report commands.
 
 use std::path::{Path, PathBuf};
 
@@ -251,7 +251,7 @@ impl CirrusApp {
     }
 
     /// The scene's clouds with an octree, or only those in `ids`, in scene order.
-    fn export_sources(&self, ids: Option<&[u64]>) -> Vec<ExportSource> {
+    pub(super) fn export_sources(&self, ids: Option<&[u64]>) -> Vec<ExportSource> {
         self.scene
             .clouds
             .iter()
@@ -265,6 +265,13 @@ impl CirrusApp {
                     identity: cloud.source_identity.clone(),
                     transform: cloud.view.transform,
                     offset: cloud.metadata.offset,
+                    registration: self
+                        .scene
+                        .registrations
+                        .iter()
+                        .find(|record| record.moving.id == cloud.persistent_cloud_id)
+                        .filter(|record| record.is_current(&cloud.view.transform))
+                        .map(|record| record.source_line()),
                 })
             })
             .collect()
@@ -377,6 +384,16 @@ impl CirrusApp {
             None,
         );
         if let Err(error) = std::fs::write(path, text) {
+            self.transient_error = Some(format!("Report not saved: {error}"));
+        }
+    }
+
+    /// Writes the registration report of record `id` into `folder`.
+    pub(super) fn save_registration_report(&mut self, id: u64, folder: &Path) {
+        let Some(record) = self.scene.registrations.iter().find(|r| r.id == id) else {
+            return;
+        };
+        if let Err(error) = crate::registration::report(record).write(folder) {
             self.transient_error = Some(format!("Report not saved: {error}"));
         }
     }

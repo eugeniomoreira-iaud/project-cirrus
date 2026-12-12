@@ -597,6 +597,60 @@ mod tests {
     }
 
     #[test]
+    fn inspector_shows_registration_record() {
+        use crate::test_support::registration_record;
+        let (mut harness, _trees) = export_harness();
+        let app = harness.state_mut();
+        let key = app.scene.clouds[1].key;
+        app.scene.selected_cloud = Some(key);
+        app.scene.add_registration(registration_record(true));
+        harness.run();
+        let record = harness.state().scene.registrations[0].clone();
+        harness.get_by_label(&record.headline());
+        harness.get_by_label("Export report…");
+        assert!(harness.query_by_label_contains("Not current").is_none());
+        assert!(harness
+            .query_by_label_contains("after this alignment")
+            .is_none());
+        let sources = harness.state().export_sources(None);
+        assert_eq!(sources[0].registration, None);
+        assert_eq!(sources[1].registration, Some(record.source_line()));
+
+        let mut transform = harness.state().scene.clouds[1].view.transform;
+        transform.translation.x += 1.0;
+        harness
+            .state_mut()
+            .scene
+            .set_transform(key, transform)
+            .unwrap();
+        harness.run();
+        harness.get_by_label("Not current: the transform changed since");
+        assert_eq!(harness.state().export_sources(None)[1].registration, None);
+    }
+
+    #[test]
+    fn registration_report_command_writes_and_refuses() {
+        let (mut harness, _trees) = export_harness();
+        let id = harness
+            .state_mut()
+            .scene
+            .add_registration(crate::test_support::registration_record(true));
+        let folder = tempfile::tempdir().unwrap();
+        harness
+            .state_mut()
+            .save_registration_report(id, folder.path());
+        assert_eq!(harness.state().transient_error, None);
+        let text = std::fs::read_to_string(folder.path().join("report.md")).unwrap();
+        assert!(text.starts_with("# Registration — "));
+        harness
+            .state_mut()
+            .save_registration_report(id, folder.path());
+        let error = harness.state().transient_error.clone().unwrap();
+        assert!(error.starts_with("Report not saved: "), "{error}");
+        assert!(error.contains("is not empty"), "{error}");
+    }
+
+    #[test]
     #[ignore]
     fn snapshot_export_dialog() {
         let (mut harness, _trees) = export_harness();

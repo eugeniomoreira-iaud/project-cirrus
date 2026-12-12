@@ -292,6 +292,10 @@ enum DialogKind {
     ExportFolder,
     /// Where to write the processing report.
     SaveReport,
+    /// The empty folder for registration record `id`'s report.
+    RegistrationReport {
+        id: u64,
+    },
 }
 
 struct JobStatus {
@@ -586,6 +590,9 @@ impl CirrusApp {
                         .add_filter("Markdown", &["md"])
                         .set_file_name(report_name)
                         .save_file(),
+                    DialogKind::RegistrationReport { .. } => rfd::FileDialog::new()
+                        .set_title("Report folder")
+                        .pick_folder(),
                 };
                 let _ = sender.try_send(Ok(selected));
                 repaint.request_repaint();
@@ -620,7 +627,10 @@ impl CirrusApp {
         let stale = picker.epoch != self.scene_epoch
             && matches!(
                 kind,
-                DialogKind::SaveScene | DialogKind::Relink { .. } | DialogKind::SaveReport
+                DialogKind::SaveScene
+                    | DialogKind::Relink { .. }
+                    | DialogKind::SaveReport
+                    | DialogKind::RegistrationReport { .. }
             );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
@@ -652,6 +662,7 @@ impl CirrusApp {
                 }
                 DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
+                DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),

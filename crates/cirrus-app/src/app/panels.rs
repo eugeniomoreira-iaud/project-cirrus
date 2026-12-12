@@ -1007,6 +1007,29 @@ impl CirrusApp {
                 }
             });
 
+        let mut export_report = None;
+        if let Some(record) = self
+            .scene
+            .registrations
+            .iter()
+            .find(|r| r.moving.id == cloud.persistent_cloud_id)
+        {
+            egui::CollapsingHeader::new("Registration")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.label(record.headline());
+                    for note in record.notes(&self.scene) {
+                        ui.label(egui::RichText::new(note).color(theme::WARNING));
+                    }
+                    if ui.link("Export report…").clicked() {
+                        export_report = Some(record.id);
+                    }
+                });
+        }
+        if let Some(id) = export_report {
+            self.start_picker(ui.ctx(), DialogKind::RegistrationReport { id });
+        }
+
         let mut edits = Ok(());
         let finished = moved.1 || turned.1 || pivoted.1 || scaled.1 || clipped.1;
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
