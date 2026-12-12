@@ -251,8 +251,8 @@ pub struct CirrusApp {
     /// Set only by `--acceptance-report`.
     acceptance: Option<crate::diagnostics::Acceptance>,
     /// Set only by `--screenshot`: output path, when to capture, and
-    /// whether the capture was requested.
-    screenshot: Option<(PathBuf, Instant, bool)>,
+    /// when the capture was last requested.
+    screenshot: Option<(PathBuf, Instant, Option<Instant>)>,
     performance: Performance,
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
@@ -470,7 +470,7 @@ impl CirrusApp {
         let mut app = Self::new(cc);
         app.screenshot = options.screenshot.map(|path| {
             let at = Instant::now() + std::time::Duration::from_secs(options.screenshot_after);
-            (path, at, false)
+            (path, at, None)
         });
         if let Some(path) = &options.dev_log {
             match DevLog::create(path) {
@@ -495,12 +495,16 @@ impl CirrusApp {
         if let Some(tool) = options.tool {
             app.set_tool(tool);
         }
-        if let Some(path) = options.open {
-            let accepted = Instant::now();
+        let accepted = Instant::now();
+        let mut jobs = Vec::new();
+        for path in options.open {
             let request = OpenRequest::Existing(path);
             let submitted = app.open_manager.submit(request.clone());
-            let job = submitted.as_ref().ok().copied();
+            jobs.push(submitted.as_ref().ok().copied());
             app.track(submitted, request);
+        }
+        // The acceptance report follows the first cloud.
+        if let Some(&job) = jobs.first() {
             app.acceptance = options.acceptance_report.map(|report| {
                 crate::diagnostics::Acceptance::new(
                     report,
@@ -517,7 +521,8 @@ impl CirrusApp {
     }
 
     /// Drives `--screenshot`: keeps frames coming until the capture time,
-    /// asks eframe for the frame, then saves it and closes the window.
+    /// asks eframe for the frame every second until one arrives, then saves
+    /// it and closes the window; gives up with exit code 2 after 60 s.
     fn poll_screenshot(&mut self, ctx: &egui::Context) {
         let Some((path, at, requested)) = &mut self.screenshot else {
             return;
@@ -548,9 +553,21 @@ impl CirrusApp {
             // A capture run skips the close protocol: an opened cloud marks
             // the scene unsaved, and its prompt would block a normal close.
             std::process::exit(0);
-        } else if !*requested && Instant::now() >= *at {
-            *requested = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+        let now = Instant::now();
+        match capture_step(now, *at, *requested) {
+            Capture::Wait => {}
+            Capture::Request => {
+                *requested = Some(now);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            }
+            Capture::GiveUp => {
+                eprintln!(
+                    "Screenshot not taken: no frame reached the screen within 60 s. ({})",
+                    path.display()
+                );
+                std::process::exit(2);
+            }
         }
         ctx.request_repaint();
     }
@@ -2615,6 +2632,27 @@ fn format_gb(used: u64, cap: u64) -> String {
     format!("{:.1} of {:.1} GB", gb(used), gb(cap))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Capture {
+    Wait,
+    Request,
+    GiveUp,
+}
+
+/// The `--screenshot` schedule: nothing before `at`, then a request every
+/// second until a frame arrives, and give up 60 s after `at`.
+pub(crate) fn capture_step(now: Instant, at: Instant, requested: Option<Instant>) -> Capture {
+    if now < at {
+        Capture::Wait
+    } else if now >= at + Duration::from_secs(60) {
+        Capture::GiveUp
+    } else if requested.is_none_or(|last| now >= last + Duration::from_secs(1)) {
+        Capture::Request
+    } else {
+        Capture::Wait
+    }
+}
+
 fn still_awaiting_first_draw(
     awaiting: bool,
     visible: bool,
@@ -2631,6 +2669,22 @@ fn cirrus_core_bounds() -> Aabb {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn capture_retries_then_gives_up() {
+        use super::{capture_step, Capture};
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now() + Duration::from_secs(10);
+        let secs = Duration::from_secs_f64;
+        assert_eq!(capture_step(t0 - secs(1.0), t0, None), Capture::Wait);
+        assert_eq!(capture_step(t0, t0, None), Capture::Request);
+        assert_eq!(capture_step(t0 + secs(0.5), t0, Some(t0)), Capture::Wait);
+        assert_eq!(capture_step(t0 + secs(1.0), t0, Some(t0)), Capture::Request);
+        assert_eq!(
+            capture_step(t0 + secs(60.0), t0, Some(t0 + secs(59.5))),
+            Capture::GiveUp
+        );
+    }
+
     #[test]
     fn memory_in_gb() {
         assert_eq!(

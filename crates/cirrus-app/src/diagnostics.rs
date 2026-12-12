@@ -41,9 +41,10 @@ Hierarchy overhead is not reported separately.";
 
 #[derive(clap::Parser)]
 pub struct LaunchOptions {
-    /// Existing octree directory or metadata.json to open at startup.
+    /// Existing octree directory or metadata.json to open at startup;
+    /// repeat to open several.
     #[arg(long)]
-    pub open: Option<PathBuf>,
+    pub open: Vec<PathBuf>,
     /// Record the acceptance orbit after opening and write a JSON report here.
     #[arg(long, requires = "open")]
     pub acceptance_report: Option<PathBuf>,
@@ -574,4 +575,19 @@ pub fn write_report(path: &Path, report: &AcceptanceReport) -> Result<(), String
         .sync_all()
         .map_err(|error| error.to_string())?;
     std::fs::rename(&temp, path).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    #[test]
+    fn open_is_repeatable() {
+        let launch =
+            super::LaunchOptions::try_parse_from(["cirrus", "--open", "a", "--open", "b"]).unwrap();
+        assert_eq!(
+            launch.open,
+            [std::path::PathBuf::from("a"), std::path::PathBuf::from("b")]
+        );
+    }
 }

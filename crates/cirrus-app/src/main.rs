@@ -3,8 +3,13 @@
 use clap::Parser;
 
 /// A release build on Windows has no console, so startup errors would vanish.
+/// A capture run (`--screenshot`) only prints them, so it never waits on a
+/// dialog nobody will close.
 fn report_startup_error(message: &str) {
     eprintln!("{message}");
+    if std::env::args_os().any(|arg| arg.to_string_lossy().starts_with("--screenshot")) {
+        return;
+    }
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title("Cirrus")

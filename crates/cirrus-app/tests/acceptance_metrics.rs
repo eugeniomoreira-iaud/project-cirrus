@@ -242,7 +242,7 @@ fn acceptance_start_removes_a_stale_report_and_writes_atomically() {
 #[test]
 fn launch_options_need_their_parents_and_default_launch_is_plain() {
     let plain = LaunchOptions::try_parse_from(["cirrus-app"]).unwrap();
-    assert!(plain.open.is_none() && plain.acceptance_report.is_none());
+    assert!(plain.open.is_empty() && plain.acceptance_report.is_none());
     assert!(LaunchOptions::try_parse_from(["cirrus-app", "--orbit-seconds", "5"]).is_err());
     assert!(
         LaunchOptions::try_parse_from(["cirrus-app", "--acceptance-report", "r.json"]).is_err()
