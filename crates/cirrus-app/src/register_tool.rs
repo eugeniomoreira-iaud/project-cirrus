@@ -23,7 +23,8 @@ use crate::export::local_to_world;
 use crate::registration::{PickRef, RecordCloud, RegistrationRecord};
 use crate::scene::{transformed_bounds, CloudState, Scene};
 use crate::scene_file::TransformDto;
-use crate::theme::{TINT_MOVING, TINT_TARGET};
+use crate::theme::{PAIR_COLOURS, SKY, TINT_MOVING, TINT_TARGET};
+use crate::viewport::PickMark;
 
 /// Later estimates of a running refine wait this long to reach the preview.
 const LIVE_EVERY: Duration = Duration::from_millis(250);
@@ -272,8 +273,17 @@ impl Drop for RefineJob {
     }
 }
 
-fn cloud(scene: &Scene, id: u64) -> Option<&CloudState> {
+pub(crate) fn cloud(scene: &Scene, id: u64) -> Option<&CloudState> {
     scene.clouds.iter().find(|c| c.persistent_cloud_id == id)
+}
+
+/// A pick of `c` in world coordinates under the scene's transform.
+fn world(c: &CloudState, pick: &Pick) -> [f64; 3] {
+    let offset = DVec3::from_array(c.metadata.offset);
+    c.view
+        .transform
+        .local_to_world(DVec3::from_array(pick.at.local), offset)
+        .to_array()
 }
 
 impl Session {
@@ -406,13 +416,6 @@ impl Session {
         let (Some(moving), Some(target)) = (cloud(scene, self.moving), cloud(scene, self.target))
         else {
             return Vec::new();
-        };
-        let world = |c: &CloudState, pick: &Pick| {
-            let offset = DVec3::from_array(c.metadata.offset);
-            c.view
-                .transform
-                .local_to_world(DVec3::from_array(pick.at.local), offset)
-                .to_array()
         };
         self.pairs
             .iter()
@@ -680,6 +683,45 @@ impl Session {
         }
     }
 
+    /// A mark per pick on a shown cloud, where the viewport draws it: `SKY`
+    /// for the selected pair, the awaited pair's pick labelled.
+    pub fn marks(&self, scene: &Scene) -> Vec<PickMark> {
+        let shown = self.shown(scene);
+        let mut marks = Vec::new();
+        for (index, pair) in self.pairs.iter().enumerate() {
+            let number = index + 1;
+            let colour = if self.selected == Some(index) {
+                SKY
+            } else {
+                PAIR_COLOURS[index % PAIR_COLOURS.len()]
+            };
+            let label = (self.awaiting() == Some(number))
+                .then(|| format!("Click the match for pair {number}"));
+            for (id, hidden_by, pick) in [
+                (self.target, Show::Moving, &pair.target),
+                (self.moving, Show::Target, &pair.moving),
+            ] {
+                let (Some(pick), Some(c)) = (pick, cloud(scene, id)) else {
+                    continue;
+                };
+                if !c.view.visible || self.show == hidden_by {
+                    continue;
+                }
+                let mut world = world(c, pick);
+                if let (true, Some(delta)) = (id == self.moving, &shown) {
+                    world = delta.apply(world);
+                }
+                marks.push(PickMark {
+                    world: DVec3::from_array(world),
+                    number,
+                    colour,
+                    label: label.clone(),
+                });
+            }
+        }
+        marks
+    }
+
     /// Stores `camera` as the current mode's and switches to `show`'s camera;
     /// true when `show` has none yet, so the caller fits.
     pub fn set_show(&mut self, show: Show, camera: &mut Camera) -> bool {
@@ -808,6 +850,7 @@ mod tests {
     use cirrus_core::edits::FilterSpec;
     use cirrus_core::register::Event;
     use cirrus_render::{ClipBox, CloudKey, CloudView, ColorMode};
+    use eframe::egui::Color32;
     use glam::EulerRot;
 
     use super::*;
@@ -912,6 +955,35 @@ mod tests {
         assert!(session.cancel_pick());
         assert_eq!(session.pairs.len(), 2);
         assert!(!session.cancel_pick());
+    }
+
+    #[test]
+    fn marks_number_colour_and_await() {
+        let scene = two_cloud_scene();
+        let mut session = picked(&scene, &TRIANGLE[..1]);
+        session
+            .pick(&scene, &point(&scene, 0, "r", TRIANGLE[1]))
+            .unwrap();
+        session.selected = Some(0);
+        let check = |marks: Vec<PickMark>, want: &[([f64; 3], usize, Color32, Option<&str>)]| {
+            assert_eq!(marks.len(), want.len(), "{marks:?}");
+            for (mark, (world, number, colour, label)) in marks.iter().zip(want) {
+                assert!(mark.world.distance(DVec3::from_array(*world)) < 1e-9);
+                assert_eq!((mark.number, mark.colour), (*number, *colour));
+                assert_eq!(mark.label.as_deref(), *label);
+            }
+        };
+        let awaited = Some("Click the match for pair 2");
+        check(
+            session.marks(&scene),
+            &[
+                (TRIANGLE[0], 1, SKY, None),
+                ([0.5, 0.0, 0.0], 1, SKY, None),
+                (TRIANGLE[1], 2, PAIR_COLOURS[1], awaited),
+            ],
+        );
+        session.show = Show::Moving;
+        check(session.marks(&scene), &[([0.5, 0.0, 0.0], 1, SKY, None)]);
     }
 
     #[test]

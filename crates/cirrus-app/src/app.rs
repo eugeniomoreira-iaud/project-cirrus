@@ -1000,6 +1000,11 @@ impl CirrusApp {
                         self.plane_pick(hit);
                     }
                 }
+                RenderEvent::Pick { request, hit } if self.tool == Tool::Register => {
+                    if self.inspector.is_current(request) {
+                        self.register_pick(hit);
+                    }
+                }
                 RenderEvent::Pick { request, hit } => self.inspector.accept(request, hit),
             }
         }
@@ -2232,13 +2237,20 @@ impl eframe::App for CirrusApp {
             .iter()
             .map(|cloud| cloud.view.clone())
             .collect::<Vec<_>>();
-        if let Some(session) = self
+        let (register_step, pair_marks) = match self
             .register
             .as_ref()
             .filter(|_| self.tool == Tool::Register)
         {
-            session.display(&self.scene, &mut cloud_views);
-        }
+            Some(session) => {
+                session.display(&self.scene, &mut cloud_views);
+                (Some(session.step), session.marks(&self.scene))
+            }
+            None => (None, Vec::new()),
+        };
+        // Clicks pick pairs in Pairs; a left drag draws the region in Region.
+        let register_picks = register_step == Some(crate::register_tool::Step::Pairs);
+        let register_lasso = register_step == Some(crate::register_tool::Step::Region);
         let overlay = self
             .scene
             .selected()
@@ -2333,9 +2345,10 @@ impl eframe::App for CirrusApp {
             self.render_state.as_ref(),
             &mut self.viewport_texture,
             self.performance.moving_cap(),
-            (self.tool == Tool::Lasso).then_some(&mut self.edit_tool.lasso),
+            (self.tool == Tool::Lasso || register_lasso).then_some(&mut self.edit_tool.lasso),
             &slab,
             &plane_picks,
+            &pair_marks,
         );
         self.state_cards(ctx, viewport_frame.area);
         if viewport_frame.lasso_released {
@@ -2366,7 +2379,7 @@ impl eframe::App for CirrusApp {
             face.apply(&mut self.scene);
         }
         if let (true, true, Some(pixel), Some(engine)) = (
-            matches!(self.tool, Tool::Inspect | Tool::Measure | Tool::Plane),
+            matches!(self.tool, Tool::Inspect | Tool::Measure | Tool::Plane) || register_picks,
             viewport_frame.clicked && cube_face.is_none(),
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),

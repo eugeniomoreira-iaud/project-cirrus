@@ -37,6 +37,12 @@ pub const UNIFORM_DEFAULT: [f32; 3] = [0.82; 3];
 /// The pair's data colours while registering with Tint on.
 pub const TINT_TARGET: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xD8);
 pub const TINT_MOVING: Color32 = Color32::from_rgb(0xA7, 0x8B, 0xFA);
+/// Registration pair `n` draws in `PAIR_COLOURS[(n - 1) % 3]` (data colours).
+pub const PAIR_COLOURS: [Color32; 3] = [
+    Color32::from_rgb(0x4D, 0x7C, 0x0F),
+    Color32::from_rgb(0xDB, 0x27, 0x77),
+    Color32::from_rgb(0x0F, 0x76, 0x6E),
+];
 
 /// Every token by name, in design-system order.
 pub const TOKENS: &[(&str, Color32)] = &[

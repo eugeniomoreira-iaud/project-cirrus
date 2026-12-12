@@ -60,6 +60,16 @@ pub struct MeasureMark {
     pub selected: bool,
 }
 
+/// A registration pick: a numbered disc in its pair's colour; `label` marks
+/// the pick whose match is awaited with a dashed ring and that text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickMark {
+    pub world: DVec3,
+    pub number: usize,
+    pub colour: egui::Color32,
+    pub label: Option<String>,
+}
+
 /// Inspect-tool state. Each click gets a new request ID; bumping the ID
 /// without a click drops whatever answer is still pending.
 #[derive(Default)]
@@ -223,6 +233,7 @@ pub fn show(
     mut lasso: Option<&mut Vec<[f64; 2]>>,
     slab: &[[DVec3; 2]],
     plane_picks: &[DVec3],
+    pair_marks: &[PickMark],
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -380,6 +391,7 @@ pub fn show(
                 }
             }
             paint_plane_picks(&painter, camera, viewport, plane_picks);
+            paint_pair_marks(&painter, camera, viewport, pair_marks);
             if let Some(polygon) = lasso.filter(|polygon| polygon.len() > 1) {
                 let mut points = polygon
                     .iter()
@@ -432,6 +444,68 @@ fn paint_plane_picks(
             crate::theme::VIEWPORT,
         );
     }
+}
+
+/// Draws the registration picks: numbered discs, and a dashed ring with its
+/// label around the pick awaiting a match.
+fn paint_pair_marks(
+    painter: &egui::Painter,
+    camera: &Camera,
+    viewport: [u32; 2],
+    marks: &[PickMark],
+) {
+    use crate::theme::{GUIDE_DASH, GUIDE_GAP, GUIDE_WIDTH, LABEL_GAP, PICK_RADIUS, PICK_TEXT};
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    for mark in marks {
+        let Some([pixel, _]) = project_segment(camera, viewport, mark.world, mark.world) else {
+            continue;
+        };
+        let point = to_screen(pixel);
+        painter.circle_filled(point, PICK_RADIUS, mark.colour);
+        painter.text(
+            point,
+            egui::Align2::CENTER_CENTER,
+            mark.number.to_string(),
+            egui::FontId::monospace(PICK_TEXT),
+            crate::theme::SURFACE,
+        );
+        if let Some(label) = &mark.label {
+            let ring = PICK_RADIUS + 4.0;
+            let circle: Vec<_> = (0..=32)
+                .map(|i| {
+                    let angle = i as f32 / 32.0 * std::f32::consts::TAU;
+                    point + ring * egui::vec2(angle.cos(), angle.sin())
+                })
+                .collect();
+            painter.extend(egui::Shape::dashed_line(
+                &circle,
+                egui::Stroke::new(GUIDE_WIDTH, mark.colour),
+                GUIDE_DASH,
+                GUIDE_GAP,
+            ));
+            let at = point + egui::vec2(ring + LABEL_GAP, 0.0);
+            paint_label(painter, egui::Align2::LEFT_CENTER, at, label);
+        }
+    }
+}
+
+/// A label on a `VIEWPORT` plate anchored at `at`; the plate keeps it legible
+/// over bright points.
+fn paint_label(painter: &egui::Painter, align: egui::Align2, at: egui::Pos2, text: &str) {
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::monospace(crate::theme::CHROME_TEXT),
+        crate::theme::viewport_text(),
+    );
+    let plate = align
+        .anchor_size(at, galley.size())
+        .expand2(crate::theme::LABEL_PAD);
+    painter.rect_filled(plate, crate::theme::LABEL_RADIUS, crate::theme::VIEWPORT);
+    painter.galley(
+        plate.min + crate::theme::LABEL_PAD,
+        galley,
+        crate::theme::viewport_text(),
+    );
 }
 
 /// Draws the selected cloud's clip-box wireframe and pivot crosshair.
@@ -490,24 +564,8 @@ fn paint_measurements(
             painter.circle_stroke(point, 4.0, stroke);
         }
         if let Some(middle) = project((start + end) * 0.5).filter(|_| !mark.label.is_empty()) {
-            // A backing plate keeps the label legible over bright points.
-            let galley = painter.layout_no_wrap(
-                mark.label.clone(),
-                egui::FontId::monospace(crate::theme::CHROME_TEXT),
-                crate::theme::viewport_text(),
-            );
-            let plate = egui::Align2::CENTER_BOTTOM
-                .anchor_size(
-                    middle - egui::vec2(0.0, crate::theme::LABEL_GAP),
-                    galley.size(),
-                )
-                .expand2(crate::theme::LABEL_PAD);
-            painter.rect_filled(plate, crate::theme::LABEL_RADIUS, crate::theme::VIEWPORT);
-            painter.galley(
-                plate.min + crate::theme::LABEL_PAD,
-                galley,
-                crate::theme::viewport_text(),
-            );
+            let at = middle - egui::vec2(0.0, crate::theme::LABEL_GAP);
+            paint_label(&painter, egui::Align2::CENTER_BOTTOM, at, &mark.label);
         }
     }
 }

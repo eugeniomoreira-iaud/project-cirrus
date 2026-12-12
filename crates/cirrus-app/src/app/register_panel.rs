@@ -1,12 +1,16 @@
 //! The Register tool: its panel, step bar, Show control and frame-loop glue.
 
+use cirrus_core::register::{Pair, PairSolve, Similarity};
+use cirrus_render::PickHit;
 use eframe::egui;
 use egui_phosphor::regular as icons;
+use glam::DVec3;
 
 use super::panels::view_bar_style;
 use super::{CirrusApp, Tool};
-use crate::register_tool::{Session, Show, Step};
-use crate::registration::utc_date;
+use crate::register_tool::{self, pick_sigma, Session, Show, Step};
+use crate::registration::{mm, utc_date};
+use crate::scene::ppm_text;
 use crate::theme;
 
 /// Diameter of a step bar number.
@@ -65,8 +69,189 @@ impl CirrusApp {
             ui.label(egui::RichText::new("Open two clouds first").color(theme::INK_3));
             return;
         };
-        if session.step == Step::Clouds {
-            self.clouds_step(ui);
+        match session.step {
+            Step::Clouds => self.clouds_step(ui),
+            Step::Pairs => self.pairs_step(ui),
+            Step::Region => self.region_step(ui),
+            Step::Refine | Step::Review => {}
+        }
+    }
+
+    /// Feeds a viewport pick to the session; the status line says what it did.
+    pub(super) fn register_pick(&mut self, hit: Option<PickHit>) {
+        let Some(session) = &mut self.register else {
+            return;
+        };
+        let message = match hit {
+            None => "No displayed point there.".to_owned(),
+            Some(hit) => match session.pick(&self.scene, &hit.point) {
+                Ok(_) => {
+                    let sigma = self
+                        .scene
+                        .clouds
+                        .iter()
+                        .find(|c| c.key == hit.point.cloud)
+                        .map_or(0.0, |c| pick_sigma(c, &hit.point.node_name));
+                    format!("Picked ±{} mm at this zoom · zoom in to refine", mm(sigma))
+                }
+                Err(reason) => reason,
+            },
+        };
+        self.edit_tool.message = Some(message);
+    }
+
+    /// The pair rows, the solve's options and its quality; a row click
+    /// selects (or deselects) its pair.
+    fn pairs_step(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = &self.register else {
+            return;
+        };
+        let scene = &self.scene;
+        let solve = session.solve(scene);
+        let complete = session.pairs(scene);
+        let refined = session.refined(scene).map(|r| r.refined);
+        caps_header(ui, "Point pairs", "3 needed, 4+ better");
+
+        let mut clicked = None;
+        let mut rows = complete.iter().enumerate();
+        for (index, picks) in session.pairs.iter().enumerate() {
+            let selected = session.selected == Some(index);
+            let n = index + 1;
+            let both = picks.target.is_some() && picks.moving.is_some();
+            let row = match both.then(|| rows.next()).flatten() {
+                Some((j, pair)) => pair_row(ui, n, selected, j, pair, &solve, refined),
+                None => ui.selectable_label(
+                    selected,
+                    theme::mono(format!("{n}  pick…"), theme::CHROME_TEXT),
+                ),
+            };
+            if row.clicked() {
+                clicked = Some(index);
+            }
+        }
+
+        let (mut keep_vertical, mut estimate_scale) =
+            (session.params.keep_vertical, session.params.estimate_scale);
+        let implied = |ui: &mut egui::Ui, text: String| {
+            ui.label(egui::RichText::new(text).color(theme::INK_3));
+        };
+        ui.checkbox(&mut keep_vertical, "Keep vertical axis (no tilt)");
+        if let Ok(s) = &solve {
+            implied(ui, format!("Pairs imply tilt {:.2}°", s.implied_tilt_deg));
+        }
+        ui.checkbox(&mut estimate_scale, "Estimate scale");
+        if let Ok(s) = &solve {
+            let scale = s.implied_scale;
+            implied(
+                ui,
+                format!("Pairs imply scale {scale:.4} ({})", ppm_text(scale)),
+            );
+        }
+        if complete.len() >= 3 {
+            match &solve {
+                Ok(s) => {
+                    let variance = complete
+                        .iter()
+                        .map(|p| p.sigma_moving.powi(2) + p.sigma_target.powi(2))
+                        .sum::<f64>()
+                        / complete.len() as f64;
+                    ui.label(format!(
+                        "Pair RMSE {} mm · pick precision ±{} mm",
+                        mm(s.rmse),
+                        mm(variance.sqrt())
+                    ));
+                }
+                Err(reason) => {
+                    ui.label(egui::RichText::new(reason).color(theme::WARNING));
+                }
+            }
+        }
+        let (mut preview, mut next) = (false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                next = ui
+                    .add_enabled(solve.is_ok(), theme::primary_button("Next"))
+                    .clicked();
+                preview = ui
+                    .add_enabled(
+                        solve.is_ok(),
+                        egui::Button::selectable(session.preview, "Preview"),
+                    )
+                    .clicked();
+            });
+        });
+
+        let session = self.register.as_mut().expect("checked above");
+        if let Some(index) = clicked {
+            session.selected = (session.selected != Some(index)).then_some(index);
+        }
+        session.params.keep_vertical = keep_vertical;
+        session.params.estimate_scale = estimate_scale;
+        session.preview ^= preview;
+        if next {
+            session.go(Step::Region);
+        }
+    }
+
+    /// The target's pending selection and clip box as the region.
+    fn region_step(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = &self.register else {
+            return;
+        };
+        let scene = &self.scene;
+        let target = register_tool::cloud(scene, session.target);
+        let name = target.map_or("", |c| c.name.as_str());
+        caps_header(ui, "Region", "optional · whole clouds if empty");
+
+        let (mut use_selection, mut use_clip) = (session.use_selection, session.use_clip);
+        let shapes = scene
+            .selection
+            .and_then(|id| scene.edits.spec(id))
+            .filter(|(cloud, _)| *cloud == session.target)
+            .map(|(_, spec)| spec.ops.len());
+        match shapes {
+            Some(n) => {
+                let plural = if n == 1 { "" } else { "s" };
+                ui.checkbox(
+                    &mut use_selection,
+                    format!("Use the pending selection on {name} ({n} shape{plural})"),
+                );
+            }
+            None => {
+                ui.label(format!("No pending selection on {name}"));
+            }
+        }
+        let has_clip = target.is_some_and(|c| c.view.clip.is_some());
+        ui.add_enabled(
+            has_clip,
+            egui::Checkbox::new(&mut use_clip, format!("Use the clip box of {name}")),
+        )
+        .on_disabled_hover_text(format!("{name} has no clip box"));
+        if let Some((count, refining)) = self.selection_count() {
+            ui.label(theme::mono(count, theme::CHROME_TEXT));
+            if let Some(refining) = refining {
+                ui.label(egui::RichText::new(refining).color(theme::INK_3));
+            }
+        }
+        let region = session.region(scene);
+        if let Err(reason) = &region {
+            ui.label(egui::RichText::new(reason).color(theme::WARNING));
+        }
+        let (mut skip, mut next) = (false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                next = ui
+                    .add_enabled(region.is_ok(), theme::primary_button("Next"))
+                    .clicked();
+                skip = ui.button("Skip").clicked();
+            });
+        });
+
+        let session = self.register.as_mut().expect("checked above");
+        session.use_selection = use_selection && !skip;
+        session.use_clip = use_clip && !skip;
+        if skip || next {
+            session.go(Step::Refine);
         }
     }
 
@@ -332,6 +517,49 @@ impl CirrusApp {
     }
 }
 
+/// A section's caps label with its note on the right.
+fn caps_header(ui: &mut egui::Ui, caps: &str, note: &str) {
+    ui.horizontal(|ui| {
+        ui.label(theme::label_caps(caps));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(note).color(theme::INK_3));
+        });
+    });
+}
+
+/// A complete pair's row: its number, error and error after refine, the
+/// points on hover, and a flag when the solve doubts the pair.
+fn pair_row(
+    ui: &mut egui::Ui,
+    n: usize,
+    selected: bool,
+    j: usize,
+    pair: &Pair,
+    solve: &Result<PairSolve, String>,
+    refined: Option<Similarity>,
+) -> egui::Response {
+    let millimetres = |metres| format!("{} mm", mm(metres));
+    let error = solve
+        .as_ref()
+        .map_or("—".to_owned(), |s| millimetres(s.errors[j]));
+    let after = refined.map_or("—".to_owned(), |r| {
+        let moved = DVec3::from_array(r.apply(pair.moving));
+        millimetres(moved.distance(DVec3::from_array(pair.target)))
+    });
+    let ([tx, ty, tz], [mx, my, mz]) = (pair.target, pair.moving);
+    ui.horizontal(|ui| {
+        let text = theme::mono(format!("{n}  {error}  {after}"), theme::CHROME_TEXT);
+        let row = ui.selectable_label(selected, text).on_hover_text(format!(
+            "Target {tx:.2} {ty:.2} {tz:.2} · Moving {mx:.2} {my:.2} {mz:.2}"
+        ));
+        if solve.as_ref().is_ok_and(|s| s.flagged[j]) {
+            ui.label(egui::RichText::new("Check this pair").color(theme::ERROR));
+        }
+        row
+    })
+    .inner
+}
+
 /// A labelled cloud choice in the Clouds grid.
 fn cloud_combo(
     ui: &mut egui::Ui,
@@ -355,8 +583,9 @@ fn cloud_combo(
 #[cfg(test)]
 mod tests {
     use cirrus_core::edits::{LayerKind, SelectOp};
+    use cirrus_render::{PickHit, PointRef};
     use eframe::egui::{accesskit::Role, Key};
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
     use glam::DVec3;
 
@@ -365,6 +594,7 @@ mod tests {
     use crate::registration::RecordCloud;
     use crate::scene::tests::{cloud, two_cloud_scene};
     use crate::scene::{plane_in_cloud, Scene};
+    use crate::scene_file::{snapshot, TransformDto};
     use crate::test_support::registration_record;
 
     fn harness(scene: Scene) -> Harness<'static, CirrusApp> {
@@ -557,6 +787,188 @@ mod tests {
         assert_eq!(
             app.edit_tool.message.as_deref(),
             Some("Registration ended: cloud 3 was closed.")
+        );
+    }
+
+    const TRIANGLE: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 1.0]];
+
+    /// A hit on cloud `index` at the world point `world`, in node `r`.
+    fn hit(scene: &Scene, index: usize, world: [f64; 3]) -> Option<PickHit> {
+        let c = &scene.clouds[index];
+        let offset = DVec3::from_array(c.metadata.offset);
+        Some(PickHit {
+            point: PointRef {
+                cloud: c.key,
+                node_name: "r".to_owned(),
+                record_index: 0,
+                local_position: c
+                    .view
+                    .transform
+                    .world_to_local(DVec3::from_array(world), offset),
+            },
+            rgb: None,
+            intensity: None,
+            normal: None,
+            extras: Vec::new(),
+        })
+    }
+
+    /// Picks each target, then its match 0.5 m along x on the moving cloud.
+    fn pick_pairs(harness: &mut Harness<'static, CirrusApp>, targets: &[[f64; 3]]) {
+        for t in targets {
+            let app = harness.state_mut();
+            app.register_pick(hit(&app.scene, 0, *t));
+            app.register_pick(hit(&app.scene, 1, [t[0] + 0.5, t[1], t[2]]));
+        }
+        harness.run();
+    }
+
+    /// The Pairs step of `two_cloud_scene` with `targets` picked.
+    fn pairs_harness(targets: &[[f64; 3]]) -> Harness<'static, CirrusApp> {
+        let mut harness = harness(two_cloud_scene());
+        press(&mut harness, Key::R);
+        harness.get_by_label("Next: pick pairs").click();
+        harness.run();
+        pick_pairs(&mut harness, targets);
+        harness
+    }
+
+    fn pairs(harness: &Harness<'static, CirrusApp>) -> usize {
+        harness.state().register.as_ref().unwrap().pairs.len()
+    }
+
+    #[test]
+    fn pairs_step_lists_pairs_and_solves() {
+        let mut harness = pairs_harness(&TRIANGLE[..2]);
+        let message = harness.state().edit_tool.message.clone().unwrap();
+        assert!(
+            message.starts_with("Picked ±500.0 mm at this zoom"),
+            "{message}"
+        );
+        harness.get_by_label("3 needed, 4+ better");
+        harness.get_by_label("1  —  —");
+        harness.get_by_label("2  —  —");
+        assert!(harness.query_by_label_contains("Pair RMSE").is_none());
+
+        pick_pairs(&mut harness, &TRIANGLE[2..]);
+        harness.get_by_label("3  0.0 mm  —");
+        harness.get_by_label_contains("Pair RMSE 0.0 mm · pick precision ±707.1 mm");
+        harness.get_by_label_contains("Pairs imply tilt 0.00°");
+        let next = harness.get_by_role_and_label(Role::Button, "Next");
+        assert!(!next.accesskit_node().is_disabled());
+        next.click();
+        harness.run();
+        assert_eq!(step(&harness), Step::Region);
+    }
+
+    #[test]
+    fn del_removes_the_selected_pair_and_esc_cancels_a_pick() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        harness.get_by_label("2  0.0 mm  —").click();
+        harness.run();
+        assert_eq!(harness.state().register.as_ref().unwrap().selected, Some(1));
+        press(&mut harness, Key::Delete);
+        assert_eq!(pairs(&harness), 2);
+
+        let app = harness.state_mut();
+        app.register_pick(hit(&app.scene, 0, [5.0; 3]));
+        harness.run();
+        assert_eq!(pairs(&harness), 3);
+        harness.get_by_label("3  pick…");
+        press(&mut harness, Key::Escape);
+        assert_eq!(harness.state().tool, Tool::Register);
+        assert_eq!(pairs(&harness), 2);
+        press(&mut harness, Key::Escape);
+        assert_eq!(harness.state().tool, Tool::Navigate);
+    }
+
+    #[test]
+    fn preview_moves_only_the_drawn_cloud() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let base = harness.state().scene.clouds[1].view.transform;
+        harness.get_by_label("Preview").click();
+        harness.run();
+
+        let app = harness.state();
+        let mut views: Vec<_> = app.scene.clouds.iter().map(|c| c.view.clone()).collect();
+        app.register
+            .as_ref()
+            .unwrap()
+            .display(&app.scene, &mut views);
+        let offset = DVec3::from_array(app.scene.clouds[1].metadata.offset);
+        let local = DVec3::new(0.3, -0.2, 0.7);
+        let shift =
+            views[1].transform.local_to_world(local, offset) - base.local_to_world(local, offset);
+        assert!(shift.distance(DVec3::new(-0.5, 0.0, 0.0)) < 1e-9, "{shift}");
+        assert_eq!(app.scene.clouds[1].view.transform, base);
+        let saved = snapshot(&app.scene, &[], app.edl);
+        assert_eq!(saved.clouds[1].transform, TransformDto::from(&base));
+    }
+
+    #[test]
+    fn region_step_uses_the_targets_selection() {
+        let mut harness = harness(two_cloud_scene());
+        press(&mut harness, Key::R);
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Region);
+        harness.run();
+        harness.get_by_label("No pending selection on cloud 1");
+        let clip = harness.get_by_label("Use the clip box of cloud 1");
+        assert!(clip.accesskit_node().is_disabled());
+
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
+        let plane = plane_in_cloud(&app.scene.clouds[0], corner, 0.01).unwrap();
+        let op = SelectOp::Add(LayerKind::Plane(plane));
+        app.scene.select(key, op.clone(), true).unwrap();
+        harness.run();
+        let region = |harness: &Harness<'static, CirrusApp>| {
+            let app = harness.state();
+            app.register.as_ref().unwrap().region(&app.scene).unwrap()
+        };
+        assert_eq!(region(&harness).ops, std::slice::from_ref(&op));
+
+        harness
+            .get_by_label("Use the pending selection on cloud 1 (1 shape)")
+            .click();
+        harness.run();
+        assert!(region(&harness).ops.is_empty());
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_register_pairs() {
+        let mut harness = pairs_harness(&TRIANGLE[..2]);
+        let app = harness.state_mut();
+        app.register_pick(hit(&app.scene, 0, TRIANGLE[2]));
+        harness.run();
+        harness.snapshot_options(
+            "register_pairs",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_register_region() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
+        let plane = plane_in_cloud(&app.scene.clouds[0], corner, 0.01).unwrap();
+        app.scene
+            .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)
+            .unwrap();
+        harness.get_by_role_and_label(Role::Button, "Next").click();
+        harness.run();
+        harness.snapshot_options(
+            "register_region",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
         );
     }
 
