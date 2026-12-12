@@ -538,7 +538,11 @@ mod tests {
         open_export(&mut harness);
         harness.key_press(egui::Key::Enter);
         harness.step();
-        assert!(harness.state().jobs.contains_key(&super::super::EXPORT_JOB));
+        // A tiny export can finish within the first frame, so the job may be gone already.
+        assert!(
+            harness.state().jobs.contains_key(&super::super::EXPORT_JOB)
+                || harness.state().status_text().starts_with("Exported")
+        );
         assert!(!harness.state().export_dialog.open);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while harness.state().jobs.contains_key(&super::super::EXPORT_JOB) {
