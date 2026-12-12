@@ -1083,30 +1083,6 @@ fn insignificant_scale_keeps_the_pair_scale() {
 }
 
 #[test]
-fn unknown_sigma_keeps_the_pair_scale() {
-    let params = Params {
-        bootstrap_draws: 1,
-        ..drone_params()
-    };
-    let refinement = run_drone_with(1.01, 1.01 * 1.003, 3, params);
-    let scale = refinement.scale.as_ref().expect("scale is estimated");
-    assert!(
-        (scale.estimate - scale.pair_scale).abs() > 1e-4,
-        "{scale:?}"
-    );
-    assert!(!scale.significant, "{scale:?}");
-    assert_eq!(refinement.refined.scale, scale.pair_scale);
-    assert!(
-        refinement
-            .warnings
-            .iter()
-            .any(|w| w.starts_with("Scale not significant")),
-        "{:?}",
-        refinement.warnings
-    );
-}
-
-#[test]
 fn scale_bound_prints_without_float_noise() {
     let params = Params {
         scale_bound: 0.035,

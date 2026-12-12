@@ -37,9 +37,9 @@ pub struct PairSolve {
 
 /// Solves the pairs for `w' = s·R·w + t` on the moving world points.
 ///
-/// Refuses fewer than 3 pairs, a non-finite point, and pairs on (almost) one
-/// line. From 4 pairs on, an error above 3 times the median and above twice
-/// the pick precision is flagged.
+/// Refuses fewer than 3 pairs, a non-finite point, pairs on (almost) one
+/// line, and a scale that is not above 0. From 4 pairs on, an error above 3
+/// times the median and above twice the pick precision is flagged.
 pub fn solve_pairs(pairs: &[Pair], options: PairOptions) -> Result<PairSolve> {
     let invalid = |msg: String| Err(Error::Invalid(msg));
     let n = pairs.len();
@@ -73,6 +73,7 @@ pub fn solve_pairs(pairs: &[Pair], options: PairOptions) -> Result<PairSolve> {
     } else {
         1.0
     };
+    check_scale(scale)?;
     let rotated = mat_vec(&quat_matrix(rotation), m_mean);
     let transform = Similarity {
         rotation,
@@ -102,6 +103,17 @@ pub fn solve_pairs(pairs: &[Pair], options: PairOptions) -> Result<PairSolve> {
         implied_tilt_deg,
         implied_scale,
     })
+}
+
+/// Refuses a scale that is not finite and above 0: the yaw-only fit goes
+/// negative when wrong pairs swap heights, and a stored setup can carry one.
+pub(super) fn check_scale(scale: f64) -> Result<()> {
+    if scale.is_finite() && scale > 0.0 {
+        return Ok(());
+    }
+    Err(Error::Invalid(
+        "The pairs give a negative scale. Check the pairs.".into(),
+    ))
 }
 
 /// `|T(m_j) - r_j|` per pair.
@@ -355,6 +367,33 @@ mod tests {
         let mut bad = all.clone();
         bad[1].target[2] = f64::NAN;
         assert_eq!(refusal(&bad), "Pair 2 is not a finite point.");
+    }
+
+    #[test]
+    fn swapped_heights_give_a_refused_scale() {
+        // The yaw-only scale sums the height products: pairs that swap the
+        // heights over a narrow footprint make it negative.
+        let pair = |moving: Vec3, target: Vec3| Pair {
+            moving,
+            target,
+            sigma_moving: 0.002,
+            sigma_target: 0.002,
+        };
+        let swapped = [
+            pair([0.0, 0.0, 0.0], [0.0, 0.0, 10.0]),
+            pair([1.0, 0.0, 5.0], [1.0, 0.0, 5.0]),
+            pair([0.0, 1.0, 10.0], [0.0, 1.0, 0.0]),
+        ];
+        let options = PairOptions {
+            keep_vertical: true,
+            estimate_scale: true,
+        };
+        match solve_pairs(&swapped, options) {
+            Err(Error::Invalid(msg)) => {
+                assert_eq!(msg, "The pairs give a negative scale. Check the pairs.")
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 
     #[test]

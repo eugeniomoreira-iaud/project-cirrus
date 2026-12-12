@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::linalg::{
     cholesky_solve, invert_similarity, mat_vec, quat_matrix, sym_eigen, transform_point, SplitMix64,
 };
-use super::pairs::{precision, Pair, PairSolve};
+use super::pairs::{check_scale, precision, Pair, PairSolve};
 use super::quality::{degeneracy, quality, Direction, Quality, ScaleReport, Uncertainty};
 use super::sample::{
     box_through, check_region, load, local_box, sample_level, CloudInput, CloudPoints, Event,
@@ -101,19 +101,29 @@ impl Params {
                 "{field} must be {low} to {high}, not {value}."
             )))
         }
+        fn above_zero(field: &str, value: f64) -> Result<()> {
+            if value.is_finite() && value > 0.0 {
+                return Ok(());
+            }
+            Err(Error::Invalid(format!(
+                "{field} must be above 0, not {value}."
+            )))
+        }
         within("sample", self.sample, 20_000, 2_000_000)?;
         within("levels", self.levels, 1, 5)?;
         within("iterations", self.iterations, 1, 200)?;
-        let positive = self.max_start > 0.0;
-        if !positive {
-            return Err(Error::Invalid(format!(
-                "max_start must be above 0, not {}.",
-                self.max_start
-            )));
-        }
+        above_zero("max_start", self.max_start)?;
+        above_zero("normal_radius", self.normal_radius)?;
         within("normal_angle_deg", self.normal_angle_deg, 5.0, 90.0)?;
+        above_zero("planarity", self.planarity)?;
         within("anchor_weight", self.anchor_weight, 0.0, 1.0)?;
-        within("scale_bound", self.scale_bound, 0.001, 0.10)
+        within("scale_bound", self.scale_bound, 0.001, 0.10)?;
+        above_zero("converged_rotation_deg", self.converged_rotation_deg)?;
+        above_zero("converged_translation", self.converged_translation)?;
+        above_zero("converged_scale", self.converged_scale)?;
+        within("bootstrap_draws", self.bootstrap_draws, 2, u32::MAX)?;
+        within("bootstrap_cells", self.bootstrap_cells, 1, u32::MAX)?;
+        above_zero("condition_limit", self.condition_limit)
     }
 }
 
@@ -206,8 +216,10 @@ pub struct Refinement {
     pub log: Vec<IterationRow>,
     pub sampling: Vec<SamplingRow>,
     /// Standard deviation of the final estimate over the spatial block
-    /// bootstrap: rx, ry, rz in degrees, tx, ty, tz in metres, scale. `None`
-    /// for a parameter held fixed, or with too little overlap.
+    /// bootstrap: rx, ry, rz in degrees, tx, ty, tz in metres, scale. The
+    /// translations are of the shift about the level's target-sample centroid,
+    /// not of `Similarity::translation`. `None` for a parameter held fixed, or
+    /// with too little overlap.
     pub sigma: [Option<f64>; 7],
     /// Of the surface-only rotation-translation normal matrix, rotations per
     /// region radius; 0 with too little overlap.
@@ -948,6 +960,7 @@ pub fn refine_points(
             "The pair result does not match the pairs.".to_string(),
         ));
     }
+    check_scale(start.transform.scale)?;
     check(cancel)?;
 
     let levels = params.levels;
@@ -1131,7 +1144,7 @@ pub fn refine_points(
                 None => level.uncertainty(&env, &chosen, diagonal)?,
             };
             warnings.extend(uncertainty.weak.map(Direction::warning));
-            timings.push(("uncertainty".to_string(), started.elapsed().as_secs_f64()));
+            timings.push(("bootstrap".to_string(), started.elapsed().as_secs_f64()));
         }
         if overlap_lost {
             break;
@@ -1326,6 +1339,66 @@ mod tests {
             }),
             "anchor_weight must be 0 to 1, not NaN."
         );
+        assert_eq!(
+            refusal(Params {
+                normal_radius: f64::NAN,
+                ..with()
+            }),
+            "normal_radius must be above 0, not NaN."
+        );
+        assert_eq!(
+            refusal(Params {
+                bootstrap_cells: 0,
+                ..with()
+            }),
+            "bootstrap_cells must be 1 to 4294967295, not 0."
+        );
+        assert_eq!(
+            refusal(Params {
+                bootstrap_draws: 1,
+                ..with()
+            }),
+            "bootstrap_draws must be 2 to 4294967295, not 1."
+        );
+    }
+
+    #[test]
+    fn refine_refuses_a_negative_start_scale() {
+        let cloud = CloudPoints {
+            local_to_world: Similarity::IDENTITY.matrix(),
+            spacing: 0.1,
+            levels_read: 1,
+            points: Vec::new(),
+        };
+        let pair = Pair {
+            moving: [0.0; 3],
+            target: [0.0; 3],
+            sigma_moving: 0.002,
+            sigma_target: 0.002,
+        };
+        let setup = Setup {
+            region: Region::default(),
+            pairs: vec![pair],
+            start: PairSolve {
+                transform: Similarity {
+                    scale: -0.9,
+                    ..Similarity::IDENTITY
+                },
+                errors: vec![0.0],
+                rmse: 0.0,
+                flagged: vec![false],
+                implied_tilt_deg: 0.0,
+                implied_scale: 1.0,
+            },
+            params: Params::default(),
+        };
+        let stop = CancelToken::default();
+        match refine_points(&cloud, &cloud, &setup, &stop, &|_| {}) {
+            Err(Error::Invalid(msg)) => {
+                assert_eq!(msg, "The pairs give a negative scale. Check the pairs.")
+            }
+            other => panic!("expected a refusal, got {:?}", other.map(|_| ())),
+        }
     }
 
     #[test]
