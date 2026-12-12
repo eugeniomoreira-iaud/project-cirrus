@@ -14,6 +14,7 @@ use crate::classes::ClassTable;
 use crate::edits::{EditStack, LayerState};
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
+use crate::registration::RegistrationRecord;
 use crate::undo::{EditCommand, UndoStack};
 
 pub struct Scene {
@@ -40,6 +41,8 @@ pub struct Scene {
     pub pending_reloads: Vec<(CloudKey, Vec<String>)>,
     /// The pending selection's layer ID.
     pub selection: Option<u64>,
+    /// One per moving cloud, kept for the report.
+    pub registrations: Vec<RegistrationRecord>,
 }
 
 pub struct CloudState {
@@ -334,6 +337,24 @@ impl Scene {
         if self.clouds.len() != count {
             self.mark_dirty();
         }
+    }
+
+    /// Numbers `record` above every current ID, then replaces the record of
+    /// the same moving cloud (one per cloud). Returns its ID.
+    pub fn add_registration(&mut self, mut record: RegistrationRecord) -> u64 {
+        record.id = self
+            .registrations
+            .iter()
+            .map(|record| record.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.registrations
+            .retain(|old| old.moving.id != record.moving.id);
+        let id = record.id;
+        self.registrations.push(record);
+        self.mark_dirty();
+        id
     }
 
     /// Adds a measurement under an ID above every current one.
@@ -1155,11 +1176,35 @@ pub(crate) mod tests {
             edits: Default::default(),
             pending_reloads: Vec::new(),
             selection: None,
+            registrations: Vec::new(),
         }
     }
 
     fn key(id: u64) -> CloudKey {
         CloudKey { id, generation: 0 }
+    }
+
+    #[test]
+    fn add_registration_replaces_and_numbers() {
+        use crate::registration::{RecordCloud, RegistrationRecord};
+
+        let base = crate::test_support::registration_record(false);
+        let record = |moving| RegistrationRecord {
+            moving: RecordCloud {
+                id: moving,
+                ..base.moving.clone()
+            },
+            ..base.clone()
+        };
+        let mut scene = two_cloud_scene();
+        assert!(!scene.is_dirty());
+        assert_eq!(scene.add_registration(record(2)), 1);
+        assert!(scene.is_dirty());
+        assert_eq!(scene.add_registration(record(2)), 2);
+        assert_eq!(scene.registrations.len(), 1);
+        assert_eq!(scene.add_registration(record(1)), 3);
+        let ids = scene.registrations.iter().map(|record| record.id);
+        assert_eq!(ids.collect::<Vec<_>>(), [2, 3]);
     }
 
     #[test]

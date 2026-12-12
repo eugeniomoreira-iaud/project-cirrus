@@ -96,6 +96,7 @@ fn new_scene() -> Scene {
         edits: Default::default(),
         pending_reloads: Vec::new(),
         selection: None,
+        registrations: Vec::new(),
     }
 }
 

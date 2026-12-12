@@ -15,6 +15,7 @@ use cirrus_core::edits::{read_layer, write_layer, Layer};
 use crate::classes::{ClassEntry, ClassTable};
 use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::measurements::{Measurement, MeasurementEndpoint};
+use crate::registration::RegistrationRecord;
 use crate::scene::{color_availability, color_supported, CloudState, Scene, SourceIdentity};
 
 /// The scene format version this build writes; it also reads version 1,
@@ -36,6 +37,9 @@ pub struct SceneFileV1 {
     /// Edit layers in stack order; absent before version 3.
     #[serde(default)]
     pub layers: Vec<LayerRefDto>,
+    /// Registration records, one per moving cloud; absent before version 4.
+    #[serde(default)]
+    pub registrations: Vec<RegistrationRecord>,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -83,6 +87,28 @@ pub struct TransformDto {
 
 fn unit_scale() -> f64 {
     1.0
+}
+
+impl From<&Transform> for TransformDto {
+    fn from(transform: &Transform) -> Self {
+        TransformDto {
+            translation: transform.translation.to_array(),
+            pivot: transform.pivot.to_array(),
+            rotation_xyzw: transform.rotation.to_array(),
+            scale: transform.scale,
+        }
+    }
+}
+
+impl From<&TransformDto> for Transform {
+    fn from(dto: &TransformDto) -> Self {
+        Transform {
+            translation: DVec3::from_array(dto.translation),
+            rotation: DQuat::from_array(dto.rotation_xyzw).normalize(),
+            pivot: DVec3::from_array(dto.pivot),
+            scale: dto.scale,
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -272,6 +298,21 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
                     at("clip")
                 ));
             }
+        }
+    }
+    let mut record_ids = HashSet::new();
+    for (index, record) in file.registrations.iter().enumerate() {
+        if !record_ids.insert(record.id) {
+            return Err(format!(
+                "registrations[{index}].id: {} is not unique",
+                record.id
+            ));
+        }
+        if !ids.contains(&record.moving.id) {
+            return Err(format!(
+                "registrations[{index}].moving.id: no cloud with ID {}",
+                record.moving.id
+            ));
         }
     }
     for (index, measurement) in file.measurements.iter().enumerate() {
@@ -535,12 +576,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                     ColorMode::Uniform(color) => ColorDto::Uniform(color),
                     ColorMode::Classification => ColorDto::Classification,
                 },
-                transform: TransformDto {
-                    translation: view.transform.translation.to_array(),
-                    pivot: view.transform.pivot.to_array(),
-                    rotation_xyzw: view.transform.rotation.to_array(),
-                    scale: view.transform.scale,
-                },
+                transform: TransformDto::from(&view.transform),
                 clip: view.clip.map(|clip| ClipDto {
                     min: clip.bounds.min,
                     max: clip.bounds.max,
@@ -550,6 +586,14 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
         })
         .collect::<Vec<_>>();
     clouds.extend(unresolved.iter().cloned());
+    // A record whose moving cloud was closed goes; one whose cloud is only
+    // missing on disk (unresolved) stays.
+    let registrations = scene
+        .registrations
+        .iter()
+        .filter(|record| clouds.iter().any(|cloud| cloud.id == record.moving.id))
+        .cloned()
+        .collect();
     let endpoint = |endpoint: &MeasurementEndpoint| EndpointDto {
         cloud: endpoint.persistent_cloud_id,
         source_identity: endpoint.source_identity.clone(),
@@ -605,6 +649,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                 enabled: edit.state == LayerState::Active,
             })
             .collect(),
+        registrations,
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -682,6 +727,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         ),
         pending_reloads: Vec::new(),
         selection: None,
+        registrations: file.registrations.clone(),
     }
 }
 
@@ -721,12 +767,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     }
     view.visible = saved.visible;
     view.point_size = saved.point_size;
-    view.transform = Transform {
-        translation: DVec3::from_array(saved.transform.translation),
-        rotation: DQuat::from_array(saved.transform.rotation_xyzw).normalize(),
-        pivot: DVec3::from_array(saved.transform.pivot),
-        scale: saved.transform.scale,
-    };
+    view.transform = Transform::from(&saved.transform);
     view.clip = saved.clip.map(|clip| ClipBox {
         bounds: Aabb::new(clip.min, clip.max),
         keep_inside: clip.keep_inside,
@@ -745,7 +786,9 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
 mod tests {
     use std::f64::consts::PI;
 
+    use crate::scene::tests::two_cloud_scene;
     use crate::scene::SourceIdentity;
+    use crate::test_support::registration_record;
 
     use super::*;
 
@@ -781,6 +824,7 @@ mod tests {
                 table.entries().cloned().collect()
             },
             layers: Vec::new(),
+            registrations: Vec::new(),
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -878,7 +922,7 @@ mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 17] = [
+        let cases: [(&str, Corrupt); 19] = [
             ("version", |file| file.version = 5),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
@@ -919,6 +963,16 @@ mod tests {
                 };
                 file.layers = vec![layer.clone(), layer];
             }),
+            ("registrations[1].id", |file| {
+                let mut record = registration_record(false);
+                record.moving.id = 1;
+                file.registrations = vec![record.clone(), record];
+            }),
+            ("registrations[0].moving.id", |file| {
+                let mut record = registration_record(false);
+                record.moving.id = 9;
+                file.registrations = vec![record];
+            }),
             ("layers[0].file", |file| {
                 file.layers = vec![LayerRefDto {
                     id: 4,
@@ -954,6 +1008,7 @@ mod tests {
         let path = dir.path().join("scene.cirrus-scene");
         let mut old = serde_json::to_value(sample()).unwrap();
         old["version"] = 3.into();
+        old.as_object_mut().unwrap().remove("registrations");
         for cloud in old["clouds"].as_array_mut().unwrap() {
             cloud["transform"].as_object_mut().unwrap().remove("scale");
         }
@@ -961,6 +1016,53 @@ mod tests {
         let file = load(&path).unwrap();
         assert_eq!(file.version, 3);
         assert!(file.clouds.iter().all(|cloud| cloud.transform.scale == 1.0));
+        assert!(file.registrations.is_empty());
+    }
+
+    #[test]
+    fn registrations_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let path = root.join("scene.cirrus-scene");
+        let mut file = sample();
+        for cloud in &mut file.clouds {
+            cloud.original_input = portable(&root.join("scan.las"));
+            cloud.output_path = portable(&root.join("scan.octree"));
+        }
+        file.registrations = vec![registration_record(true)];
+        save_to(&path, file.clone()).unwrap();
+        assert_eq!(open_from(&path).unwrap(), file);
+    }
+
+    #[test]
+    fn snapshot_keeps_missing_and_drops_closed_moving_clouds() {
+        let key = |id| cirrus_render::CloudKey { id, generation: 0 };
+        let scene = || {
+            let mut scene = two_cloud_scene();
+            for cloud in &mut scene.clouds {
+                cloud.original_input = PathBuf::from("C:/data/scan.las");
+                cloud.output_path = PathBuf::from("C:/data/scan.octree");
+            }
+            scene.add_registration(registration_record(true));
+            scene
+        };
+        let edl = EdlSettings::default();
+
+        let mut target_closed = scene();
+        target_closed.remove_cloud(key(1));
+        let file = snapshot(&target_closed, &[], edl);
+        assert_eq!(file.registrations.len(), 1);
+        assert_eq!(validate(&file), Ok(()));
+
+        let mut missing = scene();
+        missing.remove_cloud(key(2));
+        let file = snapshot(&missing, &[cloud(2)], edl);
+        assert_eq!(file.registrations.len(), 1);
+        assert_eq!(validate(&file), Ok(()));
+
+        let file = snapshot(&missing, &[], edl);
+        assert!(file.registrations.is_empty());
+        assert_eq!(validate(&file), Ok(()));
     }
 
     #[test]

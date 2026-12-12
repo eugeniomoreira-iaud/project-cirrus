@@ -377,6 +377,7 @@ impl CirrusApp {
                 edits: Default::default(),
                 pending_reloads: Vec::new(),
                 selection: None,
+                registrations: Vec::new(),
             },
             startup_error,
             engine,

@@ -293,6 +293,7 @@ mod tests {
                 edits: Default::default(),
                 pending_reloads: Vec::new(),
                 selection: None,
+                registrations: Vec::new(),
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

@@ -561,7 +561,7 @@ impl Drop for ExportJob {
 }
 
 /// The path without Windows' `\\?\` verbatim prefix, as a user would type it.
-fn plain_path(path: &Path) -> String {
+pub(crate) fn plain_path(path: &Path) -> String {
     let text = path.display().to_string();
     match text.strip_prefix(r"\\?\") {
         Some(rest) => match rest.strip_prefix(r"UNC\") {
