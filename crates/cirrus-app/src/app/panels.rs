@@ -15,7 +15,7 @@ use crate::commands::{filter_commands, Command, MenuItem, DIAGNOSTICS, KEYED, ME
 use crate::health::Health;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
-    color_availability, default_clip, move_pivot, rebuild_source, rebuilds_from_las,
+    color_availability, default_clip, move_pivot, ppm_text, rebuild_source, rebuilds_from_las,
     rotation_degrees, rotation_from_degrees, ColorAvailability,
 };
 use crate::theme;
@@ -926,7 +926,12 @@ impl CirrusApp {
             });
         let speed = cloud.metadata.spacing.max(1e-3);
         let mut transform = cloud.view.transform;
-        let (mut moved, mut turned, mut pivoted) = ((false, false), (false, false), (false, false));
+        let (mut moved, mut turned, mut pivoted, mut scaled) = (
+            (false, false),
+            (false, false),
+            (false, false),
+            (false, false),
+        );
         let mut reset_transform = false;
         egui::CollapsingHeader::new("Transform")
             .open(open_transform)
@@ -947,6 +952,27 @@ impl CirrusApp {
                 if pivoted.0 {
                     transform = move_pivot(transform, pivot);
                 }
+                ui.horizontal(|ui| {
+                    ui.label("Scale");
+                    let response = theme::with_mono_numbers(ui, |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut transform.scale)
+                                .speed(1e-4)
+                                .fixed_decimals(7),
+                        )
+                    });
+                    scaled = (
+                        response.changed(),
+                        response.drag_stopped() || response.lost_focus(),
+                    );
+                    ui.label(
+                        theme::mono(
+                            format!("· {}", ppm_text(transform.scale)),
+                            theme::CHROME_TEXT,
+                        )
+                        .color(theme::INK_3),
+                    );
+                });
                 reset_transform = ui.button("Reset transform").clicked();
             });
 
@@ -980,14 +1006,14 @@ impl CirrusApp {
             });
 
         let mut edits = Ok(());
-        let finished = moved.1 || turned.1 || pivoted.1 || clipped.1;
+        let finished = moved.1 || turned.1 || pivoted.1 || scaled.1 || clipped.1;
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.edit_cancelled = self.scene.preview.is_some() && !finished;
             self.scene.cancel_preview();
         } else if self.edit_cancelled {
             self.edit_cancelled = !finished;
         } else {
-            if moved.0 || turned.0 || pivoted.0 {
+            if moved.0 || turned.0 || pivoted.0 || scaled.0 {
                 edits = edits.and(self.scene.preview_transform(key, transform));
             }
             if clipped.0 {
@@ -1727,5 +1753,21 @@ mod tests {
         harness.run();
         drop(harness);
         assert_eq!(height, theme::VIEW_BAR_HEIGHT);
+    }
+
+    #[test]
+    fn inspector_shows_scale_and_ppm() {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let key = app.scene.clouds[0].key;
+        app.scene.selected_cloud = Some(key);
+        let mut transform = app.scene.clouds[0].view.transform;
+        transform.scale = 1.0127;
+        app.scene.set_transform(key, transform).unwrap();
+        harness.key_press(egui::Key::T);
+        harness.run();
+        harness.get_by_label("· +12,700 ppm");
     }
 }
