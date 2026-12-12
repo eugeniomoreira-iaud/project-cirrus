@@ -1361,13 +1361,13 @@ impl GpuState {
                 };
                 let mut bytes = vec![0u8; total as usize];
                 for (index, (cloud, spacing)) in frame_clouds.iter().enumerate() {
-                    let mut uniform = Uniforms::new(
+                    let uniform = Uniforms::new(
                         frame.camera,
                         frame.viewport,
                         views[cloud],
                         &self.metadata[cloud],
+                        f32::from_bits(*spacing),
                     );
-                    uniform.base_relative[3] = f32::from_bits(*spacing);
                     let start = index * self.uniform_stride as usize;
                     bytes[start..start + std::mem::size_of::<Uniforms>()]
                         .copy_from_slice(bytemuck::bytes_of(&uniform));
@@ -1569,8 +1569,13 @@ impl GpuState {
             ) else {
                 continue;
             };
-            let mut uniform = Uniforms::new(frame.camera, frame.viewport, view, metadata);
-            uniform.base_relative[3] = f32::from_bits(spacing_bits(frame.spacing, draw.key));
+            let mut uniform = Uniforms::new(
+                frame.camera,
+                frame.viewport,
+                view,
+                metadata,
+                f32::from_bits(spacing_bits(frame.spacing, draw.key)),
+            );
             uniform.view_projection = view_projection;
             uniform.viewport = [1.0; 2];
             uniform.pick_slot = [slots.len() as u32, 0];
@@ -1878,14 +1883,16 @@ impl Uniforms {
         viewport: [u32; 2],
         view: &CloudView,
         metadata: &CloudMetadata,
+        spacing: f32,
     ) -> Self {
         let matrix = camera.view_projection(viewport).to_cols_array();
         let view_projection = std::array::from_fn(|column| {
             std::array::from_fn(|row| matrix[column * 4 + row] as f32)
         });
-        let x = view.transform.rotation * DVec3::X;
-        let y = view.transform.rotation * DVec3::Y;
-        let z = view.transform.rotation * DVec3::Z;
+        let scale = view.transform.scale;
+        let x = view.transform.rotation * DVec3::X * scale;
+        let y = view.transform.rotation * DVec3::Y * scale;
+        let z = view.transform.rotation * DVec3::Z * scale;
         let base =
             DVec3::from_array(metadata.offset) + view.transform.pivot + view.transform.translation;
         let base_relative = base - camera.origin();
@@ -1896,6 +1903,7 @@ impl Uniforms {
             view.transform.pivot,
             view.transform.rotation,
             view.transform.translation,
+            scale,
         );
         let (mode, uniform_color) = match view.color {
             ColorMode::Rgb => (0, [1.0, 1.0, 1.0]),
@@ -1926,7 +1934,7 @@ impl Uniforms {
                 base_relative.x as f32,
                 base_relative.y as f32,
                 base_relative.z as f32,
-                0.0,
+                spacing * scale as f32,
             ],
             pivot_point_size: [
                 view.transform.pivot.x as f32,
@@ -2150,6 +2158,7 @@ pub(crate) fn elevation_range_relative(
     pivot: DVec3,
     rotation: DQuat,
     translation: DVec3,
+    scale: f64,
 ) -> (f64, f64) {
     let offset = DVec3::from_array(offset);
     let base = offset + pivot + translation;
@@ -2158,7 +2167,7 @@ pub(crate) fn elevation_range_relative(
     for x in [bounds_min[0], bounds_max[0]] {
         for y in [bounds_min[1], bounds_max[1]] {
             for z in [bounds_min[2], bounds_max[2]] {
-                let relative = rotation * (DVec3::new(x, y, z) - pivot);
+                let relative = scale * (rotation * (DVec3::new(x, y, z) - pivot));
                 min = min.min(relative.z);
                 max = max.max(relative.z);
             }
@@ -2210,6 +2219,7 @@ mod tests {
             DVec3::ZERO,
             rotation,
             DVec3::ZERO,
+            1.0,
         );
 
         assert!(origin.is_finite());
@@ -2242,10 +2252,33 @@ mod tests {
         let mut view = test_view(ColorMode::Elevation, 4.0);
         view.transform = Transform::identity(DVec3::ZERO);
 
-        let uniforms = super::Uniforms::new(&camera, [64, 64], &view, &metadata);
+        let uniforms = super::Uniforms::new(&camera, [64, 64], &view, &metadata, 0.0);
 
         assert!((uniforms.elevation[0] + 5.0).abs() < 0.001);
         assert_eq!(uniforms.elevation[1], 2.0);
+    }
+
+    #[test]
+    fn uniforms_scale_rows_spacing_and_elevation() {
+        let offset = DVec3::new(1.0e12, 2.0e12, 3.0e12);
+        let metadata = CloudMetadata {
+            offset: offset.to_array(),
+            bounds_min: [-1.0, -1.0, 0.0],
+            bounds_max: [1.0, 1.0, 2.0],
+            intensity_range: [0.0, 1.0],
+            has_rgb: false,
+            has_intensity: false,
+        };
+        let mut camera = test_camera(Projection::Orthographic);
+        camera.target = offset;
+        let mut view = test_view(ColorMode::Elevation, 4.0);
+        view.transform.scale = 2.0;
+
+        let uniforms = super::Uniforms::new(&camera, [64, 64], &view, &metadata, 0.5);
+
+        assert_eq!(uniforms.rotation_0, [2.0, 0.0, 0.0, 0.0]);
+        assert_eq!(uniforms.base_relative[3], 1.0);
+        assert_eq!(uniforms.elevation[1], 4.0);
     }
 
     #[test]
@@ -2327,6 +2360,7 @@ mod tests {
             [64, 64],
             &test_view(ColorMode::Classification, 4.0),
             &test_metadata([0.0, 1.0]),
+            0.0,
         );
         assert_eq!(uniforms.flags[0], 4);
     }

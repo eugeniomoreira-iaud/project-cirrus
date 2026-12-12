@@ -709,6 +709,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
         translation: DVec3::from_array(saved.transform.translation),
         rotation: DQuat::from_array(saved.transform.rotation_xyzw).normalize(),
         pivot: DVec3::from_array(saved.transform.pivot),
+        scale: 1.0,
     };
     view.clip = saved.clip.map(|clip| ClipBox {
         bounds: Aabb::new(clip.min, clip.max),

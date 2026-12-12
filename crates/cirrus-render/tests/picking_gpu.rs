@@ -195,6 +195,25 @@ fn real_adapter_picks_the_nearest_visible_unclipped_record() -> Result<(), Strin
 
 #[test]
 #[ignore = "requires a real graphics adapter"]
+fn real_adapter_picks_a_scaled_cloud() -> Result<(), String> {
+    let fixture = point_octree(&[NEAR, FAR, SIDE]);
+    let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;
+    harness.cloud.transform.scale = 1.5;
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+
+    let scaled_side = SIDE.map(|axis| axis * 1.5);
+    assert_record(
+        harness.pick(1, harness.pixel_of(scaled_side, VIEWPORT))?,
+        "r",
+        2,
+        SIDE,
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
 fn real_adapter_picks_only_the_drawn_prefix_of_a_partial_node() -> Result<(), String> {
     // The packer spreads a node's slots over its records: with three records
     // a two-point prefix draws records 0 and 2, so SIDE (record 1) is left out.

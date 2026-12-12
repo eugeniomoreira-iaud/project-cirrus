@@ -1,5 +1,5 @@
 use cirrus_core::{Aabb, NodeId};
-use glam::{DQuat, DVec3};
+use glam::{DMat4, DQuat, DVec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CloudKey {
@@ -18,6 +18,8 @@ pub struct Transform {
     pub translation: DVec3,
     pub rotation: DQuat,
     pub pivot: DVec3,
+    /// Uniform scale about the pivot; finite and positive.
+    pub scale: f64,
 }
 
 impl Transform {
@@ -26,16 +28,28 @@ impl Transform {
             translation: DVec3::ZERO,
             rotation: DQuat::IDENTITY,
             pivot,
+            scale: 1.0,
         }
     }
 
     pub fn local_to_world(&self, local: DVec3, offset: DVec3) -> DVec3 {
-        offset + self.pivot + self.rotation * (local - self.pivot) + self.translation
+        offset + self.pivot + self.scale * (self.rotation * (local - self.pivot)) + self.translation
     }
 
-    /// `rotation` must be a validated unit quaternion.
+    /// `rotation` must be a validated unit quaternion and `scale` positive.
     pub fn world_to_local(&self, world: DVec3, offset: DVec3) -> DVec3 {
-        self.pivot + self.rotation.conjugate() * (world - offset - self.pivot - self.translation)
+        self.pivot
+            + self.rotation.conjugate() * (world - offset - self.pivot - self.translation)
+                / self.scale
+    }
+
+    /// Cloud-local to world, the matrix form of `local_to_world`.
+    pub fn local_to_world_matrix(&self, offset: DVec3) -> DMat4 {
+        DMat4::from_scale_rotation_translation(
+            DVec3::splat(self.scale),
+            self.rotation,
+            offset + self.pivot + self.translation,
+        ) * DMat4::from_translation(-self.pivot)
     }
 }
 

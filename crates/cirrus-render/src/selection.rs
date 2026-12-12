@@ -370,14 +370,15 @@ fn projected_metrics(
         .iter()
         .copied()
         .fold(DVec3::NEG_INFINITY, DVec3::max);
+    let spacing = node.spacing.max(0.0) * view.transform.scale;
     let error = match camera.projection {
         Projection::Perspective => {
             let distance = DVec3::ZERO.clamp(low, high).length().max(1e-9);
-            node.spacing.max(0.0) * f64::from(viewport[1])
+            spacing * f64::from(viewport[1])
                 / (2.0 * (camera.vertical_fov * 0.5).tan().abs().max(1e-9) * distance)
         }
         Projection::Orthographic => {
-            node.spacing.max(0.0) * f64::from(viewport[1]) / camera.ortho_height.abs().max(1e-9)
+            spacing * f64::from(viewport[1]) / camera.ortho_height.abs().max(1e-9)
         }
     };
     Some(Metrics {
@@ -464,6 +465,36 @@ mod tests {
             );
         }
         assert!(blend_counts(&nodes, 400).iter().all(|&(_, c)| c == 100));
+    }
+
+    #[test]
+    fn scaling_a_cloud_scales_its_projected_spacing() {
+        let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 16.0 / 9.0);
+        let metrics = |half: f64, spacing: f64, scale: f64| {
+            let node = NodeSnapshot {
+                key: key(0),
+                bounds: Aabb::new([-half; 3], [half; 3]),
+                offset: DVec3::ZERO,
+                spacing,
+                points: 1,
+                children: Vec::new(),
+                resident: true,
+            };
+            let mut view = CloudView {
+                key: node.key.cloud,
+                visible: true,
+                transform: crate::Transform::identity(DVec3::ZERO),
+                clip: None,
+                color: crate::ColorMode::Rgb,
+                point_size: 1.0,
+            };
+            view.transform.scale = scale;
+            projected_metrics(&node, &view, &camera, [1920, 1080]).unwrap()
+        };
+        let scaled = metrics(1.0, 1.0, 2.0);
+        let large = metrics(2.0, 2.0, 1.0);
+        assert!((scaled.error - large.error).abs() < 1e-9 * large.error);
+        assert!(scaled.error > 0.0);
     }
 
     #[test]

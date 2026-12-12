@@ -245,3 +245,57 @@ fn refinement_follows_the_nearest_part_of_a_node_not_its_center() {
     assert!(selected.iter().any(|node| node.key == large_child.key));
     assert!(!selected.iter().any(|node| node.key == small_child.key));
 }
+
+#[test]
+fn scaled_cloud_selects_like_an_equally_large_cloud() {
+    let camera = Camera::fit(
+        Aabb::new([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]),
+        1920.0 / 1080.0,
+    );
+    let count = |bounds: f64, spacing: f64, scale: f64| {
+        let mut child = snapshot(1, 1, 40, Vec::new());
+        child.bounds = Aabb::new([-bounds; 3], [bounds; 3]);
+        child.spacing = spacing;
+        let mut root = snapshot(1, 0, 3, vec![child.key]);
+        root.bounds = child.bounds;
+        root.spacing = spacing * 2.0;
+        let mut scaled = view(1);
+        scaled.transform.scale = scale;
+        select_nodes(&[root, child], &[scaled], &camera, [1920, 1080], 7)
+            .iter()
+            .map(|node| (node.key.node.0, node.count))
+            .collect::<Vec<_>>()
+    };
+
+    let scaled = count(1.0, 1.0, 2.0);
+    assert_eq!(scaled, count(2.0, 2.0, 1.0));
+    assert!(scaled.iter().all(|&(_, count)| count > 0));
+    assert_eq!(scaled.len(), 2);
+}
+
+#[test]
+fn scale_about_a_far_pivot_moves_the_node_out_of_view() {
+    let camera = Camera::fit(
+        Aabb::new([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]),
+        1920.0 / 1080.0,
+    );
+    let count = |scale: f64| {
+        let mut scaled = view(1);
+        scaled.transform = cirrus_render::Transform {
+            pivot: DVec3::new(10.0, 0.0, 0.0),
+            scale,
+            ..cirrus_render::Transform::identity(DVec3::ZERO)
+        };
+        select_nodes(
+            &[snapshot(1, 0, 4, Vec::new())],
+            &[scaled],
+            &camera,
+            [1920, 1080],
+            4,
+        )
+        .len()
+    };
+
+    assert_eq!(count(1.0), 1);
+    assert_eq!(count(0.01), 0);
+}

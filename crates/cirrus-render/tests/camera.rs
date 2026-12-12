@@ -31,10 +31,35 @@ fn rotated_transform_roundtrip_preserves_local_coordinates() {
         translation: DVec3::new(3.0, -7.0, 11.0),
         rotation: DQuat::from_rotation_z(0.7),
         pivot: DVec3::new(4.0, 5.0, 6.0),
+        scale: 1.0,
     };
     let offset = DVec3::new(700_000.0, 9_500_000.0, 50.0);
     let local = DVec3::new(0.125, 1.0, 2.0);
     assert!((t.world_to_local(t.local_to_world(local, offset), offset) - local).length() < 1e-8);
+}
+
+#[test]
+fn scaled_transform_roundtrip_and_matrix_agree() {
+    let t = Transform {
+        translation: DVec3::new(3.0, -2.0, 1.0),
+        rotation: DQuat::from_euler(glam::EulerRot::XYZ, 0.3, -0.5, 1.2),
+        pivot: DVec3::new(1.0, 2.0, 3.0),
+        scale: 0.98,
+    };
+    let offset = DVec3::new(1.0e6, 2.0e6, 50.0);
+    let a = DVec3::new(0.125, 1.0, 2.0);
+    let b = DVec3::new(-3.0, 4.5, 0.75);
+    let c = DVec3::new(10.0, -20.0, 30.0);
+    assert!((t.world_to_local(t.local_to_world(a, offset), offset) - a).length() < 1e-8);
+    assert!(
+        (t.local_to_world(t.pivot, offset) - (offset + t.pivot + t.translation)).length() < 1e-9
+    );
+    let apart = (t.local_to_world(a, offset) - t.local_to_world(b, offset)).length();
+    assert!((apart - 0.98 * (a - b).length()).abs() < 1e-9);
+    let matrix = t.local_to_world_matrix(offset);
+    for local in [a, b, c] {
+        assert!((matrix.transform_point3(local) - t.local_to_world(local, offset)).length() < 1e-6);
+    }
 }
 
 #[test]

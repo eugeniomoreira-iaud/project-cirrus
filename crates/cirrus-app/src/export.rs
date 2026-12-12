@@ -737,6 +737,7 @@ mod tests {
             translation: DVec3::new(5.0, -2.0, 0.5),
             rotation: glam::DQuat::from_euler(glam::EulerRot::XYZ, 0.4, -1.1, 2.0),
             pivot: DVec3::new(1.0, 2.0, 3.0),
+            scale: 1.0,
         };
         let offset = [100.0, 200.0, -50.0];
         let matrix = local_to_world(&transform, offset);
