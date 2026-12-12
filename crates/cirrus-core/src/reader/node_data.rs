@@ -15,6 +15,9 @@ pub struct NodeData {
     /// Class index per point after edit layers, set by the renderer's class
     /// overlay; `None` uses `classification`. Never decoded from disk.
     pub class_override: Option<Vec<u32>>,
+    /// Display value per point from the renderer's scalar overlay, NaN where
+    /// a point has none. Never read from or written to files.
+    pub scalar: Option<Vec<f32>>,
 }
 
 impl NodeData {
@@ -82,6 +85,7 @@ impl NodeData {
             classification,
             extras,
             class_override: None,
+            scalar: None,
         }
     }
 }

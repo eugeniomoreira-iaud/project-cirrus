@@ -8,7 +8,8 @@ use cirrus_core::Aabb;
 use cirrus_core::NodeData;
 use cirrus_render::gpu::{normalize_intensity, pack_node, GpuPoint};
 use cirrus_render::{
-    Camera, ClassStyle, ColorMode, EdlSettings, Projection, RenderEvent, RenderLimits, ViewerEngine,
+    Camera, ClassStyle, ColorMode, EdlSettings, Projection, RenderEvent, RenderLimits,
+    ScalarOverlay, ViewerEngine, SCALAR_NONE, SCALAR_RAMP,
 };
 use glam::DVec3;
 
@@ -29,6 +30,7 @@ fn packing_preserves_record_indices_and_normalizes_rgb() {
         classification: None,
         extras: Vec::new(),
         class_override: None,
+        scalar: None,
     };
 
     let packed = pack_node(&data);
@@ -510,6 +512,57 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+
+    // scalar_overlay_colours_points: a per-point scalar draws through the
+    // diverging ramp once the node is read again. It takes the intensity
+    // slot, so removing it brings the finite raw intensity back.
+    cloud.color = ColorMode::Scalar { limit: 0.01 };
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    let near = |pixel: &[u8], want: [u8; 3]| {
+        pixel
+            .iter()
+            .zip(want)
+            .all(|(got, want)| got.abs_diff(want) <= 2)
+    };
+    let scalar = |engine: &mut ViewerEngine, value: Option<f32>| -> Result<Vec<u8>, String> {
+        let overlay = value.map(|value| -> ScalarOverlay {
+            Arc::new(move |_: &str, data: &NodeData| Some(vec![value; data.len()]))
+        });
+        engine.set_scalar_overlay(cloud.key, overlay);
+        let nodes = engine.loaded_nodes(cloud.key);
+        engine.reload_nodes(cloud.key, &nodes);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            frame(engine)?;
+            let stats = engine.stats();
+            if stats.visible_points == 2 && stats.pending_loads == 0 && stats.pending_uploads == 0 {
+                return Ok(at(&frame(engine)?.0, LEFT));
+            }
+            if Instant::now() >= deadline {
+                return Err(format!("scalar overlay never applied: {stats:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    for (value, want) in [
+        (0.01, SCALAR_RAMP[4]),
+        (-0.02, SCALAR_RAMP[0]),
+        (0.0, SCALAR_RAMP[2]),
+        (f32::NAN, SCALAR_NONE),
+    ] {
+        let pixel = scalar(&mut engine, Some(value))?;
+        assert!(near(&pixel, want), "{value}: {pixel:?}");
+    }
+    let pixel = scalar(&mut engine, None)?;
+    assert!(
+        !near(&pixel, SCALAR_NONE),
+        "raw intensity is back: {pixel:?}"
+    );
+    scalar(&mut engine, Some(0.01))?;
+    cloud.color = ColorMode::Rgb;
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    let (pixels, _) = frame(&mut engine)?;
+    assert_eq!(at(&pixels, LEFT), [255, 255, 255], "no RGB draws white");
     Ok(())
 }
 

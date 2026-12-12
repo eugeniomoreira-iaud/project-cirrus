@@ -581,6 +581,8 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                     ColorMode::Elevation => ColorDto::Elevation,
                     ColorMode::Uniform(color) => ColorDto::Uniform(color),
                     ColorMode::Classification => ColorDto::Classification,
+                    // Display-only, never stored in a view.
+                    ColorMode::Scalar { .. } => ColorDto::Rgb,
                 },
                 transform: TransformDto::from(&view.transform),
                 clip: view.clip.map(|clip| ClipDto {

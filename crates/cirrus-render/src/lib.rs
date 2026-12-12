@@ -11,10 +11,10 @@ pub use budget::{decoded_charge, upload_charge, Budget, Reservation};
 pub use camera::{Camera, Projection};
 pub use engine::{RenderEvent, RenderStats, ViewerEngine};
 pub use selection::{select_nodes, DrawNode, NodeSnapshot};
-pub use streaming::{ClassOverlay, DecodedNode, StreamRequest};
+pub use streaming::{ClassOverlay, DecodedNode, ScalarOverlay, StreamRequest};
 pub use types::{
     ClassStyle, ClipBox, CloudKey, CloudView, ColorMode, EdlSettings, NodeKey, PickHit, PointRef,
-    RenderLimits, Transform,
+    RenderLimits, Transform, SCALAR_NONE, SCALAR_RAMP,
 };
 
 // Lets unit tests share the integration-test fixtures in `tests/common`.

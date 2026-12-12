@@ -64,7 +64,16 @@ pub struct DecodedNode {
 /// source classification. Runs on the read workers.
 pub type ClassOverlay = Arc<dyn Fn(&str, &NodeData) -> Option<Vec<u32>> + Send + Sync>;
 
-pub(crate) type Overlays = Arc<RwLock<HashMap<CloudKey, ClassOverlay>>>;
+/// Display value per point of a node, by node name, NaN where a point has
+/// none, or `None` for no value. Runs on the read workers.
+pub type ScalarOverlay = Arc<dyn Fn(&str, &NodeData) -> Option<Vec<f32>> + Send + Sync>;
+
+/// Per-cloud overlays the read workers apply to every node they read.
+#[derive(Clone, Default)]
+pub(crate) struct Overlays {
+    pub class: Arc<RwLock<HashMap<CloudKey, ClassOverlay>>>,
+    pub scalar: Arc<RwLock<HashMap<CloudKey, ScalarOverlay>>>,
+}
 
 pub(crate) enum WorkerMessage {
     Decoded(DecodedNode),
@@ -160,7 +169,7 @@ impl WorkerSystem {
             let loads = Arc::clone(&pending_loads);
             let uploads = Arc::clone(&pending_uploads);
             let worker_wake = wake.clone();
-            let worker_overlays = Arc::clone(&overlays);
+            let worker_overlays = overlays.clone();
             handles.push(
                 thread::Builder::new()
                     .name(format!("cirrus-read-{index}"))
@@ -1250,6 +1259,7 @@ fn execute_read(
         return;
     }
     let overlay = overlays
+        .class
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
         .get(&job.key.cloud)
@@ -1257,6 +1267,15 @@ fn execute_read(
     let mut data = data;
     if let Some(overlay) = overlay {
         data.class_override = overlay(&job.octree.node_name(job.key.node), &data);
+    }
+    let overlay = overlays
+        .scalar
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&job.key.cloud)
+        .cloned();
+    if let Some(overlay) = overlay {
+        data.scalar = overlay(&job.octree.node_name(job.key.node), &data);
     }
     let ReadJob {
         key,

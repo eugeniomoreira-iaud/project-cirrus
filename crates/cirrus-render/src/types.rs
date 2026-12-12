@@ -71,7 +71,25 @@ pub enum ColorMode {
     Uniform([f32; 3]),
     /// Per-class palette set with `ViewerEngine::set_class_styles`.
     Classification,
+    /// The scalar overlay's value per point through `SCALAR_RAMP`, clamped
+    /// at plus or minus `limit`. Points without a value draw `SCALAR_NONE`.
+    Scalar {
+        limit: f32,
+    },
 }
+
+/// Diverging ramp of `ColorMode::Scalar` from `-limit` to `limit`, in
+/// gamma-encoded display/sRGB bytes.
+pub const SCALAR_RAMP: [[u8; 3]; 5] = [
+    [0x2C, 0x7B, 0xB6],
+    [0xAB, 0xD9, 0xE9],
+    [0xFF, 0xFF, 0xBF],
+    [0xFD, 0xAE, 0x61],
+    [0xD7, 0x19, 0x1C],
+];
+
+/// `ColorMode::Scalar` colour of a point without a value.
+pub const SCALAR_NONE: [u8; 3] = [0x8A, 0x93, 0x9E];
 
 /// Display style of one class index. Hidden classes are not drawn or picked
 /// in any color mode.

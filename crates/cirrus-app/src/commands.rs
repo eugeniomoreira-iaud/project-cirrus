@@ -89,6 +89,7 @@ impl Command {
                 ColorMode::Classification => "Classification",
                 ColorMode::Elevation => "Elevation",
                 ColorMode::Uniform(_) => "Uniform",
+                ColorMode::Scalar { .. } => "Residual",
             }
             .into(),
             Self::ToggleEdl => "Eye-dome lighting".into(),

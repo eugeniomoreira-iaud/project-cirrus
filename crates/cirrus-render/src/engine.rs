@@ -8,8 +8,8 @@ use cirrus_core::Octree;
 use crate::gpu::{FrameUploadBudget, FrameView, GpuState};
 use crate::picking::{PickId, PickSnapshot};
 use crate::streaming::{
-    decrement_pending, next_revision, ClassOverlay, Control, DecodedNode, ViewUpdate,
-    WorkerMessage, WorkerSystem,
+    decrement_pending, next_revision, ClassOverlay, Control, DecodedNode, ScalarOverlay,
+    ViewUpdate, WorkerMessage, WorkerSystem,
 };
 use crate::{
     Camera, ClassStyle, CloudKey, CloudView, DrawNode, EdlSettings, NodeKey, PickHit, RenderLimits,
@@ -169,6 +169,7 @@ impl ViewerEngine {
         self.reported_errors.retain(|(cloud, _)| *cloud != key);
         self.octrees.remove(&key);
         self.set_class_overlay(key, None);
+        self.set_scalar_overlay(key, None);
         self.abandon_picks(|cloud| cloud == key);
         let _ = self.workers.control.send(Control::Detach(key));
         let _ = self.publish_view();
@@ -249,6 +250,23 @@ impl ViewerEngine {
         let mut overlays = self
             .workers
             .overlays
+            .class
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        match overlay {
+            Some(overlay) => overlays.insert(cloud, overlay),
+            None => overlays.remove(&cloud),
+        };
+    }
+
+    /// Sets the per-point display value of `cloud`'s nodes read from now on,
+    /// drawn by `ColorMode::Scalar`; `None` removes it. Nodes already loaded
+    /// keep their values until `reload_nodes`.
+    pub fn set_scalar_overlay(&mut self, cloud: CloudKey, overlay: Option<ScalarOverlay>) {
+        let mut overlays = self
+            .workers
+            .overlays
+            .scalar
             .write()
             .unwrap_or_else(|poison| poison.into_inner());
         match overlay {

@@ -72,6 +72,8 @@ pub fn color_supported(
         ColorMode::Intensity => has_intensity,
         ColorMode::Elevation | ColorMode::Uniform(_) => true,
         ColorMode::Classification => has_classification,
+        // Display-only: never stored in a cloud's view.
+        ColorMode::Scalar { .. } => false,
     }
 }
 

@@ -1911,6 +1911,7 @@ impl Uniforms {
             ColorMode::Elevation => (2, [1.0, 1.0, 1.0]),
             ColorMode::Uniform(color) => (3, color),
             ColorMode::Classification => (4, [1.0, 1.0, 1.0]),
+            ColorMode::Scalar { .. } => (5, [1.0, 1.0, 1.0]),
         };
         let (clip_min, clip_max, clip_mode) = match view.clip {
             Some(clip) => (
@@ -1953,7 +1954,10 @@ impl Uniforms {
             intensity_range: [
                 metadata.intensity_range[0],
                 metadata.intensity_range[1],
-                0.0,
+                match view.color {
+                    ColorMode::Scalar { limit } => limit,
+                    _ => 0.0,
+                },
                 0.0,
             ],
             elevation: [
@@ -2048,7 +2052,8 @@ pub struct GpuPoint {
     pub position: [f32; 3],
     pub record_index: u32,
     /// Gamma-encoded normalized RGB plus raw intensity. The shader converts
-    /// display colors to linear before writing the sRGB render target.
+    /// display colors to linear before writing the sRGB render target. The
+    /// intensity slot holds the scalar overlay's value while one is installed.
     pub rgb_intensity: [f32; 4],
     /// Class index: the edit overlay's when set, else the LAS code, 0 when
     /// the cloud has none.
@@ -2113,12 +2118,14 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                 .and_then(|values| values.get(index))
                 .copied()
                 .unwrap_or([0; 3]);
-            let intensity = data
-                .intensity
-                .as_ref()
-                .and_then(|values| values.get(index))
-                .copied()
-                .unwrap_or(0);
+            let intensity = match &data.scalar {
+                Some(values) => values.get(index).copied().unwrap_or(f32::NAN),
+                None => data
+                    .intensity
+                    .as_ref()
+                    .and_then(|values| values.get(index))
+                    .map_or(0.0, |&value| f32::from(value)),
+            };
             let class_index = match &data.class_override {
                 Some(classes) => classes.get(index).copied().unwrap_or(0),
                 None => data
@@ -2134,7 +2141,7 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     f32::from(rgb[0]) / 65_535.0,
                     f32::from(rgb[1]) / 65_535.0,
                     f32::from(rgb[2]) / 65_535.0,
-                    f32::from(intensity),
+                    intensity,
                 ],
                 class_index,
             }
@@ -2354,6 +2361,28 @@ mod tests {
     }
 
     #[test]
+    fn pack_node_range_copies_scalar() {
+        let scalar = [0.5, f32::NAN, -2.0];
+        let data = NodeData {
+            positions: vec![[0.0; 3]; 3],
+            intensity: Some(vec![7, 8, 9]),
+            scalar: Some(scalar.to_vec()),
+            ..NodeData::default()
+        };
+        for point in super::pack_node_range(&data, 0, 3) {
+            let want = scalar[point.record_index as usize];
+            assert_eq!(point.rgb_intensity[3].to_bits(), want.to_bits());
+        }
+        let raw = NodeData {
+            scalar: None,
+            ..data
+        };
+        for point in super::pack_node_range(&raw, 0, 3) {
+            assert_eq!(point.rgb_intensity[3], 7.0 + point.record_index as f32);
+        }
+    }
+
+    #[test]
     fn classification_mode_sets_flag_four() {
         let uniforms = super::Uniforms::new(
             &test_camera(Projection::Orthographic),
@@ -2363,6 +2392,28 @@ mod tests {
             0.0,
         );
         assert_eq!(uniforms.flags[0], 4);
+    }
+
+    #[test]
+    fn scalar_mode_sets_flag_five_and_limit() {
+        let uniforms = super::Uniforms::new(
+            &test_camera(Projection::Orthographic),
+            [64, 64],
+            &test_view(ColorMode::Scalar { limit: 0.018 }, 4.0),
+            &test_metadata([0.0, 1.0]),
+            0.0,
+        );
+        assert_eq!(uniforms.flags[0], 5);
+        assert_eq!(uniforms.intensity_range[2], 0.018);
+    }
+
+    #[test]
+    fn scalar_ramp_matches_the_shader() {
+        let shader = include_str!("points.wgsl");
+        for [r, g, b] in crate::SCALAR_RAMP.into_iter().chain([crate::SCALAR_NONE]) {
+            let constant = format!("vec3<f32>({r}.0, {g}.0, {b}.0)");
+            assert!(shader.contains(&constant), "{constant} missing");
+        }
     }
 
     #[test]
@@ -2641,6 +2692,7 @@ mod tests {
                 classification: None,
                 extras: Vec::new(),
                 class_override: None,
+                scalar: None,
             },
             test_metadata([0.0, 1.0]),
             test_view(ColorMode::Rgb, 24.0),
@@ -2668,6 +2720,7 @@ mod tests {
                 classification: None,
                 extras: Vec::new(),
                 class_override: None,
+                scalar: None,
             },
             test_metadata([0.0, 1.0]),
             test_view(ColorMode::Rgb, 6.0),
@@ -2688,6 +2741,7 @@ mod tests {
                 classification: None,
                 extras: Vec::new(),
                 class_override: None,
+                scalar: None,
             },
             CloudMetadata {
                 has_rgb: false,

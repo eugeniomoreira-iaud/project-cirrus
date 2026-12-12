@@ -52,6 +52,34 @@ fn elevation_gradient(value: f32) -> vec3<f32> {
     return vec3<f32>(t, t * t, 1.0 - t);
 }
 
+// `SCALAR_RAMP` and `SCALAR_NONE` in types.rs, gamma-encoded sRGB.
+const SCALAR_RAMP_0 = vec3<f32>(44.0, 123.0, 182.0) / 255.0;
+const SCALAR_RAMP_1 = vec3<f32>(171.0, 217.0, 233.0) / 255.0;
+const SCALAR_RAMP_2 = vec3<f32>(255.0, 255.0, 191.0) / 255.0;
+const SCALAR_RAMP_3 = vec3<f32>(253.0, 174.0, 97.0) / 255.0;
+const SCALAR_RAMP_4 = vec3<f32>(215.0, 25.0, 28.0) / 255.0;
+const SCALAR_NONE = vec3<f32>(138.0, 147.0, 158.0) / 255.0;
+
+// Diverging ramp over -limit to limit. NaN, infinities and limit <= 0 have
+// no colour on the ramp. Segments are mixed one by one: naga's SPIR-V output
+// handles dynamic indexing of a const array poorly.
+fn scalar_ramp(value: f32, limit: f32) -> vec3<f32> {
+    if (bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u || limit <= 0.0 {
+        return SCALAR_NONE;
+    }
+    let s = (clamp(value / limit, -1.0, 1.0) + 1.0) * 2.0;
+    if s < 1.0 {
+        return mix(SCALAR_RAMP_0, SCALAR_RAMP_1, s);
+    }
+    if s < 2.0 {
+        return mix(SCALAR_RAMP_1, SCALAR_RAMP_2, s - 1.0);
+    }
+    if s < 3.0 {
+        return mix(SCALAR_RAMP_2, SCALAR_RAMP_3, s - 2.0);
+    }
+    return mix(SCALAR_RAMP_3, SCALAR_RAMP_4, s - 3.0);
+}
+
 @vertex
 fn vertex_main(
     @builtin(vertex_index) vertex_index: u32,
@@ -96,6 +124,9 @@ fn vertex_main(
             elevation = clamp((center_relative.z - uniforms.elevation.x) / span, 0.0, 1.0);
         }
         encoded_color = elevation_gradient(elevation);
+    } else if uniforms.flags.x == 5u {
+        // The intensity slot holds the scalar overlay's value.
+        encoded_color = scalar_ramp(rgb_intensity.w, uniforms.intensity_range.z);
     }
     let class_style = palette[class_index];
     if uniforms.flags.x == 4u || (class_style >> 24u) == 2u {
