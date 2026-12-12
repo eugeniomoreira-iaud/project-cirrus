@@ -4,6 +4,7 @@ pub mod commands;
 pub mod dev_log;
 pub mod diagnostics;
 pub mod edits;
+pub mod export;
 pub mod gpu_memory;
 pub mod health;
 pub mod input;
