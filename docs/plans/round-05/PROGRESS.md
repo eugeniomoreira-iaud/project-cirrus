@@ -94,3 +94,14 @@ The 5 s target holds with the own hash grid, so `kiddo` stays unneeded. Peak mem
 - Parked (minor): `refine()` runs `overlap_box` and both octree loads before `refine_points` refuses a non-positive start scale, so the refusal comes after the I/O. Plan 03 may check earlier.
 - Parked (minor): the `bootstrap_draws` and `bootstrap_cells` refusal text reads "1 to 4294967295" (the upper bound is `u32::MAX`).
 - About 40 minor review notes were triaged LEAVE by the final review; they live in the branch's review history.
+
+## Plan 03 — Operation report and registration records
+
+File: [03-operation-report.md](03-operation-report.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | The operation report | pending | |
+| 2 | Registration records in the scene | pending | |
+| 3 | The registration report | pending | |
+| 4 | Processing report line, Inspector section and report export | pending | |
