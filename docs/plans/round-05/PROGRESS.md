@@ -191,12 +191,29 @@ Final review fix: c15916d (Ctrl Z after Apply undoes the Apply instead of poppin
 - Parked: test gaps: no solved-state Pairs snapshot (the 280 px fit of the implied tilt and scale lines, the RMSE footer and `Check this pair` is unchecked); no tests for Refine inputs disabled while running, the Apply error path, replacing the scene mid-refine, Region-step Ctrl Z in Register, the refusal-warning filter or the pair-precision sentence.
 - Divergences for plan 05 (log against board 07 with the plan's list): Review puts each row label on its own line with the two value columns below it (two values beside a label do not fit 280 px); the `Show` radio is hidden without a current refinement; the guard and stale sentences are drawn in `WARNING`.
 
-## Plan 05 — remainder (not written yet)
+## Plan 05 — Registration charts, residual map, design pass and release prep
 
-Write after plan 04 is merged and verified.
+File: [05-register-charts.md](05-register-charts.md)
 
-- Charts window (spec 7.2.5, 10.3): non-modal, tabs Convergence, Residuals, Pairs, Scale, drawing `registration::charts()` with `egui_plot = "0.34.1"` (requires `egui ^0.33.0`; 0.35 needs egui 0.34) and the bounds from `Chart::axes()`. A one-point series draws as points, as the SVG does since plan 04. Adds Review's "Charts…" button and the Refine step's live convergence plot.
-- Review "Export report…" before Apply (record ID 0, "not applied yet", per plan 03).
-- Residual colour map (spec 8.10, builder-check 6): keep `refine`'s `ResidualField`, a per-node scalar computed on the read workers (class overlay pattern), a renderer "Scalar" colour mode with a diverging ramp clamped at ±d_final and grey for "no match", the legend at the viewport's bottom left, and Review's "Colour by residual". The ramp must avoid the tints `#D4D4D8` and `#A78BFA` and the pair colours.
-- Design-system pass (spec 7.5): rewrite section 15; fill the `reg` icon row (`INTERSECT`), the tool table and section 9 Register rows, the ramp in the data colour table, and `R` and `Tab` in the keyboard map. Log divergence rows for every difference from board 07 and for plan 04's list ("Divergences for plan 05" in its Decisions). Add Scale to D-063 (plan 01 parked).
-- Owner acceptance on the 2B+ project (spec 11.1): orbit p95 while refining, cancel within 500 ms, first progress within 1 s, peak job memory, and the `load moving` and `load target` timings in the registration report (plan 02 parked: `load` walks the whole hierarchy under the box). If orbit p95 misses, lower the job's thread count first. Then compare the result with CloudCompare on the same picks.
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Plan 04 leftovers | | |
+| 2 | Charts window and the live convergence plot | | |
+| 3 | Export a report before Apply | | |
+| 4 | Scalar colour mode in the renderer | | |
+| 5 | Residual colour map in Review | | |
+| 6 | Bounded real-app capture | | |
+| 7 | Design-system pass and release prep | | |
+
+### Plan 05 rulings and parked items (owner to review)
+
+(Filled during execution.)
+
+### Owner acceptance before tagging v0.2.0
+
+- On the 2B+ project (spec 11.1): orbit p95 while refining (at most 33.3 ms, none above 250 ms), cancel within 500 ms, first progress within 1 s, peak job memory under 1 GB beyond the idle budget, and the `load moving` and `load target` timings in the registration report (plan 02 parked: `load` walks the whole hierarchy under the box). If orbit p95 misses, lower the job's thread count first.
+- Residual map: first coloured nodes within 1 s of the toggle, frame time unchanged once loaded; check that the 40-byte point record (plan 05 Decisions) costs no visible density.
+- Compare a registration with CloudCompare on the same picks.
+- In the real app: pair marks (disc, dashed ring, label), the Show control, the residual map and legend, the charts window.
+- Decide the plan 05 divergence rows; then update board 07 to match.
+- Tag and push `v0.2.0`.
