@@ -1093,14 +1093,15 @@ pub fn refine_points(
                 sigma,
                 bound: params.scale_bound,
                 bound_hit: scaled.bound_hit,
-                significant: (scaled.estimate.scale - env.pair_scale).abs() > 2.0 * sigma,
+                significant: sigma > 0.0
+                    && (scaled.estimate.scale - env.pair_scale).abs() > 2.0 * sigma,
                 score_scaled: score(&scaled),
                 score_fixed: score(&chosen),
             };
             if report.bound_hit {
                 warnings.push(format!(
                     "Scale hit its ±{} % bound. The estimate is not trustworthy; check the pairs or widen the bound.",
-                    params.scale_bound * 100.0
+                    (params.scale_bound * 1e4).round() / 100.0
                 ));
             }
             if report.significant && report.score_scaled <= report.score_fixed {

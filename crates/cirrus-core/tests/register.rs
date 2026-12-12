@@ -976,6 +976,10 @@ fn drone_params() -> Params {
 /// times larger, started at `pair_scale` and a few centimetres and a fraction
 /// of a degree off, with exact pairs at the building corners.
 fn run_drone(truth_scale: f64, pair_scale: f64, seed: u64) -> Refinement {
+    run_drone_with(truth_scale, pair_scale, seed, drone_params())
+}
+
+fn run_drone_with(truth_scale: f64, pair_scale: f64, seed: u64, params: Params) -> Refinement {
     let truth = Similarity {
         rotation: quat([0.0, 0.0, 1.0], 0.05),
         translation: [0.4, -0.3, 0.1],
@@ -1011,7 +1015,7 @@ fn run_drone(truth_scale: f64, pair_scale: f64, seed: u64) -> Refinement {
         region: Default::default(),
         start: solve_of(truth.then(&off), &pairs),
         pairs,
-        params: drone_params(),
+        params,
     };
     let (moving, target) = (
         synth::cloud(moving, 0.5),
@@ -1074,6 +1078,47 @@ fn insignificant_scale_keeps_the_pair_scale() {
     assert_eq!(
         refinement.sigma[6], None,
         "the fixed run reports no scale sigma"
+    );
+}
+
+#[test]
+fn unknown_sigma_keeps_the_pair_scale() {
+    let params = Params {
+        bootstrap_draws: 1,
+        ..drone_params()
+    };
+    let refinement = run_drone_with(1.01, 1.01 * 1.003, 3, params);
+    let scale = refinement.scale.as_ref().expect("scale is estimated");
+    assert!(
+        (scale.estimate - scale.pair_scale).abs() > 1e-4,
+        "{scale:?}"
+    );
+    assert!(!scale.significant, "{scale:?}");
+    assert_eq!(refinement.refined.scale, scale.pair_scale);
+    assert!(
+        refinement
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Scale not significant")),
+        "{:?}",
+        refinement.warnings
+    );
+}
+
+#[test]
+fn scale_bound_prints_without_float_noise() {
+    let params = Params {
+        scale_bound: 0.035,
+        ..drone_params()
+    };
+    let refinement = run_drone_with(1.05, 1.0, 3, params);
+    assert!(
+        refinement
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Scale hit its ±3.5 % bound.")),
+        "{:?}",
+        refinement.warnings
     );
 }
 
