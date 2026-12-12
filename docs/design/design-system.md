@@ -98,6 +98,9 @@ Documented, not code tokens. They never style chrome.
 | Registration pair 1 | #4D7C0F | Registration point pair, always numbered. |
 | Registration pair 2 | #DB2777 | Registration point pair, always numbered. |
 | Registration pair 3 | #0F766E | Registration point pair, always numbered. |
+| Chart series 1 | #0072B2 | Report and chart window series, by order. |
+| Chart series 2 | #D55E00 | Report and chart window series, by order. |
+| Chart series 3 | #009E73 | Report and chart window series, by order. |
 | Class swatches | #A16207 (example) | ASPRS class swatches. User-editable per class. |
 | Annotation | #6D28D9 | Board callouts. Never UI. |
 
