@@ -284,7 +284,7 @@ Window, top to bottom: menu bar (A), options bar (B), main row, status line (G).
 | C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure, Inspect and Register form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
 | D. Left panel | 260 wide. Tabs: Scene, Measures (with count badge). "+" add-clouds button on the tab row. Scene (clouds) on top, resizable split (6 px drag handle), Classes below with a "+" New class button. |
 | E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
-| F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box. Transform and Clip box are always editable. Collapsible to an icon strip. |
+| F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box, and Registration on a cloud with a registration record. Transform and Clip box are always editable. Collapsible to an icon strip. |
 | G. Status line | 28 high. Last message, then the Activity button ("1 job · 62%"), then the performance indicator. A compact readout holds two numbers (points, fps) and the health badge. |
 
 Left panel rows:
@@ -608,7 +608,7 @@ Registration brings a moving cloud onto a target cloud: pick point pairs, option
 
 ### Step bar
 
-- Five steps in the options bar: `Clouds · Pairs · Region (optional) · Refine · Review`, with a `·` in `INK_3` between them. Each is a 16 px disc with its number, then the name at 12.
+- Five steps in the options bar: `Clouds · Pairs · Region (optional) · Refine · Review`, with a `·` in `INK_3` between them. Each is a 16 px marker with the step number, or a bare tick once the step is done, then the name at 12.
 - Three states. Current: filled `ACCENT` disc, number in `SURFACE`, name in `INK`. Done: a tick in `OK`, name in `INK_2`. Not yet reached: a 1 px `INK_3` ring, number in `INK_3`, name in `INK_2`.
 - A step is done when it has its result: Clouds always, Pairs while the pairs solve, Region once the session went past it (Skip counts), Refine while a current refinement exists. Review is never done.
 - Revisiting: a click goes to any step already reached, and beyond Pairs only while the pairs solve. A step that cannot be entered is disabled, and the whole bar is disabled while a refine runs. Going back keeps later inputs. Changing the pairs, region, options or visible points makes an earlier refinement out of date.
@@ -654,7 +654,7 @@ Registration brings a moving cloud onto a target cloud: pick point pairs, option
 
 ### Residual map
 
-- "Colour by residual" paints the moving cloud at the shown result by each point's distance to the target surface, through the five-stop residual ramp (section 2): `−limit` at the cool end, `0` light yellow, `+limit` at the warm end, interpolated in sRGB and clamped at ±d_final, the refine's final threshold. Positive (warm) means the moving point lies on the outer side of the target surface. A point with no planar target sample within the score cut (d_eval, the cut of the Score row) draws `Residual, no match`; a point further than ±d_final from the surface but inside the cut draws the end-of-ramp colour.
+- "Colour by residual" paints the moving cloud at the shown result by each point's distance to the target surface, through the five-stop residual ramp (section 2): `−limit` at the cool end, `0` light yellow, `+limit` at the warm end, interpolated in sRGB and clamped at ±d_final, the refine's final threshold. Positive (warm) means the moving point lies on the side facing away from the target's centre. A point with no planar target sample within the score cut (d_eval, the cut of the Score row) draws `Residual, no match`; a point further than ±d_final from the surface but inside the cut draws the end-of-ramp colour.
 - The map shows only in Review, with a current refinement. Unticking it, leaving Review or the tool, Apply or a stale refinement removes it. Flipping Pairs result or Refined result recomputes it. The moving cloud streams its nodes again when the map turns on or off, so its detail refills for a moment.
 - Legend: at the viewport's bottom left while the map shows, in the view bar's container: the ramp as a 160 × 10 bar, then "−18 mm … +18 mm" in mono, then a swatch and "grey: no match". There is no scale bar to sit above (D-059).
 

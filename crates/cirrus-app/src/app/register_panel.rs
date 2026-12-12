@@ -1649,6 +1649,7 @@ mod tests {
         });
         harness.get_by_label("Refusal worded anyhow.");
         harness.get_by_label("! Weak along X.");
+        assert!(harness.query_by_label("! Refusal worded anyhow.").is_none());
         assert!(harness
             .get_by_label("Refined result")
             .accesskit_node()
@@ -1763,6 +1764,16 @@ mod tests {
         let text = std::fs::read_to_string(folder.path().join("report.md")).unwrap();
         assert!(text.contains("not applied yet"), "{text}");
         assert!(text.contains("cloud 2"), "{text}");
+
+        // Pairs that no longer solve leave no report.
+        harness.state_mut().register.as_mut().unwrap().pairs.clear();
+        let unsolved = tempfile::tempdir().unwrap();
+        harness
+            .state_mut()
+            .save_registration_report(DRAFT, unsolved.path());
+        let error = harness.state().transient_error.clone().unwrap();
+        assert!(error.starts_with("Report not saved: "), "{error}");
+        assert_eq!(std::fs::read_dir(unsolved.path()).unwrap().count(), 0);
 
         harness.state_mut().register = None;
         let empty = tempfile::tempdir().unwrap();

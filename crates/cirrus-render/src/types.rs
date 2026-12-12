@@ -73,6 +73,8 @@ pub enum ColorMode {
     Classification,
     /// The scalar overlay's value per point through `SCALAR_RAMP`, clamped
     /// at plus or minus `limit`. Points without a value draw `SCALAR_NONE`.
+    /// The cloud needs an overlay from `ViewerEngine::set_scalar_overlay`;
+    /// without one the ramp reads the raw intensity.
     Scalar {
         limit: f32,
     },

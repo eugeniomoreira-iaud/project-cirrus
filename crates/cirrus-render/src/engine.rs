@@ -265,9 +265,12 @@ impl ViewerEngine {
     }
 
     /// Sets the per-point display value of `cloud`'s nodes read from now on,
-    /// drawn by `ColorMode::Scalar`; `None` removes it. Resident nodes keep
-    /// their values until `reload_nodes`; nodes decoded but not yet resident,
-    /// or still being read, are read again.
+    /// drawn by `ColorMode::Scalar`; `None` removes it. Nodes still decoded in
+    /// memory, resident or not, and nodes still being read are read again;
+    /// resident nodes whose decoded copy is already released keep their values
+    /// until `reload_nodes`.
+    /// `ColorMode::Scalar` needs an overlay installed on that cloud, else the
+    /// intensity slot holds the raw intensity.
     pub fn set_scalar_overlay(&mut self, cloud: CloudKey, overlay: Option<ScalarOverlay>) {
         let mut slots = self
             .workers

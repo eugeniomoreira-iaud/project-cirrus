@@ -109,8 +109,8 @@ tool is active only the two clouds of the pair are drawn. `Esc` cancels a pick i
 progress, or leaves the tool; `R` returns to the same session.
 
 1. **Clouds.** Reference is the scene's fixed cloud and never moves. Align is the
-   cloud to move and To is the cloud to align it to. Aligned clouds are listed
-   first, with a tick.
+   cloud to move and To is the cloud to align it to. Aligned clouds show a tick in
+   every list, and To lists the reference first, then the aligned clouds.
 2. **Pairs.** Click a point on the target, then the same feature on the moving
    cloud (either order). Three pairs solve; four or more are better. Each row
    shows the pair's error, and "Check this pair" flags one that looks wrong.
