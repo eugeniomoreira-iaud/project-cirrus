@@ -492,6 +492,20 @@ impl Octree {
         ))
     }
 
+    /// The stored integers of this node's records, in record order.
+    pub fn read_positions(&self, id: NodeId) -> crate::Result<Vec<[i32; 3]>> {
+        self.ensure_expanded(id)?;
+        let node = self.node(id);
+        let range = self.node_byte_range(node)?;
+        if range.is_empty() || self.layout.record_size == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(self.data[range]
+            .chunks_exact(self.layout.record_size)
+            .map(|record| self.layout.position_of(record))
+            .collect())
+    }
+
     /// Depth-first, pre-order, children in index order. Returning `Descend::No`
     /// skips the visited node's subtree.
     pub fn traverse(&self, mut visit: impl FnMut(&Node) -> Descend) {

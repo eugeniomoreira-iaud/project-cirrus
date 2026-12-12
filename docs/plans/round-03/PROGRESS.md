@@ -72,7 +72,7 @@ File: [05-las-export.md](05-las-export.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Quantized positions and the LAS writer | pending | |
+| 1 | Quantized positions and the LAS writer | done | |
 | 2 | Deleted points and code 12 | pending | |
 | 3 | Processing report | pending | |
 | 4 | Export job | pending | |

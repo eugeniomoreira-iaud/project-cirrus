@@ -1,0 +1,315 @@
+//! Full-resolution LAS/LAZ export of converted octrees.
+
+mod common;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use cirrus_core::convert::{convert, ConvertOptions};
+use cirrus_core::edits::{Layer, LayerSpec, Members};
+use cirrus_core::export::{export_las, ExportCloud, ExportOptions};
+use cirrus_core::{Aabb, CancelToken, Error, NodeId, Octree};
+use common::{random_cloud, write_las, TestPoint};
+
+fn cancel() -> CancelToken {
+    Arc::new(AtomicBool::new(false))
+}
+
+/// Converts `points` with `spacing` into an octree.
+fn fixture(points: &[TestPoint], spacing: f64) -> (tempfile::TempDir, Octree) {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("in.las");
+    write_las(&input, points);
+    let output = directory.path().join("out.octree");
+    let options = ConvertOptions {
+        inputs: vec![input],
+        output: output.clone(),
+        spacing: Some(spacing),
+        memory_budget: None,
+        threads: Some(2),
+        force: false,
+    };
+    convert(&options, &|_| {}, &cancel()).unwrap();
+    (directory, Octree::open(&output).unwrap())
+}
+
+fn cube(edge: f64) -> Aabb {
+    Aabb::new([0.0; 3], [edge; 3])
+}
+
+/// 20 000 points in one octant of a 20 m cube, so the octree has several nodes.
+fn multi_node(seed: u64) -> (tempfile::TempDir, Octree) {
+    let mut points = random_cloud(20_000, seed, cube(10.0));
+    points.push(TestPoint {
+        xyz: [20.0; 3],
+        ..points[0]
+    });
+    let (dir, octree) = fixture(&points, 4.0);
+    assert!(nodes_in_order(&octree).len() > 1);
+    (dir, octree)
+}
+
+fn translate(t: [f64; 3]) -> [[f64; 4]; 4] {
+    [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [t[0], t[1], t[2], 1.0],
+    ]
+}
+
+fn cloud(octree: Octree, layers: Vec<Layer>) -> ExportCloud {
+    let local_to_world = translate(octree.metadata().offset);
+    ExportCloud {
+        octree: Arc::new(octree),
+        layers,
+        local_to_world,
+    }
+}
+
+fn all_classes(rgb: bool, laz: bool) -> ExportOptions {
+    ExportOptions {
+        classes: (0..=255).collect(),
+        rgb,
+        laz,
+    }
+}
+
+fn nodes_in_order(octree: &Octree) -> Vec<NodeId> {
+    let mut ids = Vec::new();
+    octree.traverse(|node| {
+        ids.push(node.id);
+        cirrus_core::Descend::Yes
+    });
+    ids
+}
+
+fn export(
+    clouds: &[ExportCloud],
+    path: &Path,
+    options: &ExportOptions,
+) -> cirrus_core::Result<cirrus_core::export::ExportSummary> {
+    export_las(clouds, path, options, &cancel(), &|_, _| {})
+}
+
+fn read_data(path: &Path) -> (las::Header, las::PointData) {
+    let mut reader = las::Reader::from_path(path).unwrap();
+    let header = reader.header().clone();
+    (header, reader.read_all().unwrap())
+}
+
+fn read_points(path: &Path) -> (las::Header, Vec<las::Point>) {
+    let (header, data) = read_data(path);
+    (header, data.points().map(|p| p.unwrap()).collect())
+}
+
+#[test]
+fn read_positions_match_read_node() {
+    let (_dir, octree) = fixture(&random_cloud(2_000, 1, cube(10.0)), 1.0);
+    for id in nodes_in_order(&octree) {
+        let data = octree.read_node(id).unwrap();
+        let positions = octree.read_positions(id).unwrap();
+        assert_eq!(positions.len(), data.len());
+        for (q, local) in positions.iter().zip(&data.positions) {
+            assert_eq!(octree.quantizer().dequantize_local(*q), *local);
+        }
+    }
+}
+
+#[test]
+fn untransformed_cloud_keeps_stored_integers() {
+    let (dir, octree) = fixture(&random_cloud(2_000, 2, cube(10.0)), 1.0);
+    let metadata = octree.metadata().clone();
+    let clouds = [cloud(octree, Vec::new())];
+    let path = dir.path().join("out.las");
+    let summary = export(&clouds, &path, &all_classes(true, false)).unwrap();
+    assert_eq!(summary.points, metadata.points);
+    let (header, data) = read_data(&path);
+    let points: Vec<las::Point> = data.points().map(|p| p.unwrap()).collect();
+    let raws: Vec<[i32; 3]> = data
+        .x_raw()
+        .zip(data.y_raw())
+        .zip(data.z_raw())
+        .map(|((x, y), z)| [x, y, z])
+        .collect();
+    assert_eq!((header.version().major, header.version().minor), (1, 4));
+    assert_eq!(header.point_format().to_u8().unwrap(), 7);
+    let t = header.transforms();
+    assert_eq!([t.x.scale, t.y.scale, t.z.scale], metadata.scale);
+    assert_eq!([t.x.offset, t.y.offset, t.z.offset], metadata.offset);
+    assert_eq!(points.len() as u64, metadata.points);
+
+    let octree = &clouds[0].octree;
+    let mut i = 0;
+    for id in nodes_in_order(octree) {
+        let data = octree.read_node(id).unwrap();
+        for (k, q) in octree.read_positions(id).unwrap().iter().enumerate() {
+            let p = &points[i];
+            assert_eq!(raws[i], *q);
+            let [r, g, b] = data.rgb.as_ref().unwrap()[k];
+            let color = p.color.unwrap();
+            assert_eq!([color.red, color.green, color.blue], [r, g, b]);
+            assert_eq!(p.intensity, data.intensity.as_ref().unwrap()[k]);
+            assert_eq!((p.return_number, p.number_of_returns), (1, 1));
+            i += 1;
+        }
+    }
+}
+
+#[test]
+fn transform_is_applied() {
+    let (dir, octree) = fixture(&random_cloud(2_000, 3, cube(10.0)), 1.0);
+    let metadata = octree.metadata().clone();
+    let t = [
+        metadata.offset[0] + 100.0,
+        metadata.offset[1] + 200.0,
+        metadata.offset[2] + 5.0,
+    ];
+    // translate(t) * rotate_z(90 degrees), column-major.
+    let m = [
+        [0.0, 1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [t[0], t[1], t[2], 1.0],
+    ];
+    let mut c = cloud(octree, Vec::new());
+    c.local_to_world = m;
+    let path = dir.path().join("out.las");
+    export(std::slice::from_ref(&c), &path, &all_classes(true, false)).unwrap();
+    let (_, points) = read_points(&path);
+
+    let mut i = 0;
+    for id in nodes_in_order(&c.octree) {
+        for q in c.octree.read_positions(id).unwrap() {
+            let local = [0, 1, 2].map(|a| f64::from(q[a]) * metadata.scale[a]);
+            let expected = [-local[1] + t[0], local[0] + t[1], local[2] + t[2]];
+            let p = &points[i];
+            for (got, want) in [p.x, p.y, p.z].iter().zip(expected) {
+                assert!((got - want).abs() <= metadata.scale[0] / 2.0 + 1e-9);
+            }
+            i += 1;
+        }
+    }
+    assert_eq!(i, points.len());
+}
+
+#[test]
+fn merged_clouds_use_the_finest_scale() {
+    let (dir, fine) = fixture(&random_cloud(1_000, 4, cube(10.0)), 1.0);
+    let (_dir2, coarse) = fixture(&random_cloud(1_000, 5, cube(200.0)), 20.0);
+    assert!(fine.metadata().scale[0] < coarse.metadata().scale[0]);
+    let first_offset = fine.metadata().offset;
+    let fine_scale = fine.metadata().scale;
+    let clouds = [cloud(fine, Vec::new()), cloud(coarse, Vec::new())];
+    let total: u64 = clouds.iter().map(|c| c.octree.metadata().points).sum();
+    let path = dir.path().join("out.las");
+    let summary = export(&clouds, &path, &all_classes(true, false)).unwrap();
+    assert_eq!(summary.points, total);
+    let (header, points) = read_points(&path);
+    let t = header.transforms();
+    assert_eq!([t.x.scale, t.y.scale, t.z.scale], fine_scale);
+    assert_eq!([t.x.offset, t.y.offset, t.z.offset], first_offset);
+    assert_eq!(points.len() as u64, total);
+}
+
+#[test]
+fn pdrf6_and_laz_round_trip() {
+    let (dir, octree) = fixture(&random_cloud(2_000, 6, cube(10.0)), 1.0);
+    let total = octree.metadata().points;
+    let clouds = [cloud(octree, Vec::new())];
+    let path = dir.path().join("out.laz");
+    export(&clouds, &path, &all_classes(false, true)).unwrap();
+    let (header, points) = read_points(&path);
+    assert_eq!(header.point_format().to_u8().unwrap(), 6);
+    assert!(header.point_format().is_compressed);
+    assert!(points.iter().all(|p| p.color.is_none()));
+    assert_eq!(points.len() as u64, total);
+}
+
+#[test]
+fn layers_set_classes_and_unexported_classes_are_dropped() {
+    let (dir, octree) = multi_node(7);
+    let root = octree.node(octree.root()).num_points;
+    assert!(u64::from(root) < octree.metadata().points);
+    let mut members = Members::default();
+    members.insert("r", root, (0..root).collect());
+    let layer = Layer {
+        spec: LayerSpec {
+            id: 1,
+            ops: Vec::new(),
+            target: 6,
+            visible: Vec::new(),
+            clip: None,
+        },
+        members,
+        complete: true,
+    };
+    let total = octree.metadata().points;
+    let clouds = [cloud(octree, vec![layer])];
+    let path = dir.path().join("out.las");
+
+    let options = ExportOptions {
+        classes: vec![6],
+        ..all_classes(true, false)
+    };
+    export(&clouds, &path, &options).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len(), root as usize);
+    assert!(points.iter().all(|p| u8::from(p.classification) == 6));
+
+    let options = ExportOptions {
+        classes: vec![0],
+        ..all_classes(true, false)
+    };
+    export(&clouds, &path, &options).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len() as u64, total - u64::from(root));
+    assert!(points.iter().all(|p| u8::from(p.classification) == 0));
+}
+
+#[test]
+fn cancel_removes_the_partial_file() {
+    let (dir, octree) = multi_node(8);
+    let clouds = [cloud(octree, Vec::new())];
+    let path = dir.path().join("out.las");
+    let part = dir.path().join("out.las.part");
+    let token = cancel();
+    let seen_part = AtomicBool::new(false);
+    let result = export_las(
+        &clouds,
+        &path,
+        &all_classes(true, false),
+        &token,
+        &|_, _| {
+            seen_part.store(part.exists(), Ordering::Relaxed);
+            token.store(true, Ordering::Relaxed);
+        },
+    );
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(
+        seen_part.load(Ordering::Relaxed),
+        "a .part existed before the cancel"
+    );
+    assert!(!path.exists());
+    assert!(!part.exists());
+}
+
+#[test]
+fn progress_reaches_the_total() {
+    let (dir, octree) = multi_node(9);
+    let total = octree.metadata().points;
+    let clouds = [cloud(octree, Vec::new())];
+    let calls = Mutex::new(Vec::new());
+    export_las(
+        &clouds,
+        &dir.path().join("out.las"),
+        &all_classes(true, false),
+        &cancel(),
+        &|done, total| calls.lock().unwrap().push((done, total)),
+    )
+    .unwrap();
+    let calls = calls.into_inner().unwrap();
+    assert!(calls.len() > 1);
+    assert_eq!(*calls.last().unwrap(), (total, total));
+}

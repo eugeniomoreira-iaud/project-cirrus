@@ -1,0 +1,209 @@
+//! Full-resolution LAS/LAZ export of one or more clouds into a single file.
+
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use crate::edits::{merge_classes, ClassIndex, Layer};
+use crate::{CancelToken, Error, Octree, Result};
+
+/// One cloud to export: its octree, the layers that reclassify it and where it sits.
+#[derive(Clone, Debug)]
+pub struct ExportCloud {
+    pub octree: Arc<Octree>,
+    /// The cloud's active layers, in stack order.
+    pub layers: Vec<Layer>,
+    /// Column-major, as `LassoGeometry::local_to_clip`; maps local metres
+    /// (relative to `metadata.offset`) to world.
+    pub local_to_world: [[f64; 4]; 4],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportOptions {
+    /// Class indices whose export toggle is on.
+    pub classes: Vec<ClassIndex>,
+    pub rgb: bool,
+    pub laz: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportSummary {
+    pub points: u64,
+    pub scale: [f64; 3],
+    pub offset: [f64; 3],
+}
+
+fn las_error(error: las::Error) -> Error {
+    Error::Invalid(format!("LAS write failed: {error}"))
+}
+
+/// The LAS class code a point is written with, or `None` when it is left out.
+fn export_code(class: ClassIndex, wanted: &BTreeSet<ClassIndex>) -> Option<u8> {
+    if !wanted.contains(&class) {
+        return None;
+    }
+    u8::try_from(class).ok()
+}
+
+/// Writes every point of every cloud whose effective class is toggled on to
+/// `path`, through `<path>.part` so a failure or cancel leaves nothing behind.
+/// `progress(done, total)` follows each node and counts visited points.
+pub fn export_las(
+    clouds: &[ExportCloud],
+    path: &Path,
+    options: &ExportOptions,
+    cancel: &CancelToken,
+    progress: &dyn Fn(u64, u64),
+) -> Result<ExportSummary> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let result = write_part(clouds, &part, options, cancel, progress).and_then(|summary| {
+        fs::rename(&part, path)
+            .map(|()| summary)
+            .map_err(Error::from)
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result
+}
+
+fn write_part(
+    clouds: &[ExportCloud],
+    part: &Path,
+    options: &ExportOptions,
+    cancel: &CancelToken,
+    progress: &dyn Fn(u64, u64),
+) -> Result<ExportSummary> {
+    let first = clouds
+        .first()
+        .ok_or_else(|| Error::Invalid("Nothing to export".to_string()))?;
+    // The finest octree step per axis; the first cloud's origin in world space.
+    let mut scale = first.octree.metadata().scale;
+    for cloud in clouds {
+        for (axis, step) in cloud.octree.metadata().scale.iter().enumerate() {
+            scale[axis] = scale[axis].min(*step);
+        }
+    }
+    let m = &first.local_to_world;
+    let offset = [m[3][0], m[3][1], m[3][2]];
+    let total: u64 = clouds.iter().map(|c| c.octree.metadata().points).sum();
+
+    let mut builder = las::Builder::from((1, 4));
+    let mut format = las::point::Format::new(if options.rgb { 7 } else { 6 }).map_err(las_error)?;
+    format.is_compressed = options.laz;
+    builder.point_format = format;
+    builder.generating_software = format!("Cirrus {}", env!("CARGO_PKG_VERSION"));
+    let transform = |axis: usize| las::Transform {
+        scale: scale[axis],
+        offset: offset[axis],
+    };
+    builder.transforms = las::Vector {
+        x: transform(0),
+        y: transform(1),
+        z: transform(2),
+    };
+    let header = builder.into_header().map_err(las_error)?;
+    let mut writer =
+        las::Writer::new(BufWriter::new(File::create(part)?), header).map_err(las_error)?;
+
+    let wanted: BTreeSet<ClassIndex> = options.classes.iter().copied().collect();
+    let mut written = 0u64;
+    let mut visited = 0u64;
+    let outcome = clouds.iter().try_for_each(|cloud| {
+        write_cloud(
+            cloud,
+            &mut writer,
+            options,
+            &wanted,
+            cancel,
+            &mut |node_points, node_written| {
+                visited += node_points;
+                written += node_written;
+                progress(visited, total);
+            },
+        )
+    });
+    // Close explicitly: the writer's Drop panics when closing fails.
+    let closed = writer.close().map_err(las_error);
+    drop(writer);
+    outcome?;
+    closed?;
+    Ok(ExportSummary {
+        points: written,
+        scale,
+        offset,
+    })
+}
+
+/// Visits one cloud depth-first, pre-order. `done(visited, written)` follows each node.
+fn write_cloud(
+    cloud: &ExportCloud,
+    writer: &mut las::Writer<BufWriter<File>>,
+    options: &ExportOptions,
+    wanted: &BTreeSet<ClassIndex>,
+    cancel: &CancelToken,
+    done: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
+    let octree = &cloud.octree;
+    let layers: Vec<&Layer> = cloud.layers.iter().collect();
+    let m = &cloud.local_to_world;
+    let step = octree.metadata().scale;
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        stack.extend(octree.try_children(id)?.into_iter().rev());
+        let count = u64::from(octree.node(id).num_points);
+        if count == 0 {
+            continue;
+        }
+        let data = octree.read_node(id)?;
+        let positions = octree.read_positions(id)?;
+        let base = data
+            .classification
+            .clone()
+            .unwrap_or_else(|| vec![0; positions.len()]);
+        let classes = merge_classes(&base, &octree.node_name(id), &layers);
+        let mut written = 0;
+        for (i, q) in positions.iter().enumerate() {
+            let Some(code) = export_code(classes[i], wanted) else {
+                continue;
+            };
+            let local = [
+                f64::from(q[0]) * step[0],
+                f64::from(q[1]) * step[1],
+                f64::from(q[2]) * step[2],
+            ];
+            let world = |row: usize| {
+                m[0][row] * local[0] + m[1][row] * local[1] + m[2][row] * local[2] + m[3][row]
+            };
+            let color = options.rgb.then(|| {
+                let [r, g, b] = data.rgb.as_ref().map_or([0; 3], |rgb| rgb[i]);
+                las::Color::new(r, g, b)
+            });
+            writer
+                .write_point(las::Point {
+                    x: world(0),
+                    y: world(1),
+                    z: world(2),
+                    intensity: data.intensity.as_ref().map_or(0, |v| v[i]),
+                    return_number: 1,
+                    number_of_returns: 1,
+                    classification: las::point::Classification::new(code).map_err(las_error)?,
+                    gps_time: Some(0.0),
+                    color,
+                    ..Default::default()
+                })
+                .map_err(las_error)?;
+            written += 1;
+        }
+        done(count, written);
+    }
+    Ok(())
+}
