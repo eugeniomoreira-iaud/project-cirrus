@@ -1299,6 +1299,41 @@ fn register_performance() {
         .as_secs_f64();
     assert!(matches!(result, Err(Error::Cancelled)));
 
+    // Runs cancelled from a timer thread, so the flag lands in whatever phase
+    // the engine is in. Latency is the flag set to the return of `refine`; a
+    // run that finishes before its timer fires is complete and has none.
+    let mut timed = Vec::new();
+    for offset_ms in [20_u64, 60, 150] {
+        let stop = cancel();
+        let asked = Mutex::new(None);
+        let (result, returned) = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(offset_ms));
+                *asked.lock().unwrap() = Some(Instant::now());
+                stop.store(true, Ordering::Release);
+            });
+            let result = refine(
+                &octree_input(&moving),
+                &octree_input(&target_tree),
+                &setup,
+                &stop,
+                &|_| {},
+            );
+            (result, Instant::now())
+        });
+        let latency = asked
+            .into_inner()
+            .unwrap()
+            .filter(|asked| *asked <= returned)
+            .map(|asked| (returned - asked).as_secs_f64());
+        match result {
+            Err(Error::Cancelled) => {}
+            Ok(_) => assert!(latency.is_none(), "completed after its cancel"),
+            Err(other) => panic!("cancel at {offset_ms} ms: {other}"),
+        }
+        timed.push((offset_ms, latency));
+    }
+
     for (name, seconds) in &refinement.timings {
         println!("{name:>22} {seconds:8.3} s");
     }
@@ -1306,6 +1341,9 @@ fn register_performance() {
         "pair solve (100 pairs) {:.3} ms | first event {first:.3} s | load+sampling+normals {prepare:.3} s | levels {align:.3} s | cancel {cancel_latency:.3} s",
         pair_solve * 1000.0
     );
+    for (offset_ms, latency) in &timed {
+        println!("cancel at {offset_ms} ms: {latency:?} s");
+    }
     println!(
         "levels {:?}\nsampling {:?}\nwarnings {:?}",
         refinement.levels, refinement.sampling, refinement.warnings
@@ -1318,4 +1356,10 @@ fn register_performance() {
     assert!(prepare < 3.0, "load, sampling, normals {prepare} s");
     assert!(align < 5.0, "alignment levels {align} s");
     assert!(cancel_latency < 0.5, "cancel {cancel_latency} s");
+    for (offset_ms, latency) in timed {
+        assert!(
+            latency.is_none_or(|l| l < 0.5),
+            "cancel at {offset_ms} ms took {latency:?} s"
+        );
+    }
 }
