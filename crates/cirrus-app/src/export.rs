@@ -131,7 +131,7 @@ fn source_section(out: &mut String, source: &ExportSource) {
         out,
         "### {}\n\n- Octree: `{}`",
         source.name,
-        source.octree_path.display()
+        plain_path(&source.octree_path)
     );
     // The files the converter read, from the octree metadata; an octree
     // converted before the metadata recorded them lists its own files.
@@ -552,9 +552,31 @@ impl Drop for ExportJob {
     }
 }
 
+/// The path without Windows' `\\?\` verbatim prefix, as a user would type it.
+fn plain_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_owned(),
+        },
+        None => text,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_path_drops_the_verbatim_prefix() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\a\b.octree")),
+            r"C:\a\b.octree"
+        );
+        assert_eq!(plain_path(Path::new(r"\\?\UNC\srv\s\b")), r"\\srv\s\b");
+        assert_eq!(plain_path(Path::new("C:/a")), "C:/a");
+    }
     use crate::classes::{ClassEntry, ClassTable};
     use crate::test_support::write_test_tree;
     use cirrus_core::edits::{FilterSpec, Layer, LayerSpec, Members};
@@ -639,7 +661,7 @@ mod tests {
         ];
         let text = report("Site", &[&source], &layers, &classes(), None);
 
-        assert!(text.contains(&format!("- Octree: `{}`", source.octree_path.display())));
+        assert!(text.contains(&format!("- Octree: `{}`", plain_path(&source.octree_path))));
         let fingerprint = &source.octree.metadata().sources[0];
         assert!(text.contains(&format!(
             "- Source: `{}`, {} bytes, modified {} (Unix time)",
