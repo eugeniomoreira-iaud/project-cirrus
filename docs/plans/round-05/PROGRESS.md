@@ -103,5 +103,5 @@ File: [03-operation-report.md](03-operation-report.md)
 |---|---|---|---|
 | 1 | The operation report | done | |
 | 2 | Registration records in the scene | done | |
-| 3 | The registration report | pending | |
+| 3 | The registration report | done | |
 | 4 | Processing report line, Inspector section and report export | pending | |

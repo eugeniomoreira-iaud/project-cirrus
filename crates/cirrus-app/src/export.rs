@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use cirrus_core::edits::{filter_info, ClassIndex, FilterInfo, LayerKind, SelectOp};
+use cirrus_core::edits::{filter_info, Citation, ClassIndex, FilterInfo, LayerKind, SelectOp};
 use cirrus_core::export::{export_las, ExportCloud, ExportOptions, ExportSummary};
+use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::{CancelToken, Error, Octree};
 use cirrus_render::Transform;
 use glam::DVec3;
@@ -72,7 +73,7 @@ fn kind_text(kind: &LayerKind) -> String {
     }
 }
 
-fn op_text(op: &SelectOp) -> String {
+pub(crate) fn op_text(op: &SelectOp) -> String {
     match op {
         SelectOp::Add(kind) => format!("+ {}", kind_text(kind)),
         SelectOp::Subtract(kind) => format!("− {}", kind_text(kind)),
@@ -126,21 +127,16 @@ fn export_section(out: &mut String, classes: &ClassTable, file: &ExportFile) {
     out.push('\n');
 }
 
-fn source_section(out: &mut String, source: &ExportSource) {
-    let _ = writeln!(
-        out,
-        "### {}\n\n- Octree: `{}`",
-        source.name,
-        plain_path(&source.octree_path)
-    );
-    // The files the converter read, from the octree metadata; an octree
-    // converted before the metadata recorded them lists its own files.
-    let recorded = &source.octree.metadata().sources;
-    let (label, files) = if recorded.is_empty() {
-        ("Octree file", &source.identity.files)
+/// The `- Source:` lines for the files the converter read, from the octree
+/// metadata; an octree converted before the metadata recorded them lists its
+/// own files (`- Octree file:`). Each line ends with a newline.
+pub(crate) fn file_lines(sources: &[SourceFingerprint], identity: &SourceIdentity) -> String {
+    let (label, files) = if sources.is_empty() {
+        ("Octree file", identity.files.as_slice())
     } else {
-        ("Source", recorded)
+        ("Source", sources)
     };
+    let mut out = String::new();
     for file in files {
         let _ = writeln!(
             out,
@@ -148,12 +144,15 @@ fn source_section(out: &mut String, source: &ExportSource) {
             file.path, file.size, file.mtime
         );
     }
-    let t = &source.transform;
+    out
+}
+
+/// What follows `- Transform: ` in a report.
+pub(crate) fn transform_text(t: &Transform) -> String {
     // Rounded first so a tiny negative angle does not print as `-0.000`.
     let r = rotation_degrees(t.rotation).map(|degrees| (degrees * 1000.0).round() / 1000.0 + 0.0);
-    let _ = writeln!(
-        out,
-        "- Transform: translation {:.4} {:.4} {:.4}, rotation {:.3}° {:.3}° {:.3}° (XYZ) about pivot {:.4} {:.4} {:.4}, scale {:.7} ({})\n",
+    format!(
+        "translation {:.4} {:.4} {:.4}, rotation {:.3}° {:.3}° {:.3}° (XYZ) about pivot {:.4} {:.4} {:.4}, scale {:.7} ({})",
         t.translation.x,
         t.translation.y,
         t.translation.z,
@@ -165,7 +164,29 @@ fn source_section(out: &mut String, source: &ExportSource) {
         t.pivot.z,
         t.scale,
         ppm_text(t.scale)
+    )
+}
+
+/// `- {authors}, "{title}", {venue}, {year}. {link}`
+pub(crate) fn citation_line(c: &Citation) -> String {
+    format!(
+        "- {}, \"{}\", {}, {}. {}",
+        c.authors, c.title, c.venue, c.year, c.link
+    )
+}
+
+fn source_section(out: &mut String, source: &ExportSource) {
+    let _ = writeln!(
+        out,
+        "### {}\n\n- Octree: `{}`",
+        source.name,
+        plain_path(&source.octree_path)
     );
+    out.push_str(&file_lines(
+        &source.octree.metadata().sources,
+        &source.identity,
+    ));
+    let _ = writeln!(out, "- Transform: {}\n", transform_text(&source.transform));
 }
 
 /// The Markdown processing report for `sources`: the files read, their
@@ -236,11 +257,7 @@ pub fn report(
         for info in cited {
             let _ = writeln!(out, "\n### {}\n", info.name);
             for c in info.citations {
-                let _ = writeln!(
-                    out,
-                    "- {}, \"{}\", {}, {}. {}",
-                    c.authors, c.title, c.venue, c.year, c.link
-                );
+                let _ = writeln!(out, "{}", citation_line(c));
             }
         }
     }
