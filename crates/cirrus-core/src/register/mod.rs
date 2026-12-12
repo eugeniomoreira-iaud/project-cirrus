@@ -15,10 +15,13 @@ pub use align::{
     SamplingRow, Setup, Stop, Which,
 };
 pub use pairs::{solve_pairs, Pair, PairOptions, PairSolve};
-pub use quality::{Histogram, Quality};
+pub use quality::{Direction, Histogram, Quality, ScaleReport};
 pub use sample::{load, CloudInput, CloudPoints, Event, Region};
 
 pub type Vec3 = [f64; 3];
+
+/// The generator of the bootstrap, whose seed `Params::seed` the record keeps.
+pub const PRNG: &str = "splitmix64";
 
 /// `p ↦ scale · R(rotation) · p + translation`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

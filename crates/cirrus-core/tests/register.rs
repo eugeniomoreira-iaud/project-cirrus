@@ -7,8 +7,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cirrus_core::register::{
-    load, refine, refine_points, solve_pairs, CloudInput, CloudPoints, Event, Pair, PairOptions,
-    PairSolve, Params, Refinement, Region, ResidualField, Setup, Similarity, Stop, Vec3, Which,
+    load, refine, refine_points, solve_pairs, CloudInput, CloudPoints, Direction, Event, Pair,
+    PairOptions, PairSolve, Params, Refinement, Region, ResidualField, Setup, Similarity, Stop,
+    Vec3, Which,
 };
 use cirrus_core::{Aabb, CancelToken, Error, NodeData, Octree};
 use common::{synth, Rng};
@@ -193,7 +194,7 @@ fn inverse(t: &Similarity) -> Similarity {
     let back = Similarity {
         rotation,
         translation: [0.0; 3],
-        scale: 1.0,
+        scale: 1.0 / t.scale,
     };
     Similarity {
         translation: back.apply(t.translation).map(|c| -c),
@@ -706,8 +707,14 @@ fn guard_rejects_a_drifting_corridor() {
         refined.pair_rmse,
         refinement.pair_slack
     );
-    assert_eq!(refinement.warnings.len(), 1);
-    let warning = &refinement.warnings[0];
+    // The thin corridor also rolls freely about its axis (weak about X).
+    let refusals: Vec<_> = refinement
+        .warnings
+        .iter()
+        .filter(|w| w.starts_with("Refine "))
+        .collect();
+    assert_eq!(refusals.len(), 1, "{:?}", refinement.warnings);
+    let warning = refusals[0];
     assert!(
         warning.starts_with(
             "Refine moved the pairs beyond their pick precision (pair RMSE 0.0 mm to "
@@ -852,4 +859,243 @@ fn never_worse_over_200_cases() {
         better += usize::from(refined.score < pairs.score);
     }
     assert!(better >= 190, "refined beat the pairs in {better} of 200");
+}
+
+#[test]
+fn bootstrap_sigma_is_small_and_seeded() {
+    let sigma = &reference().0.sigma;
+    for (i, s) in sigma[..6].iter().enumerate() {
+        let s = s.unwrap_or_else(|| panic!("{sigma:?}"));
+        let limit = if i < 3 { 0.01 } else { 1e-3 };
+        assert!(
+            s.is_finite() && s > 0.0 && s < limit,
+            "{i}: {s} of {sigma:?}"
+        );
+    }
+    assert_eq!(sigma[6], None, "scale is not estimated");
+
+    let run = |seed| {
+        let params = Params {
+            seed,
+            ..Params::default()
+        };
+        run_scene(scene(), &scene().setup(params)).0.sigma
+    };
+    let a = run(0x5EED);
+    assert_eq!((a[0], a[1]), (None, None), "keep vertical");
+    assert!(a[2..6].iter().all(Option::is_some), "{a:?}");
+    assert_eq!(a, run(0x5EED));
+    assert_ne!(a, run(0x5EEE));
+}
+
+/// A 30 m wall (normal Y) and a floor (normal Z), both long along X, and the
+/// same lattice 1 cm off in Y and Z for the moving cloud.
+fn wall_and_floor() -> (CloudPoints, CloudPoints, Setup) {
+    let steps = |len: f64| -> Vec<f64> {
+        (0..(len / 0.05) as usize)
+            .map(|i| (i as f64 + 0.37) * 0.05)
+            .collect()
+    };
+    let mut target = Vec::new();
+    for x in steps(30.0) {
+        for s in steps(3.0) {
+            target.extend([[x, 0.0, s], [x, s, 0.0]]);
+        }
+    }
+    let by = [0.013, 0.01, 0.007];
+    let moving = target
+        .iter()
+        .map(|p| std::array::from_fn(|k| p[k] + by[k]))
+        .collect();
+    let pairs: Vec<Pair> = [
+        [1.0, 0.0, 0.0],
+        [29.0, 0.0, 0.0],
+        [1.0, 0.0, 2.0],
+        [1.0, 2.0, 0.0],
+    ]
+    .map(|p| Pair {
+        moving: std::array::from_fn(|k| p[k] + by[k]),
+        target: p,
+        sigma_moving: 0.002,
+        sigma_target: 0.002,
+    })
+    .to_vec();
+    let setup = Setup {
+        region: Default::default(),
+        start: solve_of(Similarity::IDENTITY, &pairs),
+        pairs,
+        params: Params {
+            anchor_weight: 0.0,
+            ..params()
+        },
+    };
+    (synth::cloud(moving, 0.1), synth::cloud(target, 0.1), setup)
+}
+
+#[test]
+fn wall_and_floor_warn_along_x() {
+    let (moving, target, setup) = wall_and_floor();
+    let (refinement, _) = refine_points(&moving, &target, &setup, &cancel(), &|_| {}).unwrap();
+    assert_eq!(refinement.weak, Some(Direction::AlongX), "{refinement:#?}");
+    assert!(refinement.condition > 1e3, "{}", refinement.condition);
+    let text = "Weakly constrained along X (long flat wall). Add a region with another wall or a pair along X.";
+    assert!(
+        refinement.warnings.iter().any(|w| w == text),
+        "{:?}",
+        refinement.warnings
+    );
+
+    let building = reference().0.clone();
+    assert_eq!(building.weak, None);
+    assert!(building.condition < 1e3, "{}", building.condition);
+}
+
+/// The building seen by two terrestrial scans, the target of the drone cases.
+fn drone_target() -> &'static [Vec3] {
+    static TARGET: OnceLock<Vec<Vec3>> = OnceLock::new();
+    TARGET.get_or_init(|| {
+        let mut points = synth::building_tls(60_000, [-8.0, -6.0, 1.5], 0.002, 1);
+        points.extend(synth::building_tls(60_000, [28.0, 18.0, 1.5], 0.002, 2));
+        points
+    })
+}
+
+/// The drone cases: a few levels of coarse samples (the drone cloud is 0.5 m
+/// apart), with a threshold under the half-metre they sit at, so a point finds
+/// its own plane and not a parallel one.
+fn drone_params() -> Params {
+    Params {
+        estimate_scale: true,
+        levels: 2,
+        max_start: 0.3,
+        ..Params::default()
+    }
+}
+
+/// A drone scan (20 mm noise, noise seed `seed`) the target sees `truth_scale`
+/// times larger, started at `pair_scale` and a few centimetres and a fraction
+/// of a degree off, with exact pairs at the building corners.
+fn run_drone(truth_scale: f64, pair_scale: f64, seed: u64) -> Refinement {
+    let truth = Similarity {
+        rotation: quat([0.0, 0.0, 1.0], 0.05),
+        translation: [0.4, -0.3, 0.1],
+        scale: truth_scale,
+    };
+    let back = inverse(&truth);
+    let moving: Vec<Vec3> = synth::building_drone(4_000, 0.02, seed)
+        .into_iter()
+        .map(|p| back.apply(p))
+        .collect();
+    let pairs: Vec<Pair> = [
+        [0.0, 0.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [0.0, 12.0, 0.0],
+        [0.0, 0.0, 6.0],
+    ]
+    .map(|corner| Pair {
+        moving: back.apply(corner),
+        target: corner,
+        sigma_moving: 0.002,
+        sigma_target: 0.002,
+    })
+    .to_vec();
+    let centre = [10.0, 6.0, 3.0];
+    let off = shift(centre.map(|c| -c))
+        .then(&Similarity {
+            rotation: quat([0.0, 0.0, 1.0], 0.5_f64.to_radians()),
+            translation: [0.02, -0.03, 0.0],
+            scale: pair_scale / truth_scale,
+        })
+        .then(&shift(centre));
+    let setup = Setup {
+        region: Default::default(),
+        start: solve_of(truth.then(&off), &pairs),
+        pairs,
+        params: drone_params(),
+    };
+    let (moving, target) = (
+        synth::cloud(moving, 0.5),
+        synth::cloud(drone_target().to_vec(), 0.1),
+    );
+    refine_points(&moving, &target, &setup, &cancel(), &|_| {})
+        .unwrap()
+        .0
+}
+
+#[test]
+fn drone_scale_is_recovered() {
+    let refinement = run_drone(1.01, 1.01 * 1.003, 3);
+    let scale = refinement.scale.as_ref().expect("scale is estimated");
+    assert!((scale.pair_scale - 1.01 * 1.003).abs() < 1e-12, "{scale:?}");
+    assert!(
+        (scale.estimate - 1.01).abs() <= 2.0 * scale.sigma,
+        "{scale:?}"
+    );
+    assert!(scale.significant, "{scale:?}");
+    assert!(!scale.bound_hit, "{scale:?}");
+    assert!(
+        !refinement
+            .warnings
+            .iter()
+            .any(|w| w.contains("not significant")),
+        "{:?}",
+        refinement.warnings
+    );
+    assert_eq!(refinement.refined.scale, scale.estimate);
+    assert_eq!(refinement.sigma[6], Some(scale.sigma));
+}
+
+#[test]
+fn scale_bound_clamps_and_warns() {
+    let refinement = run_drone(1.05, 1.0, 3);
+    let scale = refinement.scale.as_ref().expect("scale is estimated");
+    assert!((scale.estimate - 1.02).abs() < 1e-12, "{scale:?}");
+    assert!(scale.bound_hit, "{scale:?}");
+    let text = "Scale hit its ±2 % bound. The estimate is not trustworthy; check the pairs or widen the bound.";
+    assert!(
+        refinement.warnings.iter().any(|w| w == text),
+        "{:?}",
+        refinement.warnings
+    );
+}
+
+#[test]
+fn insignificant_scale_keeps_the_pair_scale() {
+    let refinement = run_drone(1.0, 1.0, 3);
+    let scale = refinement.scale.as_ref().expect("scale is estimated");
+    assert_eq!(refinement.refined.scale, 1.0);
+    assert!(!scale.significant, "{scale:?}");
+    let start = "Scale not significant: kept the pair scale 1.0000000 (with scale";
+    assert!(
+        refinement.warnings.iter().any(|w| w.starts_with(start)),
+        "{:?}",
+        refinement.warnings
+    );
+    assert_eq!(
+        refinement.sigma[6], None,
+        "the fixed run reports no scale sigma"
+    );
+}
+
+/// Twenty noise draws of the drone: the reported scale sigma is the spread of
+/// the estimates, to a factor 2.
+#[test]
+#[ignore]
+fn scale_sigma_is_calibrated() {
+    let (mut estimates, mut sigmas) = (Vec::new(), Vec::new());
+    for seed in 1..=20 {
+        let scale = run_drone(1.01, 1.01 * 1.003, seed)
+            .scale
+            .expect("scale is estimated");
+        estimates.push(scale.estimate);
+        sigmas.push(scale.sigma);
+    }
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let centre = mean(&estimates);
+    let spread = (estimates.iter().map(|e| (e - centre).powi(2)).sum::<f64>() / 20.0).sqrt();
+    let reported = mean(&sigmas);
+    assert!(
+        reported > spread / 2.0 && reported < spread * 2.0,
+        "reported {reported}, spread {spread}"
+    );
 }

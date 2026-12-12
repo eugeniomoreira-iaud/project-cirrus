@@ -5,6 +5,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::align::ResidualField;
+use super::linalg::sym_eigen;
 use super::pairs::{pair_errors, rms, Pair};
 use super::{Similarity, Vec3};
 
@@ -39,6 +40,108 @@ pub struct Quality {
     pub pair_rmse: f64,
     pub pair_errors: Vec<f64>,
     pub histogram: Histogram,
+}
+
+/// A world direction the geometry holds weakly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Direction {
+    AlongX,
+    AlongY,
+    AlongZ,
+    AboutX,
+    AboutY,
+    AboutZ,
+}
+
+impl Direction {
+    /// Of the unknowns `[ωx, ωy, ωz, τx, τy, τz]`.
+    fn of_unknown(i: usize) -> Direction {
+        [
+            Direction::AboutX,
+            Direction::AboutY,
+            Direction::AboutZ,
+            Direction::AlongX,
+            Direction::AlongY,
+            Direction::AlongZ,
+        ][i]
+    }
+
+    pub fn warning(self) -> String {
+        let (axis, along) = match self {
+            Direction::AlongX => ('X', true),
+            Direction::AlongY => ('Y', true),
+            Direction::AlongZ => ('Z', true),
+            Direction::AboutX => ('X', false),
+            Direction::AboutY => ('Y', false),
+            Direction::AboutZ => ('Z', false),
+        };
+        if along {
+            format!("Weakly constrained along {axis} (long flat wall). Add a region with another wall or a pair along {axis}.")
+        } else {
+            format!("Weakly constrained in rotation about {axis}. Add a region with another wall or a pair far from the others.")
+        }
+    }
+}
+
+/// The scale estimate against the pair scale, from the run that estimated it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScaleReport {
+    pub pair_scale: f64,
+    /// Scale of the scaled run, whether or not it was offered.
+    pub estimate: f64,
+    /// `s · σ_log s`, from the bootstrap of the scaled run.
+    pub sigma: f64,
+    /// Relative: `|estimate / pair_scale − 1| ≤ bound`.
+    pub bound: f64,
+    /// The last step was cut at the bound.
+    pub bound_hit: bool,
+    /// `|estimate − pair_scale| > 2σ`.
+    pub significant: bool,
+    /// `S` of the scaled and of the fixed-scale run.
+    pub score_scaled: f64,
+    pub score_fixed: f64,
+}
+
+/// What the bootstrap and the degeneracy test say about the final estimate.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Uncertainty {
+    pub sigma: [Option<f64>; 7],
+    pub condition: f64,
+    pub weak: Option<Direction>,
+}
+
+/// Condition number of the `free` rotation-translation block of the surface
+/// normal matrix `a` (7x7, row-major), rotations per `radius` so every
+/// unknown is in metres, and the weakest direction when it is above `limit`.
+pub(super) fn degeneracy(
+    a: &[f64; 49],
+    free: &[usize],
+    radius: f64,
+    limit: f64,
+) -> (f64, Option<Direction>) {
+    let n = free.len();
+    let unit = |i: usize| if i < 3 { radius } else { 1.0 };
+    let mut block = vec![0.0; n * n];
+    for (r, &i) in free.iter().enumerate() {
+        for (c, &j) in free.iter().enumerate() {
+            block[r * n + c] = a[i * 7 + j] / (unit(i) * unit(j));
+        }
+    }
+    let (values, vectors) = sym_eigen(&block, n);
+    let high = values[n - 1];
+    let condition = high / values[0].max(1e-12 * high);
+    let weak = (condition > limit).then(|| {
+        let weakest = &vectors[..n];
+        let k = (0..n).fold(0, |k, c| {
+            if weakest[c].abs() > weakest[k].abs() {
+                c
+            } else {
+                k
+            }
+        });
+        Direction::of_unknown(free[k])
+    });
+    (condition, weak)
 }
 
 /// `residuals` binned over `±half_width`, with the percentiles of `|r|`.
@@ -86,6 +189,7 @@ pub(crate) fn quality(
     // on the thread count.
     let probes: Vec<Option<(f64, f64)>> = e
         .par_iter()
+        .with_min_len(64)
         .map(|&p| field.probe(transform.apply(p)))
         .collect();
     let mut residuals = Vec::new();
@@ -177,6 +281,33 @@ mod tests {
 
     fn quality_of_nothing(field: &ResidualField) -> Quality {
         quality(field, &[], &Similarity::IDENTITY, 0.05, &[])
+    }
+
+    #[test]
+    fn degeneracy_names_the_weakest_direction() {
+        let mut a = [0.0; 49];
+        for (i, d) in [4.0, 9.0, 16.0, 0.001, 1.0, 1.0].into_iter().enumerate() {
+            a[i * 7 + i] = d;
+        }
+        // Rotation columns are per radius 2: the first three become 1, 2.25, 4.
+        let (condition, weak) = degeneracy(&a, &[0, 1, 2, 3, 4, 5], 2.0, 1e3);
+        assert!((condition - 4.0 / 0.001).abs() < 1e-6, "{condition}");
+        assert_eq!(weak, Some(Direction::AlongX));
+        assert_eq!(degeneracy(&a, &[0, 1, 2, 4, 5], 2.0, 1e3).1, None);
+        let (condition, weak) = degeneracy(&a, &[0, 1, 2, 3], 2.0, 1e3);
+        assert!(condition > 1e3 && weak == Some(Direction::AlongX));
+
+        a[3 * 7 + 3] = 1.0;
+        a[0] = 0.0;
+        let (condition, weak) = degeneracy(&a, &[0, 1, 2, 3, 4, 5], 2.0, 1e3);
+        assert_eq!(
+            (condition, weak),
+            (4.0 / (1e-12 * 4.0), Some(Direction::AboutX))
+        );
+        assert_eq!(
+            Direction::AboutZ.warning(),
+            "Weakly constrained in rotation about Z. Add a region with another wall or a pair far from the others."
+        );
     }
 
     #[test]

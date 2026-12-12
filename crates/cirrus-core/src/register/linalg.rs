@@ -4,6 +4,19 @@
 
 use super::Vec3;
 
+/// SplitMix64, the bootstrap's generator (`register::PRNG`).
+pub(crate) struct SplitMix64(pub(crate) u64);
+
+impl SplitMix64 {
+    pub(crate) fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
 /// Eigen-decomposition of the symmetric `n x n` row-major `a` by cyclic Jacobi.
 /// Eigenvalues ascend; eigenvector `k` is `vectors[k * n..(k + 1) * n]`.
 pub(crate) fn sym_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
@@ -209,6 +222,20 @@ mod tests {
                 assert!((rebuilt - a[i * 7 + j]).abs() < 1e-10);
             }
         }
+    }
+
+    #[test]
+    fn splitmix64_matches_reference() {
+        let mut rng = SplitMix64(0);
+        let got = [rng.next_u64(), rng.next_u64(), rng.next_u64()];
+        assert_eq!(
+            got,
+            [
+                0xE220_A839_7B1D_CDAF,
+                0x6E78_9E6A_A1B9_65F4,
+                0x06C4_5D18_8009_454F
+            ]
+        );
     }
 
     #[test]

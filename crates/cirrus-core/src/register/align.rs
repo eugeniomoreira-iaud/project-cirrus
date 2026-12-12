@@ -1,6 +1,7 @@
 //! The fine alignment: normals on voxel samples, then a coarse-to-fine robust
 //! point-to-plane Gauss-Newton loop anchored on the picked pairs.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -8,10 +9,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::linalg::{
-    cholesky_solve, invert_similarity, mat_vec, quat_matrix, sym_eigen, transform_point,
+    cholesky_solve, invert_similarity, mat_vec, quat_matrix, sym_eigen, transform_point, SplitMix64,
 };
 use super::pairs::{precision, Pair, PairSolve};
-use super::quality::{quality, Quality};
+use super::quality::{degeneracy, quality, Direction, Quality, ScaleReport, Uncertainty};
 use super::sample::{
     box_through, check_region, load, local_box, sample_level, CloudInput, CloudPoints, Event,
     Region,
@@ -204,6 +205,17 @@ pub struct Refinement {
     pub levels: Vec<LevelRun>,
     pub log: Vec<IterationRow>,
     pub sampling: Vec<SamplingRow>,
+    /// Standard deviation of the final estimate over the spatial block
+    /// bootstrap: rx, ry, rz in degrees, tx, ty, tz in metres, scale. `None`
+    /// for a parameter held fixed, or with too little overlap.
+    pub sigma: [Option<f64>; 7],
+    /// Of the surface-only rotation-translation normal matrix, rotations per
+    /// region radius; 0 with too little overlap.
+    pub condition: f64,
+    /// The weakest direction when `condition` is above the limit.
+    pub weak: Option<Direction>,
+    /// With `estimate_scale`, once the finest level ran.
+    pub scale: Option<ScaleReport>,
     pub warnings: Vec<String>,
     /// Seconds per named phase.
     pub timings: Vec<(String, f64)>,
@@ -337,6 +349,9 @@ fn normals(points: &[Vec3], radius: f64, planarity: f64) -> Vec<Option<Normal>> 
     let grid = build_grid(points, radius);
     points
         .par_iter()
+        // Leaves of 64: split down to single points, a debug build needs
+        // 0.7 MB of stack on a rayon worker, and tests share the pool.
+        .with_min_len(64)
         .map(|&p| {
             // The point itself is in its own neighbourhood.
             let near: Vec<Vec3> = around(&grid, radius, p)
@@ -439,24 +454,41 @@ fn target_level(
     (planes, info)
 }
 
-/// Partial normal equations of a chunk of moving samples, over the unknowns
-/// `[ωx, ωy, ωz, τx, τy, τz]`.
+/// Normal equations over the unknowns `[ωx, ωy, ωz, τx, τy, τz, log s]`.
+type Equations = ([f64; 49], [f64; 7]);
+
+const EMPTY: Equations = ([0.0; 49], [0.0; 7]);
+
+/// `(a, b) += part`.
+fn add_to(a: &mut [f64; 49], b: &mut [f64; 7], part: &Equations) {
+    for (t, x) in a.iter_mut().zip(&part.0) {
+        *t += x;
+    }
+    for (t, x) in b.iter_mut().zip(&part.1) {
+        *t += x;
+    }
+}
+
+/// Partial normal equations of a chunk of moving samples.
 struct Sums {
-    a: [f64; 36],
-    b: [f64; 6],
+    a: [f64; 49],
+    b: [f64; 7],
     weight: f64,
     squares: f64,
     residuals: Vec<f64>,
+    /// Per block of a world grid, when asked for, in key order.
+    blocks: BTreeMap<[i64; 3], Equations>,
 }
 
 impl Default for Sums {
     fn default() -> Self {
         Sums {
-            a: [0.0; 36],
-            b: [0.0; 6],
+            a: [0.0; 49],
+            b: [0.0; 7],
             weight: 0.0,
             squares: 0.0,
             residuals: Vec::new(),
+            blocks: BTreeMap::new(),
         }
     }
 }
@@ -473,8 +505,9 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// Sums over the moving samples carried by `delta`, threshold `d`.
-    fn sums(&self, delta: &Similarity, d: f64) -> Sums {
+    /// Sums over the moving samples carried by `delta`, threshold `d`; with
+    /// `blocks`, also per block of a world grid of that cell.
+    fn sums(&self, delta: &Similarity, d: f64, blocks: Option<f64>) -> Sums {
         let rot = quat_matrix(delta.rotation);
         let chunks: Vec<Sums> = self
             .moving
@@ -496,9 +529,22 @@ impl Pass<'_> {
                     }
                     let r = dot(nq, sub(x, self.planes.points[j]));
                     let w = (1.0 - (r / d).powi(2)).powi(2);
-                    let rotation = cross(sub(x, self.centre), nq);
-                    let row = [rotation[0], rotation[1], rotation[2], nq[0], nq[1], nq[2]];
+                    let y = sub(x, self.centre);
+                    let rotation = cross(y, nq);
+                    let row = [
+                        rotation[0],
+                        rotation[1],
+                        rotation[2],
+                        nq[0],
+                        nq[1],
+                        nq[2],
+                        dot(nq, y),
+                    ];
                     add_row(&mut s.a, &mut s.b, &row, r, w);
+                    if let Some(cell) = blocks {
+                        let (a, b) = s.blocks.entry(key(x, cell)).or_insert(EMPTY);
+                        add_row(a, b, &row, r, w);
+                    }
                     s.weight += w;
                     s.squares += r * r;
                     s.residuals.push(r);
@@ -508,25 +554,24 @@ impl Pass<'_> {
             .collect();
         let mut total = Sums::default();
         for s in chunks {
-            for (t, x) in total.a.iter_mut().zip(s.a) {
-                *t += x;
-            }
-            for (t, x) in total.b.iter_mut().zip(s.b) {
-                *t += x;
-            }
+            add_to(&mut total.a, &mut total.b, &(s.a, s.b));
             total.weight += s.weight;
             total.squares += s.squares;
             total.residuals.extend(s.residuals);
+            for (k, block) in s.blocks {
+                let (a, b) = total.blocks.entry(k).or_insert(EMPTY);
+                add_to(a, b, &block);
+            }
         }
         total
     }
 }
 
 /// `A += w·rowᵀrow`, `b += w·r·row`.
-fn add_row(a: &mut [f64; 36], b: &mut [f64; 6], row: &[f64; 6], r: f64, w: f64) {
-    for i in 0..6 {
-        for j in 0..6 {
-            a[i * 6 + j] += w * row[i] * row[j];
+fn add_row(a: &mut [f64; 49], b: &mut [f64; 7], row: &[f64; 7], r: f64, w: f64) {
+    for i in 0..7 {
+        for j in 0..7 {
+            a[i * 7 + j] += w * row[i] * row[j];
         }
         b[i] += w * r * row[i];
     }
@@ -549,36 +594,60 @@ fn add_anchors(
             let mut e = [0.0; 3];
             e[axis] = 1.0;
             let rotation = cross(y, e);
-            let row = [rotation[0], rotation[1], rotation[2], e[0], e[1], e[2]];
+            let row = [
+                rotation[0],
+                rotation[1],
+                rotation[2],
+                e[0],
+                e[1],
+                e[2],
+                y[axis],
+            ];
             add_row(&mut sums.a, &mut sums.b, &row, x[axis] - target[axis], w);
         }
     }
 }
 
-/// Solves `A δ = −b` over the free unknowns, the rest zero.
-fn solve_step(sums: &Sums, keep_vertical: bool) -> Result<[f64; 6]> {
-    let free: &[usize] = if keep_vertical {
-        &[2, 3, 4, 5]
+/// The unknowns a step solves for: two rotations less with the vertical
+/// kept, the log scale on top when it is estimated.
+fn free_unknowns(keep_vertical: bool, scale: bool) -> Vec<usize> {
+    let mut free = if keep_vertical {
+        vec![2, 3, 4, 5]
     } else {
-        &[0, 1, 2, 3, 4, 5]
+        vec![0, 1, 2, 3, 4, 5]
     };
+    if scale {
+        free.push(6);
+    }
+    free
+}
+
+/// Solves `A δ = −b` over the free unknowns, the rest zero. `scale` is
+/// `None` to solve for the log scale, or the value it is held at.
+fn solve_step(sums: &Sums, keep_vertical: bool, scale: Option<f64>) -> Result<[f64; 7]> {
+    let free = free_unknowns(keep_vertical, scale.is_none());
     let n = free.len();
     let mut a = vec![0.0; n * n];
     for (i, &fi) in free.iter().enumerate() {
         for (j, &fj) in free.iter().enumerate() {
-            a[i * n + j] = sums.a[fi * 6 + fj];
+            a[i * n + j] = sums.a[fi * 7 + fj];
         }
     }
     // ponytail: a ridge keeps a flat geometry solvable (zero step along the
-    // unconstrained direction); the Task 5 degeneracy report names it.
+    // unconstrained direction); the degeneracy report names it.
     let ridge = 1e-9 * (0..n).map(|i| a[i * n + i]).sum::<f64>() / n as f64;
     for i in 0..n {
         a[i * n + i] += ridge;
     }
-    let rhs: Vec<f64> = free.iter().map(|&i| -sums.b[i]).collect();
+    let held = scale.unwrap_or(0.0);
+    let rhs: Vec<f64> = free
+        .iter()
+        .map(|&i| -sums.b[i] - sums.a[i * 7 + 6] * held)
+        .collect();
     let solved = cholesky_solve(&a, &rhs, n)
         .ok_or_else(|| Error::Invalid("The alignment step could not be solved.".to_string()))?;
-    let mut delta = [0.0; 6];
+    let mut delta = [0.0; 7];
+    delta[6] = held;
     for (&i, x) in free.iter().zip(solved) {
         delta[i] = x;
     }
@@ -599,12 +668,266 @@ fn rotation_from(omega: Vec3) -> [f64; 4] {
     ]
 }
 
+fn check(cancel: &CancelToken) -> Result<()> {
+    if cancel.load(Ordering::Acquire) {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// What the runs of a level share besides the level itself.
+struct Env<'a> {
+    params: &'a Params,
+    cos: f64,
+    /// The scale the pairs gave; the scale bound is about it.
+    pair_scale: f64,
+    cancel: &'a CancelToken,
+    on_event: &'a (dyn Fn(Event) + Sync),
+}
+
+/// One level's moving samples and normals, the planes to align them to and
+/// the anchors, at the estimate the level starts from.
+struct Level<'a> {
+    k: u32,
+    h: f64,
+    samples: Vec<Vec3>,
+    normals: Vec<Option<Normal>>,
+    planes: &'a Planes,
+    /// The solve centre: the target samples' centroid.
+    centre: Vec3,
+    /// Pair picks as `(moving at the level start, target, share)`.
+    anchors: Vec<(Vec3, Vec3, f64)>,
+    need: u64,
+    start: Similarity,
+}
+
+/// One run of a level's iterations from its start.
+struct Run {
+    /// The steps taken, applied to the samples.
+    delta: Similarity,
+    estimate: Similarity,
+    /// The threshold after the last shrink, for the next level.
+    d: f64,
+    /// The threshold of the last correspondence search.
+    d_used: f64,
+    stop: Stop,
+    iterations: u32,
+    scaled: bool,
+    /// The last step was cut at the scale bound.
+    bound_hit: bool,
+}
+
+impl Run {
+    fn level_run(&self, level: u32) -> LevelRun {
+        LevelRun {
+            level,
+            scale_estimated: self.scaled,
+            stop: self.stop,
+            iterations: self.iterations,
+        }
+    }
+}
+
+impl Level<'_> {
+    /// Gauss-Newton steps from threshold `d` until converged, at the iteration
+    /// limit, or short of overlap; with `scaled` the log scale is a free
+    /// unknown, kept within the bound around the pair scale.
+    fn run(&self, env: &Env, scaled: bool, mut d: f64, log: &mut Vec<IterationRow>) -> Result<Run> {
+        let params = env.params;
+        let floor = threshold_floor(self.h, d);
+        let (low, high) = (
+            env.pair_scale * (1.0 - params.scale_bound),
+            env.pair_scale * (1.0 + params.scale_bound),
+        );
+        let mut cell = d;
+        let mut grid = build_grid(&self.planes.points, cell);
+        let mut delta = Similarity::IDENTITY;
+        let mut estimate = self.start;
+        let (mut stop, mut iterations, mut d_used, mut bound_hit) = (Stop::Limit, 0, d, false);
+        for iteration in 0..params.iterations {
+            check(env.cancel)?;
+            if d < cell / 2.0 {
+                cell = d;
+                grid = build_grid(&self.planes.points, cell);
+            }
+            d_used = d;
+            let pass = Pass {
+                moving: &self.samples,
+                normals: &self.normals,
+                planes: self.planes,
+                grid: &grid,
+                cell,
+                centre: self.centre,
+                cos: env.cos,
+            };
+            let mut sums = pass.sums(&delta, d, None);
+            let count = sums.residuals.len() as u64;
+            if count < self.need {
+                stop = Stop::TooLittleOverlap;
+                break;
+            }
+            let rmse = (sums.squares / count as f64).sqrt();
+            add_anchors(
+                &mut sums,
+                &self.anchors,
+                &delta,
+                self.centre,
+                params.anchor_weight,
+            );
+            let held = if scaled { None } else { Some(0.0) };
+            let mut step = solve_step(&sums, params.keep_vertical, held)?;
+            if scaled {
+                let now = self.start.scale * delta.scale;
+                let wanted = now * step[6].exp();
+                bound_hit = wanted < low || wanted > high;
+                if bound_hit {
+                    // Solve again with the scale held at the bound.
+                    let held = (wanted.clamp(low, high) / now).ln();
+                    step = solve_step(&sums, params.keep_vertical, Some(held))?;
+                }
+            }
+            let (omega, tau) = ([step[0], step[1], step[2]], [step[3], step[4], step[5]]);
+            let grow = step[6].exp();
+            let rotation = rotation_from(omega);
+            let carried = mat_vec(&quat_matrix(rotation), self.centre).map(|x| grow * x);
+            delta = delta.then(&Similarity {
+                rotation,
+                translation: std::array::from_fn(|a| self.centre[a] + tau[a] - carried[a]),
+                scale: grow,
+            });
+            estimate = self.start.then(&delta);
+            let (rotation_step_deg, translation_step) = (norm(omega).to_degrees(), norm(tau));
+            let row = IterationRow {
+                level: self.k,
+                iteration,
+                scale_estimated: scaled,
+                h: self.h,
+                threshold: d,
+                correspondences: count,
+                moving_samples: self.samples.len() as u64,
+                rmse,
+                overlap: count as f64 / self.samples.len() as f64,
+                rotation_step_deg,
+                translation_step,
+                scale: estimate.scale,
+            };
+            log.push(row);
+            d = floor.max(d.min(3.0 * 1.4826 * mad(&mut sums.residuals)));
+            (env.on_event)(Event::Iteration(row, estimate));
+            check(env.cancel)?;
+            iterations += 1;
+            if rotation_step_deg < params.converged_rotation_deg
+                && translation_step < params.converged_translation * self.h
+                && step[6].abs() < params.converged_scale
+            {
+                stop = Stop::Converged;
+                break;
+            }
+        }
+        Ok(Run {
+            delta,
+            estimate,
+            d,
+            d_used,
+            stop,
+            iterations,
+            scaled,
+            bound_hit,
+        })
+    }
+
+    /// The bootstrap σ and the degeneracy of `run`, from the correspondences
+    /// at its final estimate and threshold; none with too little overlap.
+    /// `diagonal` is that of the evaluation set's box.
+    fn uncertainty(&self, env: &Env, run: &Run, diagonal: f64) -> Result<Uncertainty> {
+        check(env.cancel)?;
+        let params = env.params;
+        let block = diagonal / f64::from(params.bootstrap_cells);
+        if !(block > 0.0 && block.is_finite()) {
+            return Ok(Uncertainty::default());
+        }
+        let grid = build_grid(&self.planes.points, run.d_used);
+        let pass = Pass {
+            moving: &self.samples,
+            normals: &self.normals,
+            planes: self.planes,
+            grid: &grid,
+            cell: run.d_used,
+            centre: self.centre,
+            cos: env.cos,
+        };
+        let sums = pass.sums(&run.delta, run.d_used, Some(block));
+        if (sums.residuals.len() as u64) < self.need {
+            return Ok(Uncertainty::default());
+        }
+        let (condition, weak) = degeneracy(
+            &sums.a,
+            &free_unknowns(params.keep_vertical, false),
+            diagonal / 2.0,
+            params.condition_limit,
+        );
+
+        // The anchors weigh what they weighed in the last step, whatever blocks a draw holds.
+        let mut anchors = Sums {
+            weight: sums.weight,
+            ..Sums::default()
+        };
+        add_anchors(
+            &mut anchors,
+            &self.anchors,
+            &run.delta,
+            self.centre,
+            params.anchor_weight,
+        );
+        let blocks: Vec<&Equations> = sums.blocks.values().collect();
+        let held = if run.scaled { None } else { Some(0.0) };
+        let mut rng = SplitMix64(params.seed);
+        let steps: Vec<[f64; 7]> = (0..params.bootstrap_draws)
+            .filter_map(|_| {
+                let mut draw = Sums {
+                    a: anchors.a,
+                    b: anchors.b,
+                    ..Sums::default()
+                };
+                for _ in &blocks {
+                    let pick = blocks[(rng.next_u64() % blocks.len() as u64) as usize];
+                    add_to(&mut draw.a, &mut draw.b, pick);
+                }
+                solve_step(&draw, params.keep_vertical, held).ok()
+            })
+            .collect();
+        let mut sigma = [None; 7];
+        if blocks.len() > 1 && steps.len() > 1 {
+            let n = steps.len() as f64;
+            for i in free_unknowns(params.keep_vertical, run.scaled) {
+                let mean = steps.iter().map(|s| s[i]).sum::<f64>() / n;
+                let spread = (steps.iter().map(|s| (s[i] - mean).powi(2)).sum::<f64>() / n).sqrt();
+                sigma[i] = Some(match i {
+                    0..=2 => spread.to_degrees(),
+                    6 => spread * run.estimate.scale,
+                    _ => spread,
+                });
+            }
+        }
+        Ok(Uncertainty {
+            sigma,
+            condition,
+            weak,
+        })
+    }
+}
+
 /// Refines `setup.start` against `target` on points already loaded.
 ///
 /// Per level, both clouds are voxel-sampled (the moving one under the current
 /// estimate), the moving samples get normals, and robust point-to-plane
 /// Gauss-Newton steps run until converged or at the iteration limit. Too
-/// little overlap ends the run with the last estimate.
+/// little overlap ends the run with the last estimate. With
+/// `estimate_scale` the finest level runs twice from the same start, scaled
+/// and at the pair scale, and keeps the scaled run only if its scale is
+/// significant and fits no worse. The bootstrap and the degeneracy test run
+/// at the end of the last run's level.
 pub fn refine_points(
     moving: &CloudPoints,
     target: &CloudPoints,
@@ -625,24 +948,23 @@ pub fn refine_points(
             "The pair result does not match the pairs.".to_string(),
         ));
     }
-    let check = || {
-        if cancel.load(Ordering::Acquire) {
-            Err(Error::Cancelled)
-        } else {
-            Ok(())
-        }
-    };
-    check()?;
+    check(cancel)?;
 
     let levels = params.levels;
     let h_final = moving.spacing.max(target.spacing);
     let spacing = |k: u32| h_final * f64::from(1u32 << (levels - 1 - k));
     let d_eval = start_threshold(params.max_start, start.rmse, spacing(0));
-    let cos = params.normal_angle_deg.to_radians().cos();
+    let env = Env {
+        params,
+        cos: params.normal_angle_deg.to_radians().cos(),
+        pair_scale: start.transform.scale,
+        cancel,
+        on_event,
+    };
 
     let (fine_planes, fine_info) = target_level(target, region, h_final, params);
     let field = ResidualField::new(fine_planes, d_eval);
-    check()?;
+    check(cancel)?;
     // E: the finest-level moving samples at the pair result, fixed for the
     // run, in the frame the pairs and both transforms apply to.
     let back = invert_similarity(&start.transform.matrix());
@@ -656,23 +978,39 @@ pub fn refine_points(
     .into_iter()
     .map(|w| transform_point(&back, w))
     .collect();
-    check()?;
+    check(cancel)?;
+    let diagonal = if e.is_empty() {
+        0.0
+    } else {
+        let (low, high) = e
+            .iter()
+            .fold(([f64::MAX; 3], [f64::MIN; 3]), |(lo, hi), p| {
+                (
+                    std::array::from_fn(|k| lo[k].min(p[k])),
+                    std::array::from_fn(|k| hi[k].max(p[k])),
+                )
+            });
+        norm(sub(high, low))
+    };
 
     let inverse_square: Vec<f64> = pairs.iter().map(|p| 1.0 / precision(p).powi(2)).collect();
     let total_inverse: f64 = inverse_square.iter().sum();
+    let mm = |x: f64| format!("{:.1}", x * 1000.0);
 
     let mut estimate = start.transform;
     let (mut d, mut d_used) = (d_eval, d_eval);
     let mut runs = Vec::new();
     let (mut log, mut sampling, mut warnings, mut timings) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut uncertainty = Uncertainty::default();
+    let mut scale = None;
     for k in 0..levels {
-        check()?;
+        check(cancel)?;
         let h = spacing(k);
         let started = Instant::now();
         let samples = sample_level(moving, &estimate, &target.local_to_world, region, h);
         let moving_sampling = started.elapsed().as_secs_f64();
-        check()?;
+        check(cancel)?;
         let owned;
         let (planes, info) = if k + 1 == levels {
             (&field.planes, fine_info)
@@ -683,7 +1021,7 @@ pub fn refine_points(
         let started = Instant::now();
         let moving_normals = normals(&samples, params.normal_radius * h, params.planarity);
         let moving_normals_secs = started.elapsed().as_secs_f64();
-        check()?;
+        check(cancel)?;
         let sampling_row = |cloud, levels_read, read: usize, kept| SamplingRow {
             level: k,
             cloud,
@@ -714,94 +1052,87 @@ pub fn refine_points(
         ));
 
         let started = Instant::now();
-        let level_start = estimate;
+        let level = Level {
+            k,
+            h,
+            need: MIN_CORRESPONDENCES.max((0.01 * samples.len() as f64).ceil() as u64),
+            anchors: pairs
+                .iter()
+                .zip(&inverse_square)
+                .map(|(p, w)| (estimate.apply(p.moving), p.target, w / total_inverse))
+                .collect(),
+            samples,
+            normals: moving_normals,
+            planes,
+            centre: info.centroid,
+            start: estimate,
+        };
         // Carried from the level before, raised to the floor of this one.
         d = d.max(params.max_start.min(2.0 * h));
-        let floor = threshold_floor(h, d);
-        let centre = info.centroid;
-        let anchors: Vec<(Vec3, Vec3, f64)> = pairs
-            .iter()
-            .zip(&inverse_square)
-            .map(|(p, w)| (level_start.apply(p.moving), p.target, w / total_inverse))
-            .collect();
-        let need = MIN_CORRESPONDENCES.max((0.01 * samples.len() as f64).ceil() as u64);
-        let mut cell = d;
-        let mut grid = build_grid(&planes.points, cell);
-        let mut delta = Similarity::IDENTITY;
-        let (mut stop, mut iterations) = (Stop::Limit, 0);
-        for iteration in 0..params.iterations {
-            check()?;
-            if d < cell / 2.0 {
-                cell = d;
-                grid = build_grid(&planes.points, cell);
-            }
-            d_used = d;
-            let pass = Pass {
-                moving: &samples,
-                normals: &moving_normals,
-                planes,
-                grid: &grid,
-                cell,
-                centre,
-                cos,
-            };
-            let mut sums = pass.sums(&delta, d);
-            let count = sums.residuals.len() as u64;
-            if count < need {
-                stop = Stop::TooLittleOverlap;
-                break;
-            }
-            let rmse = (sums.squares / count as f64).sqrt();
-            add_anchors(&mut sums, &anchors, &delta, centre, params.anchor_weight);
-            let step = solve_step(&sums, params.keep_vertical)?;
-            let (omega, tau) = ([step[0], step[1], step[2]], [step[3], step[4], step[5]]);
-            let rotation = rotation_from(omega);
-            let carried = mat_vec(&quat_matrix(rotation), centre);
-            delta = delta.then(&Similarity {
-                rotation,
-                translation: std::array::from_fn(|a| centre[a] + tau[a] - carried[a]),
-                scale: 1.0,
-            });
-            estimate = level_start.then(&delta);
-            let (rotation_step_deg, translation_step) = (norm(omega).to_degrees(), norm(tau));
-            let row = IterationRow {
-                level: k,
-                iteration,
-                scale_estimated: false,
-                h,
-                threshold: d,
-                correspondences: count,
-                moving_samples: samples.len() as u64,
-                rmse,
-                overlap: count as f64 / samples.len() as f64,
-                rotation_step_deg,
-                translation_step,
-                scale: estimate.scale,
-            };
-            log.push(row);
-            d = floor.max(d.min(3.0 * 1.4826 * mad(&mut sums.residuals)));
-            on_event(Event::Iteration(row, estimate));
-            check()?;
-            iterations += 1;
-            if rotation_step_deg < params.converged_rotation_deg
-                && translation_step < params.converged_translation * h
-            {
-                stop = Stop::Converged;
-                break;
-            }
-        }
+        let fixed = level.run(&env, false, d, &mut log)?;
+        runs.push(fixed.level_run(k));
+        let scaled = if k + 1 == levels && params.estimate_scale {
+            let run = level.run(&env, true, d, &mut log)?;
+            runs.push(run.level_run(k));
+            Some(run)
+        } else {
+            None
+        };
         timings.push((format!("level {k}"), started.elapsed().as_secs_f64()));
-        runs.push(LevelRun {
-            level: k,
-            scale_estimated: false,
-            stop,
-            iterations,
-        });
-        if stop == Stop::TooLittleOverlap {
+
+        let started = Instant::now();
+        let mut chosen = fixed;
+        let mut found = None;
+        if let Some(scaled) = scaled {
+            let bootstrap = level.uncertainty(&env, &scaled, diagonal)?;
+            let sigma = bootstrap.sigma[6].unwrap_or(0.0);
+            let score = |run: &Run| quality(&field, &e, &run.estimate, run.d_used, pairs).score;
+            let report = ScaleReport {
+                pair_scale: env.pair_scale,
+                estimate: scaled.estimate.scale,
+                sigma,
+                bound: params.scale_bound,
+                bound_hit: scaled.bound_hit,
+                significant: (scaled.estimate.scale - env.pair_scale).abs() > 2.0 * sigma,
+                score_scaled: score(&scaled),
+                score_fixed: score(&chosen),
+            };
+            if report.bound_hit {
+                warnings.push(format!(
+                    "Scale hit its ±{} % bound. The estimate is not trustworthy; check the pairs or widen the bound.",
+                    params.scale_bound * 100.0
+                ));
+            }
+            if report.significant && report.score_scaled <= report.score_fixed {
+                chosen = scaled;
+                found = Some(bootstrap);
+            } else {
+                warnings.push(format!(
+                    "Scale not significant: kept the pair scale {:.7} (with scale {} mm, without {} mm).",
+                    env.pair_scale,
+                    mm(report.score_scaled),
+                    mm(report.score_fixed)
+                ));
+            }
+            scale = Some(report);
+        }
+        (estimate, d, d_used) = (chosen.estimate, chosen.d, chosen.d_used);
+        let overlap_lost = chosen.stop == Stop::TooLittleOverlap;
+        if overlap_lost {
             warnings.push(format!(
                 "Too little overlap at level {} of {levels}: stopped with the last good estimate.",
                 k + 1
             ));
+        }
+        if k + 1 == levels || overlap_lost {
+            uncertainty = match found {
+                Some(found) => found,
+                None => level.uncertainty(&env, &chosen, diagonal)?,
+            };
+            warnings.extend(uncertainty.weak.map(Direction::warning));
+            timings.push(("uncertainty".to_string(), started.elapsed().as_secs_f64()));
+        }
+        if overlap_lost {
             break;
         }
     }
@@ -809,7 +1140,6 @@ pub fn refine_points(
     let quality_refined = quality(&field, &e, &estimate, d_used, pairs);
     let mean_square = pairs.iter().map(|p| precision(p).powi(2)).sum::<f64>();
     let pair_slack = 2.0 * (mean_square / pairs.len().max(1) as f64).sqrt();
-    let mm = |x: f64| format!("{:.1}", x * 1000.0);
     let refused = if quality_refined.score > quality_pairs.score {
         Some(format!(
             "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
@@ -843,6 +1173,10 @@ pub fn refine_points(
         levels: runs,
         log,
         sampling,
+        sigma: uncertainty.sigma,
+        condition: uncertainty.condition,
+        weak: uncertainty.weak,
+        scale,
         warnings,
         timings,
     };
