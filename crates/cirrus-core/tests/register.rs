@@ -541,6 +541,54 @@ fn refine_on_octrees_aligns_two_scans() {
 }
 
 #[test]
+fn refine_loads_the_moving_cloud_in_its_own_frame() {
+    // The moving cloud sits 200 m from the target; the pair result brings it back.
+    let far = [200.0, 0.0, 0.0];
+    let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
+    let (_a, moving) = synth::octree(&small.moving, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    let pairs: Vec<Pair> = small
+        .pairs
+        .iter()
+        .map(|p| Pair {
+            moving: std::array::from_fn(|k| p.moving[k] + far[k]),
+            ..*p
+        })
+        .collect();
+    let setup = Setup {
+        region: Default::default(),
+        start: solve_of(shift(far.map(|c| -c)).then(&small.start), &pairs),
+        pairs,
+        params: Params {
+            sample: 50_000,
+            levels: 2,
+            ..params()
+        },
+    };
+    let offset = moving.metadata().offset;
+    let moving_input = CloudInput {
+        octree: &moving,
+        local_to_world: shift(std::array::from_fn(|k| offset[k] + far[k])).matrix(),
+        eligible: &all,
+    };
+    let (refinement, _) = refine(
+        &moving_input,
+        &octree_input(&target),
+        &setup,
+        &cancel(),
+        &|_| {},
+    )
+    .unwrap();
+    assert!(refinement.sampling[0].points_read > 0, "{refinement:#?}");
+    let (corners, angle) = small.error(&shift(far).then(&refinement.refined), [0.0; 3]);
+    assert!(
+        corners < 2e-3 && angle < 0.02,
+        "{corners} m {angle} deg {:#?}",
+        refinement.levels
+    );
+}
+
+#[test]
 fn residuals_are_signed_and_missing_is_nan() {
     let (_, field) = reference();
     let matrix = shift(OFFSET).matrix();

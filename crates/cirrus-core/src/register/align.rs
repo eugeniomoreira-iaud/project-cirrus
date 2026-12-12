@@ -7,7 +7,9 @@ use std::time::Instant;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::linalg::{cholesky_solve, mat_vec, quat_matrix, sym_eigen, transform_point};
+use super::linalg::{
+    cholesky_solve, invert_similarity, mat_vec, quat_matrix, sym_eigen, transform_point,
+};
 use super::pairs::{precision, Pair, PairSolve};
 use super::sample::{
     box_through, check_region, load, local_box, sample_level, CloudInput, CloudPoints, Event,
@@ -794,7 +796,9 @@ pub fn refine_points(
 }
 
 /// The overlap of the clouds' world boxes (the moving one at the pair
-/// result), cut to the target's clip box when that keeps its inside.
+/// result), cut to the target's clip box when that keeps its inside, and
+/// grown by `max_start`, how far the result may sit from the pair result. In
+/// the target's frame.
 // ponytail: lasso and plane shapes do not shrink it, so a small lasso over a
 // large cloud samples coarser than `sample`.
 fn overlap_box(moving: &CloudInput, target: &CloudInput, setup: &Setup) -> Aabb {
@@ -814,7 +818,7 @@ fn overlap_box(moving: &CloudInput, target: &CloudInput, setup: &Setup) -> Aabb 
             std::array::from_fn(|a| overlap.max[a].min(b.max[a])),
         );
     }
-    overlap
+    overlap.expanded(setup.params.max_start)
 }
 
 /// Loads both octrees over the overlap of their boxes, then
@@ -830,13 +834,19 @@ pub fn refine(
     setup.params.validate()?;
     check_region(&setup.region)?;
     let overlap = overlap_box(moving, target, setup);
+    // The moving cloud is read in its own frame, before the pair result.
+    let back = invert_similarity(&setup.start.transform.matrix());
+    let boxes = [box_through(&back, &overlap), overlap];
     let mut loads = Vec::new();
     let mut points = Vec::new();
-    for (name, cloud) in [("load moving", moving), ("load target", target)] {
+    for ((name, cloud), world_box) in [("load moving", moving), ("load target", target)]
+        .into_iter()
+        .zip(&boxes)
+    {
         let started = Instant::now();
         points.push(load(
             cloud,
-            &overlap,
+            world_box,
             setup.params.sample,
             cancel,
             on_event,
