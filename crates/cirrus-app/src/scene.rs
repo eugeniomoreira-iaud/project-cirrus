@@ -43,6 +43,8 @@ pub struct Scene {
     pub selection: Option<u64>,
     /// One per moving cloud, kept for the report.
     pub registrations: Vec<RegistrationRecord>,
+    /// Persistent ID of the cloud the others register to; see [`Scene::reference_id`].
+    pub reference: Option<u64>,
 }
 
 pub struct CloudState {
@@ -355,6 +357,22 @@ impl Scene {
         self.registrations.push(record);
         self.mark_dirty();
         id
+    }
+
+    /// The cloud the others register to: the stored one while it is open,
+    /// else the first open cloud.
+    pub fn reference_id(&self) -> Option<u64> {
+        let open = |id: u64| self.clouds.iter().any(|c| c.persistent_cloud_id == id);
+        self.reference
+            .filter(|&id| open(id))
+            .or_else(|| self.clouds.first().map(|c| c.persistent_cloud_id))
+    }
+
+    pub fn set_reference(&mut self, id: u64) {
+        if self.reference != Some(id) {
+            self.reference = Some(id);
+            self.mark_dirty();
+        }
     }
 
     /// Adds a measurement under an ID above every current one.
@@ -1177,6 +1195,7 @@ pub(crate) mod tests {
             pending_reloads: Vec::new(),
             selection: None,
             registrations: Vec::new(),
+            reference: None,
         }
     }
 
@@ -1205,6 +1224,18 @@ pub(crate) mod tests {
         assert_eq!(scene.add_registration(record(1)), 3);
         let ids = scene.registrations.iter().map(|record| record.id);
         assert_eq!(ids.collect::<Vec<_>>(), [2, 3]);
+    }
+
+    #[test]
+    fn reference_defaults_to_the_first_open_cloud() {
+        let mut scene = two_cloud_scene();
+        assert_eq!(scene.reference_id(), Some(1));
+        assert!(!scene.is_dirty());
+        scene.set_reference(2);
+        assert_eq!(scene.reference_id(), Some(2));
+        assert!(scene.is_dirty());
+        scene.remove_cloud(key(2));
+        assert_eq!(scene.reference_id(), Some(1));
     }
 
     #[test]

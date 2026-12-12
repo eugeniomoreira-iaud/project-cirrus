@@ -294,6 +294,7 @@ mod tests {
                 pending_reloads: Vec::new(),
                 selection: None,
                 registrations: Vec::new(),
+                reference: None,
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

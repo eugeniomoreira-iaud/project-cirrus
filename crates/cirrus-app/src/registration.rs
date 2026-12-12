@@ -117,8 +117,9 @@ impl RegistrationRecord {
         same_transform(&Transform::from(&self.result), moving)
     }
 
-    /// What changed since: the moving cloud's transform, the target.
-    pub fn notes(&self, scene: &Scene) -> Vec<String> {
+    /// What changed since: the moving cloud's transform, the target. A target
+    /// in `unresolved` (saved but not open yet) is not reported as removed.
+    pub fn notes(&self, scene: &Scene, unresolved: &[u64]) -> Vec<String> {
         let open = |id| scene.clouds.iter().find(|c| c.persistent_cloud_id == id);
         let mut notes = Vec::new();
         if open(self.moving.id).is_some_and(|c| !self.is_current(&c.view.transform)) {
@@ -126,6 +127,7 @@ impl RegistrationRecord {
         }
         let name = &self.target.name;
         match open(self.target.id) {
+            None if unresolved.contains(&self.target.id) => {}
             None => notes.push(format!("{name} was removed after this alignment")),
             Some(c)
                 if !same_transform(&Transform::from(&self.target.transform), &c.view.transform) =>
@@ -968,14 +970,14 @@ mod tests {
     fn notes_follow_the_scene() {
         let record = registration_record(true);
         let mut scene = two_cloud_scene();
-        assert!(record.notes(&scene).is_empty());
+        assert!(record.notes(&scene, &[]).is_empty());
 
         let original = scene.clouds[1].view.transform;
         let mut moved = original;
         moved.translation.x += 0.001;
         scene.set_transform(key(2), moved).unwrap();
         assert_eq!(
-            record.notes(&scene),
+            record.notes(&scene, &[]),
             ["Not current: the transform changed since"]
         );
 
@@ -983,13 +985,26 @@ mod tests {
         let mut moved = scene.clouds[0].view.transform;
         moved.translation.x += 0.001;
         scene.set_transform(key(1), moved).unwrap();
-        assert_eq!(record.notes(&scene), ["cloud 1 moved after this alignment"]);
+        assert_eq!(
+            record.notes(&scene, &[]),
+            ["cloud 1 moved after this alignment"]
+        );
 
         scene.remove_cloud(key(1));
         assert_eq!(
-            record.notes(&scene),
+            record.notes(&scene, &[]),
             ["cloud 1 was removed after this alignment"]
         );
+    }
+
+    #[test]
+    fn notes_skip_unresolved_targets() {
+        let record = registration_record(true);
+        let mut scene = two_cloud_scene();
+        scene.remove_cloud(key(record.target.id));
+        let text = format!("{} was removed after this alignment", record.target.name);
+        assert_eq!(record.notes(&scene, &[]), [text]);
+        assert!(record.notes(&scene, &[record.target.id]).is_empty());
     }
 
     #[test]

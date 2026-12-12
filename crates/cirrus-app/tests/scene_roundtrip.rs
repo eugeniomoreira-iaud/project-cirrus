@@ -97,6 +97,7 @@ fn new_scene() -> Scene {
         pending_reloads: Vec::new(),
         selection: None,
         registrations: Vec::new(),
+        reference: None,
     }
 }
 

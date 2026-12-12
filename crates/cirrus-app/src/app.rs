@@ -382,6 +382,7 @@ impl CirrusApp {
                 pending_reloads: Vec::new(),
                 selection: None,
                 registrations: Vec::new(),
+                reference: None,
             },
             startup_error,
             engine,

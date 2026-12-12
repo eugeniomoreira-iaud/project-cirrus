@@ -227,7 +227,7 @@ impl Chart {
         }
         for (i, s) in self.series.iter().enumerate() {
             let c = hex(SERIES_COLOURS[i % 3]);
-            if s.kind == Kind::Points {
+            if s.kind == Kind::Points || s.points.len() == 1 {
                 for p in &s.points {
                     o.push(format!(
                         r#"<circle cx="{:.1}" cy="{:.1}" r="3" fill="{c}"/>"#,
@@ -589,6 +589,14 @@ mod tests {
             let svg = c.svg();
             assert!(!svg.contains("NaN") && !svg.contains("inf"), "{}", c.title);
         }
+    }
+
+    #[test]
+    fn one_point_line_series_draws_a_dot() {
+        let svg = chart("One", vec![s("a", Kind::Line, &[[1.0, 5.0]])]).svg();
+        assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+        assert!(svg.contains(r##"r="3" fill="#0072B2"/>"##), "{svg}");
+        assert!(!svg.contains("<polyline"), "{svg}");
     }
 
     #[test]

@@ -120,9 +120,9 @@ Final review fix: a36b0ad (the transform tolerance test now fails without the 1e
 - Ruling: the summary `scale` row is the engine similarity scale, relative to the moving cloud's scale at solve (its definition says so), while the Inspector headline shows the absolute cloud scale. This is the brief, literally. Cost if wrong: the two numbers differ when the moving cloud was already scaled before the solve.
 - Ruling: Markdown numbers keep at least 3 decimals (`decimals = max(6 − ⌊log10 |v|⌋, 3)`), which changes the plan's "7 significant digits" Decision. The final review found georeferenced world coordinates (1e5 to 1e7 m) printed to the metre in `report.md`. All six brief test values still hold, and the CSV is unchanged. Cost if wrong: Markdown numbers of 1e4 or more show more than 7 significant digits.
 - Parked (plan 04): Apply must store `record.result = TransformDto::from(&applied)` of exactly the transform set on the cloud. Translation, pivot and scale compare exactly, so anything else marks the record "Not current" at once.
-- Parked (plan 04): "{target} was removed after this alignment" also shows for a target that is missing on disk or still opening. The plan derives "removed" from "not open". Fix: skip IDs in `unresolved_clouds`.
-- Parked (plan 04): `save_registration_report` does nothing, silently, when the record's ID was replaced while the folder picker was open. This becomes reachable once plan 04 can replace records; show an error then.
-- Parked (plan 04): a Line, Dashed or Step series with one point draws nothing in the SVG. Decide once for the SVG and `egui_plot`.
+- Parked (plan 04): "{target} was removed after this alignment" also shows for a target that is missing on disk or still opening. The plan derives "removed" from "not open". Fix: skip IDs in `unresolved_clouds`. Resolved in plan 04 Task 1.
+- Parked (plan 04): `save_registration_report` does nothing, silently, when the record's ID was replaced while the folder picker was open. This becomes reachable once plan 04 can replace records; show an error then. Resolved in plan 04 Task 1.
+- Parked (plan 04): a Line, Dashed or Step series with one point draws nothing in the SVG. Decide once for the SVG and `egui_plot`. Resolved for the SVG in plan 04 Task 1 (draws a dot); `egui_plot` follows in plan 05.
 - Parked (minor, triaged LEAVE by the final review):
   - Task 1:
     - Non-finite chart points are not filtered. Engine outputs are finite.
@@ -151,7 +151,7 @@ File: [04-register-tool.md](04-register-tool.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Reference cloud and plan 03 leftovers | pending | |
+| 1 | Reference cloud and plan 03 leftovers | done | |
 | 2 | The registration session | pending | |
 | 3 | Refine as a background job | pending | |
 | 4 | The Register tool and its Clouds step | pending | |

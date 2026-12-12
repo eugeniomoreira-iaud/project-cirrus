@@ -40,6 +40,9 @@ pub struct SceneFileV1 {
     /// Registration records, one per moving cloud; absent before version 4.
     #[serde(default)]
     pub registrations: Vec<RegistrationRecord>,
+    /// ID of the reference cloud; absent before it was stored.
+    #[serde(default)]
+    pub reference: Option<u64>,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -299,6 +302,9 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
                 ));
             }
         }
+    }
+    if let Some(id) = file.reference.filter(|id| !ids.contains(id)) {
+        return Err(format!("reference: no cloud with ID {id}"));
     }
     let mut record_ids = HashSet::new();
     for (index, record) in file.registrations.iter().enumerate() {
@@ -594,6 +600,9 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
         .filter(|record| clouds.iter().any(|cloud| cloud.id == record.moving.id))
         .cloned()
         .collect();
+    let reference = scene
+        .reference
+        .filter(|id| clouds.iter().any(|cloud| cloud.id == *id));
     let endpoint = |endpoint: &MeasurementEndpoint| EndpointDto {
         cloud: endpoint.persistent_cloud_id,
         source_identity: endpoint.source_identity.clone(),
@@ -650,6 +659,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             })
             .collect(),
         registrations,
+        reference,
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -728,6 +738,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         pending_reloads: Vec::new(),
         selection: None,
         registrations: file.registrations.clone(),
+        reference: file.reference,
     }
 }
 
@@ -825,6 +836,7 @@ mod tests {
             },
             layers: Vec::new(),
             registrations: Vec::new(),
+            reference: None,
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -1017,6 +1029,39 @@ mod tests {
         assert_eq!(file.version, 3);
         assert!(file.clouds.iter().all(|cloud| cloud.transform.scale == 1.0));
         assert!(file.registrations.is_empty());
+    }
+
+    #[test]
+    fn reference_round_trips_and_is_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json["version"] = 3.into();
+        json.as_object_mut().unwrap().remove("reference");
+        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        assert_eq!(load(&path).unwrap().reference, None);
+
+        let mut file = sample();
+        file.reference = Some(2);
+        save_atomic(&path, &file).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.reference, Some(2));
+        assert_eq!(scene_from_file(&loaded).reference, Some(2));
+
+        json["reference"] = 9.into();
+        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        let error = load(&path).unwrap_err();
+        assert!(error.contains("reference: no cloud with ID 9"), "{error}");
+
+        let key = |id| cirrus_render::CloudKey { id, generation: 0 };
+        let edl = EdlSettings::default();
+        let mut scene = two_cloud_scene();
+        assert_eq!(snapshot(&scene, &[], edl).reference, None);
+        scene.set_reference(2);
+        assert_eq!(snapshot(&scene, &[], edl).reference, Some(2));
+        scene.remove_cloud(key(2));
+        assert_eq!(snapshot(&scene, &[], edl).reference, None);
+        assert_eq!(snapshot(&scene, &[cloud(2)], edl).reference, Some(2));
     }
 
     #[test]

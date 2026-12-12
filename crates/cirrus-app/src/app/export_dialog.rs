@@ -391,6 +391,9 @@ impl CirrusApp {
     /// Writes the registration report of record `id` into `folder`.
     pub(super) fn save_registration_report(&mut self, id: u64, folder: &Path) {
         let Some(record) = self.scene.registrations.iter().find(|r| r.id == id) else {
+            self.transient_error = Some(format!(
+                "Report not saved: registration #{id} no longer exists."
+            ));
             return;
         };
         if let Err(error) = crate::registration::report(record).write(folder) {

@@ -40,6 +40,7 @@ enum RowAction {
     Fit,
     Close,
     Rebuild,
+    Reference,
 }
 
 impl CirrusApp {
@@ -543,6 +544,7 @@ impl CirrusApp {
         }
         let mut visibility = Vec::new();
         let mut action = None;
+        let reference = self.scene.reference_id();
         for cloud in &self.scene.clouds {
             let key = cloud.key;
             let selected = self.scene.selected_cloud == Some(key);
@@ -676,6 +678,18 @@ impl CirrusApp {
                                         {
                                             action = Some((key, RowAction::Rebuild));
                                         }
+                                        if ui
+                                            .add_enabled(
+                                                reference != Some(cloud.persistent_cloud_id),
+                                                egui::Button::new(theme::icon_label(
+                                                    icons::FLAG,
+                                                    "Use as reference",
+                                                )),
+                                            )
+                                            .clicked()
+                                        {
+                                            action = Some((key, RowAction::Reference));
+                                        }
                                         ui.separator();
                                         if ui
                                             .button(
@@ -774,6 +788,11 @@ impl CirrusApp {
                 self.run_command(&ctx, Command::FitSelected);
             }
             RowAction::Rebuild => self.rebuild_selected_cloud(),
+            RowAction::Reference => {
+                if let Some(id) = self.scene.selected().map(|c| c.persistent_cloud_id) {
+                    self.scene.set_reference(id);
+                }
+            }
             RowAction::Select | RowAction::Close => {}
         }
     }
@@ -1018,7 +1037,9 @@ impl CirrusApp {
                 .default_open(true)
                 .show(ui, |ui| {
                     ui.label(record.headline());
-                    for note in record.notes(&self.scene) {
+                    let unresolved: Vec<u64> =
+                        self.unresolved_clouds.iter().map(|c| c.id).collect();
+                    for note in record.notes(&self.scene, &unresolved) {
                         ui.label(egui::RichText::new(note).color(theme::WARNING));
                     }
                     if ui.link("Export report…").clicked() {

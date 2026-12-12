@@ -651,6 +651,19 @@ mod tests {
     }
 
     #[test]
+    fn report_of_a_replaced_record_says_so() {
+        let (mut harness, _trees) = export_harness();
+        let folder = tempfile::tempdir().unwrap();
+        harness
+            .state_mut()
+            .save_registration_report(99, folder.path());
+        assert_eq!(
+            harness.state().transient_error.as_deref(),
+            Some("Report not saved: registration #99 no longer exists.")
+        );
+    }
+
+    #[test]
     #[ignore]
     fn snapshot_export_dialog() {
         let (mut harness, _trees) = export_harness();
