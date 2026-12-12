@@ -151,12 +151,45 @@ File: [04-register-tool.md](04-register-tool.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Reference cloud and plan 03 leftovers | done | |
-| 2 | The registration session | done | |
-| 3 | Refine as a background job | done | |
-| 4 | The Register tool and its Clouds step | done | |
-| 5 | Pairs and Region steps | done | |
-| 6 | Refine, Review and Apply | done | |
+| 1 | Reference cloud and plan 03 leftovers | done | 46aa849 |
+| 2 | The registration session | done | 44b5008 |
+| 3 | Refine as a background job | done | 085b9d9 |
+| 4 | The Register tool and its Clouds step | done | f6c2edc, ec30554 |
+| 5 | Pairs and Region steps | done | 2240a88 |
+| 6 | Refine, Review and Apply | done | 9da3a30 |
+
+Final review fix: c15916d (Ctrl Z after Apply undoes the Apply instead of popping region shapes; a refinement goes out of date when class visibility, either clip box or the active edit layers change; no awaited-match label while a row is selected; late picks outside Pairs are ignored; Del is refused while a refine runs). Snapshot refresh: a379f0a (UI snapshots now show the Register rail icon).
+
+### Plan 04 rulings and parked items (owner to review)
+
+- Ruling: each task commit set its row to `done`, and the SHAs are filled in this final docs commit, because a commit cannot hold its own SHA (as in plans 01 to 03). Cost if wrong: one extra docs commit.
+- Ruling: Register snapshots are unit tests in `register_panel.rs` (as `dialogs.rs` does), run with `cargo test -p cirrus-app register_panel -- --ignored`; the final check also ran `--test ui_snapshots`. No cost.
+- Ruling: implementers ran on Sonnet for Tasks 1 to 3 and on Opus for Tasks 4 to 6, because Tasks 5 and 6 integrate into the `app.rs` frame loop as much as Task 4. Cost if wrong: token spend only.
+- Ruling: after Apply or Discard the fresh session is built from the scene as it is (the applied target still selected) and then its own target is selected, which gives "the next unaligned cloud" of the Decisions. Cost if wrong: a different cloud is offered first.
+- Ruling: commit trailers name the model the implementer ran on from Task 2 on; 46aa849 keeps an Opus trailer although Sonnet wrote it. Cost if wrong: one imprecise attribution line.
+- Ruling: `Session` keeps a private cache of the pair's cloud names (not in the plan), because a cloud removed straight from the scene has no name left for `Registration ended: {name} was closed.` Cost if wrong: one extra field.
+- Ruling: review fix rounds ran a fresh implementer with the brief, the report file and the findings instead of resuming the original one, because every subagent ran in the foreground. Cost if wrong: some context re-read per round.
+- Ruling: Task 4's fix keeps the reference fixed when it changes outside the panel: when the moving cloud becomes the reference (the scene-panel "Use as reference" or the fallback after a close), the session swaps the pair, cancels a running refine and returns to Clouds. The swap shows no message. Cost if wrong: pairs are cleared without a word.
+- Ruling: while the tool is Register and no session exists, `poll_register` starts one as soon as two clouds are open (after a scene replace, a pair cloud closing with two or more left, or `--tool register` at launch). Cost if wrong: a session the user did not ask for.
+- Ruling: Task 5 judgment calls accepted: clicking the selected pair row deselects it (else every later pick replaces that pair); Region Skip unticks both region options; pair marks draw in every step while the tool is active.
+- Ruling: the refinement's eligibility snapshot (visible classes, both clip boxes, both clouds' active edit layers) is kept next to its `Setup` in the session only, not in core `Setup` or the saved record. Cost if wrong: the record does not say which classes or clip the refine sampled.
+- Ruling: the stale note keeps the plan's exact copy ("the pairs, region or options changed since it ran") although it now also shows after a class, clip or edit-layer change. Cost if wrong: a slightly misleading reason; a copy change in plan 05.
+- Parked: Review hides engine warnings ending in "Keeping the pair result." so the verdict shows once, and re-derives the refusal reason (score, else pair precision) from the qualities. Correct for today's engine wording; a wording change shows the verdict twice. Better: the engine exposes the refusal reason.
+- Parked: reading progress fills 0 to 30 % twice (once per cloud), as the plan's formula does.
+- Parked: the job row appears one frame after Run (`poll_register` runs before the panels).
+- Parked: an active edit layer that finishes rebuilding during a refine makes the result out of date at once (its `complete` flag is in the eligibility snapshot). Re-running fixes it.
+- Parked: the Show control and the pair marks (disc, dashed ring, label) are not in any snapshot (the headless viewport is empty, and `--screenshot` hangs on this machine). Check them in the plan 05 screen pass.
+- Parked: with a pending selection outside the Region step and an empty history, Undo reads enabled and Ctrl Z does nothing. Ctrl Z in Clouds, Pairs, Refine and Review reaches earlier scene edits; there is no per-pair undo.
+- Parked: "Assign selection here" in the class tree looks enabled in Register (`can_assign` ignores `command_state`); it does nothing and never touches the region. Select All and Invert still edit the region while registering (the spec names only Del, Enter and the selection bar).
+- Parked: the Preview toggle is disabled while on if the solve fails (fewer than three pairs), and preview resumes when a third pair returns.
+- Parked: the `Picked ±… mm` status line stays into later steps; the Region checkbox wraps as "(1 / shape)" at 280 px; the Region lasso acts on the selected cloud, which the user can change in the scene panel.
+- Parked: a session can start before the saved reference cloud has loaded, with the first open cloud as the fallback target; the Clouds step then shows the "not aligned yet" warning.
+- Parked: the cancel tests assert under 500 ms (plan-mandated) and may flake on a loaded CI machine.
+- Parked: legend swatch of a one-point Line series in the SVG report is still a line while the plot draws a dot.
+- Parked: `RowAction::Reference` selects the row and commits a pending preview first, as Fit and Rebuild do.
+- Parked: small cleanups: `Session::progress` has an unused `scene` parameter (kept for the plan signature); the eligible-mask closures in the job are near duplicates; `register_panel.rs` looks up clouds by hand where `register_tool::cloud` exists; `set_clouds` accepts moving == target (the UI cannot reach it); the literal "That cloud is no longer open." appears three times.
+- Parked: test gaps: no solved-state Pairs snapshot (the 280 px fit of the implied tilt and scale lines, the RMSE footer and `Check this pair` is unchecked); no tests for Refine inputs disabled while running, the Apply error path, replacing the scene mid-refine, Region-step Ctrl Z in Register, the refusal-warning filter or the pair-precision sentence.
+- Divergences for plan 05 (log against board 07 with the plan's list): Review puts each row label on its own line with the two value columns below it (two values beside a label do not fit 280 px); the `Show` radio is hidden without a current refinement; the guard and stale sentences are drawn in `WARNING`.
 
 ## Plan 05 — remainder (not written yet)
 
