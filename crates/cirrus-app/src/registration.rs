@@ -172,7 +172,7 @@ pub fn utc_date(secs: i64) -> String {
 }
 
 /// `6.1`: metres as millimetres, one decimal.
-fn mm(metres: f64) -> String {
+pub(crate) fn mm(metres: f64) -> String {
     format!("{:.1}", metres * MM)
 }
 

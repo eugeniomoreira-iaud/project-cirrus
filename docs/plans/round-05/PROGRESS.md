@@ -152,7 +152,7 @@ File: [04-register-tool.md](04-register-tool.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Reference cloud and plan 03 leftovers | done | |
-| 2 | The registration session | pending | |
+| 2 | The registration session | done | |
 | 3 | Refine as a background job | pending | |
 | 4 | The Register tool and its Clouds step | pending | |
 | 5 | Pairs and Region steps | pending | |

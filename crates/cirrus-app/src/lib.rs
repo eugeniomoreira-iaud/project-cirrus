@@ -11,6 +11,7 @@ pub mod input;
 pub mod measurements;
 pub mod open_jobs;
 pub mod performance;
+pub mod register_tool;
 pub mod registration;
 pub mod report;
 pub mod scene;
