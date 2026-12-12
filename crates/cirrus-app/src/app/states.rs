@@ -24,8 +24,8 @@ impl CirrusApp {
         if !self.scene.clouds.is_empty() || self.startup_error.is_some() {
             return;
         }
-        // The export is not a first conversion.
-        let first_open = self.jobs.iter().find(|(id, _)| **id != super::EXPORT_JOB);
+        // The export and the refine are not first conversions.
+        let first_open = self.jobs.iter().find(|(id, _)| **id < super::REGISTER_JOB);
         let job = first_open.map(|(id, status)| {
             (
                 *id,

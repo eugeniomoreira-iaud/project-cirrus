@@ -535,11 +535,11 @@ impl CirrusApp {
 
     fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let mut cancel = None;
-        // The export has its own status line and popover row.
+        // The export and the refine have their own status line and popover row.
         for (job, status) in self
             .jobs
             .iter()
-            .filter(|(job, _)| **job != super::EXPORT_JOB)
+            .filter(|(job, _)| **job < super::REGISTER_JOB)
         {
             ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);

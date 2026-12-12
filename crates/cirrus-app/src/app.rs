@@ -43,6 +43,8 @@ const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
 const SCENE_OPENS_IN_FLIGHT: usize = 8;
 /// The export's key in `jobs`; open jobs count up from 0.
 const EXPORT_JOB: u64 = u64::MAX;
+/// The running refine's key in `jobs`.
+const REGISTER_JOB: u64 = u64::MAX - 1;
 
 /// What needs the current scene saved or discarded first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -728,6 +730,11 @@ impl CirrusApp {
                 export.cancel();
             }
             "Cancelling export"
+        } else if job == REGISTER_JOB {
+            if let Some(session) = &self.register {
+                session.cancel();
+            }
+            "Cancelling refine"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -2465,8 +2472,8 @@ impl eframe::App for CirrusApp {
         {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
-        if self.export.is_some() {
-            // Events wake the UI; this catches an export thread that died silently.
+        if self.export.is_some() || self.register.as_ref().is_some_and(|s| s.running()) {
+            // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         // The status bar is drawn before the panels that act on it.

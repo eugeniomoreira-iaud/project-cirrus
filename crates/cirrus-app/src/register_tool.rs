@@ -338,15 +338,21 @@ impl Session {
         })
     }
 
-    /// Changing either cloud drops everything picked or computed for the old pair.
+    /// Changing either cloud drops everything picked, computed or running
+    /// for the old pair and starts over at Clouds.
     pub fn set_clouds(&mut self, moving: u64, target: u64) {
         if (self.moving, self.target) != (moving, target) {
             self.moving = moving;
             self.target = target;
+            self.step = Step::Clouds;
+            self.furthest = Step::Clouds;
             self.pairs.clear();
             self.selected = None;
             self.preview = false;
             self.refinement = None;
+            // Dropping the job cancels it and waits for its thread.
+            self.job = None;
+            self.run_setup = None;
         }
     }
 
@@ -844,7 +850,7 @@ pub fn pick_sigma(cloud: &CloudState, node: &str) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use cirrus_core::edits::FilterSpec;
@@ -1129,7 +1135,7 @@ mod tests {
     }
 
     /// Target = the corner lattice, moving = the lattice through `lattice_offset`.
-    fn lattice_scene(dir: &Path) -> (Scene, HashMap<CloudKey, Arc<Octree>>) {
+    pub(crate) fn lattice_scene(dir: &Path) -> (Scene, HashMap<CloudKey, Arc<Octree>>) {
         let lattice = corner_lattice();
         let off = lattice_offset();
         let moved: Vec<_> = lattice.iter().map(|&p| off.apply(p)).collect();
@@ -1358,5 +1364,11 @@ mod tests {
 
         session.cancel();
         assert_eq!(session.progress(&scene).unwrap().1, "Cancelling refine");
+
+        // Another pair drops the job and starts over at Clouds.
+        session.go(Step::Region);
+        session.set_clouds(1, 2);
+        assert!(!session.running() && session.run_setup.is_none());
+        assert_eq!(session.furthest, Step::Clouds);
     }
 }

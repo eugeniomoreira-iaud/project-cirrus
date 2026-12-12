@@ -1,13 +1,15 @@
 //! The Register tool: its panel, step bar, Show control and frame-loop glue.
 
-use cirrus_core::register::{Pair, PairSolve, Similarity};
+use std::time::Instant;
+
+use cirrus_core::register::{Pair, PairSolve, Params, Similarity, Which};
 use cirrus_render::PickHit;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::panels::view_bar_style;
-use super::{CirrusApp, Tool};
+use super::{CirrusApp, JobStatus, Tool, REGISTER_JOB};
 use crate::register_tool::{self, pick_sigma, Session, Show, Step};
 use crate::registration::{mm, utc_date};
 use crate::scene::ppm_text;
@@ -73,7 +75,236 @@ impl CirrusApp {
             Step::Clouds => self.clouds_step(ui),
             Step::Pairs => self.pairs_step(ui),
             Step::Region => self.region_step(ui),
-            Step::Refine | Step::Review => {}
+            Step::Refine => self.refine_step(ui),
+            Step::Review => self.review_step(ui),
+        }
+    }
+
+    /// The refine options, Run and Skip refine, and while running the
+    /// progress line and Cancel.
+    fn refine_step(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = &mut self.register else {
+            return;
+        };
+        let running = session.running();
+        ui.label(theme::label_caps("Refine"));
+        ui.add_enabled_ui(!running, |ui| refine_inputs(ui, &mut session.params));
+        let (mut skip, mut run, mut cancel) = (false, false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                run = ui
+                    .add_enabled(!running, theme::primary_button("Run"))
+                    .clicked();
+                skip = ui
+                    .add_enabled(!running, egui::Button::new("Skip refine"))
+                    .clicked();
+            });
+        });
+        if running {
+            let line = match (&session.last_row, session.read) {
+                (Some(row), _) => format!(
+                    "Level {} of {} · iteration {} · threshold {} mm · RMSE {} mm · overlap {:.0} %",
+                    row.level + 1,
+                    session.params.levels,
+                    row.iteration + 1,
+                    mm(row.threshold),
+                    mm(row.rmse),
+                    row.overlap * 100.0
+                ),
+                (None, read) => {
+                    let (done, total) = read.unwrap_or_default();
+                    let percent = done as f64 / total.max(1) as f64 * 100.0;
+                    format!("Reading points · {percent:.0} %")
+                }
+            };
+            ui.label(theme::mono(line, theme::CHROME_TEXT));
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        }
+
+        if run {
+            let ctx = ui.ctx().clone();
+            if let Err(error) =
+                session.run(&self.scene, &self.octrees, move || ctx.request_repaint())
+            {
+                self.edit_tool.message = Some(error);
+            }
+        }
+        if skip {
+            session.go(Step::Review);
+        }
+        if cancel {
+            self.cancel_job(REGISTER_JOB);
+        }
+    }
+
+    /// Both results side by side, the guard's verdict and the warnings; Apply
+    /// moves the cloud, Discard starts over.
+    fn review_step(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = &self.register else {
+            return;
+        };
+        let scene = &self.scene;
+        let Some(moving) = register_tool::cloud(scene, session.moving) else {
+            return;
+        };
+        let solve = match session.solve(scene) {
+            Ok(solve) => solve,
+            Err(reason) => {
+                ui.label(egui::RichText::new(reason).color(theme::WARNING));
+                return;
+            }
+        };
+        let refined = session.refined(scene);
+        let rejected = refined.is_some_and(|r| r.offered == Which::Pairs);
+        let ink = if rejected { theme::INK_3 } else { theme::INK };
+        let base = moving.view.transform.scale;
+        let millimetres = |metres| format!("{} mm", mm(metres));
+        let percent = |share: f64| format!("{:.0} %", share * 100.0);
+
+        ui.label(theme::label_caps("Result"));
+        let mut rows = Vec::new();
+        if let Some(r) = refined {
+            let (p, q) = (&r.quality_pairs, &r.quality_refined);
+            rows.push((
+                format!("Score (truncated RMS, {} mm cut)", mm(r.d_eval)),
+                SCORE_HOVER.to_owned(),
+                millimetres(p.score),
+                Some(millimetres(q.score)),
+            ));
+            rows.push((
+                format!("RMSE (point-to-plane, {} mm threshold)", mm(r.d_final)),
+                RMSE_HOVER.to_owned(),
+                millimetres(p.rmse),
+                Some(millimetres(q.rmse)),
+            ));
+            rows.push((
+                format!("Overlap (moving points within {} mm)", mm(r.d_final)),
+                OVERLAP_HOVER.to_owned(),
+                percent(p.overlap),
+                Some(percent(q.overlap)),
+            ));
+        }
+        rows.push((
+            "Pair RMSE".to_owned(),
+            PAIR_RMSE_HOVER.to_owned(),
+            millimetres(refined.map_or(solve.rmse, |r| r.quality_pairs.pair_rmse)),
+            refined.map(|r| millimetres(r.quality_refined.pair_rmse)),
+        ));
+        rows.push((
+            "Scale".to_owned(),
+            format!(
+                "Scale the moving cloud gets; ± is 1σ from a spatial block bootstrap ({} draws).",
+                session.params.bootstrap_draws
+            ),
+            format!("{:.4}", base * solve.transform.scale),
+            refined.map(|r| {
+                let scale = format!("{:.4}", base * r.refined.scale);
+                match r.sigma[6] {
+                    Some(sigma) => format!("{scale} ± {:.4}", base * sigma),
+                    None => scale,
+                }
+            }),
+        ));
+        // Labels take the panel's width; the values sit in two columns below.
+        ui.columns(2, |columns| {
+            columns[0].label(egui::RichText::new("Pairs").color(theme::INK_2));
+            if refined.is_some() {
+                let head = if rejected { theme::INK_3 } else { theme::INK_2 };
+                columns[1].label(egui::RichText::new("Refined").color(head));
+            }
+        });
+        for (label, hover, pairs, refined) in rows {
+            ui.label(label).on_hover_text(hover);
+            ui.columns(2, |columns| {
+                columns[0].label(theme::mono(pairs, theme::CHROME_TEXT));
+                if let Some(refined) = refined {
+                    columns[1].label(theme::mono(refined, theme::CHROME_TEXT).color(ink));
+                }
+            });
+        }
+
+        let note = |ui: &mut egui::Ui, text: String| {
+            ui.label(egui::RichText::new(text).color(theme::WARNING));
+        };
+        if let Some(r) = refined.filter(|_| rejected) {
+            let (p, q) = (&r.quality_pairs, &r.quality_refined);
+            note(
+                ui,
+                if q.score > p.score {
+                    format!(
+                        "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
+                        mm(p.score),
+                        mm(q.score)
+                    )
+                } else {
+                    format!(
+                        "Refine moved the pairs more than their pick precision (pair RMSE {} mm to {} mm, allowed {} mm). Keeping the pair result.",
+                        mm(p.pair_rmse),
+                        mm(q.pair_rmse),
+                        mm(p.pair_rmse.max(r.pair_slack))
+                    )
+                },
+            );
+        }
+        if session.refinement.is_some() && refined.is_none() {
+            note(
+                ui,
+                "Refine is out of date: the pairs, region or options changed since it ran."
+                    .to_owned(),
+            );
+        }
+        // The engine also lists its refusal, which the sentence above replaces.
+        for warning in refined
+            .iter()
+            .flat_map(|r| &r.warnings)
+            .filter(|w| !w.ends_with("Keeping the pair result."))
+        {
+            note(ui, format!("! {warning}"));
+        }
+
+        let mut which = session.which(scene);
+        if refined.is_some() {
+            ui.horizontal(|ui| {
+                ui.label("Show");
+                ui.radio_value(&mut which, Which::Pairs, "Pairs result");
+                ui.add_enabled_ui(!rejected, |ui| {
+                    ui.radio_value(&mut which, Which::Refined, "Refined result");
+                });
+            });
+        }
+        let name = moving.name.clone();
+        let (mut discard, mut apply) = (false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                apply = ui
+                    .add(theme::primary_button(&format!("Apply to {name}")))
+                    .clicked();
+                discard = ui.button("Discard").clicked();
+            });
+        });
+
+        let session = self.register.as_mut().expect("checked above");
+        if which != session.which(&self.scene) {
+            session.which = which;
+        }
+        if apply {
+            match session.apply(&mut self.scene) {
+                Ok(_) => {
+                    self.edit_tool.message = Some(format!("Applied to {name}. Ctrl Z undoes it."))
+                }
+                Err(error) => {
+                    self.edit_tool.message = Some(error);
+                    return;
+                }
+            }
+        }
+        if apply || discard {
+            self.register = Session::new(&self.scene);
+            self.select_register_target();
         }
     }
 
@@ -502,18 +733,101 @@ impl CirrusApp {
             } else if self.scene.reference_id() == Some(session.moving) {
                 // The reference never moves, whichever way it was chosen: the
                 // old target takes its place, as in the Reference combo.
-                session.cancel();
                 session.set_clouds(session.target, session.moving);
-                session.go(Step::Clouds);
                 if self.tool == Tool::Register {
                     self.select_register_target();
                 }
+            } else if let Some(status) = session.poll(Instant::now()) {
+                self.edit_tool.message = Some(status);
             }
         }
         // Not while a scene replacement is closing the old clouds.
         if self.tool == Tool::Register && self.register.is_none() && self.replacing.is_none() {
             self.start_register();
         }
+        // The job row exists exactly while a refine runs.
+        let row = self.register.as_ref().and_then(|session| {
+            let (fraction, message) = session.progress(&self.scene)?;
+            let name = |id| register_tool::cloud(&self.scene, id).map_or("", |c| c.name.as_str());
+            Some(JobStatus {
+                name: format!(
+                    "Register {} to {}",
+                    name(session.moving),
+                    name(session.target)
+                ),
+                fraction: Some(fraction),
+                message,
+            })
+        });
+        match row {
+            Some(row) => {
+                self.jobs.insert(REGISTER_JOB, row);
+            }
+            None => {
+                self.jobs.remove(&REGISTER_JOB);
+            }
+        }
+    }
+}
+
+const SCORE_HOVER: &str = "Root mean square of the point-to-plane residuals of the moving samples, each capped at the cut; a sample with no planar target within the cut counts as the cut.";
+const RMSE_HOVER: &str =
+    "Root mean square of the accepted point-to-plane residuals within the threshold.";
+const OVERLAP_HOVER: &str =
+    "Share of the moving samples with an accepted correspondence within the threshold.";
+const PAIR_RMSE_HOVER: &str =
+    "Root mean square distance between the picked pairs after the transform.";
+
+/// Estimate scale and its bound, Keep vertical axis, and the Advanced
+/// parameters within the ranges `Params::validate` accepts.
+fn refine_inputs(ui: &mut egui::Ui, params: &mut Params) {
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut params.estimate_scale, "Estimate scale");
+        ui.label("bound ±");
+        percent_field(ui, &mut params.scale_bound, 0.1..=10.0);
+        ui.label("%");
+    });
+    ui.checkbox(&mut params.keep_vertical, "Keep vertical axis");
+    egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
+        egui::Grid::new("register_advanced")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label("Max start distance (m)");
+                ui.add(
+                    egui::DragValue::new(&mut params.max_start)
+                        .range(0.001..=f64::INFINITY)
+                        .speed(0.01),
+                );
+                ui.end_row();
+                ui.label("Levels");
+                ui.add(egui::DragValue::new(&mut params.levels).range(1..=5));
+                ui.end_row();
+                ui.label("Iterations / level");
+                ui.add(egui::DragValue::new(&mut params.iterations).range(1..=200));
+                ui.end_row();
+                ui.label("Sample (points per cloud)");
+                ui.add(
+                    egui::DragValue::new(&mut params.sample)
+                        .range(20_000..=2_000_000)
+                        .speed(1000.0),
+                );
+                ui.end_row();
+                ui.label("Anchor weight (%)");
+                percent_field(ui, &mut params.anchor_weight, 0.0..=100.0);
+                ui.end_row();
+            });
+    });
+}
+
+/// A fraction edited in percent, written back only when edited so the
+/// setup stays equal to the one a refine ran on.
+fn percent_field(ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>) {
+    let mut percent = *value * 100.0;
+    if ui
+        .add(egui::DragValue::new(&mut percent).range(range))
+        .changed()
+    {
+        *value = percent / 100.0;
     }
 }
 
@@ -582,20 +896,25 @@ fn cloud_combo(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
     use cirrus_core::edits::{LayerKind, SelectOp};
+    use cirrus_core::register::{Refinement, Which};
     use cirrus_render::{PickHit, PointRef};
-    use eframe::egui::{accesskit::Role, Key};
+    use eframe::egui::{accesskit::Role, Key, Modifiers};
     use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
     use glam::DVec3;
 
-    use crate::app::{CirrusApp, Tool};
+    use crate::app::{CirrusApp, Tool, REGISTER_JOB};
+    use crate::register_tool::tests::lattice_scene;
     use crate::register_tool::{Show, Step};
-    use crate::registration::RecordCloud;
+    use crate::registration::{mm, RecordCloud};
     use crate::scene::tests::{cloud, two_cloud_scene};
     use crate::scene::{plane_in_cloud, Scene};
     use crate::scene_file::{snapshot, TransformDto};
-    use crate::test_support::registration_record;
+    use crate::test_support::{lattice_offset, registration_record};
 
     fn harness(scene: Scene) -> Harness<'static, CirrusApp> {
         let mut harness = super::super::tests::app_harness();
@@ -938,6 +1257,233 @@ mod tests {
             .click();
         harness.run();
         assert!(region(&harness).ops.is_empty());
+    }
+
+    /// The Refine step on the lattice clouds, with the four corner pairs
+    /// picked exactly.
+    fn refine_harness(dir: &Path) -> Harness<'static, CirrusApp> {
+        let (scene, octrees) = lattice_scene(dir);
+        let mut harness = harness(scene);
+        harness.state_mut().octrees = octrees;
+        press(&mut harness, Key::R);
+        harness.get_by_label("Next: pick pairs").click();
+        harness.run();
+        for pair in registration_record(false).setup.pairs {
+            let app = harness.state_mut();
+            app.register_pick(hit(&app.scene, 0, pair.target));
+            app.register_pick(hit(&app.scene, 1, lattice_offset().apply(pair.target)));
+        }
+        harness.run();
+        harness.get_by_role_and_label(Role::Button, "Next").click();
+        harness.run();
+        harness.get_by_label("Skip").click();
+        harness.run();
+        assert_eq!(step(&harness), Step::Refine);
+        harness
+    }
+
+    /// Clicks Run; the job row shows from the next frame.
+    fn run_refine(harness: &mut Harness<'static, CirrusApp>) {
+        harness.get_by_role_and_label(Role::Button, "Run").click();
+        harness.step();
+        harness.step();
+        assert_eq!(
+            harness
+                .state()
+                .jobs
+                .get(&REGISTER_JOB)
+                .map(|j| j.name.as_str()),
+            Some("Register cloud 2 to cloud 1")
+        );
+    }
+
+    /// Runs frames until the job row is gone; returns how long that took.
+    fn wait_for_the_job(harness: &mut Harness<'static, CirrusApp>, timeout: Duration) -> Duration {
+        let started = Instant::now();
+        while harness.state().jobs.contains_key(&REGISTER_JOB) {
+            assert!(started.elapsed() < timeout, "the refine did not end");
+            std::thread::sleep(Duration::from_millis(2));
+            harness.step();
+        }
+        started.elapsed()
+    }
+
+    #[test]
+    fn run_refines_lattices_and_apply_is_one_undo_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = refine_harness(dir.path());
+        run_refine(&mut harness);
+        wait_for_the_job(&mut harness, Duration::from_secs(60));
+        assert_eq!(step(&harness), Step::Review);
+        harness.run();
+
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.scene.history.undo_len(), 1);
+        assert_eq!(app.scene.registrations.len(), 1);
+        let record = app.scene.registrations[0].clone();
+        let (target, moving) = (&app.scene.clouds[0], &app.scene.clouds[1]);
+        assert!(record.is_current(&moving.view.transform));
+        let world = |c: &crate::scene::CloudState, local: [f64; 3]| {
+            let offset = DVec3::from_array(c.metadata.offset);
+            c.view
+                .transform
+                .local_to_world(DVec3::from_array(local), offset)
+        };
+        for [m, t] in &record.picks {
+            let gap = world(moving, m.local).distance(world(target, t.local));
+            assert!(gap < 0.002, "{gap}");
+        }
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Applied to cloud 2. Ctrl Z undoes it.")
+        );
+        assert_eq!(step(&harness), Step::Clouds);
+
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        harness.run();
+        let app = harness.state();
+        let notes = record.notes(&app.scene, &[]);
+        assert!(notes.contains(&"Not current: the transform changed since".to_owned()));
+    }
+
+    #[test]
+    fn cancel_closes_the_job_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = refine_harness(dir.path());
+        run_refine(&mut harness);
+        harness.state_mut().cancel_job(REGISTER_JOB);
+        assert_eq!(
+            harness.state().jobs[&REGISTER_JOB].message,
+            "Cancelling refine"
+        );
+        let took = wait_for_the_job(&mut harness, Duration::from_secs(60));
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        assert_eq!(
+            harness.state().edit_tool.message.as_deref(),
+            Some("Refine cancelled.")
+        );
+        assert_eq!(step(&harness), Step::Refine);
+    }
+
+    #[test]
+    fn closing_a_pair_cloud_ends_session_and_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = refine_harness(dir.path());
+        run_refine(&mut harness);
+        let key = harness.state().scene.clouds[0].key;
+        harness.state_mut().scene.remove_cloud(key);
+        harness.step();
+        let app = harness.state();
+        assert!(app.register.is_none());
+        assert!(!app.jobs.contains_key(&REGISTER_JOB));
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Registration ended: cloud 1 was closed.")
+        );
+    }
+
+    /// Review of the triangle pairs after the record's refine, as `edit` changes it.
+    fn review_harness(edit: impl FnOnce(&mut Refinement)) -> Harness<'static, CirrusApp> {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let mut refinement = registration_record(true).refinement.unwrap();
+        edit(&mut refinement);
+        let app = harness.state_mut();
+        let session = app.register.as_mut().unwrap();
+        let setup = session.setup(&app.scene).unwrap();
+        session.finished(setup, refinement);
+        harness.run();
+        harness
+    }
+
+    fn worse(r: &mut Refinement) {
+        r.offered = Which::Pairs;
+        r.quality_refined.score = r.quality_pairs.score + 0.0005;
+    }
+
+    #[test]
+    fn review_shows_a_rejected_refine_and_applies_pairs() {
+        let mut harness = review_harness(worse);
+        let score = registration_record(true)
+            .refinement
+            .unwrap()
+            .quality_pairs
+            .score;
+        harness.get_by_label(&format!(
+            "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
+            mm(score),
+            mm(score + 0.0005)
+        ));
+        assert!(harness
+            .get_by_label("Refined result")
+            .accesskit_node()
+            .is_disabled());
+
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        assert_eq!(harness.state().scene.registrations[0].applied, Which::Pairs);
+    }
+
+    #[test]
+    fn stale_refine_applies_the_pair_result() {
+        let mut harness = review_harness(|r| r.offered = Which::Refined);
+        let go = |harness: &mut Harness<'static, CirrusApp>, to| {
+            harness.state_mut().register.as_mut().unwrap().go(to);
+            harness.run();
+        };
+        go(&mut harness, Step::Refine);
+        harness.get_by_label("Keep vertical axis").click();
+        harness.run();
+        go(&mut harness, Step::Review);
+        harness.get_by_label(
+            "Refine is out of date: the pairs, region or options changed since it ran.",
+        );
+
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        let record = &harness.state().scene.registrations[0];
+        assert_eq!(record.applied, Which::Pairs);
+        assert!(record.refinement.is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_register_refine() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Refine);
+        harness.run();
+        harness.get_by_label("Advanced").click();
+        harness.run();
+        harness.snapshot_options(
+            "register_refine",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_register_review() {
+        let mut harness = review_harness(|_| {});
+        harness.snapshot_options(
+            "register_review",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_register_review_rejected() {
+        let mut harness = review_harness(worse);
+        harness.snapshot_options(
+            "register_review_rejected",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 
     #[test]
