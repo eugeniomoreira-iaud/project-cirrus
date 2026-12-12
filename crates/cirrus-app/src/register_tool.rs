@@ -20,7 +20,7 @@ use glam::{DQuat, DVec3};
 
 use crate::edits::{eligible_mask, EditStack};
 use crate::export::local_to_world;
-use crate::registration::{PickRef, RecordCloud, RegistrationRecord};
+use crate::registration::{PickRef, RecordCloud, RegistrationRecord, DRAFT};
 use crate::scene::{transformed_bounds, CloudState, Scene};
 use crate::scene_file::TransformDto;
 use crate::theme::{PAIR_COLOURS, SKY, TINT_MOVING, TINT_TARGET};
@@ -826,9 +826,8 @@ impl Session {
         None
     }
 
-    /// Moves the moving cloud as one undo step and records it; returns the
-    /// record's ID.
-    pub fn apply(&self, scene: &mut Scene) -> Result<u64, String> {
+    /// What Apply would store, with the `DRAFT` ID.
+    pub fn record(&self, scene: &Scene) -> Result<RegistrationRecord, String> {
         let setup = self.setup(scene)?;
         let which = self.which(scene);
         let refinement = self.refined(scene).cloned();
@@ -841,22 +840,21 @@ impl Session {
             return Err("That cloud is no longer open.".to_owned());
         };
         let (moving_record, target_record) = (RecordCloud::of(moving), RecordCloud::of(target));
-        let key = moving.key;
-        let transform = moved(&moving.view.transform, moving.metadata.offset, &delta);
+        let result = TransformDto::from(&moved(
+            &moving.view.transform,
+            moving.metadata.offset,
+            &delta,
+        ));
         let picks = self
             .pairs
             .iter()
             .filter_map(|p| Some([p.moving.as_ref()?.at.clone(), p.target.as_ref()?.at.clone()]))
             .collect();
-        scene.set_transform(key, transform)?;
-        let result = cloud(scene, self.moving)
-            .map(|c| TransformDto::from(&c.view.transform))
-            .ok_or("That cloud is no longer open.")?;
         let created = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        Ok(scene.add_registration(RegistrationRecord {
-            id: 0,
+        Ok(RegistrationRecord {
+            id: DRAFT,
             created,
             software: env!("CARGO_PKG_VERSION").to_owned(),
             moving: moving_record,
@@ -866,7 +864,22 @@ impl Session {
             refinement,
             applied: which,
             result,
-        }))
+        })
+    }
+
+    /// Moves the moving cloud as one undo step and records it; returns the
+    /// record's ID.
+    pub fn apply(&self, scene: &mut Scene) -> Result<u64, String> {
+        let mut record = self.record(scene)?;
+        let key = cloud(scene, self.moving)
+            .ok_or("That cloud is no longer open.")?
+            .key;
+        scene.set_transform(key, Transform::from(&record.result))?;
+        // What the scene holds, as it saves it.
+        record.result = cloud(scene, self.moving)
+            .map(|c| TransformDto::from(&c.view.transform))
+            .ok_or("That cloud is no longer open.")?;
+        Ok(scene.add_registration(record))
     }
 }
 
@@ -1241,6 +1254,48 @@ pub(crate) mod tests {
         assert_eq!(scene.clouds[1].view.transform, before);
         let notes = record.notes(&scene, &[]);
         assert!(notes.contains(&"Not current: the transform changed since".to_owned()));
+    }
+
+    #[test]
+    fn record_is_what_apply_stores() {
+        let mut scene = two_cloud_scene();
+        let session = picked(&scene, &TRIANGLE);
+        let draft = session.record(&scene).unwrap();
+        assert_eq!(draft.id, 0);
+
+        session.apply(&mut scene).unwrap();
+        let stored = &scene.registrations[0];
+        assert_eq!(stored.picks, draft.picks);
+        assert_eq!(stored.setup, draft.setup);
+        assert_eq!(stored.applied, draft.applied);
+        assert_eq!(stored.refinement, draft.refinement);
+        let (draft_transform, applied) = (
+            Transform::from(&draft.result),
+            scene.clouds[1].view.transform,
+        );
+        let parts = |t: &Transform| {
+            [
+                t.translation.to_array().to_vec(),
+                t.rotation.to_array().to_vec(),
+                t.pivot.to_array().to_vec(),
+                vec![t.scale],
+            ]
+            .concat()
+        };
+        for (d, a) in parts(&draft_transform).iter().zip(parts(&applied)) {
+            assert!((d - a).abs() < 1e-12, "{d} vs {a}");
+        }
+
+        // A stale refinement is not what Apply stores.
+        let scene = two_cloud_scene();
+        let mut session = picked(&scene, &TRIANGLE);
+        let setup = session.setup(&scene).unwrap();
+        let refinement = registration_record(true).refinement.unwrap();
+        session.finished(setup, session.eligibility(&scene), refinement);
+        session.params.keep_vertical = !session.params.keep_vertical;
+        let draft = session.record(&scene).unwrap();
+        assert!(draft.refinement.is_none());
+        assert_eq!(draft.applied, Which::Pairs);
     }
 
     /// Target = the corner lattice, moving = the lattice through `lattice_offset`.

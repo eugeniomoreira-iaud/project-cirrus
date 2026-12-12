@@ -10,9 +10,9 @@ use glam::DVec3;
 
 use super::charts_window::plot_chart;
 use super::panels::view_bar_style;
-use super::{CirrusApp, JobStatus, Tool, REGISTER_JOB};
+use super::{CirrusApp, DialogKind, JobStatus, Tool, REGISTER_JOB};
 use crate::register_tool::{self, pick_sigma, Session, Show, Step};
-use crate::registration::{convergence, mm, utc_date};
+use crate::registration::{convergence, mm, utc_date, DRAFT};
 use crate::scene::ppm_text;
 use crate::theme;
 
@@ -265,9 +265,10 @@ impl CirrusApp {
             });
         }
         let name = moving.name.clone();
-        let (mut charts, mut discard, mut apply) = (false, false, false);
+        let (mut charts, mut export, mut discard, mut apply) = (false, false, false, false);
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                export = ui.button("Export report…").clicked();
                 charts = ui.button("Charts…").clicked();
             });
         });
@@ -280,6 +281,10 @@ impl CirrusApp {
             });
         });
 
+        if export {
+            // The report is built when the folder is picked.
+            self.start_picker(ui.ctx(), DialogKind::RegistrationReport { id: DRAFT });
+        }
         let session = self.register.as_mut().expect("checked above");
         if which != session.which(&self.scene) {
             session.which = which;
@@ -908,7 +913,7 @@ mod tests {
     use crate::commands::Command;
     use crate::register_tool::tests::lattice_scene;
     use crate::register_tool::{Show, Step};
-    use crate::registration::{mm, RecordCloud};
+    use crate::registration::{mm, RecordCloud, DRAFT};
     use crate::scene::tests::{cloud, two_cloud_scene};
     use crate::scene::{plane_in_cloud, Scene};
     use crate::scene_file::{snapshot, TransformDto};
@@ -1592,6 +1597,37 @@ mod tests {
                     .is_some()
             })
             .collect()
+    }
+
+    #[test]
+    fn draft_report_needs_a_session() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Review);
+        harness.run();
+        let folder = tempfile::tempdir().unwrap();
+        harness
+            .state_mut()
+            .save_registration_report(DRAFT, folder.path());
+        assert_eq!(harness.state().transient_error, None);
+        let text = std::fs::read_to_string(folder.path().join("report.md")).unwrap();
+        assert!(text.contains("not applied yet"), "{text}");
+        assert!(text.contains("cloud 2"), "{text}");
+
+        harness.state_mut().register = None;
+        let empty = tempfile::tempdir().unwrap();
+        harness
+            .state_mut()
+            .save_registration_report(DRAFT, empty.path());
+        assert_eq!(
+            harness.state().transient_error.as_deref(),
+            Some("Report not saved: the registration session has ended.")
+        );
+        assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(), 0);
     }
 
     #[test]

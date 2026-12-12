@@ -13,6 +13,7 @@ use crate::classes::ClassEntry;
 use crate::export::{
     export_conflict, file_paths, report, ExportEvent, ExportJob, ExportRequest, ExportSource,
 };
+use crate::registration::DRAFT;
 use crate::scene::{color_availability, Scene};
 use crate::theme;
 
@@ -388,15 +389,30 @@ impl CirrusApp {
         }
     }
 
-    /// Writes the registration report of record `id` into `folder`.
+    /// Writes the registration report of record `id` into `folder`; `DRAFT`
+    /// is what the open session would apply now.
     pub(super) fn save_registration_report(&mut self, id: u64, folder: &Path) {
-        let Some(record) = self.scene.registrations.iter().find(|r| r.id == id) else {
-            self.transient_error = Some(format!(
-                "Report not saved: registration #{id} no longer exists."
-            ));
-            return;
+        let record = if id == DRAFT {
+            self.register
+                .as_ref()
+                .ok_or_else(|| "the registration session has ended.".to_owned())
+                .and_then(|session| session.record(&self.scene))
+        } else {
+            self.scene
+                .registrations
+                .iter()
+                .find(|r| r.id == id)
+                .cloned()
+                .ok_or_else(|| format!("registration #{id} no longer exists."))
         };
-        if let Err(error) = crate::registration::report(record).write(folder) {
+        let record = match record {
+            Ok(record) => record,
+            Err(reason) => {
+                self.transient_error = Some(format!("Report not saved: {reason}"));
+                return;
+            }
+        };
+        if let Err(error) = crate::registration::report(&record).write(folder) {
             self.transient_error = Some(format!("Report not saved: {error}"));
         }
     }

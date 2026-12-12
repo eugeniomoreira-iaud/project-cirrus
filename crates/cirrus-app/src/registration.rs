@@ -882,6 +882,9 @@ fn reproducibility_text(r: Option<&Refinement>) -> String {
     out
 }
 
+/// The ID of a record that is not stored yet; its report says "not applied yet".
+pub const DRAFT: u64 = 0;
+
 /// The registration report: Markdown, charts and CSV tables, from the record alone.
 pub fn report(record: &RegistrationRecord) -> OperationReport {
     let setup = &record.setup;
@@ -900,7 +903,7 @@ pub fn report(record: &RegistrationRecord) -> OperationReport {
         ("Software", format!("Cirrus {}", record.software)),
         (
             "Record",
-            if record.id == 0 {
+            if record.id == DRAFT {
                 "not applied yet".to_owned()
             } else {
                 format!("#{}", record.id)
