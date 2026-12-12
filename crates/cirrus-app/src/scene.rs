@@ -2,7 +2,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cirrus_core::edits::{plane_from_points, LayerKind, LayerSpec, PlaneGeometry, SelectOp};
+use cirrus_core::edits::{
+    plane_from_points, ClassIndex, LayerKind, LayerSpec, PlaneGeometry, SelectOp,
+};
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
@@ -597,6 +599,15 @@ impl Scene {
         Ok(self.edits.get(id).expect("pending layer").layer.spec)
     }
 
+    /// The indices of the classes shown now.
+    pub fn visible_classes(&self) -> Vec<ClassIndex> {
+        (0..)
+            .zip(self.classes.styles())
+            .filter(|(_, style)| style.visible)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
     /// Re-reads the visible classes and the clip box into the pending
     /// selection; returns its spec when either changed, to restart its job.
     pub fn refresh_selection(&mut self) -> Option<LayerSpec> {
@@ -606,11 +617,7 @@ impl Scene {
             .clouds
             .iter()
             .find(|cloud| cloud.persistent_cloud_id == edit_cloud)?;
-        let visible = (0..)
-            .zip(self.classes.styles())
-            .filter(|(_, style)| style.visible)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
+        let visible = self.visible_classes();
         let clip = cloud
             .view
             .clip

@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
@@ -10,10 +11,12 @@ use cirrus_core::format::metadata::{
 use cirrus_core::register::{
     refine_points, solve_pairs, CloudPoints, Pair, PairOptions, Params, Setup, Similarity, Which,
 };
-use cirrus_core::Aabb;
+use cirrus_core::{convert, Aabb, ConvertOptions, Octree};
+use cirrus_render::{CloudKey, CloudView, ColorMode, Transform};
 
 use crate::registration::{PickRef, RecordCloud, RegistrationRecord};
 use crate::scene::tests::two_cloud_scene;
+use crate::scene::{default_pivot, CloudState, SourceIdentity};
 use crate::scene_file::TransformDto;
 
 pub fn write_test_octree(path: &Path, original_source: Option<&Path>) {
@@ -108,12 +111,15 @@ pub fn registration_record(refine: bool) -> RegistrationRecord {
     }
 }
 
-fn build_record(refine: bool) -> RegistrationRecord {
-    // A 0.05 m lattice, offset off the sampling cell edges.
-    let h = 0.05;
+/// The lattice step of `corner_lattice`, metres.
+const H: f64 = 0.05;
+
+/// A room corner (floor and two walls) on a 0.05 m lattice, offset off the
+/// sampling cell edges.
+pub fn corner_lattice() -> Vec<[f64; 3]> {
     let steps = |len: f64| -> Vec<f64> {
-        (0..(len / h).round() as usize)
-            .map(|i| (i as f64 + 0.37) * h)
+        (0..(len / H).round() as usize)
+            .map(|i| (i as f64 + 0.37) * H)
             .collect()
     };
     let mut lattice = Vec::new();
@@ -125,12 +131,68 @@ fn build_record(refine: bool) -> RegistrationRecord {
             lattice.extend([[0.0, a, z], [a, 0.0, z]]);
         }
     }
+    lattice
+}
+
+/// The 0.4 degree, (0.03, -0.02) m offset the moving lattice sits at.
+pub fn lattice_offset() -> Similarity {
     let half = 0.2_f64.to_radians();
-    let off = Similarity {
+    Similarity {
         rotation: [0.0, 0.0, half.sin(), half.cos()],
         translation: [0.03, -0.02, 0.0],
         scale: 1.0,
+    }
+}
+
+/// Writes `points` as an ASCII PLY in `dir`, converts it with default spacing
+/// and opens it as cloud `id` at the identity transform.
+pub fn lattice_cloud(dir: &Path, id: u64, points: &[[f64; 3]]) -> (CloudState, Arc<Octree>) {
+    let mut ply = format!(
+        "ply\nformat ascii 1.0\nelement vertex {}\nproperty double x\nproperty double y\nproperty double z\nend_header\n",
+        points.len()
+    );
+    for p in points {
+        writeln!(ply, "{} {} {}", p[0], p[1], p[2]).unwrap();
+    }
+    let input = dir.join(format!("cloud{id}.ply"));
+    std::fs::write(&input, ply).unwrap();
+    let output = dir.join(format!("cloud{id}.octree"));
+    let options = ConvertOptions {
+        inputs: vec![input],
+        output: output.clone(),
+        spacing: None,
+        memory_budget: None,
+        threads: Some(1),
+        force: false,
     };
+    let cancel = Arc::new(AtomicBool::new(false));
+    convert(&options, &|_| {}, &cancel).unwrap();
+    let octree = Octree::open(&output).unwrap();
+    let metadata = octree.metadata().clone();
+    let key = CloudKey { id, generation: 0 };
+    let cloud = CloudState {
+        key,
+        name: format!("cloud {id}"),
+        original_input: PathBuf::new(),
+        output_path: PathBuf::new(),
+        source_identity: SourceIdentity { files: Vec::new() },
+        persistent_cloud_id: id,
+        view: CloudView {
+            key,
+            visible: true,
+            transform: Transform::identity(default_pivot(&metadata)),
+            clip: None,
+            color: ColorMode::Elevation,
+            point_size: 2.0,
+        },
+        metadata,
+    };
+    (cloud, Arc::new(octree))
+}
+
+fn build_record(refine: bool) -> RegistrationRecord {
+    let lattice = corner_lattice();
+    let off = lattice_offset();
     let pairs = [
         ([3.5, 0.5, 0.0], [0.003, 0.0, 0.0]),
         ([0.5, 3.5, 0.0], [0.0; 3]),
@@ -168,7 +230,7 @@ fn build_record(refine: bool) -> RegistrationRecord {
     };
     let cloud = |points: Vec<[f64; 3]>| CloudPoints {
         local_to_world: Similarity::IDENTITY.matrix(),
-        spacing: h,
+        spacing: H,
         levels_read: 1,
         points,
     };

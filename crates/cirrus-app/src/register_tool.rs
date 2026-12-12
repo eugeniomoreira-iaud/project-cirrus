@@ -2,18 +2,30 @@
 //! with the pair solve computed on demand and a refinement kept only while it
 //! still describes them. No UI; the panel and the refine job sit on top.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cirrus_core::edits::{LayerKind, SelectOp};
+use cirrus_core::edits::{ClassIndex, LayerKind, SelectOp};
 use cirrus_core::register::{
-    solve_pairs, Pair, PairOptions, PairSolve, Params, Refinement, Region, Setup, Similarity, Which,
+    refine, solve_pairs, CloudInput, Event, IterationRow, Pair, PairOptions, PairSolve, Params,
+    Refinement, Region, Setup, Similarity, Which,
 };
-use cirrus_render::{PointRef, Transform};
+use cirrus_core::{CancelToken, Error, NodeData, Octree};
+use cirrus_render::{CloudKey, PointRef, Transform};
 use glam::{DQuat, DVec3};
 
+use crate::edits::{eligible_mask, EditStack};
+use crate::export::local_to_world;
 use crate::registration::{PickRef, RecordCloud, RegistrationRecord};
 use crate::scene::{CloudState, Scene};
 use crate::scene_file::TransformDto;
+
+/// Later estimates of a running refine wait this long to reach the preview.
+const LIVE_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
@@ -89,6 +101,150 @@ pub struct Session {
     /// The last refinement with the setup it ran on.
     pub refinement: Option<(Setup, Refinement)>,
     pub which: Which,
+    job: Option<RefineJob>,
+    /// The setup the running job was started with.
+    run_setup: Option<Setup>,
+    /// When `live` last took an estimate.
+    live_at: Option<Instant>,
+    /// The latest estimate of the running job, throttled for the preview.
+    pub live: Option<Similarity>,
+    pub last_row: Option<IterationRow>,
+    /// Points read so far out of the points to read.
+    pub read: Option<(u64, u64)>,
+}
+
+/// One cloud for the refine thread: what `CloudInput` needs, owned.
+pub struct RefineInput {
+    pub octree: Arc<Octree>,
+    pub local_to_world: [[f64; 4]; 4],
+    /// Persistent cloud ID, for the effective classes.
+    pub cloud: u64,
+    pub visible: HashSet<ClassIndex>,
+    pub clip: Option<([f64; 3], [f64; 3], bool)>,
+}
+
+#[derive(Debug)]
+pub enum RefineEvent {
+    Progress(Event),
+    Finished(Box<Refinement>),
+    Failed(String),
+    Cancelled,
+}
+
+/// A running refine. Dropping it cancels the run and waits for the thread.
+pub struct RefineJob {
+    cancel: CancelToken,
+    events: Receiver<RefineEvent>,
+    thread: Option<JoinHandle<()>>,
+    /// A final event was polled.
+    ended: bool,
+}
+
+impl RefineJob {
+    /// Starts the refine on its own thread; `wake` runs after every event.
+    pub fn start(
+        moving: RefineInput,
+        target: RefineInput,
+        setup: Setup,
+        stack: EditStack,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<RefineJob, String> {
+        let cancel = CancelToken::new(AtomicBool::new(false));
+        let (tx, events) = mpsc::channel();
+        let thread_cancel = cancel.clone();
+        let thread = std::thread::Builder::new()
+            .name("register".to_owned())
+            .spawn(move || {
+                let send = |event| {
+                    let _ = tx.send(event);
+                    wake();
+                };
+                let moving_eligible = |node: &str, data: &NodeData| {
+                    eligible_mask(
+                        &stack,
+                        moving.cloud,
+                        &moving.visible,
+                        moving.clip,
+                        node,
+                        data,
+                    )
+                };
+                let target_eligible = |node: &str, data: &NodeData| {
+                    eligible_mask(
+                        &stack,
+                        target.cloud,
+                        &target.visible,
+                        target.clip,
+                        node,
+                        data,
+                    )
+                };
+                let result = refine(
+                    &CloudInput {
+                        octree: &moving.octree,
+                        local_to_world: moving.local_to_world,
+                        eligible: &moving_eligible,
+                    },
+                    &CloudInput {
+                        octree: &target.octree,
+                        local_to_world: target.local_to_world,
+                        eligible: &target_eligible,
+                    },
+                    &setup,
+                    &thread_cancel,
+                    &|event| send(RefineEvent::Progress(event)),
+                );
+                send(match result {
+                    Ok((refinement, _)) => RefineEvent::Finished(Box::new(refinement)),
+                    Err(Error::Cancelled) => RefineEvent::Cancelled,
+                    Err(error) => RefineEvent::Failed(error.to_string()),
+                });
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(RefineJob {
+            cancel,
+            events,
+            thread: Some(thread),
+            ended: false,
+        })
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// The events since the last call. A thread that died without a final
+    /// event yields `Failed` once.
+    pub fn poll(&mut self) -> Vec<RefineEvent> {
+        let mut events = Vec::new();
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => {
+                    self.ended |= !matches!(event, RefineEvent::Progress(_));
+                    events.push(event);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if !std::mem::replace(&mut self.ended, true) {
+                        events.push(RefineEvent::Failed(
+                            "Refine stopped unexpectedly".to_owned(),
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
+        events
+    }
+}
+
+impl Drop for RefineJob {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 fn cloud(scene: &Scene, id: u64) -> Option<&CloudState> {
@@ -130,6 +286,12 @@ impl Session {
             preview: false,
             refinement: None,
             which: Which::Pairs,
+            job: None,
+            run_setup: None,
+            live_at: None,
+            live: None,
+            last_row: None,
+            read: None,
         })
     }
 
@@ -292,6 +454,128 @@ impl Session {
         self.go(Step::Review);
     }
 
+    /// Starts refining the current setup on both clouds' octrees.
+    pub fn run(
+        &mut self,
+        scene: &Scene,
+        octrees: &HashMap<CloudKey, Arc<Octree>>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<(), String> {
+        let visible: HashSet<_> = scene.visible_classes().into_iter().collect();
+        let input = |id| -> Result<RefineInput, String> {
+            let c = cloud(scene, id).ok_or("That cloud is no longer open.")?;
+            let octree = octrees
+                .get(&c.key)
+                .ok_or_else(|| format!("{} is still loading", c.name))?;
+            Ok(RefineInput {
+                octree: Arc::clone(octree),
+                local_to_world: local_to_world(&c.view.transform, c.metadata.offset),
+                cloud: id,
+                visible: visible.clone(),
+                clip: c
+                    .view
+                    .clip
+                    .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside)),
+            })
+        };
+        let (moving, target) = (input(self.moving)?, input(self.target)?);
+        let setup = self.setup(scene)?;
+        let job = RefineJob::start(moving, target, setup.clone(), scene.edits.clone(), wake)?;
+        self.job = Some(job);
+        self.run_setup = Some(setup);
+        self.live_at = None;
+        self.live = None;
+        self.last_row = None;
+        self.read = None;
+        Ok(())
+    }
+
+    pub fn running(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn cancel(&self) {
+        if let Some(job) = &self.job {
+            job.cancel();
+        }
+    }
+
+    /// Takes the job's events: progress updates the fields, an end stores the
+    /// result or returns the status to show, and clears the job's state.
+    pub fn poll(&mut self, now: Instant) -> Option<String> {
+        for event in self.job.as_mut()?.poll() {
+            let status = match event {
+                RefineEvent::Progress(Event::Read { done, total }) => {
+                    self.read = Some((done, total));
+                    continue;
+                }
+                RefineEvent::Progress(Event::Iteration(row, estimate)) => {
+                    self.last_row = Some(row);
+                    if self
+                        .live_at
+                        .is_none_or(|at| now.saturating_duration_since(at) >= LIVE_EVERY)
+                    {
+                        self.live = Some(estimate);
+                        self.live_at = Some(now);
+                    }
+                    continue;
+                }
+                RefineEvent::Finished(refinement) => {
+                    if let Some(setup) = self.run_setup.take() {
+                        self.finished(setup, *refinement);
+                    }
+                    None
+                }
+                RefineEvent::Cancelled => Some("Refine cancelled.".to_owned()),
+                RefineEvent::Failed(error) => Some(format!("Refine failed: {error}")),
+            };
+            self.job = None;
+            self.run_setup = None;
+            self.live_at = None;
+            self.live = None;
+            self.last_row = None;
+            self.read = None;
+            return status;
+        }
+        None
+    }
+
+    /// The fraction done and the job row's message while refining: reading
+    /// fills the first 30 %, the levels the rest.
+    pub fn progress(&self, _scene: &Scene) -> Option<(f32, String)> {
+        let job = self.job.as_ref()?;
+        let params = &self.run_setup.as_ref()?.params;
+        let (fraction, message) = match (&self.last_row, self.read) {
+            (Some(row), _) => {
+                let levels = f64::from(params.levels);
+                let level = f64::from(row.level)
+                    + f64::from(row.iteration + 1) / f64::from(params.iterations);
+                (
+                    0.3 + 0.7 * (level / levels).min(1.0),
+                    format!(
+                        "Level {} of {} · iteration {}",
+                        row.level + 1,
+                        params.levels,
+                        row.iteration + 1
+                    ),
+                )
+            }
+            (None, read) => {
+                let (done, total) = read.unwrap_or_default();
+                (
+                    0.3 * done as f64 / total.max(1) as f64,
+                    "Reading points".to_owned(),
+                )
+            }
+        };
+        let message = if job.cancel.load(Ordering::Relaxed) {
+            "Cancelling refine".to_owned()
+        } else {
+            message
+        };
+        Some((fraction as f32, message))
+    }
+
     pub fn done(&self, step: Step, scene: &Scene) -> bool {
         match step {
             Step::Clouds => true,
@@ -322,6 +606,11 @@ impl Session {
 
     /// The world similarity to draw on the moving cloud, if any.
     pub fn shown(&self, scene: &Scene) -> Option<Similarity> {
+        if self.running() {
+            return self
+                .live
+                .or_else(|| self.solve(scene).ok().map(|s| s.transform));
+        }
         let review = self.step == Step::Review;
         if !review && !self.preview {
             return None;
@@ -398,14 +687,17 @@ pub fn pick_sigma(cloud: &CloudState, node: &str) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use cirrus_core::edits::FilterSpec;
+    use cirrus_core::register::Event;
     use cirrus_render::{ClipBox, CloudKey, CloudView};
     use glam::EulerRot;
 
     use super::*;
     use crate::scene::plane_in_cloud;
     use crate::scene::tests::two_cloud_scene;
-    use crate::test_support::registration_record;
+    use crate::test_support::{corner_lattice, lattice_cloud, lattice_offset, registration_record};
 
     /// A pick on cloud `index` at the world point `world`.
     fn point(scene: &Scene, index: usize, node: &str, world: [f64; 3]) -> PointRef {
@@ -645,5 +937,175 @@ mod tests {
         assert_eq!(scene.clouds[1].view.transform, before);
         let notes = record.notes(&scene, &[]);
         assert!(notes.contains(&"Not current: the transform changed since".to_owned()));
+    }
+
+    /// Target = the corner lattice, moving = the lattice through `lattice_offset`.
+    fn lattice_scene(dir: &Path) -> (Scene, HashMap<CloudKey, Arc<Octree>>) {
+        let lattice = corner_lattice();
+        let off = lattice_offset();
+        let moved: Vec<_> = lattice.iter().map(|&p| off.apply(p)).collect();
+        let (target, target_octree) = lattice_cloud(dir, 1, &lattice);
+        let (moving, moving_octree) = lattice_cloud(dir, 2, &moved);
+        let octrees = HashMap::from([(target.key, target_octree), (moving.key, moving_octree)]);
+        let mut scene = two_cloud_scene();
+        scene.clouds = vec![target, moving];
+        (scene, octrees)
+    }
+
+    fn refine_input(
+        scene: &Scene,
+        index: usize,
+        octrees: &HashMap<CloudKey, Arc<Octree>>,
+    ) -> RefineInput {
+        let c = &scene.clouds[index];
+        RefineInput {
+            octree: octrees[&c.key].clone(),
+            local_to_world: local_to_world(&c.view.transform, c.metadata.offset),
+            cloud: c.persistent_cloud_id,
+            visible: scene.visible_classes().into_iter().collect(),
+            clip: None,
+        }
+    }
+
+    fn start_job(scene: &Scene, octrees: &HashMap<CloudKey, Arc<Octree>>) -> RefineJob {
+        RefineJob::start(
+            refine_input(scene, 1, octrees),
+            refine_input(scene, 0, octrees),
+            registration_record(false).setup,
+            scene.edits.clone(),
+            || {},
+        )
+        .unwrap()
+    }
+
+    /// Polls until the final event; returns every event.
+    fn drain(job: &mut RefineJob, timeout: Duration) -> Vec<RefineEvent> {
+        let deadline = Instant::now() + timeout;
+        let mut events = Vec::new();
+        while Instant::now() < deadline {
+            events.extend(job.poll());
+            if events
+                .last()
+                .is_some_and(|event| !matches!(event, RefineEvent::Progress(_)))
+            {
+                return events;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("no final event in {timeout:?}: {events:?}");
+    }
+
+    #[test]
+    fn job_refines_two_lattices() {
+        let dir = tempfile::tempdir().unwrap();
+        let (scene, octrees) = lattice_scene(dir.path());
+        let mut job = start_job(&scene, &octrees);
+        let events = drain(&mut job, Duration::from_secs(60));
+        let (last, progress) = events.split_last().unwrap();
+        assert!(matches!(last, RefineEvent::Finished(_)), "{last:?}");
+        assert!(progress
+            .iter()
+            .all(|event| matches!(event, RefineEvent::Progress(_))));
+        assert!(progress
+            .iter()
+            .any(|event| matches!(event, RefineEvent::Progress(Event::Read { .. }))));
+        assert!(job.poll().is_empty());
+    }
+
+    #[test]
+    fn cancel_ends_the_job_within_500_ms() {
+        let dir = tempfile::tempdir().unwrap();
+        let (scene, octrees) = lattice_scene(dir.path());
+        let mut job = start_job(&scene, &octrees);
+        job.cancel();
+        let cancelled = Instant::now();
+        let events = drain(&mut job, Duration::from_secs(60));
+        assert!(matches!(events.last(), Some(RefineEvent::Cancelled)));
+        assert!(cancelled.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn session_poll_throttles_the_preview_and_lands_in_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let (scene, octrees) = lattice_scene(dir.path());
+        let mut session = Session::new(&scene).unwrap();
+        let record = registration_record(false);
+        session.params = record.setup.params.clone();
+        for pair in &record.setup.pairs {
+            session
+                .pick(&scene, &point(&scene, 0, "r", pair.target))
+                .unwrap();
+            session
+                .pick(&scene, &point(&scene, 1, "r", pair.moving))
+                .unwrap();
+        }
+        session.run(&scene, &octrees, || {}).unwrap();
+        assert!(session.running());
+
+        let t0 = Instant::now();
+        let deadline = t0 + Duration::from_secs(60);
+        let mut live = Vec::new();
+        while session.running() {
+            assert!(Instant::now() < deadline, "the job did not end");
+            assert_eq!(session.poll(t0), None);
+            live.extend(session.live);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        live.dedup();
+        assert!(live.len() <= 1, "{live:?}");
+        assert_eq!(session.step, Step::Review);
+        assert!(session.refined(&scene).is_some());
+        assert!(session.live.is_none() && session.last_row.is_none() && session.read.is_none());
+    }
+
+    /// A job whose thread is gone: its sender dropped without a final event.
+    fn dead_job() -> RefineJob {
+        let (_, events) = mpsc::channel();
+        RefineJob {
+            cancel: CancelToken::new(AtomicBool::new(false)),
+            events,
+            thread: None,
+            ended: false,
+        }
+    }
+
+    #[test]
+    fn a_dead_thread_fails_once() {
+        let mut job = dead_job();
+        let events = job.poll();
+        assert!(
+            matches!(events.as_slice(), [RefineEvent::Failed(m)] if m == "Refine stopped unexpectedly")
+        );
+        assert!(job.poll().is_empty());
+    }
+
+    #[test]
+    fn progress_counts_reading_then_levels() {
+        let scene = two_cloud_scene();
+        let mut session = Session::new(&scene).unwrap();
+        assert_eq!(session.progress(&scene), None);
+
+        session.job = Some(dead_job());
+        session.run_setup = Some(registration_record(false).setup); // 2 levels
+        session.read = Some((50, 100));
+        assert_eq!(
+            session.progress(&scene),
+            Some((0.15, "Reading points".to_owned()))
+        );
+
+        let row = registration_record(true).refinement.unwrap().log[0];
+        let iterations = f64::from(session.run_setup.as_ref().unwrap().params.iterations);
+        session.last_row = Some(IterationRow {
+            level: 1,
+            iteration: 0,
+            ..row
+        });
+        let (fraction, message) = session.progress(&scene).unwrap();
+        let want = 0.3 + 0.7 * ((1.0 + 1.0 / iterations) / 2.0);
+        assert!((f64::from(fraction) - want).abs() < 1e-6);
+        assert_eq!(message, "Level 2 of 2 · iteration 1");
+
+        session.cancel();
+        assert_eq!(session.progress(&scene).unwrap().1, "Cancelling refine");
     }
 }

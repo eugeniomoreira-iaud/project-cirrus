@@ -54,6 +54,23 @@ fn base_classes(data: &NodeData) -> Vec<u8> {
         .unwrap_or_else(|| vec![0; data.len()])
 }
 
+/// Whether each point of `data` takes part in a registration: its effective
+/// class is visible and the cloud's clip box keeps it.
+pub fn eligible_mask(
+    stack: &EditStack,
+    cloud: u64,
+    visible: &HashSet<ClassIndex>,
+    clip: Option<([f64; 3], [f64; 3], bool)>,
+    node: &str,
+    data: &NodeData,
+) -> Vec<bool> {
+    data.positions
+        .iter()
+        .zip(stack.effective(cloud, node, &base_classes(data)))
+        .map(|(position, class)| eligible(visible, clip, position.map(f64::from), class))
+        .collect()
+}
+
 impl EditStack {
     pub fn from_layers(layers: Vec<EditLayer>) -> Self {
         Self {
@@ -702,14 +719,15 @@ impl Drop for EditJobs {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use cirrus_core::edits::{FilterSpec, LassoGeometry, LayerKind, PlaneGeometry, SelectOp};
-    use cirrus_core::Octree;
+    use cirrus_core::{NodeData, Octree};
     use cirrus_render::CloudKey;
 
-    use super::{EditEvent, EditJobs, LayerState};
+    use super::{eligible_mask, EditEvent, EditJobs, EditStack, LayerState};
     use crate::scene::tests::two_cloud_scene;
 
     const KEY: CloudKey = CloudKey {
@@ -1110,5 +1128,18 @@ mod tests {
             .find(|entry| entry.index == spec.target)
             .unwrap();
         assert_eq!(entry.name, "Deleted — Radius outlier #1");
+    }
+
+    #[test]
+    fn eligible_mask_drops_hidden_classes_and_clipped_points() {
+        let data = NodeData {
+            positions: vec![[0.0; 3], [1.0; 3], [5.0; 3]],
+            classification: Some(vec![2, 6, 2]),
+            ..Default::default()
+        };
+        let visible = HashSet::from([2]);
+        let clip = Some(([-1.0; 3], [2.0; 3], true));
+        let mask = eligible_mask(&EditStack::default(), 1, &visible, clip, "r", &data);
+        assert_eq!(mask, [true, false, false]);
     }
 }
