@@ -111,6 +111,16 @@ impl EditStack {
             .collect()
     }
 
+    /// `cloud`'s active layers as (layer ID, job finished): with the visible
+    /// classes and the clip box, they decide which points a registration uses.
+    pub fn active(&self, cloud: u64) -> Vec<(u64, bool)> {
+        self.read()
+            .iter()
+            .filter(|edit| edit.cloud == cloud && edit.state == LayerState::Active)
+            .map(|edit| (edit.layer.spec.id, edit.layer.complete))
+            .collect()
+    }
+
     /// The class index each layer targets.
     pub fn targets(&self) -> Vec<u32> {
         self.read()

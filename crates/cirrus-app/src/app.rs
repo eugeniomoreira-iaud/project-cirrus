@@ -1130,10 +1130,19 @@ impl CirrusApp {
     }
 
     /// Ctrl+Z: removes the pending selection's last op; with no selection
-    /// pending it undoes the last scene edit.
+    /// pending it undoes the last scene edit. Registering outside the Region
+    /// step the selection is the region, kept as drawn: Ctrl+Z undoes the
+    /// last scene edit, such as an Apply.
     pub(super) fn undo(&mut self) {
-        let Some(id) = self.scene.selection else {
-            self.scene.undo();
+        let drawing_region = self.tool != Tool::Register
+            || self
+                .register
+                .as_ref()
+                .is_none_or(|s| s.step == crate::register_tool::Step::Region);
+        let Some(id) = self.scene.selection.filter(|_| drawing_region) else {
+            if self.scene.undo() {
+                self.refresh_pending();
+            }
             return;
         };
         match self.scene.pop_selection_op() {
@@ -1351,9 +1360,10 @@ impl CirrusApp {
             }
             // While registering, Del removes the selected pair.
             Command::DeleteSelection if self.tool == Tool::Register => {
-                match self.register.as_ref().and_then(|s| s.selected) {
-                    Some(_) => Ok(()),
-                    None => Err("Select a pair first"),
+                match self.register.as_ref() {
+                    Some(s) if s.running() => Err("Refining · Cancel stops it"),
+                    Some(s) if s.selected.is_some() => Ok(()),
+                    _ => Err("Select a pair first"),
                 }
             }
             Command::AssignLastClass | Command::AssignClass(_) | Command::NewClassFromSelection

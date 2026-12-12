@@ -118,12 +118,13 @@ pub struct Session {
     pub use_selection: bool,
     pub use_clip: bool,
     pub preview: bool,
-    /// The last refinement with the setup it ran on.
-    pub refinement: Option<(Setup, Refinement)>,
+    /// The last refinement with the setup and eligibility it ran on.
+    pub refinement: Option<(Setup, Eligibility, Refinement)>,
     pub which: Which,
     job: Option<RefineJob>,
-    /// The setup the running job was started with.
+    /// The setup and eligibility the running job was started with.
     run_setup: Option<Setup>,
+    run_eligibility: Option<Eligibility>,
     /// When `live` last took an estimate.
     live_at: Option<Instant>,
     /// The latest estimate of the running job, throttled for the preview.
@@ -137,6 +138,25 @@ pub struct Session {
     cameras: [Option<Camera>; 3],
     /// Names of the pair clouds seen, for the message when one closes.
     names: HashMap<u64, String>,
+}
+
+/// A clip box as the refine takes it: min, max, keep inside.
+type Clip = ([f64; 3], [f64; 3], bool);
+
+fn clip_of(c: &CloudState) -> Option<Clip> {
+    c.view
+        .clip
+        .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside))
+}
+
+/// What, besides the `Setup`, decides which points sample a refine (spec 8.3):
+/// the visible classes and, for the moving and the target cloud, the clip box
+/// and the active edit layers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Eligibility {
+    visible: Vec<ClassIndex>,
+    clips: [Option<Clip>; 2],
+    layers: [Vec<(u64, bool)>; 2],
 }
 
 /// One cloud for the refine thread: what `CloudInput` needs, owned.
@@ -327,6 +347,7 @@ impl Session {
             which: Which::Pairs,
             job: None,
             run_setup: None,
+            run_eligibility: None,
             live_at: None,
             live: None,
             last_row: None,
@@ -353,6 +374,7 @@ impl Session {
             // Dropping the job cancels it and waits for its thread.
             self.job = None;
             self.run_setup = None;
+            self.run_eligibility = None;
         }
     }
 
@@ -409,11 +431,12 @@ impl Session {
         }
     }
 
-    /// The number of the incomplete last pair, whose match is awaited.
+    /// The number of the incomplete last pair, whose match is awaited; none
+    /// while a row is selected, since the next pick replaces that pair's slot.
     pub fn awaiting(&self) -> Option<usize> {
         self.pairs
             .last()
-            .filter(|p| p.incomplete())
+            .filter(|p| p.incomplete() && self.selected.is_none())
             .map(|_| self.pairs.len())
     }
 
@@ -481,18 +504,28 @@ impl Session {
         })
     }
 
-    /// The refinement, while the setup it ran on is still the current one.
+    pub fn eligibility(&self, scene: &Scene) -> Eligibility {
+        let clouds = [self.moving, self.target];
+        Eligibility {
+            visible: scene.visible_classes(),
+            clips: clouds.map(|id| cloud(scene, id).and_then(clip_of)),
+            layers: clouds.map(|id| scene.edits.active(id)),
+        }
+    }
+
+    /// The refinement, while the setup and eligibility it ran on are still
+    /// the current ones.
     pub fn refined(&self, scene: &Scene) -> Option<&Refinement> {
-        let (setup, refinement) = self.refinement.as_ref()?;
-        self.setup(scene)
-            .is_ok_and(|current| current == *setup)
+        let (setup, eligibility, refinement) = self.refinement.as_ref()?;
+        (self.setup(scene).is_ok_and(|current| current == *setup)
+            && self.eligibility(scene) == *eligibility)
             .then_some(refinement)
     }
 
     /// Stores a finished refinement and shows it in Review.
-    pub fn finished(&mut self, setup: Setup, refinement: Refinement) {
+    pub fn finished(&mut self, setup: Setup, eligibility: Eligibility, refinement: Refinement) {
         self.which = refinement.offered;
-        self.refinement = Some((setup, refinement));
+        self.refinement = Some((setup, eligibility, refinement));
         self.go(Step::Review);
     }
 
@@ -514,10 +547,7 @@ impl Session {
                 local_to_world: local_to_world(&c.view.transform, c.metadata.offset),
                 cloud: id,
                 visible: visible.clone(),
-                clip: c
-                    .view
-                    .clip
-                    .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside)),
+                clip: clip_of(c),
             })
         };
         let (moving, target) = (input(self.moving)?, input(self.target)?);
@@ -525,6 +555,7 @@ impl Session {
         let job = RefineJob::start(moving, target, setup.clone(), scene.edits.clone(), wake)?;
         self.job = Some(job);
         self.run_setup = Some(setup);
+        self.run_eligibility = Some(self.eligibility(scene));
         self.live_at = None;
         self.live = None;
         self.last_row = None;
@@ -563,8 +594,10 @@ impl Session {
                     continue;
                 }
                 RefineEvent::Finished(refinement) => {
-                    if let Some(setup) = self.run_setup.take() {
-                        self.finished(setup, *refinement);
+                    if let (Some(setup), Some(eligibility)) =
+                        (self.run_setup.take(), self.run_eligibility.take())
+                    {
+                        self.finished(setup, eligibility, *refinement);
                     }
                     None
                 }
@@ -573,6 +606,7 @@ impl Session {
             };
             self.job = None;
             self.run_setup = None;
+            self.run_eligibility = None;
             self.live_at = None;
             self.live = None;
             self.last_row = None;
@@ -853,13 +887,14 @@ pub fn pick_sigma(cloud: &CloudState, node: &str) -> f64 {
 pub(crate) mod tests {
     use std::path::Path;
 
-    use cirrus_core::edits::FilterSpec;
+    use cirrus_core::edits::{FilterSpec, LayerSpec};
     use cirrus_core::register::Event;
     use cirrus_render::{ClipBox, CloudKey, CloudView, ColorMode};
     use eframe::egui::Color32;
     use glam::EulerRot;
 
     use super::*;
+    use crate::edits::LayerState;
     use crate::scene::tests::two_cloud_scene;
     use crate::scene::{plane_in_cloud, transformed_bounds};
     use crate::test_support::{corner_lattice, lattice_cloud, lattice_offset, registration_record};
@@ -979,17 +1014,35 @@ pub(crate) mod tests {
                 assert_eq!(mark.label.as_deref(), *label);
             }
         };
-        let awaited = Some("Click the match for pair 2");
+        // A selected row replaces its own pair's slot, so no match is awaited.
+        assert_eq!(session.awaiting(), None);
         check(
             session.marks(&scene),
             &[
                 (TRIANGLE[0], 1, SKY, None),
                 ([0.5, 0.0, 0.0], 1, SKY, None),
-                (TRIANGLE[1], 2, PAIR_COLOURS[1], awaited),
+                (TRIANGLE[1], 2, PAIR_COLOURS[1], None),
             ],
         );
         session.show = Show::Moving;
         check(session.marks(&scene), &[([0.5, 0.0, 0.0], 1, SKY, None)]);
+
+        session.show = Show::Both;
+        session.selected = None;
+        assert_eq!(session.awaiting(), Some(2));
+        check(
+            session.marks(&scene),
+            &[
+                (TRIANGLE[0], 1, PAIR_COLOURS[0], None),
+                ([0.5, 0.0, 0.0], 1, PAIR_COLOURS[0], None),
+                (
+                    TRIANGLE[1],
+                    2,
+                    PAIR_COLOURS[1],
+                    Some("Click the match for pair 2"),
+                ),
+            ],
+        );
     }
 
     #[test]
@@ -1082,7 +1135,8 @@ pub(crate) mod tests {
         let mut scene = two_cloud_scene();
         let mut session = picked(&scene, &TRIANGLE);
         let refinement = registration_record(true).refinement.unwrap();
-        session.finished(session.setup(&scene).unwrap(), refinement);
+        let setup = session.setup(&scene).unwrap();
+        session.finished(setup, session.eligibility(&scene), refinement);
         assert!(session.refined(&scene).is_some());
         assert!(session.done(Step::Refine, &scene));
         assert_eq!(session.step, Step::Review);
@@ -1098,6 +1152,54 @@ pub(crate) mod tests {
         shifted.translation.x += 0.001;
         scene.set_transform(key, shifted).unwrap();
         assert!(session.refined(&scene).is_none());
+    }
+
+    #[test]
+    fn results_go_stale_when_eligibility_changes() {
+        let mut scene = two_cloud_scene();
+        scene.classes.register_histogram(&[0, 5]);
+        let mut session = picked(&scene, &TRIANGLE);
+        let refinement = registration_record(true).refinement.unwrap();
+        let setup = session.setup(&scene).unwrap();
+        session.finished(setup, session.eligibility(&scene), refinement);
+        assert!(session.refined(&scene).is_some());
+
+        // A hidden class.
+        scene.classes.entry_mut(1).unwrap().visible = false;
+        assert!(session.refined(&scene).is_none());
+        scene.classes.entry_mut(1).unwrap().visible = true;
+        assert!(session.refined(&scene).is_some());
+
+        // A clip box on either cloud, though the region does not use it.
+        for index in 0..2 {
+            let key = scene.clouds[index].key;
+            let clip = ClipBox {
+                bounds: cirrus_core::Aabb::new([-0.5; 3], [0.5; 3]),
+                keep_inside: true,
+            };
+            scene.set_clip(key, Some(clip)).unwrap();
+            assert!(session.refined(&scene).is_none(), "clip on cloud {index}");
+            scene.set_clip(key, None).unwrap();
+            assert!(session.refined(&scene).is_some());
+        }
+
+        // Deleted points: an active edit layer on either cloud.
+        for cloud in [1, 2] {
+            let spec = LayerSpec {
+                id: cloud,
+                ops: Vec::new(),
+                target: 256,
+                visible: Vec::new(),
+                clip: None,
+            };
+            scene.edits.push(cloud, spec);
+            // Pending selections do not change which points are eligible.
+            assert!(session.refined(&scene).is_some());
+            scene.edits.set_state(cloud, LayerState::Active);
+            assert!(session.refined(&scene).is_none(), "layer on cloud {cloud}");
+            scene.edits.set_state(cloud, LayerState::Undone);
+            assert!(session.refined(&scene).is_some());
+        }
     }
 
     #[test]

@@ -310,7 +310,7 @@ impl CirrusApp {
 
     /// Feeds a viewport pick to the session; the status line says what it did.
     pub(super) fn register_pick(&mut self, hit: Option<PickHit>) {
-        let Some(session) = &mut self.register else {
+        let Some(session) = self.register.as_mut().filter(|s| s.step == Step::Pairs) else {
             return;
         };
         let message = match hit {
@@ -1349,6 +1349,65 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_z_after_apply_undoes_it_and_leaves_the_region() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
+        let plane = plane_in_cloud(&app.scene.clouds[0], corner, 0.01).unwrap();
+        app.scene
+            .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)
+            .unwrap();
+        let (selection, base) = (app.scene.selection, app.scene.clouds[1].view.transform);
+        app.register.as_mut().unwrap().go(Step::Review);
+        harness.run();
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        assert_ne!(harness.state().scene.clouds[1].view.transform, base);
+
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.scene.clouds[1].view.transform, base);
+        assert!(selection.is_some());
+        assert_eq!(app.scene.selection, selection);
+    }
+
+    #[test]
+    fn a_late_pick_outside_the_pairs_step_is_ignored() {
+        let mut harness = pairs_harness(&TRIANGLE[..2]);
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Region);
+        harness.run();
+        let message = harness.state().edit_tool.message.clone();
+        let app = harness.state_mut();
+        app.register_pick(hit(&app.scene, 0, [5.0; 3]));
+        assert_eq!(pairs(&harness), 2);
+        assert_eq!(harness.state().edit_tool.message, message);
+    }
+
+    #[test]
+    fn del_is_refused_while_a_refine_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = refine_harness(dir.path());
+        harness.state_mut().register.as_mut().unwrap().selected = Some(0);
+        run_refine(&mut harness);
+        harness.key_press(Key::Delete);
+        harness.step();
+        let app = harness.state();
+        assert!(app.register.as_ref().unwrap().running());
+        assert_eq!(pairs(&harness), 4);
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Refining · Cancel stops it")
+        );
+    }
+
+    #[test]
     fn cancel_closes_the_job_row() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = refine_harness(dir.path());
@@ -1392,7 +1451,7 @@ mod tests {
         let app = harness.state_mut();
         let session = app.register.as_mut().unwrap();
         let setup = session.setup(&app.scene).unwrap();
-        session.finished(setup, refinement);
+        session.finished(setup, session.eligibility(&app.scene), refinement);
         harness.run();
         harness
     }
