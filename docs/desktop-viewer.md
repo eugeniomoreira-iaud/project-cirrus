@@ -133,7 +133,7 @@ progress, or leaves the tool; `R` returns to the same session.
    column and uses the pair result. **Show** picks which result the viewport
    draws and Apply uses. **Colour by residual** colours the moving cloud by its
    distance to the target surface (a ramp from −limit to +limit, with a legend at
-   the bottom left of the viewport and grey for points with no match).
+   the bottom left of the viewport and grey for points with no target surface within the score cut).
    **Charts…** opens the Registration charts window (Convergence, Overlap,
    Residuals, Pairs and, when scale was estimated, Scale). **Export report…**
    writes a report folder (`report.md`, the charts as SVG and the tables as CSV)

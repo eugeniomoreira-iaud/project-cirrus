@@ -105,7 +105,7 @@ Documented, not code tokens. They never style chrome.
 | Residual ramp, 0 | #FFFFBF | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
 | Residual ramp, +limit / 2 | #FDAE61 | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
 | Residual ramp, +limit | #D7191C | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
-| Residual, no match | #8A939E | Moving point with no match within the threshold, with Colour by residual. |
+| Residual, no match | #8A939E | Moving point with no planar target sample within the score cut (d_eval), with Colour by residual. |
 | Chart series 1 | #0072B2 | Report and chart window series, by order. |
 | Chart series 2 | #D55E00 | Report and chart window series, by order. |
 | Chart series 3 | #009E73 | Report and chart window series, by order. |
@@ -654,7 +654,7 @@ Registration brings a moving cloud onto a target cloud: pick point pairs, option
 
 ### Residual map
 
-- "Colour by residual" paints the moving cloud at the shown result by each point's distance to the target surface, through the five-stop residual ramp (section 2): `−limit` at the cool end, `0` light yellow, `+limit` at the warm end, interpolated in sRGB and clamped at ±d_final, the refine's final threshold. Positive (warm) means the moving point lies on the outer side of the target surface. A point with no match in the threshold draws `Residual, no match`.
+- "Colour by residual" paints the moving cloud at the shown result by each point's distance to the target surface, through the five-stop residual ramp (section 2): `−limit` at the cool end, `0` light yellow, `+limit` at the warm end, interpolated in sRGB and clamped at ±d_final, the refine's final threshold. Positive (warm) means the moving point lies on the outer side of the target surface. A point with no planar target sample within the score cut (d_eval, the cut of the Score row) draws `Residual, no match`; a point further than ±d_final from the surface but inside the cut draws the end-of-ramp colour.
 - The map shows only in Review, with a current refinement. Unticking it, leaving Review or the tool, Apply or a stale refinement removes it. Flipping Pairs result or Refined result recomputes it. The moving cloud streams its nodes again when the map turns on or off, so its detail refills for a moment.
 - Legend: at the viewport's bottom left while the map shows, in the view bar's container: the ramp as a 160 × 10 bar, then "−18 mm … +18 mm" in mono, then a swatch and "grey: no match". There is no scale bar to sit above (D-059).
 
