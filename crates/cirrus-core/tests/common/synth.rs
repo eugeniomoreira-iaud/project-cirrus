@@ -1,0 +1,179 @@
+//! Synthetic building scene for the registration tests: a gabled hall on flat
+//! ground, seen from a terrestrial scan station or from a drone, plus three
+//! tree blobs. Fixed geometry, deterministic per seed.
+
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use cirrus_core::convert::{convert, ConvertOptions};
+use cirrus_core::register::{CloudPoints, Similarity, Vec3};
+use cirrus_core::Octree;
+
+use super::{write_las, Rng, TestPoint};
+
+#[derive(Clone)]
+/// A flat rectangle `origin + a·u + b·v` with `a`, `b` in `[0, 1]`.
+struct Quad {
+    origin: Vec3,
+    u: Vec3,
+    v: Vec3,
+}
+
+impl Quad {
+    fn area(&self) -> f64 {
+        let (u, v) = (self.u, self.v);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        n.iter().map(|c| c * c).sum::<f64>().sqrt()
+    }
+}
+
+fn quad(origin: Vec3, u: Vec3, v: Vec3) -> Quad {
+    Quad { origin, u, v }
+}
+
+/// Outer walls from height `z0` to 6 m (footprint x 0-20, y 0-12).
+fn facades(z0: f64) -> Vec<Quad> {
+    let h = [0.0, 0.0, 6.0 - z0];
+    vec![
+        quad([0.0, 0.0, z0], [20.0, 0.0, 0.0], h),
+        quad([0.0, 12.0, z0], [20.0, 0.0, 0.0], h),
+        quad([0.0, 0.0, z0], [0.0, 12.0, 0.0], h),
+        quad([20.0, 0.0, z0], [0.0, 12.0, 0.0], h),
+    ]
+}
+
+/// Two gable planes meeting at the ridge (y 6, z 9).
+fn roof() -> Vec<Quad> {
+    vec![
+        quad([0.0, 0.0, 6.0], [20.0, 0.0, 0.0], [0.0, 6.0, 3.0]),
+        quad([0.0, 12.0, 6.0], [20.0, 0.0, 0.0], [0.0, -6.0, 3.0]),
+    ]
+}
+
+/// Ground at z 0 over x -15-35, y -15-27, outside the footprint.
+fn ground() -> Vec<Quad> {
+    vec![
+        quad([-15.0, -15.0, 0.0], [15.0, 0.0, 0.0], [0.0, 42.0, 0.0]),
+        quad([20.0, -15.0, 0.0], [15.0, 0.0, 0.0], [0.0, 42.0, 0.0]),
+        quad([0.0, -15.0, 0.0], [20.0, 0.0, 0.0], [0.0, 15.0, 0.0]),
+        quad([0.0, 12.0, 0.0], [20.0, 0.0, 0.0], [0.0, 15.0, 0.0]),
+    ]
+}
+
+/// The floor and the interior walls at x 7 and x 14.
+fn interior() -> Vec<Quad> {
+    vec![
+        quad([0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0, 12.0, 0.0]),
+        quad([7.0, 0.0, 0.0], [0.0, 12.0, 0.0], [0.0, 0.0, 6.0]),
+        quad([14.0, 0.0, 0.0], [0.0, 12.0, 0.0], [0.0, 0.0, 6.0]),
+    ]
+}
+
+/// A point uniform by area over `quads`.
+fn sample(quads: &[Quad], rng: &mut Rng) -> Vec3 {
+    let mut t = rng.next_unit() * quads.iter().map(Quad::area).sum::<f64>();
+    let q = quads
+        .iter()
+        .find(|q| {
+            t -= q.area();
+            t < 0.0
+        })
+        .unwrap_or(&quads[quads.len() - 1]);
+    let (a, b) = (rng.next_unit(), rng.next_unit());
+    std::array::from_fn(|k| q.origin[k] + a * q.u[k] + b * q.v[k])
+}
+
+/// Box-Muller, standard normal.
+fn gauss(rng: &mut Rng) -> f64 {
+    let (a, b) = (1.0 - rng.next_unit(), rng.next_unit());
+    (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+}
+
+fn jitter(p: Vec3, sigma: f64, rng: &mut Rng) -> Vec3 {
+    p.map(|c| c + sigma * gauss(rng))
+}
+
+/// `n` points of the building and ground seen from a scan station: every
+/// surface within 25 m, kept with probability `min(1, (5/r)²)`, so density
+/// falls with range. Gaussian noise of `noise` metres per axis.
+pub fn building_tls(n: usize, station: Vec3, noise: f64, seed: u64) -> Vec<Vec3> {
+    let quads = [facades(0.0), roof(), ground(), interior()].concat();
+    let mut rng = Rng::new(seed);
+    let mut points = Vec::with_capacity(n);
+    let mut tries = 0usize;
+    while points.len() < n {
+        tries += 1;
+        assert!(tries < 1000 * n + 1000, "no surface near the station");
+        let p = sample(&quads, &mut rng);
+        let r = (0..3)
+            .map(|k| (p[k] - station[k]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if r <= 25.0 && rng.next_unit() < (5.0 / r).powi(2) {
+            points.push(jitter(p, noise, &mut rng));
+        }
+    }
+    points
+}
+
+/// `n` points of the roof, the ground and the façades above 3 m, uniform per
+/// area, with Gaussian noise of `noise` metres per axis.
+pub fn building_drone(n: usize, noise: f64, seed: u64) -> Vec<Vec3> {
+    let quads = [facades(3.0), roof(), ground()].concat();
+    let mut rng = Rng::new(seed);
+    (0..n)
+        .map(|_| {
+            let p = sample(&quads, &mut rng);
+            jitter(p, noise, &mut rng)
+        })
+        .collect()
+}
+
+/// `n` points in three Gaussian blobs (σ 1.5 m) standing in for trees.
+pub fn trees(n: usize, seed: u64) -> Vec<Vec3> {
+    const CENTRES: [Vec3; 3] = [[-5.0, -5.0, 4.0], [25.0, 18.0, 5.0], [-8.0, 20.0, 3.0]];
+    let mut rng = Rng::new(seed);
+    (0..n)
+        .map(|i| jitter(CENTRES[i % 3], 1.5, &mut rng))
+        .collect()
+}
+
+/// Converts `points` into an octree of root spacing `spacing`.
+pub fn octree(points: &[Vec3], spacing: f64) -> (tempfile::TempDir, Octree) {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("in.las");
+    let points: Vec<TestPoint> = points
+        .iter()
+        .map(|&xyz| TestPoint {
+            xyz,
+            rgb: [0; 3],
+            intensity: 0,
+        })
+        .collect();
+    write_las(&input, &points);
+    let output = directory.path().join("out.octree");
+    let options = ConvertOptions {
+        inputs: vec![input],
+        output: output.clone(),
+        spacing: Some(spacing),
+        memory_budget: None,
+        threads: Some(2),
+        force: false,
+    };
+    convert(&options, &|_| {}, &Arc::new(AtomicBool::new(false))).unwrap();
+    (directory, Octree::open(&output).unwrap())
+}
+
+/// `points` as one already-loaded level of a cloud with an identity matrix.
+pub fn cloud(points: Vec<Vec3>, spacing: f64) -> CloudPoints {
+    CloudPoints {
+        local_to_world: Similarity::IDENTITY.matrix(),
+        spacing,
+        levels_read: 1,
+        points,
+    }
+}

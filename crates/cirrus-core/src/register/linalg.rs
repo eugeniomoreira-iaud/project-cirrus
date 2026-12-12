@@ -94,13 +94,11 @@ pub(crate) fn cholesky_solve(a: &[f64], b: &[f64], n: usize) -> Option<Vec<f64>>
 }
 
 /// `m · (p, 1)` for a column-major 4x4 with a fixed last row.
-#[allow(dead_code)] // consumed by later plan 02 tasks; drop once used
 pub(crate) fn transform_point(m: &[[f64; 4]; 4], p: Vec3) -> Vec3 {
     std::array::from_fn(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r])
 }
 
 /// Inverse of a similarity matrix `s·R | t`: `(1/s²)(sR)ᵀ`, then `-(that)·t`.
-#[allow(dead_code)] // consumed by later plan 02 tasks; drop once used
 pub(crate) fn invert_similarity(m: &[[f64; 4]; 4]) -> [[f64; 4]; 4] {
     let s2 = m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[0][2] * m[0][2];
     let mut out = [

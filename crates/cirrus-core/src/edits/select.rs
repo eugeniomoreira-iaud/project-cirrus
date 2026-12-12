@@ -61,7 +61,7 @@ fn inside_polygon(polygon: &[[f64; 2]], [x, y]: [f64; 2]) -> bool {
     inside
 }
 
-fn in_lasso(lasso: &LassoGeometry, p: Vec3) -> bool {
+pub(crate) fn in_lasso(lasso: &LassoGeometry, p: Vec3) -> bool {
     // Column-major: column 3 holds the translation.
     let m = &lasso.local_to_clip;
     let row = |r: usize| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r];
@@ -77,7 +77,7 @@ fn in_lasso(lasso: &LassoGeometry, p: Vec3) -> bool {
     inside_polygon(&lasso.polygon, pixel)
 }
 
-fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
+pub(crate) fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
     dot(plane.normal, sub(p, plane.point)).abs() <= plane.tolerance
 }
 

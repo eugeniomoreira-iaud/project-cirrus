@@ -9,6 +9,8 @@ use std::path::Path;
 use cirrus_core::Aabb;
 use e57::{E57Writer, Quaternion, Record, RecordValue, Transform};
 
+pub mod synth;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TestPoint {
     pub xyz: [f64; 3],

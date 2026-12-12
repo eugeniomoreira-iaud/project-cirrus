@@ -3,11 +3,13 @@
 
 mod linalg;
 mod pairs;
+mod sample;
 
 use linalg::{mat_vec, quat_matrix, quat_mul};
 use serde::{Deserialize, Serialize};
 
 pub use pairs::{solve_pairs, Pair, PairOptions, PairSolve};
+pub use sample::{load, CloudInput, CloudPoints, Event, Region};
 
 pub type Vec3 = [f64; 3];
 

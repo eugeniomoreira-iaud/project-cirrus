@@ -19,4 +19,5 @@ pub use layer::{
 };
 pub use members::{Members, NodeMembers};
 pub use select::{eligible, plane_from_points, select};
+pub(crate) use select::{in_lasso, in_plane};
 pub use tiles::{region, tiles, RegionPoint, Tile, TILE_POINTS};
