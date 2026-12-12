@@ -268,6 +268,8 @@ pub struct CirrusApp {
     register: Option<crate::register_tool::Session>,
     /// The open Registration charts window's selected tab title.
     charts: Option<String>,
+    /// The cloud and result the residual overlay is installed for.
+    residual_shown: Option<(CloudKey, cirrus_core::register::Similarity)>,
 }
 
 struct PickerJob {
@@ -456,6 +458,7 @@ impl CirrusApp {
             octrees: HashMap::new(),
             register: None,
             charts: None,
+            residual_shown: None,
         }
     }
 
@@ -2260,6 +2263,8 @@ impl eframe::App for CirrusApp {
             ctx.request_repaint_after(wait);
         }
 
+        // With the views below, so no frame draws Scalar without its values.
+        self.sync_residual_map();
         let mut cloud_views = self
             .scene
             .clouds
@@ -2443,6 +2448,8 @@ impl eframe::App for CirrusApp {
                 );
             }
         }
+        // By the area, which is the viewport's but also exists headless.
+        self.residual_legend(ctx, viewport_frame.area);
         self.viewport = viewport_frame.viewport;
         self.performance.edl_touched |= self.edl.enabled != edl_after_tier;
         let view = |camera: &Camera| {

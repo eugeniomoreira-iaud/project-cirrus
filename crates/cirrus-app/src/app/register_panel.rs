@@ -1,9 +1,11 @@
 //! The Register tool: its panel, step bar, Show control and frame-loop glue.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use cirrus_core::register::{Pair, PairSolve, Params, Similarity, Which};
-use cirrus_render::PickHit;
+use cirrus_core::NodeData;
+use cirrus_render::{PickHit, ScalarOverlay};
 use eframe::egui;
 use egui_phosphor::regular as icons;
 use glam::DVec3;
@@ -18,6 +20,9 @@ use crate::theme;
 
 /// Diameter of a step bar number.
 const STEP_DISC: f32 = 16.0;
+/// The residual legend's ramp bar and the colour slices it is drawn in.
+const LEGEND_BAR: egui::Vec2 = egui::vec2(160.0, 10.0);
+const LEGEND_SLICES: usize = 32;
 
 impl CirrusApp {
     /// Starts a session unless one is kept, and selects its target so the
@@ -264,6 +269,10 @@ impl CirrusApp {
                 });
             });
         }
+        let mut colour = session.residual_map;
+        if session.can_colour_by_residual(scene) {
+            ui.checkbox(&mut colour, "Colour by residual");
+        }
         let name = moving.name.clone();
         let (mut charts, mut export, mut discard, mut apply) = (false, false, false, false);
         ui.horizontal(|ui| {
@@ -289,6 +298,7 @@ impl CirrusApp {
         if which != session.which(&self.scene) {
             session.which = which;
         }
+        session.residual_map = colour;
         if charts {
             // Opens with the first tab.
             self.charts = Some(String::new());
@@ -695,6 +705,87 @@ impl CirrusApp {
         }
     }
 
+    /// Keeps the moving cloud's residual overlay in step with the map Review
+    /// wants: installed for the shown result, cleared when none is wanted.
+    /// Runs before the views are built, so a frame never colours by a scalar
+    /// the overlay did not set.
+    pub(super) fn sync_residual_map(&mut self) {
+        let wanted = self
+            .register
+            .as_ref()
+            .filter(|_| self.tool == Tool::Register)
+            .and_then(|session| session.residual_map_view(&self.scene));
+        let key = wanted.as_ref().map(|map| (map.cloud, map.shown));
+        if key == self.residual_shown {
+            return;
+        }
+        if let Some(engine) = &mut self.engine {
+            // The same cloud gets its new overlay below, with one reload.
+            if let Some((old, _)) = self
+                .residual_shown
+                .filter(|old| Some(old.0) != key.map(|k| k.0))
+            {
+                engine.set_scalar_overlay(old, None);
+                engine.reload_nodes(old, &engine.loaded_nodes(old));
+            }
+            if let Some(map) = wanted {
+                let (field, local_to_world) = (map.field, map.local_to_world);
+                let overlay: ScalarOverlay = Arc::new(move |_, data: &NodeData| {
+                    Some(field.residuals(&data.positions, &local_to_world))
+                });
+                engine.set_scalar_overlay(map.cloud, Some(overlay));
+                engine.reload_nodes(map.cloud, &engine.loaded_nodes(map.cloud));
+            }
+        }
+        self.residual_shown = key;
+    }
+
+    /// The residual ramp, its range and the no-match grey at the viewport's
+    /// bottom left, while the overlay is installed.
+    pub(super) fn residual_legend(&self, ctx: &egui::Context, viewport: egui::Rect) {
+        let Some(limit) = self
+            .residual_shown
+            .and_then(|_| self.register.as_ref()?.refined(&self.scene))
+            .map(|refined| refined.d_final)
+        else {
+            return;
+        };
+        egui::Area::new(egui::Id::new("residual_legend"))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(
+                viewport.left_bottom() + egui::vec2(theme::VIEWPORT_INSET, -theme::VIEWPORT_INSET),
+            )
+            .movable(false)
+            .show(ctx, |ui| {
+                theme::view_bar_frame().show(ui, |ui| {
+                    view_bar_style(ui);
+                    ui.vertical(|ui| {
+                        let (bar, _) = ui.allocate_exact_size(LEGEND_BAR, egui::Sense::hover());
+                        let width = bar.width() / LEGEND_SLICES as f32;
+                        for slice in 0..LEGEND_SLICES {
+                            let t = (slice as f32 + 0.5) / LEGEND_SLICES as f32 * 2.0 - 1.0;
+                            let left = bar.left() + width * slice as f32;
+                            let rect =
+                                egui::Rect::from_x_y_ranges(left..=left + width, bar.y_range());
+                            ui.painter().rect_filled(rect, 0.0, theme::ramp_colour(t));
+                        }
+                        let range = format!("−{0} mm … +{0} mm", mm(limit));
+                        ui.label(
+                            theme::mono(range, theme::CHROME_TEXT).color(theme::viewport_text()),
+                        );
+                        ui.horizontal(|ui| {
+                            let side = egui::Vec2::splat(LEGEND_BAR.y);
+                            let (swatch, _) = ui.allocate_exact_size(side, egui::Sense::hover());
+                            ui.painter().rect_filled(swatch, 0.0, theme::NO_MATCH);
+                            ui.label(
+                                egui::RichText::new("grey: no match").color(theme::viewport_text()),
+                            );
+                        });
+                    });
+                });
+            });
+    }
+
     /// Switches the Show mode with its own camera, fitting a mode seen first.
     pub(super) fn register_show(&mut self, show: Show) {
         let Some(session) = &mut self.register else {
@@ -904,7 +995,10 @@ mod tests {
     use cirrus_core::edits::{LayerKind, SelectOp};
     use cirrus_core::register::{Refinement, Which};
     use cirrus_render::{PickHit, PointRef};
-    use eframe::egui::{accesskit::Role, Key, Modifiers};
+    use eframe::egui::{
+        accesskit::{Role, Toggled},
+        Key, Modifiers,
+    };
     use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
     use glam::DVec3;
@@ -1585,6 +1679,58 @@ mod tests {
         let record = &harness.state().scene.registrations[0];
         assert_eq!(record.applied, Which::Pairs);
         assert!(record.refinement.is_none());
+    }
+
+    #[test]
+    fn colour_by_residual_installs_and_clears() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = refine_harness(dir.path());
+        run_refine(&mut harness);
+        wait_for_the_job(&mut harness, Duration::from_secs(60));
+        harness.run();
+
+        let moving = harness.state().scene.clouds[1].key;
+        let shown = |harness: &Harness<'static, CirrusApp>| {
+            let app = harness.state();
+            app.register.as_ref().unwrap().shown(&app.scene).unwrap()
+        };
+        let residual_shown = |harness: &Harness<'static, CirrusApp>| harness.state().residual_shown;
+        assert_eq!(residual_shown(&harness), Some((moving, shown(&harness))));
+        let checkbox = harness.get_by_role_and_label(Role::CheckBox, "Colour by residual");
+        assert_eq!(checkbox.accesskit_node().toggled(), Some(Toggled::True));
+        harness.get_by_label("grey: no match");
+        let range = harness
+            .get_by_label_contains(" mm … +")
+            .accesskit_node()
+            .value()
+            .unwrap();
+        assert!(range.starts_with('−'), "{range}");
+
+        // Each flip of the shown result recomputes the map.
+        let solve = {
+            let app = harness.state();
+            app.register.as_ref().unwrap().solve(&app.scene).unwrap()
+        };
+        harness.state_mut().register.as_mut().unwrap().which = Which::Pairs;
+        harness.run();
+        assert_eq!(residual_shown(&harness), Some((moving, solve.transform)));
+
+        harness.get_by_label("Colour by residual").click();
+        harness.run();
+        assert_eq!(residual_shown(&harness), None);
+        assert!(harness.query_by_label("grey: no match").is_none());
+        harness.get_by_label("Colour by residual").click();
+        harness.run();
+        assert!(residual_shown(&harness).is_some());
+
+        press(&mut harness, Key::Escape);
+        assert_eq!(residual_shown(&harness), None);
+        press(&mut harness, Key::R);
+        assert!(residual_shown(&harness).is_some());
+
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        assert_eq!(residual_shown(&harness), None);
     }
 
     /// The chart tabs of the open Registration charts window, left to right.

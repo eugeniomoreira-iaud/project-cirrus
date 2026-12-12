@@ -201,7 +201,7 @@ File: [05-register-charts.md](05-register-charts.md)
 | 2 | Charts window and the live convergence plot | done | |
 | 3 | Export a report before Apply | done | |
 | 4 | Scalar colour mode in the renderer | done | |
-| 5 | Residual colour map in Review | | |
+| 5 | Residual colour map in Review | done | |
 | 6 | Bounded real-app capture | | |
 | 7 | Design-system pass and release prep | | |
 

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cirrus_core::edits::{ClassIndex, LayerKind, SelectOp};
 use cirrus_core::register::{
     refine, solve_pairs, CloudInput, Event, IterationRow, Pair, PairOptions, PairSolve, Params,
-    Refinement, Region, Setup, Similarity, Which,
+    Refinement, Region, ResidualField, Setup, Similarity, Which,
 };
 use cirrus_core::{Aabb, CancelToken, Error, NodeData, Octree};
 use cirrus_render::{Camera, CloudKey, CloudView, ColorMode, PointRef, Transform};
@@ -121,6 +121,10 @@ pub struct Session {
     /// The last refinement with the setup and eligibility it ran on.
     pub refinement: Option<(Setup, Eligibility, Refinement)>,
     pub which: Which,
+    /// Review colours the moving cloud by residual while the map can show.
+    pub residual_map: bool,
+    /// The last refinement's residual field, kept with it.
+    residuals: Option<Arc<ResidualField>>,
     job: Option<RefineJob>,
     /// The setup and eligibility the running job was started with.
     run_setup: Option<Setup>,
@@ -140,6 +144,17 @@ pub struct Session {
     cameras: [Option<Camera>; 3],
     /// Names of the pair clouds seen, for the message when one closes.
     names: HashMap<u64, String>,
+}
+
+/// The residual map of the moving cloud: the field at the shown result.
+pub struct ResidualMap {
+    pub cloud: CloudKey,
+    pub shown: Similarity,
+    /// The colour ramp's limit, metres.
+    pub limit: f64,
+    /// The moving cloud's local frame to world, at `shown`.
+    pub local_to_world: [[f64; 4]; 4],
+    pub field: Arc<ResidualField>,
 }
 
 /// A clip box as the refine takes it: min, max, keep inside.
@@ -174,7 +189,7 @@ pub struct RefineInput {
 #[derive(Debug)]
 pub enum RefineEvent {
     Progress(Event),
-    Finished(Box<Refinement>),
+    Finished(Box<Refinement>, Arc<ResidualField>),
     Failed(String),
     Cancelled,
 }
@@ -243,7 +258,9 @@ impl RefineJob {
                     &|event| send(RefineEvent::Progress(event)),
                 );
                 send(match result {
-                    Ok((refinement, _)) => RefineEvent::Finished(Box::new(refinement)),
+                    Ok((refinement, field)) => {
+                        RefineEvent::Finished(Box::new(refinement), Arc::new(field))
+                    }
                     Err(Error::Cancelled) => RefineEvent::Cancelled,
                     Err(error) => RefineEvent::Failed(error.to_string()),
                 });
@@ -347,6 +364,8 @@ impl Session {
             preview: false,
             refinement: None,
             which: Which::Pairs,
+            residual_map: true,
+            residuals: None,
             job: None,
             run_setup: None,
             run_eligibility: None,
@@ -374,6 +393,7 @@ impl Session {
             self.selected = None;
             self.preview = false;
             self.refinement = None;
+            self.residuals = None;
             // Dropping the job cancels it and waits for its thread.
             self.job = None;
             self.run_setup = None;
@@ -529,6 +549,7 @@ impl Session {
     /// Stores a finished refinement and shows it in Review.
     pub fn finished(&mut self, setup: Setup, eligibility: Eligibility, refinement: Refinement) {
         self.which = refinement.offered;
+        self.residuals = None;
         self.refinement = Some((setup, eligibility, refinement));
         self.go(Step::Review);
     }
@@ -599,12 +620,13 @@ impl Session {
                     }
                     continue;
                 }
-                RefineEvent::Finished(refinement) => {
+                RefineEvent::Finished(refinement, field) => {
                     self.log.clear();
                     if let (Some(setup), Some(eligibility)) =
                         (self.run_setup.take(), self.run_eligibility.take())
                     {
                         self.finished(setup, eligibility, *refinement);
+                        self.residuals = Some(field);
                     }
                     None
                 }
@@ -704,10 +726,40 @@ impl Session {
         }
     }
 
+    /// Whether Review can colour the moving cloud by residual: a current
+    /// refinement with its field, and no refine running.
+    pub fn can_colour_by_residual(&self, scene: &Scene) -> bool {
+        self.step == Step::Review
+            && !self.running()
+            && self.refined(scene).is_some()
+            && self.residuals.is_some()
+            && cloud(scene, self.moving).is_some()
+    }
+
+    /// The residual map the viewport draws, while `residual_map` is on and
+    /// it can show: the field at the shown result of the moving cloud.
+    pub fn residual_map_view(&self, scene: &Scene) -> Option<ResidualMap> {
+        if !self.residual_map || !self.can_colour_by_residual(scene) {
+            return None;
+        }
+        let moving = cloud(scene, self.moving)?;
+        let shown = self.shown(scene)?;
+        let at = moved(&moving.view.transform, moving.metadata.offset, &shown);
+        Some(ResidualMap {
+            cloud: moving.key,
+            shown,
+            limit: self.refined(scene)?.d_final,
+            local_to_world: local_to_world(&at, moving.metadata.offset),
+            field: Arc::clone(self.residuals.as_ref()?),
+        })
+    }
+
     /// Overrides the views for the viewport: only the pair as `show` allows,
-    /// tinted when `tint`, and the moving cloud where `shown` puts it.
+    /// tinted when `tint`, the moving cloud where `shown` puts it and, with
+    /// a residual map, coloured by residual.
     pub fn display(&self, scene: &Scene, views: &mut [CloudView]) {
         let shown = self.shown(scene);
+        let limit = self.residual_map_view(scene).map(|map| map.limit as f32);
         let uniform =
             |c: [u8; 4]| ColorMode::Uniform([c[0], c[1], c[2]].map(|c| f32::from(c) / 255.0));
         for (cloud, view) in scene.clouds.iter().zip(views) {
@@ -726,6 +778,9 @@ impl Session {
             }
             if let (true, Some(delta)) = (id == self.moving, &shown) {
                 view.transform = moved(&cloud.view.transform, cloud.metadata.offset, delta);
+            }
+            if let (true, Some(limit)) = (id == self.moving, limit) {
+                view.color = ColorMode::Scalar { limit };
             }
         }
     }
@@ -1361,7 +1416,7 @@ pub(crate) mod tests {
         let mut job = start_job(&scene, &octrees);
         let events = drain(&mut job, Duration::from_secs(60));
         let (last, progress) = events.split_last().unwrap();
-        assert!(matches!(last, RefineEvent::Finished(_)), "{last:?}");
+        assert!(matches!(last, RefineEvent::Finished(..)), "{last:?}");
         assert!(progress
             .iter()
             .all(|event| matches!(event, RefineEvent::Progress(_))));
@@ -1438,6 +1493,73 @@ pub(crate) mod tests {
             assert_eq!(log[..], refinement.log[..upto]);
         }
         assert!(session.log.is_empty());
+    }
+
+    #[test]
+    fn residual_map_follows_the_shown_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let (scene, octrees) = lattice_scene(dir.path());
+        let mut session = Session::new(&scene).unwrap();
+        let record = registration_record(false);
+        session.params = record.setup.params.clone();
+        for pair in &record.setup.pairs {
+            session
+                .pick(&scene, &point(&scene, 0, "r", pair.target))
+                .unwrap();
+            session
+                .pick(&scene, &point(&scene, 1, "r", pair.moving))
+                .unwrap();
+        }
+        session.run(&scene, &octrees, || {}).unwrap();
+        // Not while the refine runs.
+        assert!(!session.can_colour_by_residual(&scene));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while session.running() {
+            assert!(Instant::now() < deadline, "the job did not end");
+            session.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        let moving = scene.clouds[1].key;
+        let limit = session.refined(&scene).unwrap().d_final;
+        let colour = |session: &Session| {
+            let mut views: Vec<_> = scene.clouds.iter().map(|c| c.view.clone()).collect();
+            session.display(&scene, &mut views);
+            views[1].color
+        };
+        let map = session.residual_map_view(&scene).unwrap();
+        assert_eq!(map.cloud, moving);
+        assert_eq!(map.shown, session.shown(&scene).unwrap());
+        assert_eq!(map.limit, limit);
+        assert_eq!(
+            colour(&session),
+            ColorMode::Scalar {
+                limit: limit as f32
+            }
+        );
+
+        session.which = Which::Pairs;
+        let pairs = session.solve(&scene).unwrap().transform;
+        assert_ne!(map.shown, pairs);
+        assert_eq!(session.residual_map_view(&scene).unwrap().shown, pairs);
+
+        session.residual_map = false;
+        assert!(session.residual_map_view(&scene).is_none());
+        let tint = TINT_MOVING.to_array();
+        assert_eq!(
+            colour(&session),
+            ColorMode::Uniform([tint[0], tint[1], tint[2]].map(|c| f32::from(c) / 255.0))
+        );
+
+        // A stale refinement draws no map.
+        session.residual_map = true;
+        assert!(session.residual_map_view(&scene).is_some());
+        session.params.keep_vertical = !session.params.keep_vertical;
+        assert!(session.residual_map_view(&scene).is_none());
+        session.params.keep_vertical = !session.params.keep_vertical;
+        assert!(session.residual_map_view(&scene).is_some());
+        session.go(Step::Refine);
+        assert!(session.residual_map_view(&scene).is_none());
     }
 
     #[test]
