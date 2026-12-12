@@ -16,3 +16,13 @@ File: [01-transform-scale.md](01-transform-scale.md)
 | 2 | Scale in the scene and scene file version 4 | done | 2e96550 |
 | 3 | Scaled clouds in LAS export and the processing report | done | be281e2 |
 | 4 | Inspector Scale field | done | 76ef907 |
+
+### Plan 01 rulings and parked items (owner to review)
+
+- Ruling: the plane Thickness edit path (`retune_plane`) also divides the tolerance by scale; the plan's file list missed it.
+- Ruling: the processing report keeps printing the plane tolerance in cloud units, as the plan decided.
+- Ruling: the Inspector ppm label uses `theme::mono(..).color(INK_3)`, because the plan's call did not compile.
+- Ruling: final review fix (ec15a93): typing a scale below 1 no longer leaves an error toast.
+- Parked: `docs/design/divergences.md` D-063 lists only Move, Rotate and Pivot; update in the plan 04 docs pass.
+- Parked: the report's plane tolerance line has no unit hint on scaled clouds; plan 03.
+- Parked: core `ExportCloud.local_to_world` doc does not state that it assumes a uniform scale; plan 02.
