@@ -7,6 +7,7 @@ pub mod error;
 pub mod export;
 pub mod format;
 pub mod reader;
+pub mod register;
 pub mod source;
 
 pub use convert::{
