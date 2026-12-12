@@ -75,5 +75,5 @@ File: [05-las-export.md](05-las-export.md)
 | 1 | Quantized positions and the LAS writer | done | `a96efc0` |
 | 2 | Deleted points and code 12 | done | `081b242` |
 | 3 | Processing report | done | `639460f` |
-| 4 | Export job | done | |
+| 4 | Export job | done | `8cebd2b` |
 | 5 | Export dialog, File menu and report command | pending | |
