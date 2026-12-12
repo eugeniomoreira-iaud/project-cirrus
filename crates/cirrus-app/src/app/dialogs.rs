@@ -697,6 +697,7 @@ mod tests {
                 translation: [0.0; 3],
                 pivot: [0.0; 3],
                 rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
             },
             clip: None,
         });

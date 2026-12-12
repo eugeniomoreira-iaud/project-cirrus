@@ -2,7 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cirrus_core::edits::{LayerKind, LayerSpec, SelectOp};
+use cirrus_core::edits::{plane_from_points, LayerKind, LayerSpec, PlaneGeometry, SelectOp};
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
@@ -126,10 +126,10 @@ pub fn rotation_degrees(rotation: DQuat) -> DVec3 {
 }
 
 /// Moves the rotation pivot while keeping every point in place, by
-/// compensating translation: `t' = t + (I - R)(p - p')`.
+/// compensating translation: `t' = t + (I - s·R)(p - p')`.
 pub fn move_pivot(mut transform: Transform, pivot: DVec3) -> Transform {
     let shift = transform.pivot - pivot;
-    transform.translation += shift - transform.rotation * shift;
+    transform.translation += shift - transform.scale * (transform.rotation * shift);
     transform.pivot = pivot;
     transform
 }
@@ -206,6 +206,12 @@ fn valid_transform(mut value: Transform) -> Result<Transform, String> {
     if !length.is_finite() || (length - 1.0).abs() > 1e-6 {
         return Err(format!(
             "Rotation must be a unit quaternion, not length {length}."
+        ));
+    }
+    if !value.scale.is_finite() || value.scale <= 0.0 {
+        return Err(format!(
+            "Scale must be a finite number above 0, not {}.",
+            value.scale
         ));
     }
     value.rotation = value.rotation.normalize();
@@ -814,13 +820,29 @@ pub fn lasso_local_to_clip(
     viewport: [u32; 2],
     cloud: &CloudState,
 ) -> [[f64; 4]; 4] {
-    let transform = cloud.view.transform;
     let offset = DVec3::from_array(cloud.metadata.offset);
-    let local_to_camera = glam::DMat4::from_translation(
-        offset + transform.pivot + transform.translation - camera.origin(),
-    ) * glam::DMat4::from_quat(transform.rotation)
-        * glam::DMat4::from_translation(-transform.pivot);
-    (camera.view_projection(viewport) * local_to_camera).to_cols_array_2d()
+    (camera.view_projection(viewport)
+        * glam::DMat4::from_translation(-camera.origin())
+        * cloud.view.transform.local_to_world_matrix(offset))
+    .to_cols_array_2d()
+}
+
+/// The plane through three world picks as a cloud-local shape. The tolerance
+/// is typed in world units, so it is divided by the cloud's scale.
+pub fn plane_in_cloud(
+    cloud: &CloudState,
+    picks: [DVec3; 3],
+    tolerance: f64,
+) -> cirrus_core::Result<PlaneGeometry> {
+    let transform = &cloud.view.transform;
+    let offset = DVec3::from_array(cloud.metadata.offset);
+    let local = |world| transform.world_to_local(world, offset).to_array();
+    plane_from_points(
+        local(picks[0]),
+        local(picks[1]),
+        local(picks[2]),
+        tolerance / transform.scale,
+    )
 }
 
 /// Outlines of the slab within `tolerance` of the plane through three world
@@ -1135,6 +1157,7 @@ pub(crate) mod tests {
         let mut transform = scene.clouds[1].view.transform;
         transform.translation = DVec3::new(0.3, -0.2, 0.1);
         transform.rotation = DQuat::from_rotation_z(0.6);
+        transform.scale = 1.7;
         scene.set_transform(key(2), transform).unwrap();
         let cloud = &scene.clouds[1];
         let viewport = [800, 600];
@@ -1334,6 +1357,60 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn move_pivot_keeps_points_with_scale() {
+        let mut transform = Transform::identity(DVec3::new(1.0, 2.0, 3.0));
+        transform.translation = DVec3::new(4.0, -5.0, 6.0);
+        transform.rotation = rotation_from_degrees(DVec3::new(30.0, -20.0, 75.0));
+        transform.scale = 1.25;
+        let offset = DVec3::splat(100.0);
+        let moved = move_pivot(transform, DVec3::new(-7.0, 8.0, 0.5));
+        for local in [DVec3::ZERO, DVec3::new(3.0, -1.0, 9.0), DVec3::splat(-4.0)] {
+            assert!(moved
+                .local_to_world(local, offset)
+                .abs_diff_eq(transform.local_to_world(local, offset), 1e-9));
+        }
+    }
+
+    #[test]
+    fn plane_tolerance_is_world_on_a_scaled_cloud() {
+        let mut scene = two_cloud_scene();
+        let mut transform = scene.clouds[1].view.transform;
+        transform.scale = 2.0;
+        scene.set_transform(key(2), transform).unwrap();
+        let cloud = &scene.clouds[1];
+        let picks = [
+            DVec3::new(0.0, 0.0, 1.5),
+            DVec3::new(1.0, 0.0, 1.5),
+            DVec3::new(0.0, 1.0, 1.5),
+        ];
+        let plane = super::plane_in_cloud(cloud, picks, 0.1).unwrap();
+        assert_eq!(plane.tolerance, 0.05);
+        let offset = DVec3::from_array(cloud.metadata.offset);
+        let local = cloud
+            .view
+            .transform
+            .world_to_local(DVec3::new(0.5, 0.5, 1.5), offset);
+        let distance =
+            (local - DVec3::from_array(plane.point)).dot(DVec3::from_array(plane.normal));
+        assert!(distance.abs() < 1e-9, "{distance}");
+    }
+
+    #[test]
+    fn scale_undoes_redoes_and_resets() {
+        let mut scene = two_cloud_scene();
+        let mut transform = scene.clouds[0].view.transform;
+        transform.scale = 1.5;
+        scene.set_transform(key(1), transform).unwrap();
+        assert_eq!(scene.clouds[0].view.transform.scale, 1.5);
+        assert!(scene.undo());
+        assert_eq!(scene.clouds[0].view.transform.scale, 1.0);
+        assert!(scene.redo());
+        assert_eq!(scene.clouds[0].view.transform.scale, 1.5);
+        scene.reset_transform(key(1)).unwrap();
+        assert_eq!(scene.clouds[0].view.transform.scale, 1.0);
+    }
+
+    #[test]
     fn rotation_turns_points_around_nonzero_pivot() {
         let mut scene = two_cloud_scene();
         let mut transform = Transform::identity(DVec3::new(1.0, 0.0, 0.0));
@@ -1429,6 +1506,9 @@ pub(crate) mod tests {
                 rotation,
                 ..original
             });
+        }
+        for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            invalid.push(Transform { scale, ..original });
         }
         for transform in invalid {
             assert!(scene.set_transform(key(1), transform).is_err());

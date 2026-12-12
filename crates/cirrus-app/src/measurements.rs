@@ -221,6 +221,23 @@ mod tests {
     }
 
     #[test]
+    fn scaled_cloud_measures_world_distance() {
+        let mut scene = two_cloud_scene();
+        let measurement = Measurement {
+            id: 0,
+            first: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 0.0))).unwrap(),
+            second: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 3.0))).unwrap(),
+        };
+        let key = scene.clouds[0].key;
+        let mut scaled = scene.clouds[0].view.transform;
+        scaled.rotation = DQuat::from_rotation_x(1.1);
+        scaled.translation = DVec3::new(5.0, -3.0, 8.0);
+        scaled.scale = 2.5;
+        scene.set_transform(key, scaled).unwrap();
+        assert!((measurement.world_distance(&scene).unwrap() - 7.5).abs() < 1e-9);
+    }
+
+    #[test]
     fn changed_missing_or_closed_clouds_never_resolve() {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {

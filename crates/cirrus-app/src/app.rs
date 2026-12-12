@@ -1194,24 +1194,11 @@ impl CirrusApp {
         let Some(cloud) = self.scene.selected() else {
             return;
         };
-        let [a, b, c] = match self.edit_tool.picks[..] {
+        let picks = match self.edit_tool.picks[..] {
             [a, b, c] => [a, b, c],
             _ => return,
         };
-        let offset = glam::DVec3::from_array(cloud.metadata.offset);
-        let local = |world| {
-            cloud
-                .view
-                .transform
-                .world_to_local(world, offset)
-                .to_array()
-        };
-        match cirrus_core::edits::plane_from_points(
-            local(a),
-            local(b),
-            local(c),
-            self.edit_tool.tolerance,
-        ) {
+        match crate::scene::plane_in_cloud(cloud, picks, self.edit_tool.tolerance) {
             Ok(plane) => {
                 let (op, replace) = op_for(
                     cirrus_core::edits::LayerKind::Plane(plane),
@@ -2906,6 +2893,7 @@ mod tests {
                 translation: [0.0; 3],
                 pivot: [0.0; 3],
                 rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
             },
             clip: None,
         });

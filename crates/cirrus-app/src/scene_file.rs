@@ -18,8 +18,9 @@ use crate::measurements::{Measurement, MeasurementEndpoint};
 use crate::scene::{color_availability, color_supported, CloudState, Scene, SourceIdentity};
 
 /// The scene format version this build writes; it also reads version 1,
-/// which has no class table, and version 2, which has no edit layers.
-pub const SCENE_VERSION: u32 = 3;
+/// which has no class table, version 2, which has no edit layers, and
+/// version 3, which has no cloud scale.
+pub const SCENE_VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct SceneFileV1 {
@@ -75,6 +76,13 @@ pub struct TransformDto {
     pub translation: [f64; 3],
     pub pivot: [f64; 3],
     pub rotation_xyzw: [f64; 4],
+    /// Absent before version 4, which opens at scale 1.
+    #[serde(default = "unit_scale")]
+    pub scale: f64,
+}
+
+fn unit_scale() -> f64 {
+    1.0
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -248,6 +256,13 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
                 at("transform.rotation_xyzw")
             ));
         }
+        if !(transform.scale.is_finite() && transform.scale > 0.0) {
+            return Err(format!(
+                "{}: must be a positive finite number, not {}",
+                at("transform.scale"),
+                transform.scale
+            ));
+        }
         if let Some(clip) = &cloud.clip {
             finite(&at("clip.min"), &clip.min)?;
             finite(&at("clip.max"), &clip.max)?;
@@ -326,7 +341,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads and validates a scene file; versions other than 1 to 3 are refused
+/// Reads and validates a scene file; versions other than 1 to 4 are refused
 /// before their contents are interpreted.
 pub fn load(path: &Path) -> Result<SceneFileV1, String> {
     let bytes =
@@ -524,6 +539,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                     translation: view.transform.translation.to_array(),
                     pivot: view.transform.pivot.to_array(),
                     rotation_xyzw: view.transform.rotation.to_array(),
+                    scale: view.transform.scale,
                 },
                 clip: view.clip.map(|clip| ClipDto {
                     min: clip.bounds.min,
@@ -709,7 +725,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
         translation: DVec3::from_array(saved.transform.translation),
         rotation: DQuat::from_array(saved.transform.rotation_xyzw).normalize(),
         pivot: DVec3::from_array(saved.transform.pivot),
-        scale: 1.0,
+        scale: saved.transform.scale,
     };
     view.clip = saved.clip.map(|clip| ClipBox {
         bounds: Aabb::new(clip.min, clip.max),
@@ -784,6 +800,7 @@ mod tests {
                 translation: [1.0, 2.0, 3.0],
                 pivot: [0.5; 3],
                 rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
             },
             clip: Some(ClipDto {
                 min: [0.0; 3],
@@ -861,8 +878,8 @@ mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 16] = [
-            ("version", |file| file.version = 4),
+        let cases: [(&str, Corrupt); 17] = [
+            ("version", |file| file.version = 5),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
             ("camera.distance", |file| file.camera.distance = 0.0),
@@ -877,6 +894,9 @@ mod tests {
             }),
             ("clouds[0].transform.rotation_xyzw", |file| {
                 file.clouds[0].transform.rotation_xyzw = [0.0, 0.0, 0.0, 2.0]
+            }),
+            ("clouds[0].transform.scale", |file| {
+                file.clouds[0].transform.scale = 0.0
             }),
             ("clouds[0].clip", |file| {
                 file.clouds[0].clip.as_mut().unwrap().min[2] = 5.0
@@ -926,6 +946,21 @@ mod tests {
         let path = dir.path().join("scene.cirrus-scene");
         assert!(save_atomic(&path, &file).is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn version_3_file_opens_with_scale_1() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        let mut old = serde_json::to_value(sample()).unwrap();
+        old["version"] = 3.into();
+        for cloud in old["clouds"].as_array_mut().unwrap() {
+            cloud["transform"].as_object_mut().unwrap().remove("scale");
+        }
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let file = load(&path).unwrap();
+        assert_eq!(file.version, 3);
+        assert!(file.clouds.iter().all(|cloud| cloud.transform.scale == 1.0));
     }
 
     #[test]

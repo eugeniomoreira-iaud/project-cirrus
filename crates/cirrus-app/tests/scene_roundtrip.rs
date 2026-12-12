@@ -129,6 +129,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     moved.translation = DVec3::new(10.0, -2.0, 0.5);
     moved.rotation = DQuat::from_rotation_z(0.7);
     moved.pivot = DVec3::new(0.25, 0.0, 0.0);
+    moved.scale = 1.02;
     scene.set_transform(a, moved).unwrap();
     let clip = ClipBox {
         bounds: Aabb::new([-1.0; 3], [0.5, 1.0, 1.0]),
@@ -225,7 +226,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert!(scene.is_dirty());
 
     let json = std::fs::read_to_string(&path).unwrap();
-    assert!(json.contains(r#""version": 3"#), "{json}");
+    assert!(json.contains(r#""version": 4"#), "{json}");
     let edits = dir.path().join("scenes").join("site.cirrus-edits");
     let mut layer_files = std::fs::read_dir(&edits)
         .unwrap()
@@ -271,6 +272,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         assert!(restore_cloud(&mut reopened, state, &record));
     }
     assert!(!reopened.is_dirty());
+    assert_eq!(reopened.clouds[0].view.transform.scale, 1.02);
     assert_eq!(snapshot(&reopened, &[], edl), before);
     let restored = reopened.measurements[0].world_distance(&reopened).unwrap();
     assert!((restored - distance).abs() < 1e-9);
@@ -351,9 +353,9 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
     let old = open_from(&v1_path).unwrap();
     assert_eq!(scene_from_file(&old).classes, ClassTable::default());
-    v1["version"] = 4.into();
+    v1["version"] = 5.into();
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
-    assert!(open_from(&v1_path).unwrap_err().contains("version 4"));
+    assert!(open_from(&v1_path).unwrap_err().contains("version 5"));
 }
 
 fn plane() -> LayerKind {
