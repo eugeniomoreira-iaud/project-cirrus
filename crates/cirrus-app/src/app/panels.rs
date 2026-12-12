@@ -1501,21 +1501,15 @@ fn health_badge(ui: &mut egui::Ui, health: Health) -> egui::Response {
 }
 
 fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_points: u64) {
+    // Inline buttons: a combo box's popup would replace this popover's popup.
     let auto = performance.auto_label();
-    let selected = match performance.choice {
-        Choice::Auto => auto.clone(),
-        Choice::Fixed(tier) => tier.name().to_owned(),
-    };
-    egui::ComboBox::from_id_salt("performance")
-        .width(ui.available_width())
-        .truncate()
-        .selected_text(selected)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut performance.choice, Choice::Auto, auto);
-            for tier in Tier::ALL {
-                ui.selectable_value(&mut performance.choice, Choice::Fixed(tier), tier.name());
-            }
-        });
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut performance.choice, Choice::Auto, "Auto")
+            .on_hover_text(auto);
+        for tier in Tier::ALL {
+            ui.selectable_value(&mut performance.choice, Choice::Fixed(tier), tier.name());
+        }
+    });
     if performance.pending.is_some() {
         ui.small("Memory limits apply after the scene is closed or reopened");
     }

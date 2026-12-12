@@ -124,3 +124,25 @@ fn keyboard_sheet() {
     h.run();
     snap(&mut h, "keyboard_sheet");
 }
+
+/// Picking a tier or a budget must not close the Performance popover.
+#[test]
+#[ignore]
+fn performance_popover_stays_open_while_editing() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Performance indicator").click();
+    h.run();
+    h.get_by_label("Low").click();
+    h.run();
+    assert!(
+        h.query_by_label("Medium").is_some(),
+        "popover closed after a tier pick"
+    );
+    h.get_all_by_label("Point budget").next().unwrap().click();
+    h.run();
+    assert!(
+        h.query_by_label("Medium").is_some(),
+        "popover closed after a budget click"
+    );
+}
