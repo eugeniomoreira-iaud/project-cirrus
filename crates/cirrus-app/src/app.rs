@@ -1344,6 +1344,11 @@ impl CirrusApp {
                     None => Err("Select a pair first"),
                 }
             }
+            Command::AssignLastClass | Command::AssignClass(_) | Command::NewClassFromSelection
+                if self.tool == Tool::Register =>
+            {
+                Err("The selection is the registration region")
+            }
             Command::DeleteSelection
             | Command::AssignLastClass
             | Command::AssignClass(_)
@@ -1351,11 +1356,6 @@ impl CirrusApp {
                 if self.scene.selection.is_none() =>
             {
                 Err("Select points first")
-            }
-            Command::AssignLastClass | Command::AssignClass(_) | Command::NewClassFromSelection
-                if self.tool == Tool::Register =>
-            {
-                Err("The selection is the registration region")
             }
             Command::ResetTransform
             | Command::SelectAll

@@ -306,14 +306,28 @@ impl CirrusApp {
         }
     }
 
-    /// Ends the session when a cloud of the pair was closed.
+    /// Ends the session when a cloud of the pair was closed, keeps the
+    /// reference out of the moving slot, and, while the tool is active, starts
+    /// a session when none is kept and two clouds are open.
     pub(super) fn poll_register(&mut self) {
-        let Some(session) = &mut self.register else {
-            return;
-        };
-        if let Some(name) = session.closed(&self.scene) {
-            self.register = None;
-            self.edit_tool.message = Some(format!("Registration ended: {name} was closed."));
+        if let Some(session) = &mut self.register {
+            if let Some(name) = session.closed(&self.scene) {
+                self.register = None;
+                self.edit_tool.message = Some(format!("Registration ended: {name} was closed."));
+            } else if self.scene.reference_id() == Some(session.moving) {
+                // The reference never moves, whichever way it was chosen: the
+                // old target takes its place, as in the Reference combo.
+                session.cancel();
+                session.set_clouds(session.target, session.moving);
+                session.go(Step::Clouds);
+                if self.tool == Tool::Register {
+                    self.select_register_target();
+                }
+            }
+        }
+        // Not while a scene replacement is closing the old clouds.
+        if self.tool == Tool::Register && self.register.is_none() && self.replacing.is_none() {
+            self.start_register();
         }
     }
 }
@@ -487,6 +501,62 @@ mod tests {
         assert_eq!(
             app.edit_tool.message.as_deref(),
             Some("The selection is the registration region")
+        );
+    }
+
+    #[test]
+    fn enter_without_a_selection_names_the_region() {
+        let mut harness = harness(two_cloud_scene());
+        press(&mut harness, Key::R);
+        press(&mut harness, Key::Enter);
+        assert_eq!(
+            harness.state().edit_tool.message.as_deref(),
+            Some("The selection is the registration region")
+        );
+    }
+
+    #[test]
+    fn the_reference_never_becomes_the_moving_cloud() {
+        let mut harness = harness(two_cloud_scene());
+        press(&mut harness, Key::R);
+        let session = harness.state().register.as_ref().unwrap();
+        assert_eq!((session.moving, session.target), (2, 1));
+
+        // "Use as reference" in the scene panel acts on the moving cloud.
+        harness.state_mut().scene.set_reference(2);
+        harness.run();
+        let session = harness.state().register.as_ref().unwrap();
+        assert_eq!((session.moving, session.target), (1, 2));
+        assert_eq!(session.step, Step::Clouds);
+    }
+
+    #[test]
+    fn a_session_restarts_while_two_clouds_remain() {
+        let mut scene = two_cloud_scene();
+        scene.clouds.push(cloud(3, 1.0, 3.0, Vec::new()));
+        let mut harness = harness(scene);
+        press(&mut harness, Key::R);
+
+        let key = harness.state().scene.clouds[1].key;
+        harness.state_mut().scene.remove_cloud(key);
+        harness.run();
+        let app = harness.state();
+        let session = app.register.as_ref().unwrap();
+        assert_eq!((session.moving, session.target), (3, 1));
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Registration ended: cloud 2 was closed.")
+        );
+
+        let key = harness.state().scene.clouds[1].key;
+        harness.state_mut().scene.remove_cloud(key);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.tool, Tool::Register);
+        assert!(app.register.is_none());
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Registration ended: cloud 3 was closed.")
         );
     }
 
