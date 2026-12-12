@@ -100,6 +100,12 @@ Documented, not code tokens. They never style chrome.
 | Registration pair 3 | #0F766E | Registration point pair, always numbered. |
 | Registration tint, target | #D4D4D8 | Target cloud while registering, Tint on. |
 | Registration tint, moving | #A78BFA | Moving cloud while registering, Tint on. |
+| Residual ramp, −limit | #2C7BB6 | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
+| Residual ramp, −limit / 2 | #ABD9E9 | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
+| Residual ramp, 0 | #FFFFBF | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
+| Residual ramp, +limit / 2 | #FDAE61 | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
+| Residual ramp, +limit | #D7191C | Moving cloud with Colour by residual; interpolated, clamped at ±d_final. |
+| Residual, no match | #8A939E | Moving point with no match within the threshold, with Colour by residual. |
 | Chart series 1 | #0072B2 | Report and chart window series, by order. |
 | Chart series 2 | #D55E00 | Report and chart window series, by order. |
 | Chart series 3 | #009E73 | Report and chart window series, by order. |
@@ -192,7 +198,7 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 | `box` | Clip box | `egui_phosphor::regular::BOUNDING_BOX` | C | |
 | `ruler` | Measure | `egui_phosphor::regular::RULER` | M | |
 | `info` | Inspect | `egui_phosphor::regular::INFO` | I | Board glyph is an info circle. |
-| `reg` | Register | no close match | R | Registration is out of scope this round. Pick a glyph in the registration round. |
+| `reg` | Register | `egui_phosphor::regular::INTERSECT` | R | Two overlapping shapes: two clouds brought together. |
 
 ### View
 
@@ -275,7 +281,7 @@ Window, top to bottom: menu bar (A), options bar (B), main row, status line (G).
 |---|---|
 | A. Menu bar | 36 high. File, Edit, Select, View, Classes, Filters, Tools, Help. Centred scene name with "· N clouds" in `INK_3`; unsaved dot in `ACCENT_TEXT`. Right side: "Search commands" button with the `Ctrl K` key cap. |
 | B. Options bar | 40 high, below the menu bar. Left: active tool icon and name. Then the tool's hint and settings. Empty for Navigate except the orbit and speed settings. Fill is a light neutral, separated by 1 px rules. |
-| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure and Inspect (and later Register) form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
+| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure, Inspect and Register form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
 | D. Left panel | 260 wide. Tabs: Scene, Measures (with count badge). "+" add-clouds button on the tab row. Scene (clouds) on top, resizable split (6 px drag handle), Classes below with a "+" New class button. |
 | E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
 | F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box. Transform and Clip box are always editable. Collapsible to an icon strip. |
@@ -382,6 +388,8 @@ Overlay colour assignments:
 | Pending selection points | `PENDING` |
 | Measure lines and picks | `MEASURE` |
 | Highlighted measure (selected in the Measures list) | `SKY` |
+| Registration pair markers | Pair data colours by (n − 1) mod 3; selected pair `SKY` |
+| Awaited pair slot | Dashed ring in the pair colour with "Click the match for pair n" |
 | Transform X axis | `AXIS_X`, letter X |
 | Transform Y axis | `AXIS_Y`, letter Y |
 | Transform Z axis | `AXIS_Z`, letter Z |
@@ -398,7 +406,7 @@ Per tool (options bar contents, on-canvas behaviour):
 | Clip box | Keep inside / Keep outside, Fit to selection, Reset. | Face handles. Drag a face to move it. Label "+X face · 0.84 m". Clipped points dim instead of vanishing while the tool is open. Min and Max fields in the Inspector. |
 | Measure | Snap to (Nearest point, Plane), "Esc cancels". | Picks and lines in `MEASURE`. Live length follows the cursor (dashed). Labels "#3 · 8.412 m"; the "Δx · Δy · Δz" line shows only under the highlighted measure. Click a row in Measures to select and frame that measure. Delete removes it. |
 | Inspect | | Inspect card: X Y Z, RGB, Intensity, Class, Cloud, then Normal and any other attribute the hit has, a footer "Node r0 record 7" and a note that picks use the loaded detail. Pin button. |
-| Register | Out of scope this round (board 07). | |
+| Register | Tool icon and name, step bar, step hint (section 15). | Pair markers, Show control, lasso in Region, residual legend in Review. |
 
 Measures list (left panel, Measures tab): rows "#1 3.210 m", mono. Footer links "Copy as CSV" and "Delete all".
 
@@ -502,6 +510,7 @@ Rules:
 - `Ctrl /` opens the shortcut sheet. The sheet lists every menu command that has a key, generated from the command registry, so it also shows the menu-only Quit Ctrl Q and Select all Ctrl A.
 - Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Scene panel Ctrl 1, Inspector Ctrl 2, Full screen F11, Show only selected Alt click.
 - Modifier keys while selecting: Shift adds, Alt subtracts.
+- In the Register tool, `Tab` cycles the Show control (Both, Target, Moving); it is a tool key, not a command, so the sheet does not list it.
 - Esc cancels the current tool operation, clears the pending selection and returns to Navigate. The boards do not define the order when several apply; open item for the owner.
 - Every shortcut in this table is bound in the app, or listed as an open divergence. Plan 02 adds a conformance test for this.
 
@@ -583,8 +592,72 @@ Notes:
 - Window and taskbar icon is the 32 px cut drawn at 256 px (the OS shows window icons at 16 to 32 px); the .ico carries each size's own cut. Title bar and menu bar use the 16 px cut.
 - Assets live in `docs/design/brand/`: SVG at 512, 128, 64, 48, 32, 24, 16, plus PNG and ICO.
 
-## 15. Registration (out of scope this round)
+## 15. Registration
 
 Board: Registration (07).
 
-Registration (tool step bar, point pair picking, ICP refine, apply) is designed on board 07 but not adopted in round 04. Its rules will be transcribed into this file in the registration round. Until then the app has no Register tool.
+Registration brings a moving cloud onto a target cloud: pick point pairs, optionally refine with ICP on the shared part, review, apply. These are the rules as built in round 05. Where the app differs from board 07 the divergence log has a row (D-105 onwards); this section describes the app.
+
+### Tool
+
+- Rail: Register is the last button, in the group with Measure and Inspect. Key `R`, glyph `INTERSECT` (section 5). The Tools menu lists it as "Register (R)".
+- With fewer than two clouds the button is disabled: `MUTED` icon and the tooltip "Register needs two clouds".
+- Options bar: tool icon and name, then the step bar, then the step's hint in `INK_3`. Hints by step: Clouds "Choose the cloud to align and the cloud to align it to"; Pairs "Click a target point, then the same feature on the moving cloud", and while a match is awaited "Click the match for pair 3 · Esc cancels"; Region "Left drag draws a lasso on the target · Shift adds · Alt subtracts"; Refine "Run refines the pair result on the shared part", and while it runs "Refining · Cancel stops it"; Review "Apply moves the cloud as one undo step". With no session the hint reads "Open two clouds first".
+- Esc cancels the pick in progress, otherwise leaves the tool. The session is kept, so `R` returns to it, and the pending selection stays as the region.
+- The session works on a pair: the moving cloud (aligned) and the target (the cloud it is aligned to). The reference cloud is the scene's fixed cloud and never moves.
+
+### Step bar
+
+- Five steps in the options bar: `Clouds · Pairs · Region (optional) · Refine · Review`, with a `·` in `INK_3` between them. Each is a 16 px disc with its number, then the name at 12.
+- Three states. Current: filled `ACCENT` disc, number in `SURFACE`, name in `INK`. Done: a tick in `OK`, name in `INK_2`. Not yet reached: a 1 px `INK_3` ring, number in `INK_3`, name in `INK_2`.
+- A step is done when it has its result: Clouds always, Pairs while the pairs solve, Region once the session went past it (Skip counts), Refine while a current refinement exists. Review is never done.
+- Revisiting: a click goes to any step already reached, and beyond Pairs only while the pairs solve. A step that cannot be entered is disabled, and the whole bar is disabled while a refine runs. Going back keeps later inputs. Changing the pairs, region, options or visible points makes an earlier refinement out of date.
+
+### Panel
+
+- While the tool is active the Register panel takes the Inspector's place: 280 wide, scrolling, with one label-caps header per step ("Clouds", "Point pairs", "Region", "Refine", "Result"). A header's note sits right-aligned in `INK_3`.
+- Footer buttons are right-aligned, the step's primary rightmost: "Next: pick pairs", "Next", "Run", "Apply to {moving}". Secondary buttons sit to its left.
+- Clouds: a grid of three combos, Reference, Align and To. An entry reads "{name} (reference)" or "{tick} {name}" for a cloud already aligned. Notes: "{moving} is already registered to {target} ({date}). A new run replaces it on Apply." in `INK_2`, and in `WARNING` "{target} is not aligned yet. {moving} will follow it, not the reference.". The combos are disabled while a refine runs.
+- Pairs: header "Point pairs" with the note "3 needed, 4+ better". One mono row per pair: its number, its error and its error after refine ("1  3.2 mm  2.1 mm"); an unfinished pair reads "2  pick…". The picked points are in the row's hover ("Target x y z · Moving x y z"). A click selects the row (a second click deselects it); `Del` or Backspace removes the selected pair, and is refused with a reason ("Select a pair first", "Refining · Cancel stops it"). A pair the solve doubts shows "Check this pair" in `ERROR`. Below: the checkboxes "Keep vertical axis (no tilt)" and "Estimate scale", each followed by what the pairs imply in `INK_3` ("Pairs imply tilt 0.04°", "Pairs imply scale 1.0132 (+13,200 ppm)"); with three or more pairs "Pair RMSE {mm} mm · pick precision ±{mm} mm", or the reason the pairs do not solve in `WARNING`. Buttons: Preview (toggle) and Next. The status line repeats each pick's precision: "Picked ±4 mm at this zoom · zoom in to refine".
+- Region: header "Region" with the note "optional · whole clouds if empty". A checkbox "Use the pending selection on {name} (2 shapes)", or the line "No pending selection on {name}"; a checkbox "Use the clip box of {name}", disabled with "{name} has no clip box"; the selection count in mono; a refusal in `WARNING`. Buttons: Skip and Next. A left drag draws the lasso on the target (`PENDING` outline, Shift adds, Alt subtracts, as in section 8).
+- Refine: header "Refine". Checkbox "Estimate scale" with "bound ± n %", checkbox "Keep vertical axis", and a collapsed "Advanced" header holding Max start distance (m), Levels, Iterations / level, Sample (points per cloud) and Anchor weight (%). Buttons: Run and Skip refine. While it runs the inputs are disabled and a mono progress line shows "Reading points · 40 %" and then "Level 2 of 3 · iteration 4 · threshold 12 mm · RMSE 5.1 mm · overlap 84 %", with Cancel on its own row below. The job also shows in the Activity popover as "Register {moving} to {target}". A live convergence plot of the rows so far sits under the buttons, 120 high and fixed (no zoom or drag); it stays after a cancel or a failure.
+- Review: see below.
+
+### Pair markers
+
+- A marker is a numbered disc (the plane pick disc, section 9) in its pair's data colour (section 2), pair `n` taking colour `(n − 1) mod 3`, with the number in `SURFACE`. The markers of the selected pair draw in `SKY`.
+- The pick whose match is awaited carries a dashed ring in the pair colour and the label "Click the match for pair 3" on a `VIEWPORT` plate. While a row is selected no match is awaited, because a pick then replaces that pair's slot.
+- Markers draw in every step while the tool is active, on the clouds Show draws, and the moving marker follows the result the moving cloud shows.
+
+### Show control, tints and cameras
+
+- Floating at the viewport's top centre, in the view bar's container: Both, Target and Moving as selectable buttons, then a Tint checkbox with a dark box so its light tick shows. `Tab` cycles the three (tooltip "Tab cycles"). `F` frames the clouds Show draws.
+- Each Show mode keeps its own camera, so the two clouds can be far apart before the first solve. The first visit to a mode frames the clouds it shows.
+- Tint is on by default. The target draws in the target tint and the moving cloud in the moving tint (section 2), as uniform colours that leave the saved colour mode alone. Colour by residual draws over the tint.
+- Every other cloud is hidden while the tool is active. The moving cloud draws where the shown result puts it: the pair result with Preview on or in Review, the running estimate (taken at most every 250 ms) while Refine runs, and in Review the result chosen in Show. Nothing is saved until Apply.
+
+### Review
+
+- Header "Result". The panel is too narrow for a label and two values, so each measure's label takes its own line and the two values sit in two columns below it, under the column heads "Pairs" and "Refined" (`INK_2`). Rows: "Score (truncated RMS, {mm} mm cut)", "RMSE (point-to-plane, {mm} mm threshold)", "Overlap (moving points within {mm} mm)", "Pair RMSE" and "Scale". Values are mono: millimetres, percent, and scale to four decimals with "± σ" on the refined one. Every label has a hover definition. Without a current refinement only the Pairs column shows, with the Pair RMSE and Scale rows.
+- The never-worse guard: when the refinement was rejected, the Refined column is `INK_3`, the "Refined result" radio is disabled and the engine's refusal shows in `WARNING`: "Refine made the fit worse (score {mm} mm to {mm} mm). Keeping the pair result." or "Refine moved the pairs more than their pick precision (pair RMSE {mm} mm to {mm} mm, allowed {mm} mm). Keeping the pair result.". Other engine warnings follow, each as "! {warning}" in `WARNING`.
+- An out-of-date refinement (pairs, region, options or visible points changed since it ran) shows "Refine is out of date: the pairs, region, options or visible points changed since it ran." in `WARNING`. Its columns, radio, charts and residual map are gone until Refine runs again.
+- With a current refinement, a radio line "Show: Pairs result · Refined result" picks the result the viewport draws and Apply uses. Below it, on its own line, the checkbox "Colour by residual" (on by default), offered only while the map can show: a current refinement, its residual field, no refine running.
+- Two button rows. Above: "Charts…" and "Export report…". Below: "Discard" and, primary and rightmost, "Apply to {moving}". Export report… before Apply writes a report marked "not applied yet", built from what Apply would store; it is refused with "Report not saved: {reason}" when the pairs do not solve.
+- Apply moves the cloud as one undo step, stores the record and says "Applied to {moving}. Ctrl Z undoes it." in the status line. Discard and Apply both start a fresh session.
+
+### Charts window
+
+- "Registration charts": a dialog (section 10) with the `CHART_LINE` icon, 560 wide, one selectable tab per chart, a plot 300 high and a Close button. Esc closes it.
+- Tabs: Convergence, Overlap, Residuals, Pairs, and Scale when scale was estimated. With no current refinement only Pairs shows.
+- Plots draw the same charts as the report with `egui_plot`, series in the chart series colours (section 2) by order, a dashed series as a dashed line, markers as dashed vertical lines in `MUTED`, the band as a faint fill. They zoom and drag; a double click resets to the report's axes.
+- The window follows the session each frame, with no frozen copy, and closes when the session ends or its pairs stop solving.
+
+### Residual map
+
+- "Colour by residual" paints the moving cloud at the shown result by each point's distance to the target surface, through the five-stop residual ramp (section 2): `−limit` at the cool end, `0` light yellow, `+limit` at the warm end, interpolated in sRGB and clamped at ±d_final, the refine's final threshold. Positive (warm) means the moving point lies on the outer side of the target surface. A point with no match in the threshold draws `Residual, no match`.
+- The map shows only in Review, with a current refinement. Unticking it, leaving Review or the tool, Apply or a stale refinement removes it. Flipping Pairs result or Refined result recomputes it. The moving cloud streams its nodes again when the map turns on or off, so its detail refills for a moment.
+- Legend: at the viewport's bottom left while the map shows, in the view bar's container: the ramp as a 160 × 10 bar, then "−18 mm … +18 mm" in mono, then a swatch and "grey: no match". There is no scale bar to sit above (D-059).
+
+### Inspector: Registration section
+
+- A cloud with a registration record shows a "Registration" section in the Inspector, open by default, after Clip box. Its first line is the headline: "Aligned to TLS_01 · 12 Dec 2026 · score 6.1 mm · scale 1.0127 ± 0.0004" (without Refine, "pair RMSE 6.1 mm" replaces the score). Notes follow in `WARNING`: "Not current: the transform changed since", "{target} moved after this alignment", "{target} was removed after this alignment". A link "Export report…" writes the stored record's report.

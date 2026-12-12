@@ -203,21 +203,21 @@ File: [05-register-charts.md](05-register-charts.md)
 | 4 | Scalar colour mode in the renderer | done | |
 | 5 | Residual colour map in Review | done | |
 | 6 | Bounded real-app capture | done | |
-| 7 | Design-system pass and release prep | | |
+| 7 | Design-system pass and release prep | done | |
 
 ### Plan 05 rulings and parked items (owner to review)
 
 - Task 6 capture environment: the dev machine's Windows session was a disconnected remote-desktop session (`query session`: Disc, LogonUI running) on the Microsoft Basic Display Adapter; wgpu's only adapter was DX12 "Microsoft Basic Render Driver" (WARP, CPU). Vulkan has no `VK_KHR_surface`/`VK_KHR_win32_surface` and GL is 1.1, so the `WGPU_BACKEND=vulkan` variant cannot present here and was not run.
 - Task 6 run 1 (the brief's command, release build, `timeout 120`): exit 2 after 76 s with the give-up line. No `Dropped frame`, no `Screen can't be captured`, and the frame loop ran until the give-up, so neither a surface timeout, a startup failure nor a surface format. Likely cause: no frame reaches the screen in a disconnected session.
 - Task 6 run 2 (same command, `RUST_LOG=warn,egui_wgpu=debug,eframe=debug`, used instead of the Vulkan variant): exit 2 after 76 s; the logs add only the WARP adapter pick and `Event::Resumed`, no surface error.
-- Task 6 run 3 (`WGPU_DX12_USE_FRAME_LATENCY_WAITABLE_OBJECT=none`): exit 2 after 75 s, same stderr. No environment workaround found; captures need a connected desktop session.
+- Task 6 run 3 (`WGPU_DX12_USE_FRAME_LATENCY_WAITABLE_OBJECT=none`): exit 2 after 75 s, same stderr. No environment workaround found; captures likely need a connected desktop session.
 
 ### Owner acceptance before tagging v0.2.0
 
 - On the 2B+ project (spec 11.1): orbit p95 while refining (at most 33.3 ms, none above 250 ms), cancel within 500 ms, first progress within 1 s, peak job memory under 1 GB beyond the idle budget, and the `load moving` and `load target` timings in the registration report (plan 02 parked: `load` walks the whole hierarchy under the box). If orbit p95 misses, lower the job's thread count first.
-- Residual map: first coloured nodes within 1 s of the toggle, frame time unchanged once loaded; check that the 40-byte point record (plan 05 Decisions) costs no visible density.
+- Residual map: first coloured nodes within 1 s of the toggle, frame time unchanged once loaded; check that flipping Show or ticking Colour by residual re-streams the moving cloud quickly enough.
 - Compare a registration with CloudCompare on the same picks.
-- Check the Register tool in the real app.
-- In the real app: pair marks (disc, dashed ring, label), the Show control, the residual map and legend, the charts window.
+- In the real app: the Register tool, pair marks (disc, dashed ring, label), the Show control, the residual map and legend, the charts window.
+- Compare the Register snapshots with board 07.
 - Decide the plan 05 divergence rows; then update board 07 to match.
 - Tag and push `v0.2.0`.

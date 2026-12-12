@@ -23,10 +23,22 @@ complete. Round 02 (desktop viewer: `cirrus-render`, `cirrus-app`) is near
 complete: the viewer opens, converts and renders clouds with navigation, a view
 cube, eye-dome lighting, transform, clip, inspect and measure tools, undo/redo,
 and scene save/open. Acceptance evidence on real GPU hardware is pending; see
-[`docs/round-02-acceptance.md`](docs/round-02-acceptance.md). Point deletion and
-export are Round 03. Progress:
+[`docs/round-02-acceptance.md`](docs/round-02-acceptance.md). Progress:
 [`docs/plans/round-02/PROGRESS.md`](docs/plans/round-02/PROGRESS.md). Usage:
 [`docs/desktop-viewer.md`](docs/desktop-viewer.md).
+
+Rounds 03 to 05 add the editing and registration workflows for v0.2.0. Round 03
+adds point classes and non-destructive edits (lasso, plane and filter selections
+that move points into named deleted layers), LAS/LAZ export of the edited clouds
+and a processing report. Round 04 brings the interface to the design system
+([`docs/design/design-system.md`](docs/design/design-system.md)). Round 05 adds
+registration: the Register tool aligns one cloud to another from picked point
+pairs, optionally refines the result with a multi-level ICP on the shared part,
+and lets you review the result (with charts and a residual colour map) before
+you apply it as one undo step. A registration report records the pairs, the
+refinement and the charts. Registration is tested on synthetic scenes;
+acceptance on a 2B+ point project and on real GPU hardware is still pending, and
+the `v0.2.0` tag follows it. Progress: [`docs/plans/round-05/PROGRESS.md`](docs/plans/round-05/PROGRESS.md).
 
 ## Architecture
 

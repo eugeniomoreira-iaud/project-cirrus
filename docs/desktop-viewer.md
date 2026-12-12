@@ -98,6 +98,55 @@ Clipping and transforms only change what is shown. They do not delete or move
 points in the files. Transform and clip edits can be undone and redone (Ctrl+Z, Ctrl+Y). Display
 settings such as color and point size are not part of the undo history.
 
+## Registration
+
+Registration moves one cloud onto another. Open at least two clouds, then choose
+**Register** (key `R`, the last tool on the rail; it is disabled with fewer than
+two clouds). The Register panel takes the Inspector's place, and the options bar
+shows five steps: Clouds, Pairs, Region (optional), Refine and Review. Click a
+step you have already reached to go back to it; later inputs are kept. While the
+tool is active only the two clouds of the pair are drawn. `Esc` cancels a pick in
+progress, or leaves the tool; `R` returns to the same session.
+
+1. **Clouds.** Reference is the scene's fixed cloud and never moves. Align is the
+   cloud to move and To is the cloud to align it to. Aligned clouds are listed
+   first, with a tick.
+2. **Pairs.** Click a point on the target, then the same feature on the moving
+   cloud (either order). Three pairs solve; four or more are better. Each row
+   shows the pair's error, and "Check this pair" flags one that looks wrong.
+   Select a row and press `Del` to remove its pair. **Preview** moves the moving
+   cloud to the pair result so later picks happen on overlapping clouds. "Keep
+   vertical axis" forbids tilt, and "Estimate scale" lets the pairs set a scale.
+   The Show control at the top of the viewport picks Both, Target or Moving, and
+   `Tab` cycles them. Each mode keeps its own camera, and Tint colours the two
+   clouds so they can be told apart.
+3. **Region (optional).** A left drag draws a lasso on the target; the pending
+   selection, and optionally the target's clip box, limit the refine to the part
+   the two clouds share. Skip uses the whole clouds.
+4. **Refine.** **Run** starts a multi-level ICP in the background, with a progress
+   line, a live convergence plot and **Cancel**. Advanced holds its parameters.
+   **Skip refine** goes straight to Review with the pair result.
+5. **Review.** The Pairs and Refined columns list the score, RMSE, overlap, pair
+   RMSE and scale; hover a label for its definition. The refinement is never
+   allowed to be worse than the pairs: if it made the fit worse, or moved the
+   pairs more than their pick precision, Review says so, greys the Refined
+   column and uses the pair result. **Show** picks which result the viewport
+   draws and Apply uses. **Colour by residual** colours the moving cloud by its
+   distance to the target surface (a ramp from −limit to +limit, with a legend at
+   the bottom left of the viewport and grey for points with no match).
+   **Charts…** opens the Registration charts window (Convergence, Overlap,
+   Residuals, Pairs and, when scale was estimated, Scale). **Export report…**
+   writes a report folder (`report.md`, the charts as SVG and the tables as CSV)
+   before you apply. **Discard** drops the session; **Apply to <cloud>** moves the
+   cloud as one undo step and stores the registration with the scene. `Ctrl+Z`
+   undoes it.
+
+If you change the pairs, region, options or visible points after Refine, Review
+says the refinement is out of date; run Refine again. After Apply, the moved
+cloud's Inspector shows a Registration section: "Aligned to <target>", the date,
+the score and the scale, a note if the cloud or its target moved since, and an
+**Export report…** link.
+
 ## Scenes
 
 A scene stores which clouds are open, their view settings, transforms, clip
