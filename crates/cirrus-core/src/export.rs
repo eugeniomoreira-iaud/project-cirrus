@@ -18,7 +18,9 @@ pub struct ExportCloud {
     /// The cloud's active layers, in stack order.
     pub layers: Vec<Layer>,
     /// Column-major, as `LassoGeometry::local_to_clip`; maps local metres
-    /// (relative to `metadata.offset`) to world.
+    /// (relative to `metadata.offset`) to world. Assumed to be a similarity
+    /// (rotation, translation and one uniform scale): the LAS step per axis
+    /// is taken from the length of the matching column.
     pub local_to_world: [[f64; 4]; 4],
 }
 

@@ -26,3 +26,16 @@ File: [01-transform-scale.md](01-transform-scale.md)
 - Parked: `docs/design/divergences.md` D-063 lists only Move, Rotate and Pivot; update in the plan 04 docs pass.
 - Parked: the report's plane tolerance line has no unit hint on scaled clouds; plan 03.
 - Parked: core `ExportCloud.local_to_world` doc does not state that it assumes a uniform scale; plan 02.
+
+## Plan 02 — Registration engine
+
+File: [02-registration-engine.md](02-registration-engine.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Linear algebra, similarities and the pair solve | todo | |
+| 2 | Synthetic scenes, cloud loading, region and common-spacing sampling | todo | |
+| 3 | Normals and the fine alignment loop | todo | |
+| 4 | Scores and the never-worse guard | todo | |
+| 5 | Bootstrap σ, degeneracy and bounded scale | todo | |
+| 6 | Determinism and performance | todo | |
