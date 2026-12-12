@@ -1941,7 +1941,7 @@ impl CirrusApp {
                 _ => "Drag the thickness to adjust, or click to start again",
             }
             .to_owned(),
-            Tool::Transform => "Edit Move, Rotate and Pivot in the Inspector".to_owned(),
+            Tool::Transform => "Edit Move, Rotate, Pivot and Scale in the Inspector".to_owned(),
             Tool::Clip => "Edit Min and Max in the Inspector".to_owned(),
             Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
                 (true, _) => "No displayed point there · click again",

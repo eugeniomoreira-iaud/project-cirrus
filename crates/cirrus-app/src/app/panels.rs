@@ -958,7 +958,9 @@ impl CirrusApp {
                         ui.add(
                             egui::DragValue::new(&mut transform.scale)
                                 .speed(1e-4)
-                                .fixed_decimals(7),
+                                .fixed_decimals(7)
+                                // Typing "0.98" passes through 0, which is invalid.
+                                .update_while_editing(false),
                         )
                     });
                     scaled = (
@@ -1769,5 +1771,28 @@ mod tests {
         harness.key_press(egui::Key::T);
         harness.run();
         harness.get_by_label("· +12,700 ppm");
+    }
+
+    #[test]
+    fn typing_a_scale_applies_on_enter_without_an_error() {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let key = app.scene.clouds[0].key;
+        app.scene.selected_cloud = Some(key);
+        harness.key_press(egui::Key::T);
+        harness.run();
+        harness.get_by_value("1.0000000").click();
+        harness.run();
+        for typed in ["0", ".", "9", "8"] {
+            harness.event(egui::Event::Text(typed.into()));
+            harness.run();
+        }
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.transient_error, None);
+        assert_eq!(app.scene.clouds[0].view.transform.scale, 0.98);
     }
 }

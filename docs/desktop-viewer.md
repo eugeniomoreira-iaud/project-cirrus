@@ -78,7 +78,7 @@ The rail on the left selects exactly one tool. The active tool decides what a
 left-click does in the viewport.
 
 - **Select** (default): navigation only.
-- **Transform**: edit Move, Rotate (degrees, XYZ) and Pivot of the selected
+- **Transform**: edit Move, Rotate (degrees, XYZ), Pivot and Scale of the selected
   cloud in the Transform section. Reset transform restores the original
   placement.
 - **Clip box**: tick Clip, then edit Min and Max, and choose whether to keep the

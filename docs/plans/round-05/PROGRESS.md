@@ -12,7 +12,7 @@ File: [01-transform-scale.md](01-transform-scale.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Scale in the renderer | done | |
-| 2 | Scale in the scene and scene file version 4 | done | |
-| 3 | Scaled clouds in LAS export and the processing report | done | |
-| 4 | Inspector Scale field | done | |
+| 1 | Scale in the renderer | done | 60231cd |
+| 2 | Scale in the scene and scene file version 4 | done | 2e96550 |
+| 3 | Scaled clouds in LAS export and the processing report | done | be281e2 |
+| 4 | Inspector Scale field | done | 76ef907 |
