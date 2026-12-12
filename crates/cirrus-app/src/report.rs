@@ -9,7 +9,7 @@ use std::path::Path;
 pub const SERIES_COLOURS: [[u8; 3]; 3] =
     [[0x00, 0x72, 0xB2], [0xD5, 0x5E, 0x00], [0x00, 0x9E, 0x73]];
 
-const MARKER_COLOUR: &str = "#8A939E";
+pub const MARKER_COLOUR: [u8; 3] = [0x8A, 0x93, 0x9E];
 const MAX_MARKDOWN_ROWS: usize = 30;
 // Plot area in the 640x360 view box.
 const LEFT: f64 = 64.0;
@@ -157,6 +157,25 @@ fn axis(values: &[f64]) -> Axis {
     }
 }
 
+impl Series {
+    /// The points, with `Kind::Step` held as stairs.
+    pub fn path(&self) -> Vec<[f64; 2]> {
+        let mut path: Vec<[f64; 2]> = vec![];
+        for &[x, y] in &self.points {
+            if let (Kind::Step, Some(&[_, held])) = (self.kind, path.last()) {
+                path.push([x, held]);
+            }
+            path.push([x, y]);
+        }
+        path
+    }
+
+    /// Drawn as dots: `Kind::Points`, or too few points for a line.
+    pub fn dots(&self) -> bool {
+        self.kind == Kind::Points || self.points.len() == 1
+    }
+}
+
 impl Axis {
     fn ticks(self) -> impl Iterator<Item = f64> {
         let n = ((self.max - self.min) / self.step).round() as usize;
@@ -196,6 +215,7 @@ impl Chart {
 
     pub fn svg(&self) -> String {
         let (xa, ya) = self.axes();
+        let marker = hex(MARKER_COLOUR);
         let px = |x: f64| LEFT + (x - xa.min) / (xa.max - xa.min) * (RIGHT - LEFT);
         let py = |y: f64| BOTTOM - (y - ya.min) / (ya.max - ya.min) * (BOTTOM - TOP);
         let mut o = vec![
@@ -223,11 +243,11 @@ impl Chart {
             BOTTOM - TOP
         ));
         for x in self.markers.iter().flat_map(|(_, m)| m).map(|&m| px(m)) {
-            o.push(format!(r#"<line x1="{x:.1}" y1="{TOP:.1}" x2="{x:.1}" y2="{BOTTOM:.1}" stroke="{MARKER_COLOUR}" stroke-width="1" stroke-dasharray="2 3"/>"#));
+            o.push(format!(r#"<line x1="{x:.1}" y1="{TOP:.1}" x2="{x:.1}" y2="{BOTTOM:.1}" stroke="{marker}" stroke-width="1" stroke-dasharray="2 3"/>"#));
         }
         for (i, s) in self.series.iter().enumerate() {
             let c = hex(SERIES_COLOURS[i % 3]);
-            if s.kind == Kind::Points || s.points.len() == 1 {
+            if s.dots() {
                 for p in &s.points {
                     o.push(format!(
                         r#"<circle cx="{:.1}" cy="{:.1}" r="3" fill="{c}"/>"#,
@@ -237,14 +257,8 @@ impl Chart {
                 }
                 continue;
             }
-            let mut path: Vec<[f64; 2]> = vec![];
-            for &[x, y] in &s.points {
-                if let (Kind::Step, Some(&[_, held])) = (s.kind, path.last()) {
-                    path.push([x, held]);
-                }
-                path.push([x, y]);
-            }
-            let path: Vec<_> = path
+            let path: Vec<_> = s
+                .path()
                 .iter()
                 .map(|p| format!("{:.1},{:.1}", px(p[0]), py(p[1])))
                 .collect();
@@ -286,7 +300,7 @@ impl Chart {
         let mut legend: Vec<(String, &str)> = vec![];
         for (i, s) in self.series.iter().enumerate() {
             let c = hex(SERIES_COLOURS[i % 3]);
-            let swatch = if s.kind == Kind::Points {
+            let swatch = if s.dots() {
                 format!(r#"<circle cx="9" cy="40" r="3" fill="{c}"/>"#)
             } else {
                 line_swatch(&stroke(s.kind, &c))
@@ -294,8 +308,7 @@ impl Chart {
             legend.push((swatch, &s.name));
         }
         if let Some((name, _)) = &self.markers {
-            let style =
-                format!(r#"stroke="{MARKER_COLOUR}" stroke-width="1" stroke-dasharray="2 3""#);
+            let style = format!(r#"stroke="{marker}" stroke-width="1" stroke-dasharray="2 3""#);
             legend.push((line_swatch(&style), name));
         }
         if let Some((name, _)) = &self.band {
@@ -594,9 +607,24 @@ mod tests {
     #[test]
     fn one_point_line_series_draws_a_dot() {
         let svg = chart("One", vec![s("a", Kind::Line, &[[1.0, 5.0]])]).svg();
-        assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
-        assert!(svg.contains(r##"r="3" fill="#0072B2"/>"##), "{svg}");
+        // The point and its legend swatch.
+        assert_eq!(
+            svg.matches(r##"r="3" fill="#0072B2"/>"##).count(),
+            2,
+            "{svg}"
+        );
+        assert_eq!(svg.matches("<circle").count(), 2, "{svg}");
         assert!(!svg.contains("<polyline"), "{svg}");
+    }
+
+    #[test]
+    fn step_path_holds_each_y() {
+        let points = [[0.0, 1.0], [1.0, 2.0], [2.0, 0.0]];
+        assert_eq!(
+            s("a", Kind::Step, &points).path(),
+            [[0.0, 1.0], [1.0, 1.0], [1.0, 2.0], [2.0, 2.0], [2.0, 0.0]]
+        );
+        assert_eq!(s("a", Kind::Line, &points).path(), points);
     }
 
     #[test]

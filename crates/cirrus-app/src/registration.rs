@@ -263,30 +263,42 @@ fn steps(h: &Histogram) -> Vec<[f64; 2]> {
     points
 }
 
+/// The row numbers, from 1, at which a level (or the scale estimate) starts.
+fn level_starts(log: &[IterationRow]) -> Vec<f64> {
+    let mut starts = Vec::new();
+    let mut last = None;
+    for (i, row) in log.iter().enumerate() {
+        let key = (row.level, row.scale_estimated);
+        if last != Some(key) {
+            starts.push(i as f64 + 1.0);
+            last = Some(key);
+        }
+    }
+    starts
+}
+
+/// RMSE and threshold per row of `log`, with the level starts marked.
+pub fn convergence(log: &[IterationRow]) -> Chart {
+    let by_row = |f: fn(&IterationRow) -> f64| numbered(log.iter().map(f));
+    let mut convergence = chart(
+        "Convergence",
+        "Iteration (all levels)",
+        "RMSE (mm)",
+        vec![
+            series("RMSE", Kind::Line, by_row(|row| row.rmse * MM)),
+            series("Threshold", Kind::Dashed, by_row(|row| row.threshold * MM)),
+        ],
+    );
+    convergence.markers = Some(("Level start".to_owned(), level_starts(log)));
+    convergence
+}
+
 /// The report's charts, in order; without a refinement only the Pairs chart.
 /// Log charts plot the row number from 1 over the whole log.
 pub fn charts(setup: &Setup, refinement: Option<&Refinement>) -> Vec<Chart> {
     let mut out = Vec::new();
     if let Some(r) = refinement {
-        let mut starts = Vec::new();
-        let mut last = None;
-        for (i, row) in r.log.iter().enumerate() {
-            let key = (row.level, row.scale_estimated);
-            if last != Some(key) {
-                starts.push(i as f64 + 1.0);
-                last = Some(key);
-            }
-        }
         let by_row = |f: fn(&IterationRow) -> f64| numbered(r.log.iter().map(f));
-        let mut convergence = chart(
-            "Convergence",
-            "Iteration (all levels)",
-            "RMSE (mm)",
-            vec![
-                series("RMSE", Kind::Line, by_row(|row| row.rmse * MM)),
-                series("Threshold", Kind::Dashed, by_row(|row| row.threshold * MM)),
-            ],
-        );
         let mut overlap = chart(
             "Overlap",
             "Iteration (all levels)",
@@ -297,9 +309,7 @@ pub fn charts(setup: &Setup, refinement: Option<&Refinement>) -> Vec<Chart> {
                 by_row(|row| row.overlap * 100.0),
             )],
         );
-        for c in [&mut convergence, &mut overlap] {
-            c.markers = Some(("Level start".to_owned(), starts.clone()));
-        }
+        overlap.markers = Some(("Level start".to_owned(), level_starts(&r.log)));
         let mut residuals = chart(
             "Residuals",
             "Signed point-to-plane residual (mm)",
@@ -314,7 +324,7 @@ pub fn charts(setup: &Setup, refinement: Option<&Refinement>) -> Vec<Chart> {
             ],
         );
         residuals.markers = Some(("±d_final".to_owned(), vec![-r.d_final * MM, r.d_final * MM]));
-        out.extend([convergence, overlap, residuals]);
+        out.extend([convergence(&r.log), overlap, residuals]);
     }
 
     let errors = |name: &str, errors: &[f64]| {
@@ -1165,6 +1175,16 @@ mod tests {
         let pairs_only = charts(&record.setup, None);
         assert_eq!(pairs_only.len(), 1);
         assert_eq!(pairs_only[0].series.len(), 2);
+    }
+
+    #[test]
+    fn convergence_is_the_first_report_chart() {
+        let record = registration_record(true);
+        let refinement = record.refinement.as_ref().unwrap();
+        assert_eq!(
+            charts(&record.setup, Some(refinement))[0],
+            convergence(&refinement.log)
+        );
     }
 
     #[test]

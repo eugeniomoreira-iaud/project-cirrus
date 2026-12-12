@@ -8,10 +8,11 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 use glam::DVec3;
 
+use super::charts_window::plot_chart;
 use super::panels::view_bar_style;
 use super::{CirrusApp, JobStatus, Tool, REGISTER_JOB};
 use crate::register_tool::{self, pick_sigma, Session, Show, Step};
-use crate::registration::{mm, utc_date};
+use crate::registration::{convergence, mm, utc_date};
 use crate::scene::ppm_text;
 use crate::theme;
 
@@ -80,8 +81,8 @@ impl CirrusApp {
         }
     }
 
-    /// The refine options, Run and Skip refine, and while running the
-    /// progress line and Cancel.
+    /// The refine options, Run and Skip refine, while running the progress
+    /// line and Cancel, and the convergence of the rows so far.
     fn refine_step(&mut self, ui: &mut egui::Ui) {
         let Some(session) = &mut self.register else {
             return;
@@ -123,6 +124,10 @@ impl CirrusApp {
                     cancel = ui.button("Cancel").clicked();
                 });
             });
+        }
+        if !session.log.is_empty() {
+            let chart = convergence(&session.log);
+            plot_chart(ui, "refine_convergence", &chart, 120.0, false);
         }
 
         if run {
@@ -260,7 +265,12 @@ impl CirrusApp {
             });
         }
         let name = moving.name.clone();
-        let (mut discard, mut apply) = (false, false);
+        let (mut charts, mut discard, mut apply) = (false, false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                charts = ui.button("Charts…").clicked();
+            });
+        });
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 apply = ui
@@ -273,6 +283,10 @@ impl CirrusApp {
         let session = self.register.as_mut().expect("checked above");
         if which != session.which(&self.scene) {
             session.which = which;
+        }
+        if charts {
+            // Opens with the first tab.
+            self.charts = Some(String::new());
         }
         if apply {
             match session.apply(&mut self.scene) {
@@ -1494,16 +1508,21 @@ mod tests {
         );
     }
 
-    /// Review of the triangle pairs after the record's refine, as `edit` changes it.
-    fn review_harness(edit: impl FnOnce(&mut Refinement)) -> Harness<'static, CirrusApp> {
-        let mut harness = pairs_harness(&TRIANGLE);
-        let mut refinement = registration_record(true).refinement.unwrap();
-        edit(&mut refinement);
+    /// Lands `refinement` on the triangle pairs and shows Review.
+    fn finish(harness: &mut Harness<'static, CirrusApp>, refinement: Refinement) {
         let app = harness.state_mut();
         let session = app.register.as_mut().unwrap();
         let setup = session.setup(&app.scene).unwrap();
         session.finished(setup, session.eligibility(&app.scene), refinement);
         harness.run();
+    }
+
+    /// Review of the triangle pairs after the record's refine, as `edit` changes it.
+    fn review_harness(edit: impl FnOnce(&mut Refinement)) -> Harness<'static, CirrusApp> {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let mut refinement = registration_record(true).refinement.unwrap();
+        edit(&mut refinement);
+        finish(&mut harness, refinement);
         harness
     }
 
@@ -1561,6 +1580,127 @@ mod tests {
         let record = &harness.state().scene.registrations[0];
         assert_eq!(record.applied, Which::Pairs);
         assert!(record.refinement.is_none());
+    }
+
+    /// The chart tabs of the open Registration charts window, left to right.
+    fn tabs(harness: &Harness<'static, CirrusApp>) -> Vec<&'static str> {
+        ["Convergence", "Overlap", "Residuals", "Pairs", "Scale"]
+            .into_iter()
+            .filter(|title| {
+                harness
+                    .query_by_role_and_label(Role::Button, title)
+                    .is_some()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn charts_window_follows_the_session() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Review);
+        harness.run();
+        assert!(tabs(&harness).is_empty());
+        harness.get_by_label("Charts…").click();
+        harness.run();
+        harness.get_by_role_and_label(Role::Window, "Registration charts");
+        assert_eq!(tabs(&harness), ["Pairs"]);
+
+        finish(&mut harness, registration_record(true).refinement.unwrap());
+        assert_eq!(
+            tabs(&harness),
+            ["Convergence", "Overlap", "Residuals", "Pairs", "Scale"]
+        );
+        for title in tabs(&harness) {
+            harness.get_by_role_and_label(Role::Button, title).click();
+            harness.run();
+            assert_eq!(harness.state().charts.as_deref(), Some(title));
+        }
+
+        // A stale refinement is not charted.
+        let session = harness.state_mut().register.as_mut().unwrap();
+        session.params.keep_vertical = !session.params.keep_vertical;
+        harness.run();
+        assert_eq!(tabs(&harness), ["Pairs"]);
+
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().charts.is_none());
+
+        // Esc closes the window before it leaves the tool.
+        harness.get_by_label("Charts…").click();
+        harness.run();
+        press(&mut harness, Key::Escape);
+        assert!(harness.state().charts.is_none());
+        assert_eq!(harness.state().tool, Tool::Register);
+
+        harness.get_by_label("Charts…").click();
+        harness.run();
+        assert!(harness.state().charts.is_some());
+        harness.state_mut().register = None;
+        harness.run();
+        assert!(harness.state().charts.is_none());
+    }
+
+    #[test]
+    fn refine_step_plots_the_log() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let session = |harness: &mut Harness<'static, CirrusApp>| {
+            harness
+                .state_mut()
+                .register
+                .as_mut()
+                .unwrap()
+                .go(Step::Refine);
+            harness.run();
+        };
+        session(&mut harness);
+        let legend = |harness: &Harness<'static, CirrusApp>, name| {
+            harness
+                .query_by_role_and_label(Role::CheckBox, name)
+                .is_some()
+        };
+        assert!(!legend(&harness, "RMSE") && !legend(&harness, "Threshold"));
+
+        let log = registration_record(true).refinement.unwrap().log;
+        harness.state_mut().register.as_mut().unwrap().log = log;
+        harness.run();
+        assert!(legend(&harness, "RMSE") && legend(&harness, "Threshold"));
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_register_charts() {
+        let mut harness = review_harness(|_| {});
+        harness.get_by_label("Charts…").click();
+        harness.run();
+        harness.snapshot_options(
+            "register_charts",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_register_refine_log() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let app = harness.state_mut();
+        let session = app.register.as_mut().unwrap();
+        session.go(Step::Refine);
+        session.log = registration_record(true).refinement.unwrap().log;
+        harness.run();
+        // The plot sizes its axes over a few frames.
+        for _ in 0..5 {
+            harness.step();
+        }
+        harness.snapshot_options(
+            "register_refine_log",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 
     #[test]

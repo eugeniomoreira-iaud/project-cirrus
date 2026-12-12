@@ -29,6 +29,7 @@ use crate::scene_file::{
     SceneFileV1,
 };
 
+mod charts_window;
 mod class_tree;
 mod dialogs;
 mod export_dialog;
@@ -265,6 +266,8 @@ pub struct CirrusApp {
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
     /// The registration session; kept while another tool is active.
     register: Option<crate::register_tool::Session>,
+    /// The open Registration charts window's selected tab title.
+    charts: Option<String>,
 }
 
 struct PickerJob {
@@ -452,6 +455,7 @@ impl CirrusApp {
             },
             octrees: HashMap::new(),
             register: None,
+            charts: None,
         }
     }
 
@@ -2163,7 +2167,8 @@ impl eframe::App for CirrusApp {
         // measure endpoint; only an otherwise idle Escape leaves the tool.
         let escape_idle = !egui::Popup::is_any_open(ctx)
             && self.scene.preview.is_none()
-            && self.filter_dialog.kind.is_none();
+            && self.filter_dialog.kind.is_none()
+            && self.charts.is_none();
         if !modal {
             self.handle_shortcuts(ctx, text_focus);
         }
@@ -2207,6 +2212,7 @@ impl eframe::App for CirrusApp {
         self.palette_ui(ctx);
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
+        self.charts_window(ctx);
         self.export_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {

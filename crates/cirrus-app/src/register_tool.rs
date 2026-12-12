@@ -130,6 +130,8 @@ pub struct Session {
     /// The latest estimate of the running job, throttled for the preview.
     pub live: Option<Similarity>,
     pub last_row: Option<IterationRow>,
+    /// Every row of the running job; kept after a cancel or failure.
+    pub log: Vec<IterationRow>,
     /// Points read so far out of the points to read.
     pub read: Option<(u64, u64)>,
     pub show: Show,
@@ -351,6 +353,7 @@ impl Session {
             live_at: None,
             live: None,
             last_row: None,
+            log: Vec::new(),
             read: None,
             show: Show::Both,
             tint: true,
@@ -375,6 +378,7 @@ impl Session {
             self.job = None;
             self.run_setup = None;
             self.run_eligibility = None;
+            self.log.clear();
         }
     }
 
@@ -559,6 +563,7 @@ impl Session {
         self.live_at = None;
         self.live = None;
         self.last_row = None;
+        self.log.clear();
         self.read = None;
         Ok(())
     }
@@ -584,6 +589,7 @@ impl Session {
                 }
                 RefineEvent::Progress(Event::Iteration(row, estimate)) => {
                     self.last_row = Some(row);
+                    self.log.push(row);
                     if self
                         .live_at
                         .is_none_or(|at| now.saturating_duration_since(at) >= LIVE_EVERY)
@@ -594,6 +600,7 @@ impl Session {
                     continue;
                 }
                 RefineEvent::Finished(refinement) => {
+                    self.log.clear();
                     if let (Some(setup), Some(eligibility)) =
                         (self.run_setup.take(), self.run_eligibility.take())
                     {
@@ -1345,23 +1352,68 @@ pub(crate) mod tests {
                 .pick(&scene, &point(&scene, 1, "r", pair.moving))
                 .unwrap();
         }
+        session
+            .log
+            .push(registration_record(true).refinement.unwrap().log[0]);
         session.run(&scene, &octrees, || {}).unwrap();
-        assert!(session.running());
+        assert!(session.running() && session.log.is_empty());
 
         let t0 = Instant::now();
         let deadline = t0 + Duration::from_secs(60);
         let mut live = Vec::new();
+        let mut seen = Vec::new();
         while session.running() {
             assert!(Instant::now() < deadline, "the job did not end");
             assert_eq!(session.poll(t0), None);
             live.extend(session.live);
+            seen.push((session.log.clone(), session.last_row));
             std::thread::sleep(Duration::from_millis(2));
         }
         live.dedup();
         assert!(live.len() <= 1, "{live:?}");
         assert_eq!(session.step, Step::Review);
+        let (_, _, refinement) = session.refinement.as_ref().unwrap();
         assert!(session.refined(&scene).is_some());
         assert!(session.live.is_none() && session.last_row.is_none() && session.read.is_none());
+        // The log holds every Iteration polled so far, up to the latest row.
+        for (log, last) in seen {
+            let upto = last.map_or(0, |row| {
+                refinement.log.iter().position(|r| *r == row).unwrap() + 1
+            });
+            assert_eq!(log[..], refinement.log[..upto]);
+        }
+        assert!(session.log.is_empty());
+    }
+
+    #[test]
+    fn the_log_follows_the_events_and_survives_cancel_and_failure() {
+        let scene = two_cloud_scene();
+        let mut session = Session::new(&scene).unwrap();
+        let row = registration_record(true).refinement.unwrap().log[0];
+        let estimate = Similarity::IDENTITY;
+        for (end, status) in [
+            (RefineEvent::Cancelled, "Refine cancelled."),
+            (RefineEvent::Failed("x".to_owned()), "Refine failed: x"),
+        ] {
+            let (tx, events) = mpsc::channel();
+            session.job = Some(RefineJob {
+                cancel: CancelToken::new(AtomicBool::new(false)),
+                events,
+                thread: None,
+                ended: false,
+            });
+            for n in 1..=2 {
+                tx.send(RefineEvent::Progress(Event::Iteration(row, estimate)))
+                    .unwrap();
+                assert_eq!(session.poll(Instant::now()), None);
+                assert_eq!(session.log.len(), n);
+            }
+            tx.send(end).unwrap();
+            assert_eq!(session.poll(Instant::now()).as_deref(), Some(status));
+            assert!(!session.running());
+            assert_eq!(session.log.len(), 2);
+            session.log.clear();
+        }
     }
 
     /// A job whose thread is gone: its sender dropped without a final event.

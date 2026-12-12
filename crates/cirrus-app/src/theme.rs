@@ -44,6 +44,11 @@ pub const PAIR_COLOURS: [Color32; 3] = [
     Color32::from_rgb(0x0F, 0x76, 0x6E),
 ];
 
+/// A data colour from a report, as stored.
+pub const fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
 /// Every token by name, in design-system order.
 pub const TOKENS: &[(&str, Color32)] = &[
     ("INK", INK),

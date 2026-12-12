@@ -10,6 +10,7 @@ cirrus-render = { path = "../cirrus-render" }
 clap = { version = "4.5", features = ["derive"] }
 eframe.workspace = true
 egui-phosphor = "0.11"
+egui_plot = "0.34.1"
 env_logger.workspace = true
 glam.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
