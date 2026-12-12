@@ -24,7 +24,7 @@ File: [01-transform-scale.md](01-transform-scale.md)
 - Ruling: the Inspector ppm label uses `theme::mono(..).color(INK_3)`, because the plan's call did not compile.
 - Ruling: final review fix (ec15a93): typing a scale below 1 no longer leaves an error toast.
 - Parked: `docs/design/divergences.md` D-063 lists only Move, Rotate and Pivot; update in the plan 04 docs pass.
-- Parked: the report's plane tolerance line has no unit hint on scaled clouds; plan 03.
+- Parked: the report's plane tolerance line has no unit hint on scaled clouds; plan 03. Resolved in plan 03 (d6c808a): it prints "(cloud-local source units)".
 - Parked: core `ExportCloud.local_to_world` doc does not state that it assumes a uniform scale; plan 02.
 
 ## Plan 02 — Registration engine
@@ -101,7 +101,45 @@ File: [03-operation-report.md](03-operation-report.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | The operation report | done | |
-| 2 | Registration records in the scene | done | |
-| 3 | The registration report | done | |
-| 4 | Processing report line, Inspector section and report export | done | |
+| 1 | The operation report | done | a4ff3f2, 43391b7 |
+| 2 | Registration records in the scene | done | cafee46 |
+| 3 | The registration report | done | e8c978c |
+| 4 | Processing report line, Inspector section and report export | done | d6c808a |
+
+Final review fix: a36b0ad (the transform tolerance test now fails without the 1e-12 tolerance; Markdown numbers keep millimetres).
+
+### Plan 03 rulings and parked items (owner to review)
+
+- Ruling: each task commit set its row to `done`, and the SHAs are filled in this final docs commit, because a commit cannot hold its own SHA (as in plans 01 and 02). Cost if wrong: one extra docs commit.
+- Ruling: the Task 1 SVG snapshot was checked by reading its text (title, legend, ticks, dashes, markers, coordinates) instead of opening it in a browser, because subagents have no browser. Two reviews recomputed the coordinates by hand. Cost if wrong: a visual layout flaw slips to the plan 04 screen check.
+- Ruling: where an engine field name in the plan differed from `cirrus-core`, the implementer was told to use the real field with the same meaning. None differed. No cost.
+- Ruling: the Scale chart's x is the row index over the whole log, so it starts at the first scaled row. The plan says "x of log charts = row index from 1 over the whole log", and this lines up with the Convergence chart. Cost if wrong: x numbers under the "Iteration (finest level, scale estimated)" label start mid-run; a one-line change.
+- Ruling: `iterations.csv` prints `iteration` 1-based, like `level`, because the brief makes `level` 1-based and mixed bases would confuse. Cost if wrong: off by one against engine logs.
+- Ruling: pick precision is printed as √(σm² + σt²) without the engine's private 1e-4 m floor, as the brief's formula says. Cost if wrong: for picks finer than about 0.07 mm the report shows a precision below the one the guard used. The cleaner fix is to make `pairs::precision` public and call it.
+- Ruling: the summary `scale` row is the engine similarity scale, relative to the moving cloud's scale at solve (its definition says so), while the Inspector headline shows the absolute cloud scale. This is the brief, literally. Cost if wrong: the two numbers differ when the moving cloud was already scaled before the solve.
+- Ruling: Markdown numbers keep at least 3 decimals (`decimals = max(6 − ⌊log10 |v|⌋, 3)`), which changes the plan's "7 significant digits" Decision. The final review found georeferenced world coordinates (1e5 to 1e7 m) printed to the metre in `report.md`. All six brief test values still hold, and the CSV is unchanged. Cost if wrong: Markdown numbers of 1e4 or more show more than 7 significant digits.
+- Parked (plan 04): Apply must store `record.result = TransformDto::from(&applied)` of exactly the transform set on the cloud. Translation, pivot and scale compare exactly, so anything else marks the record "Not current" at once.
+- Parked (plan 04): "{target} was removed after this alignment" also shows for a target that is missing on disk or still opening. The plan derives "removed" from "not open". Fix: skip IDs in `unresolved_clouds`.
+- Parked (plan 04): `save_registration_report` does nothing, silently, when the record's ID was replaced while the folder picker was open. This becomes reachable once plan 04 can replace records; show an error then.
+- Parked (plan 04): a Line, Dashed or Step series with one point draws nothing in the SVG. Decide once for the SVG and `egui_plot`.
+- Parked (minor, triaged LEAVE by the final review):
+  - Task 1:
+    - Non-finite chart points are not filtered. Engine outputs are finite.
+    - Chart and table titles and column headers are not Markdown-escaped. They are fixed words.
+    - A write that fails midway leaves a part-filled folder, which later writes then refuse.
+    - The legend width is estimated at 6.5 px per character, and y tick labels of 7 or more characters can touch the rotated y label.
+    - The slug keeps leading and trailing `-`.
+  - Task 2:
+    - The test module repeats imports.
+    - `add_registration` uses `saturating_add`, where `add_measurement` uses `+ 1`.
+    - The `scene_file.rs` doc "absent before version 4" is slightly off.
+    - `validate` does not refuse two records for one moving cloud.
+    - The skipped fixture builds an unused lattice.
+  - Task 3:
+    - Untested exact-copy branches: `Shapes on`, `Clip box of`, `Whole clouds (no region).` and `not applied yet`.
+    - The summary rows are untested beyond their names.
+    - The Scale paragraph rounds the bound to 0.01 %, as the engine warning does.
+    - `registration.rs` is about 1 300 lines, and the six-argument row closure in `summary_table` reads poorly.
+  - Task 4:
+    - The record lookup `find` is duplicated in `export_dialog.rs` and `panels.rs`.
+    - The picker wiring is untested, like `SaveReport`'s.
