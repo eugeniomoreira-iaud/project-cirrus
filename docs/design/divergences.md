@@ -80,7 +80,7 @@ Column values:
 | D-060 | later | Lasso options bar (design-system section 7) | A Depth choice, "All points inside" or "Front surface only", sits beside the mode radios. | No Depth choice; the lasso always selects every point inside the shape. | missing feature | defer | |
 | D-061 | 03 | Lasso overlay (design-system section 9) | The lasso outline stays on screen after release. | The outline clears on release, because a screen-space outline is wrong once the view orbits. | behaviour | revise design | fd25afb |
 | D-062 | later | Plane overlay (design-system section 9) | The dashed preview line follows the cursor, and the slab has a translucent fill. | The preview joins placed picks only, since following the cursor needs hover picking, and the slab is an outline with no fill. | missing feature | defer | |
-| D-063 | later | Transform tool (design-system section 7) | The tool draws an axis gizmo with X, Y and Z letters and a delta label, and the options bar has Move/Rotate, Space and Snap settings. | None of these exist; the Inspector Move, Rotate, Scale and Pivot fields are the only way to transform. | missing feature | defer | |
+| D-063 | later | Transform tool (design-system section 7) | The tool draws an axis gizmo with X, Y and Z letters and a delta label, and the options bar has Move/Rotate, Space and Snap settings. | Move arrows and Rotate rings with letters and a delta label, a Move / Rotate segmented control and Ctrl snap exist (round 06 plan 01); no Space setting and no Snap checkbox (D-118, D-119). The Inspector Move, Rotate, Scale and Pivot fields still work. | missing feature | defer | |
 | D-064 | later | Clip box tool (design-system section 7) | Face handles with a "+X face · 0.84 m" label, clipped points dimmed while the tool is open, and a "Fit to selection" button. | None of these exist; the box is edited by the Inspector Min and Max fields and drawn as `SKY` edges only. | missing feature | defer | |
 | D-065 | later | Measure labels and Measures list (design-system section 9) | Distances and deltas carry a unit: "#3 · 8.412 m". | Values show no unit suffix, because the cloud's unit is the source's and is not known. | data | defer | |
 | D-066 | later | Measure tool (design-system section 9) | A "± 4 mm at this zoom" line, a live dashed length that follows the cursor, a Snap to setting, framing on a Measures row click, Del for the highlighted measure, and "Copy as CSV" and "Delete all" in the list. | None of these exist; a row click only highlights, and a measure is deleted with its row button. | missing feature | defer | |
@@ -135,6 +135,9 @@ Column values:
 | D-115 | 06 | Registration (design-system section 15) | Board 07 shows the point pairs as a panel section with the Pairs step, in the Register panel. | Align by pairs shows the pairs in a floating dialog at the viewport's top left, with a Residual column, an enable checkbox per pair, re-pick and remove buttons, and Clear all; the Inspector stays in place so History updates live. | behaviour | revise design | a909e7e |
 | D-116 | 06 | Registration (design-system section 15) | One Register tool (`R`, `INTERSECT`) with a five-step bar: Clouds, Pairs, Region, Refine, Review. | Two tools: Align by pairs (`R`, `CROSSHAIR`, no step bar) and Fine align (ICP) (`Shift R`, `INTERSECT`, four steps: Clouds, Region, Refine, Review) that refines from the cloud's current transform with optional anchors. | behaviour | revise design | a909e7e, 32743eb |
 | D-117 | 06 | Inspector (design-system section 15) | No board shows a transform history or a matrix editor. | The Inspector has a collapsed History section (rows, Copy, Revert to here, Apply inverse, Matrix…, Export CSV…) and a non-modal "Cloud matrix" dialog. | missing feature | revise design | 17a1afd |
+| D-118 | 06 | Transform tool (design-system section 9) | A Space toggle (World, Cloud) in the options bar. | No Space toggle; the handles follow the scene X, Y and Z axes only. | missing feature | defer | |
+| D-119 | 06 | Transform tool (design-system section 9) | A Snap checkbox "Snap 0.01 m". | Snap is Ctrl held while dragging, in steps of 0.1 and 5°; no checkbox. 0.01 m is sub-pixel at site zoom and would look like no snap, and Shift stays free for selection. | behaviour | revise design | |
+| D-120 | 06 | Cloud selection (design-system sections 6 and 9) | No board shows a selection highlight in the viewport or an Inspector for several clouds. | Selected visible clouds get a dashed `SKY` box; with several clouds selected the Inspector shows a summary only. | missing feature | revise design | |
 
 ## Plan 03 rulings
 
@@ -231,6 +234,13 @@ Ruling: D-112 — revise design — label above values fits 280 px; the controls
 Ruling: D-113 — revise design — guard, stale and warning sentences are warnings, so they use `WARNING`. Controller, 2026-12-12; owner review pending.
 Ruling: D-114 — defer — the legend has no scale bar to sit above until D-059 is built. Controller, 2026-12-12; owner review pending.
 Ruling: D-063 — wording only — "App does" now names Move, Rotate, Scale and Pivot, since Scale arrived in plan 01; the decision stays defer. Controller, 2026-12-12; owner review pending.
+
+## Round 06 plan 01 rulings
+
+Ruling: D-063 — wording only — "App does" now names the Move and Rotate handles, the two modes and the Ctrl snap; the decision (defer) is left to the owner. Controller, 2026-12-13; owner review pending.
+Ruling: D-118 — defer — world axes cover the registration and site work the handles were asked for. Controller, 2026-12-13; owner review pending.
+Ruling: D-119 — revise design — Ctrl snap with 0.1 and 5° replaces the 0.01 m checkbox. Controller, 2026-12-13; owner review pending.
+Ruling: D-120 — revise design — the selection box and multi-cloud summary are in design-system sections 6, 9 and 15. Controller, 2026-12-13; owner review pending.
 
 ## Owner real-app checklist
 

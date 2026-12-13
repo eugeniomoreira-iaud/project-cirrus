@@ -63,6 +63,18 @@ the eye-dome lighting (EDL) toggle and the color mode menu.
 
 Shortcuts do not fire while a text or number field has focus.
 
+## Selecting clouds
+
+Click a cloud in the viewport (Select or Transform tool) to select only it. Shift
+or Ctrl click adds or removes a cloud; a click on empty space clears the
+selection. In the Scene list, click a row to select only it, Shift or Ctrl click
+to add or remove it. Each selected visible cloud gets a dashed blue box.
+
+With several clouds selected the Inspector shows only their names. Anything that
+edits one cloud (Inspector fields, clip box, color mode, point selection,
+filters) is disabled with "Select one cloud first". Fit selected (F) fits all
+selected clouds.
+
 ## Display
 
 In the Properties panel, **Display** sets the color mode (RGB, Intensity,
@@ -78,7 +90,7 @@ The rail on the left selects exactly one tool. The active tool decides what a
 left-click does in the viewport.
 
 - **Select** (default): navigation only.
-- **Transform**: edit Move, Rotate (degrees, XYZ), Pivot and Scale of the selected
+- **Transform**: drag handles in the viewport (below), or edit Move, Rotate (degrees, XYZ), Pivot and Scale of the selected
   cloud in the Transform section. Reset transform restores the original
   placement.
 - **Clip box**: tick Clip, then edit Min and Max, and choose whether to keep the
@@ -168,11 +180,24 @@ Inspector shows a Registration section: "Aligned to <target>", the date, the sco
 and the scale, a note if the cloud or its target moved since, and an **Export
 report…** link.
 
+### Transform handles
+
+In the Transform tool, choose **Move** (three arrows) or **Rotate** (three
+rings) in the options bar, or from the Tools menu. Arrows and rings follow the
+scene X, Y and Z axes and keep their screen size. Drag one to
+move or rotate; a label shows the amount (`Δx +0.250`, `Rz +12.5°`). Hold Ctrl to
+snap to 0.1 units or 5°. Esc cancels the drag. Each drag is one undo step and one
+History step (Move or Rotate) per cloud.
+
+With several clouds selected the handles act on all of them together about the
+mean of their pivots (the pivot cross). Hidden clouds stay where they are and do
+not count toward the centre. Inspector fields keep working for a single cloud.
+
 ### History
 
 The Inspector's **History** section (collapsed by default) lists every change to
 the selected cloud's transform, oldest first: Start (the placement before the first
-change), Transform, Reset, Pairs, ICP, Matrix and Inverse of n, with the date and,
+change), Transform, Reset, Move, Rotate, Pairs, ICP, Matrix and Inverse of n, with the date and,
 for Pairs and ICP, the RMS. Click a row to see its 4×4 matrix.
 
 - **Revert to here** sets the cloud back to that step and drops the later steps;

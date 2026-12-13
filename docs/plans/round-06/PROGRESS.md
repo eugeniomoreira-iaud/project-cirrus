@@ -18,7 +18,7 @@ File: [01-handles-and-select.md](01-handles-and-select.md)
 | 3 | Group transform commands with Move and Rotate steps | done | |
 | 4 | Handle geometry and drag math | done | |
 | 5 | Handles in the Transform tool | done | |
-| 6 | Design system, divergences and the viewer guide | todo | |
+| 6 | Design system, divergences and the viewer guide | done | |
 
 ### Plan 01 rulings and parked items (owner to review)
 
