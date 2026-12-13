@@ -43,8 +43,6 @@ Parked minor findings (left for owner triage; final review judged none merge-blo
 - Task 2: viewport.rs dashed_line restarts dash phase per edge
 - Task 2: click_modifiers replaces input.modifiers for Inspect/Measure/Plane/Register picks too (brief-mandated)
 - Task 2: selection box stroke 1.0 not × pixels_per_point (matches existing slab/guide strokes)
-- Task 3: preview_transforms duplicate keys give wrong `before` for second entry
-- Task 3: preview_transforms empty slice stages empty Group, flushes pending preview
 - Task 3: no test for stage key-set/order mismatch fallback
 - Task 3: stage merge arm nested if-let dense
 - Task 3: removing_a_cloud_cancels_a_group_preview doesn't assert cloud 2 steps empty
@@ -52,10 +50,8 @@ Parked minor findings (left for owner triage; final review judged none merge-blo
 - Task 4: rotate_about_at_survey_offsets also passes with naive formula; add discriminating case
 - Task 4: no test pins behind-camera behaviour (handle_lines empty)
 - Task 4: near-parallel rays allow huge Move amount (mitigated: arrows <20% length not hit)
-- Task 4: project_segment drops ring if any point off-screen; gizmo vanishes near viewport edges (brief-mandated)
 - Task 4: "20 px away → None" test uses ~141 px point
 - Task 4: no RED evidence
-- Task 5: middle/right-drag navigation moves camera mid-drag; amount jumps; block while captured
 - Task 5: update_handles pointer pipeline (press/hold/release/captured) untested; add kittest pointer drag
 - Task 5: Esc cancels drag even with popup open
 - Task 5: viewport.rs magic LABEL_GAP*4.0 delta plate offset

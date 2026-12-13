@@ -109,7 +109,6 @@ pub fn handle_lines(
     if !per_pixel.is_finite() || per_pixel <= 0.0 {
         return Vec::new();
     }
-    let project = |point| project_segment(camera, viewport, point, point).map(|line| line[0]);
     let mut lines = Vec::new();
     for (axis, direction) in AXES.into_iter().enumerate() {
         match mode {
@@ -130,14 +129,31 @@ pub fn handle_lines(
             TransformMode::Rotate => {
                 let radius = f64::from(HANDLE_RING) * ppp * per_pixel;
                 let (u, v) = (AXES[(axis + 1) % 3], AXES[(axis + 2) % 3]);
-                let ring: Option<Vec<DVec2>> = (0..=RING_SEGMENTS)
-                    .map(|step| {
-                        let angle = std::f64::consts::TAU * step as f64 / RING_SEGMENTS as f64;
-                        project(center + (u * angle.cos() + v * angle.sin()) * radius)
-                    })
-                    .collect();
-                if let Some(ring) = ring {
-                    lines.push((Handle::Ring(axis), ring));
+                // Visible runs only; the ring splits where it leaves the screen.
+                let world = |step: usize| {
+                    let angle = std::f64::consts::TAU * step as f64 / RING_SEGMENTS as f64;
+                    center + (u * angle.cos() + v * angle.sin()) * radius
+                };
+                let mut run: Vec<DVec2> = Vec::new();
+                for step in 0..RING_SEGMENTS {
+                    let edge = project_segment(camera, viewport, world(step), world(step + 1));
+                    let joined = edge.is_some_and(|[a, _]| {
+                        run.last().is_some_and(|last| last.distance(a) < 1e-6)
+                    });
+                    if !joined && run.len() > 1 {
+                        lines.push((Handle::Ring(axis), std::mem::take(&mut run)));
+                    }
+                    let Some([a, b]) = edge else {
+                        run.clear();
+                        continue;
+                    };
+                    if !joined {
+                        run = vec![a];
+                    }
+                    run.push(b);
+                }
+                if run.len() > 1 {
+                    lines.push((Handle::Ring(axis), run));
                 }
             }
         }
@@ -363,6 +379,19 @@ mod tests {
         assert_eq!(hit(&lines, far, 6.0), None);
         let twice = handle_lines(&cam, VP, DVec3::ZERO, TransformMode::Move, 2.0);
         assert!((twice[0].1[0].distance(twice[0].1[1]) - 180.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn ring_near_the_edge_keeps_its_visible_part() {
+        let cam = top(Projection::Orthographic);
+        let center = (0..400)
+            .map(|i| DVec3::X * f64::from(i) * 0.01)
+            .find(|p| project_segment(&cam, VP, *p, *p).is_some_and(|l| l[0].x > 780.0))
+            .unwrap();
+        let lines = handle_lines(&cam, VP, center, TransformMode::Rotate, 1.0);
+        let z: Vec<_> = lines.iter().filter(|l| l.0 == Handle::Ring(2)).collect();
+        assert!(!z.is_empty() && z.iter().all(|l| l.1.iter().all(|p| p.x <= 800.0 + 1e-6)));
+        assert!(z.iter().map(|l| l.1.len()).sum::<usize>() < 65);
     }
 
     #[test]

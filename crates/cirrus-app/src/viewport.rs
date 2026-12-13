@@ -299,10 +299,10 @@ pub fn show(
                         pixels_per_point,
                     ),
                     wheel: f64::from(wheel),
-                    middle_down,
+                    middle_down: middle_down && !captured,
                     // The lasso tool draws with the left button instead of orbiting.
                     left_down: left_down && lasso.is_none() && !captured,
-                    right_down,
+                    right_down: right_down && !captured,
                 },
                 viewport,
             );
@@ -443,6 +443,7 @@ fn paint_gizmo(
     };
     let to_screen = screen_mapper(painter.clip_rect(), viewport);
     let lines = handle_lines(camera, viewport, gizmo.center, gizmo.mode, pixels_per_point);
+    let mut lettered = Vec::new();
     for (handle, points) in lines {
         let (Handle::Arrow(axis) | Handle::Ring(axis)) = handle;
         let colour = [AXIS_X, AXIS_Y, AXIS_Z][axis];
@@ -476,6 +477,10 @@ fn paint_gizmo(
                 top - egui::vec2(0.0, LABEL_GAP + CHROME_TEXT * 0.5)
             }
         };
+        if lettered.contains(&handle) {
+            continue;
+        }
+        lettered.push(handle);
         painter.text(
             letter_at,
             egui::Align2::CENTER_CENTER,

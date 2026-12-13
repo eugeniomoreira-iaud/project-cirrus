@@ -597,10 +597,18 @@ impl Scene {
     /// value and key before changing any cloud; consecutive previews of the
     /// same clouds in the same order commit as a single command.
     pub fn preview_transforms(&mut self, values: &[(CloudKey, Transform)]) -> Result<(), String> {
-        let mut valid = Vec::with_capacity(values.len());
+        let mut valid: Vec<(CloudKey, Transform)> = Vec::with_capacity(values.len());
         for &(key, value) in values {
             self.cloud_mut(key)?;
-            valid.push((key, valid_transform(value)?));
+            let value = valid_transform(value)?;
+            // A repeated key keeps its last value, so `before` stays the original.
+            match valid.iter_mut().find(|(k, _)| *k == key) {
+                Some(entry) => entry.1 = value,
+                None => valid.push((key, value)),
+            }
+        }
+        if valid.is_empty() {
+            return Ok(());
         }
         let commands = valid
             .into_iter()
@@ -1550,6 +1558,20 @@ pub(crate) mod tests {
         assert_eq!(scene.clouds[0].view.transform, t(0.0));
         assert_eq!(scene.clouds[1].view.transform, t(0.0));
         assert!(!scene.history.can_undo());
+    }
+
+    #[test]
+    fn group_preview_ignores_empty_and_dedupes_keys() {
+        let mut scene = two_cloud_scene();
+        scene.preview_transforms(&[]).unwrap();
+        assert!(scene.preview.is_none());
+        scene
+            .preview_transforms(&[(key(1), t(1.0)), (key(1), t(2.0))])
+            .unwrap();
+        scene.commit_preview_as(StepSource::Move, None);
+        assert_eq!(scene.clouds[0].view.transform, t(2.0));
+        assert!(scene.undo());
+        assert_eq!(scene.clouds[0].view.transform, t(0.0));
     }
 
     #[test]

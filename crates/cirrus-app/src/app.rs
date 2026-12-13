@@ -1090,6 +1090,13 @@ impl CirrusApp {
     /// A viewport click: a hit selects its cloud (Shift or Ctrl toggles it);
     /// empty space clears the selection unless Shift or Ctrl is held.
     fn click_select(&mut self, hit: Option<PickHit>, modifiers: egui::Modifiers) {
+        // A pick can outlive its cloud (closed while the request was in flight).
+        if hit
+            .as_ref()
+            .is_some_and(|hit| !self.scene.clouds.iter().any(|c| c.key == hit.point.cloud))
+        {
+            return;
+        }
         let additive = modifiers.shift || modifiers.command;
         match hit {
             Some(hit) if additive => self.scene.toggle_selected(hit.point.cloud),
@@ -2385,9 +2392,10 @@ impl eframe::App for CirrusApp {
         let overlay = if group.len() > 1 {
             crate::handles::group_center(&group).map(|center| (center, Vec::new()))
         } else {
-            self.scene
-                .selected()
-                .filter(|cloud| cloud.view.visible)
+            group
+                .first()
+                .copied()
+                .or_else(|| self.scene.selected().filter(|cloud| cloud.view.visible))
                 .map(|cloud| (pivot_world(cloud), clip_edges(cloud)))
         };
         // A pending endpoint never outlives its cloud.
