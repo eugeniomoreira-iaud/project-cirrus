@@ -418,9 +418,9 @@ impl Scene {
         if self
             .preview
             .as_ref()
-            .is_some_and(|preview| preview.key() == key)
+            .is_some_and(|preview| preview.touches(key))
         {
-            self.preview = None;
+            self.cancel_preview();
         }
         if self.is_selected(key) {
             self.selected_clouds.retain(|selected| *selected != key);
@@ -593,6 +593,32 @@ impl Scene {
         Ok(())
     }
 
+    /// Group counterpart of [`Scene::preview_transform`]: validates every
+    /// value and key before changing any cloud; consecutive previews of the
+    /// same clouds in the same order commit as a single command.
+    pub fn preview_transforms(&mut self, values: &[(CloudKey, Transform)]) -> Result<(), String> {
+        let mut valid = Vec::with_capacity(values.len());
+        for &(key, value) in values {
+            self.cloud_mut(key)?;
+            valid.push((key, valid_transform(value)?));
+        }
+        let commands = valid
+            .into_iter()
+            .map(|(key, after)| {
+                let cloud = self.cloud_mut(key).expect("checked above");
+                let before = std::mem::replace(&mut cloud.view.transform, after);
+                EditCommand::Transform {
+                    key,
+                    before,
+                    after,
+                    steps: StepChange::default(),
+                }
+            })
+            .collect();
+        self.stage(EditCommand::Group(commands));
+        Ok(())
+    }
+
     /// Clip counterpart of [`Scene::preview_transform`].
     pub fn preview_clip(&mut self, key: CloudKey, value: Option<ClipBox>) -> Result<(), String> {
         let after = value.map(valid_clip).transpose()?;
@@ -620,6 +646,26 @@ impl Scene {
                     key: next, after, ..
                 },
             ) if key == next => Some(EditCommand::Clip { key, before, after }),
+            (Some(EditCommand::Group(pending)), EditCommand::Group(mut next))
+                if pending.len() == next.len()
+                    && pending.iter().zip(&next).all(|pair| {
+                        matches!(pair, (
+                            EditCommand::Transform { key, .. },
+                            EditCommand::Transform { key: other, .. },
+                        ) if key == other)
+                    }) =>
+            {
+                for pair in pending.iter().zip(&mut next) {
+                    if let (
+                        EditCommand::Transform { before, .. },
+                        EditCommand::Transform { before: first, .. },
+                    ) = pair
+                    {
+                        *first = *before;
+                    }
+                }
+                Some(EditCommand::Group(next))
+            }
             (pending, command) => {
                 self.preview = pending;
                 self.commit_preview();
@@ -643,16 +689,33 @@ impl Scene {
             EditCommand::Transform { before, after, .. } => before != after,
             EditCommand::Clip { before, after, .. } => before != after,
             EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => true,
+            EditCommand::Group(commands) => commands.iter().any(|command| {
+                matches!(command, EditCommand::Transform { before, after, .. } if before != after)
+            }),
         };
         if !changed {
             return;
         }
+        if let EditCommand::Group(commands) = &mut command {
+            for command in commands {
+                self.record_steps(command, source, rms);
+            }
+        } else {
+            self.record_steps(&mut command, source, rms);
+        }
+        self.history.push(command);
+        self.mark_dirty();
+    }
+
+    /// Appends the history steps of a `Transform` command whose cloud matrix
+    /// changed (a pivot move does not) and records them in the command.
+    fn record_steps(&mut self, command: &mut EditCommand, source: StepSource, rms: Option<f64>) {
         if let EditCommand::Transform {
             key,
             before,
             after,
             steps,
-        } = &mut command
+        } = command
         {
             let cloud = self.clouds.iter().find(|cloud| cloud.key == *key);
             if let Some((id, offset)) =
@@ -677,8 +740,6 @@ impl Scene {
                 }
             }
         }
-        self.history.push(command);
-        self.mark_dirty();
     }
 
     /// Restores the state from before the pending preview.
@@ -714,6 +775,14 @@ impl Scene {
             EditCommand::Restore { key, layer_id } => Some((key, layer_id, undo)),
             _ => None,
         };
+        if let EditCommand::Group(commands) = command {
+            if undo {
+                commands.iter().rev().for_each(|c| self.apply(c, true));
+            } else {
+                commands.iter().for_each(|c| self.apply(c, false));
+            }
+            return;
+        }
         if let Some((key, layer_id, active)) = layer {
             let state = if active {
                 LayerState::Active
@@ -741,17 +810,22 @@ impl Scene {
                 self.transform_steps.extend(append.iter().cloned());
             }
         }
-        let Ok(cloud) = self.cloud_mut(command.key()) else {
-            return;
-        };
         match *command {
-            EditCommand::Transform { before, after, .. } => {
-                cloud.view.transform = if undo { before } else { after };
+            EditCommand::Transform {
+                key, before, after, ..
+            } => {
+                if let Ok(cloud) = self.cloud_mut(key) {
+                    cloud.view.transform = if undo { before } else { after };
+                }
             }
-            EditCommand::Clip { before, after, .. } => {
-                cloud.view.clip = if undo { before } else { after };
+            EditCommand::Clip {
+                key, before, after, ..
+            } => {
+                if let Ok(cloud) = self.cloud_mut(key) {
+                    cloud.view.clip = if undo { before } else { after };
+                }
             }
-            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => {
+            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } | EditCommand::Group(_) => {
                 unreachable!("handled above")
             }
         }
@@ -1410,6 +1484,103 @@ pub(crate) mod tests {
 
     fn key(id: u64) -> CloudKey {
         CloudKey { id, generation: 0 }
+    }
+
+    /// Identity at the test clouds' pivot, translated by `(x, 0, 0)`.
+    fn t(x: f64) -> Transform {
+        let mut transform = Transform::identity(DVec3::ONE);
+        transform.translation = DVec3::new(x, 0.0, 0.0);
+        transform
+    }
+
+    fn labels(scene: &Scene, cloud: u64) -> Vec<String> {
+        scene
+            .steps(cloud)
+            .iter()
+            .map(|step| step.source.label())
+            .collect()
+    }
+
+    #[test]
+    fn group_drag_is_one_undo_step_with_a_step_per_cloud() {
+        let mut scene = two_cloud_scene();
+        scene
+            .preview_transforms(&[(key(1), t(1.0)), (key(2), t(1.0))])
+            .unwrap();
+        scene
+            .preview_transforms(&[(key(1), t(2.0)), (key(2), t(2.0))])
+            .unwrap();
+        scene.commit_preview_as(StepSource::Move, None);
+        assert_eq!(scene.history.undo_len(), 1);
+        assert_eq!(labels(&scene, 1), ["Start", "Move"]);
+        assert_eq!(labels(&scene, 2), ["Start", "Move"]);
+
+        assert!(scene.undo());
+        assert_eq!(scene.clouds[0].view.transform, t(0.0));
+        assert_eq!(scene.clouds[1].view.transform, t(0.0));
+        assert!(scene.steps(1).is_empty() && scene.steps(2).is_empty());
+
+        assert!(scene.redo());
+        assert_eq!(scene.clouds[0].view.transform, t(2.0));
+        assert_eq!(scene.clouds[1].view.transform, t(2.0));
+        assert_eq!(labels(&scene, 1), ["Start", "Move"]);
+        assert_eq!(labels(&scene, 2), ["Start", "Move"]);
+    }
+
+    #[test]
+    fn group_preview_validates_before_changing_anything() {
+        let mut scene = two_cloud_scene();
+        let mut bad = t(1.0);
+        bad.scale = 0.0;
+        assert!(scene
+            .preview_transforms(&[(key(1), t(1.0)), (key(2), bad)])
+            .is_err());
+        assert_eq!(scene.clouds[0].view.transform, t(0.0));
+        assert_eq!(scene.clouds[1].view.transform, t(0.0));
+        assert!(scene.preview.is_none());
+    }
+
+    #[test]
+    fn cancelled_group_preview_restores_every_cloud() {
+        let mut scene = two_cloud_scene();
+        scene
+            .preview_transforms(&[(key(1), t(1.0)), (key(2), t(1.0))])
+            .unwrap();
+        scene.cancel_preview();
+        assert_eq!(scene.clouds[0].view.transform, t(0.0));
+        assert_eq!(scene.clouds[1].view.transform, t(0.0));
+        assert!(!scene.history.can_undo());
+    }
+
+    #[test]
+    fn removing_a_cloud_cancels_a_group_preview() {
+        let mut scene = two_cloud_scene();
+        scene
+            .preview_transforms(&[(key(1), t(1.0)), (key(2), t(1.0))])
+            .unwrap();
+        scene.remove_cloud(key(1));
+        assert_eq!(scene.clouds[0].view.transform, t(0.0));
+        assert!(scene.preview.is_none());
+
+        scene.clouds.push(cloud(3, 0.0, 2.0, Vec::new()));
+        scene
+            .preview_transforms(&[(key(2), t(1.0)), (key(3), t(1.0))])
+            .unwrap();
+        scene.commit_preview_as(StepSource::Rotate, None);
+        assert!(scene.history.can_undo());
+        scene.remove_cloud(key(3));
+        assert!(!scene.history.can_undo());
+    }
+
+    #[test]
+    fn inspector_edit_after_a_group_preview_commits_the_group() {
+        let mut scene = two_cloud_scene();
+        scene
+            .preview_transforms(&[(key(1), t(1.0)), (key(2), t(1.0))])
+            .unwrap();
+        scene.preview_transform(key(1), t(5.0)).unwrap();
+        assert_eq!(scene.history.undo_len(), 1);
+        assert_eq!(scene.clouds[1].view.transform, t(1.0));
     }
 
     #[test]

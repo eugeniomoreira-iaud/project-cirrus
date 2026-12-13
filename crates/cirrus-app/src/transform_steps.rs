@@ -36,6 +36,8 @@ pub enum StepSource {
     Pairs,
     Fine,
     Matrix,
+    Move,
+    Rotate,
     /// The step number whose change was inverted.
     Inverse(u32),
 }
@@ -49,6 +51,8 @@ impl StepSource {
             Self::Pairs => "Pairs".into(),
             Self::Fine => "ICP".into(),
             Self::Matrix => "Matrix".into(),
+            Self::Move => "Move".into(),
+            Self::Rotate => "Rotate".into(),
             Self::Inverse(n) => format!("Inverse of {n}"),
         }
     }
@@ -306,6 +310,18 @@ mod tests {
         );
         let t = transform_for(scaled, pivot, [0.0; 3]).unwrap();
         assert!((t.scale - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn move_and_rotate_steps() {
+        assert_eq!(StepSource::Move.label(), "Move");
+        assert_eq!(StepSource::Rotate.label(), "Rotate");
+        let rotate = step(StepSource::Rotate, DVec3::X, None);
+        let text = serde_json::to_string(&rotate).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TransformStep>(&text).unwrap(),
+            rotate
+        );
     }
 
     #[test]

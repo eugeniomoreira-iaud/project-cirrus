@@ -27,6 +27,8 @@ pub enum EditCommand {
     AddLayer { key: CloudKey, layer_id: u64 },
     /// An edit layer was restored (disabled); undo enables it again.
     Restore { key: CloudKey, layer_id: u64 },
+    /// Several clouds' `Transform` commands as one step (a handle drag).
+    Group(Vec<EditCommand>),
 }
 
 /// Bounded edit history. Commands move between the stacks; applying them is
@@ -40,12 +42,15 @@ pub struct UndoStack {
 const MAX_COMMANDS: usize = 128;
 
 impl EditCommand {
-    pub fn key(&self) -> CloudKey {
+    /// Whether the command changes cloud `key`; a group touches every
+    /// cloud of its inner commands.
+    pub fn touches(&self, key: CloudKey) -> bool {
         match self {
-            Self::Transform { key, .. }
-            | Self::Clip { key, .. }
-            | Self::AddLayer { key, .. }
-            | Self::Restore { key, .. } => *key,
+            Self::Transform { key: own, .. }
+            | Self::Clip { key: own, .. }
+            | Self::AddLayer { key: own, .. }
+            | Self::Restore { key: own, .. } => *own == key,
+            Self::Group(commands) => commands.iter().any(|command| command.touches(key)),
         }
     }
 }
@@ -98,8 +103,8 @@ impl UndoStack {
 
     /// Drops every command of a closed or replaced cloud generation.
     pub fn remove_cloud(&mut self, key: CloudKey) {
-        self.undo.retain(|command| command.key() != key);
-        self.redo.retain(|command| command.key() != key);
+        self.undo.retain(|command| !command.touches(key));
+        self.redo.retain(|command| !command.touches(key));
     }
 }
 
@@ -155,6 +160,6 @@ mod tests {
         assert_eq!(history.undo.len(), 128);
         history.remove_cloud(old);
         assert_eq!(history.undo.len(), 64);
-        assert!(history.undo.iter().all(|command| command.key() == new));
+        assert!(history.undo.iter().all(|command| command.touches(new)));
     }
 }
