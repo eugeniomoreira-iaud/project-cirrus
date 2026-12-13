@@ -250,6 +250,84 @@ mod tests {
         }
     }
 
+    /// One frame of real pointer input through `update_handles`. The headless
+    /// harness has no viewport rect, so this feeds the handles a fixed one.
+    fn frame(app: &mut CirrusApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |_| {});
+            app.update_handles(ctx, rect);
+        });
+    }
+
+    fn pointer(p: DVec2, down: Option<bool>) -> Vec<egui::Event> {
+        let pos = egui::pos2(p.x as f32, p.y as f32);
+        let mut events = vec![egui::Event::PointerMoved(pos)];
+        if let Some(pressed) = down {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        events
+    }
+
+    #[test]
+    fn pointer_drag_commits_one_step_and_escape_cancels() {
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        setup(app, &[0]);
+        let ctx = egui::Context::default();
+        let center = pivot_world(&app.scene.clouds[0]);
+        let before = app.scene.clouds[0].view.transform;
+        let lines =
+            crate::handles::handle_lines(&app.scene.camera, VP, center, TransformMode::Move, 1.0);
+        let line = &lines
+            .iter()
+            .find(|(h, _)| *h == Handle::Arrow(0))
+            .unwrap()
+            .1;
+        let start = (line[0] + line[1]) / 2.0;
+        let end = start + (line[1] - line[0]).normalize() * 40.0;
+        frame(app, &ctx, vec![]);
+        frame(app, &ctx, pointer(start, None));
+        frame(app, &ctx, pointer(start, Some(true)));
+        assert!(app.handles.drag.is_some());
+        frame(app, &ctx, pointer(end, None));
+        assert!(app.scene.clouds[0].view.transform.translation != before.translation);
+        frame(app, &ctx, pointer(end, Some(false)));
+        assert!(app.handles.drag.is_none());
+        assert_eq!(app.scene.history.undo_len(), 1);
+        assert!(app.scene.undo());
+
+        // Second drag, cancelled with Esc: back at the start, no step.
+        frame(app, &ctx, pointer(start, None));
+        frame(app, &ctx, pointer(start, Some(true)));
+        frame(app, &ctx, pointer(end, None));
+        assert!(app.handles.drag.is_some());
+        frame(
+            app,
+            &ctx,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.handles.drag.is_none());
+        assert_eq!(app.scene.clouds[0].view.transform, before);
+        assert!(!app.scene.history.can_undo());
+    }
+
     #[test]
     fn ring_drag_rotates_about_the_group_centre() {
         let mut harness = app_harness();

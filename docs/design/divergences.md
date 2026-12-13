@@ -240,7 +240,7 @@ Ruling: D-063 — wording only — "App does" now names Move, Rotate, Scale and 
 Ruling: D-063 — wording only — "App does" now names the Move and Rotate handles, the two modes and the Ctrl snap; the decision (defer) is left to the owner. Controller, 2026-12-13; owner review pending.
 Ruling: D-118 — defer — world axes cover the registration and site work the handles were asked for. Controller, 2026-12-13; owner review pending.
 Ruling: D-119 — revise design — Ctrl snap with 0.1 and 5° replaces the 0.01 m checkbox. Controller, 2026-12-13; owner review pending.
-Ruling: D-120 — revise design — the selection box and multi-cloud summary are in design-system sections 6, 9 and 15. Controller, 2026-12-13; owner review pending.
+Ruling: D-120 — revise design — the selection box and multi-cloud summary are in design-system sections 6 and 9. Controller, 2026-12-13; owner review pending.
 
 ## Owner real-app checklist
 

@@ -54,7 +54,7 @@ the eye-dome lighting (EDL) toggle and the color mode menu.
 | Ctrl+S / Ctrl+Shift+S | Save scene / Save scene as |
 | Ctrl+Z | Undo |
 | Ctrl+Y or Ctrl+Shift+Z | Redo |
-| F / Shift+F | Fit selected cloud / fit all |
+| F / Shift+F | Fit selected clouds / fit all |
 | 1 / 3 / 7 | Front / side / top view |
 | 5 | Toggle perspective and orthographic |
 | E | Toggle EDL |
@@ -89,7 +89,9 @@ all-zero RGB range) is disabled with an explanation.
 The rail on the left selects exactly one tool. The active tool decides what a
 left-click does in the viewport.
 
-- **Select** (default): navigation only.
+- **Select** (default): navigation, plus click selection. A plain click
+  selects only the cloud under the cursor, Shift or Ctrl click toggles it, and a
+  click on empty space clears the selection.
 - **Transform**: drag handles in the viewport (below), or edit Move, Rotate (degrees, XYZ), Pivot and Scale of the selected
   cloud in the Transform section. Reset transform restores the original
   placement.
