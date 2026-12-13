@@ -100,7 +100,7 @@ Export.
   its group: Shift L (Select), Shift T (Transform), Shift M (Measure), Shift R
   (Register).
 
-- **Select** (default): navigation, plus click selection. A plain click
+- **Navigate** (default): navigation, plus click selection. A plain click
   selects only the cloud under the cursor, Shift or Ctrl click toggles it, and a
   click on empty space clears the selection.
 - **Transform**: drag handles in the viewport (below), or edit Move, Rotate (degrees, XYZ), Pivot and Scale of the selected
@@ -199,7 +199,7 @@ reached to go back; later inputs are kept.
    residual** colours the moving cloud by its distance to the target surface (a
    ramp from −limit to +limit, with a legend at the bottom left and grey for
    points with no target surface within the score cut). **Charts…** opens the
-   Registration charts window and **Export report…** writes a report folder
+   Charts panel and **Export report…** writes a report folder
    (`report.md`, the charts as SVG and the tables as CSV). **Discard** drops the
    session; **Apply to <cloud>** moves the cloud as one undo step, and is disabled
    until a refined result is current. `Ctrl+Z` undoes it.

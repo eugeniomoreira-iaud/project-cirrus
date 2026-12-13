@@ -158,7 +158,9 @@ impl CirrusApp {
                     match self.command_state(next) {
                         Ok(()) => {
                             self.run_command(ctx, next);
-                            self.rail_shown.insert(group, next);
+                            if self.rail_shown.insert(group, next) != Some(next) {
+                                self.layout_dirty = true;
+                            }
                         }
                         // None is enabled: say why the member after the shown one is not.
                         Err(_) => {
@@ -364,9 +366,11 @@ impl CirrusApp {
         }
         let response = ui.add_enabled(state.is_ok(), button);
         // Screen readers and tests find the row by its label, not the icon glyph.
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, state.is_ok(), &label)
-        });
+        if icon.is_some() {
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, state.is_ok(), &label)
+            });
+        }
         let clicked = response
             .on_disabled_hover_text(state.err().unwrap_or_default())
             .clicked();
@@ -385,7 +389,10 @@ impl CirrusApp {
         };
         let active_group = group_of(active);
         if let Some(group) = active_group {
-            self.rail_shown.insert(group, active);
+            // A keyboard switch has no pointer release to trigger the save.
+            if self.rail_shown.insert(group, active) != Some(active) {
+                self.layout_dirty = true;
+            }
         }
         egui::ScrollArea::vertical()
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -1635,7 +1642,12 @@ fn view_bar_button(
 /// how many more members its flyout holds.
 pub(super) fn command_tooltip(command: Command, state: Result<(), &str>, more: usize) -> String {
     let mut text = command.label();
-    if let Some(key) = command.shortcut_text() {
+    // Move and Rotate have no key of their own; T starts the Transform tool.
+    let keyed = match command {
+        Command::TransformMode(_) => Command::Tool(Tool::Transform),
+        command => command,
+    };
+    if let Some(key) = keyed.shortcut_text() {
         text = format!("{text}  {key}");
     }
     if let Err(reason) = state {
@@ -2274,5 +2286,11 @@ mod tests {
         let tip = command_tooltip(lasso, Ok(()), 1);
         assert_eq!(tip, "Lasso select  L\nHold or right-click for 1 more");
         harness.get_by_label(&tip);
+    }
+
+    #[test]
+    fn transform_mode_tooltip_shows_the_transform_key() {
+        let tip = command_tooltip(Command::TransformMode(TransformMode::Move), Ok(()), 1);
+        assert_eq!(tip, "Move  T\nHold or right-click for 1 more");
     }
 }

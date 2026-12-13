@@ -2444,7 +2444,9 @@ impl eframe::App for CirrusApp {
             dock_side = dock_side.exact_width(self.dock_width);
         }
         let side = dock_side.show(ctx, |ui| self.dock_panel(ui, bounds));
-        if !self.dock_icons && !exact {
+        // A strip click that left icon mode set `reset_width` mid-show; the
+        // column still has the strip's width this frame.
+        if !self.dock_icons && !exact && !self.reset_width {
             self.dock_width = side.response.rect.width();
         }
         if std::mem::take(&mut self.clamp_windows) {

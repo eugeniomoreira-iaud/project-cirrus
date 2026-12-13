@@ -360,7 +360,7 @@ Rules:
 | File | New scene (Ctrl N) · Open cloud… (Ctrl O) · Open .octree folder… · Open scene… (Ctrl Shift O) · Open recent ▸ · Save scene (Ctrl S) · Save scene as… (Ctrl Shift S) · Export LAS/LAZ… (Ctrl E) · Export processing report… · Close scene (Ctrl W) · Quit (Ctrl Q) |
 | Edit | Undo (Ctrl Z) · Redo (Ctrl Y) · Delete selection (Del) · Assign to Building (Enter) · Assign to ▸ · New class from selection… (Ctrl Shift N) · Reset transform · Reset clip box · Preferences… (Ctrl ,) |
 | Select | Select all (Ctrl A) · Invert (Ctrl I) · Clear (Esc) · Points of class ▸ · Points of deleted layer ▸ · By filter ▸. Note: "builds a pending selection". |
-| View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E) · Display options · Scene panel (Ctrl 1) · Inspector (Ctrl 2) · Full screen (F11) |
+| View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E) · Display options · Full screen (F11). Panels open and close from the Window menu; none has a default key. |
 | Classes | New class… · Rename… · Recolour… · Remove class · Show all · Hide all · Show only selected (Alt click) · Restore all deleted |
 | Filters | Statistical outlier (SOR)… · Radius outlier (ROR)… · Small clusters… · Run adds to selection (Shift Run) · Run subtracts (Alt Run) · About these filters. Note: "result = pending selection". |
 | Tools | Every tool member in rail group order, a separator between groups: Navigate (Esc) · Lasso (L), Plane (P) · Clip box (C) · Transform (T), Move, Rotate · Measure (M), Inspect (I) · Align by pairs (R), Fine align (ICP). |
@@ -437,7 +437,7 @@ Per tool (options bar contents, on-canvas behaviour):
 | Align by pairs | Tool icon (`CROSSHAIR`), name, hint (section 15). | Pair markers, Show control, the Point pairs dialog at the top left. |
 | Fine align (ICP) | Tool icon (`INTERSECT`), name, step bar, hint (section 15). | Pair markers (anchors), Show control, lasso in Region, residual legend in Review. |
 
-Measures list (left panel, Measures tab): rows "#1 3.210 m", mono. Footer links "Copy as CSV" and "Delete all".
+Measures list (Measures dock tab): rows "#1 3.210 m", mono. Footer links "Copy as CSV" and "Delete all".
 
 Display options states: Uniform colour shows a swatch row and a hex field. Adaptive size off shows a fixed size slider. Both popovers end with "Save as default for new scenes".
 
@@ -541,7 +541,7 @@ Rules:
 
 - Single-letter keys are ignored while a text field has focus.
 - `Ctrl /` opens the shortcut sheet. The sheet lists every menu command that has a key, generated from the command registry, so it also shows the menu-only Quit Ctrl Q and Select all Ctrl A.
-- Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Scene panel Ctrl 1, Inspector Ctrl 2, Full screen F11, Show only selected Alt click.
+- Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Full screen F11, Show only selected Alt click.
 - Modifier keys while selecting: Shift adds, Alt subtracts.
 - In Align by pairs and Fine align, `Tab` cycles the Show control (Both, Target, Moving); it is a tool key, not a command, so the sheet does not list it.
 - Esc cancels the current tool operation, clears the pending selection and returns to Navigate. The boards do not define the order when several apply; open item for the owner.
@@ -633,7 +633,7 @@ Registration brings a moving cloud onto a target cloud in two tools: Align by pa
 
 ### Tools
 
-- Rail: Align by pairs and Fine align (ICP) are the Register group's members (section 16). Align by pairs: key `R`, glyph `CROSSHAIR`. Fine align: no key of its own, `Shift R` cycles Register members; glyph `MAGNET` (section 5). The Tools menu lists "Align by pairs (R)" and "Fine align (ICP) (Shift R)".
+- Rail: Align by pairs and Fine align (ICP) are the Register group's members (section 16). Align by pairs: key `R`, glyph `CROSSHAIR`. Fine align: no key of its own, `Shift R` cycles Register members; glyph `MAGNET` (section 5). The Tools menu lists "Align by pairs (R)" and "Fine align (ICP)" with no key.
 - With fewer than two clouds both buttons are disabled: `MUTED` icon and the tooltips "Align by pairs needs two clouds" and "Fine align needs two clouds".
 - Align by pairs: the right panel stays the Inspector, so the moving cloud's History updates live. Options bar: tool icon, name, hint. Hints: "Click a target point, then the same feature on the moving cloud", while a match is awaited "Click the match for pair 3 · Esc cancels", while a row is selected "Click the new point for pair {n} on either cloud". Moves the cloud by the pair solve; its history step is `Pairs`, RMS the pair RMSE.
 - Fine align (ICP): the Register panel replaces the Inspector. Options bar: tool icon, name, step bar, hint. Refines from the cloud's current transform; its history step is `ICP`, RMS the refined point-to-plane RMSE.
@@ -691,12 +691,12 @@ Registration brings a moving cloud onto a target cloud in two tools: Align by pa
 - Apply moves the cloud as one undo step, stores the record and says "Applied to {moving}. Ctrl Z undoes it." in the status line. Discard and Apply both start a fresh session.
 - Report: the Method opens with "Start. The fine alignment started from {moving}'s transform at the time, holding {n} picked pairs from its point-pair alignment as weighted anchors." or "… with no anchors."; the residual series is named "Before"; the guard text ends "The alignment it started from was kept."; the Pairs chart is left out without anchors.
 
-### Charts window
+### Charts panel
 
-- "Registration charts": a dialog (section 10) with the `CHART_LINE` icon, 560 wide, one selectable tab per chart, a plot 300 high and a Close button. Esc closes it.
+- "Charts": a dock panel with the `CHART_LINE` icon, opened by "Charts…" or the Window menu as a floating window 560 × 420 at the viewport's top right, one selectable tab per chart and a plot 300 high. It has no Close button; close it from its tab or the Window menu. Esc does not close it.
 - Tabs: Convergence, Overlap, Residuals, Pairs (only with anchors), and Scale when scale was estimated.
 - Plots draw the same charts as the report with `egui_plot`, series in the chart series colours (section 2) by order, a dashed series as a dashed line, markers as dashed vertical lines in `MUTED`, the band as a faint fill. They zoom and drag; a double click resets to the report's axes.
-- The window follows the session each frame, with no frozen copy, and closes when the session ends or its pairs stop solving.
+- The panel follows the session each frame, with no frozen copy, and closes when the session ends or its pairs stop solving.
 
 ### Residual map
 

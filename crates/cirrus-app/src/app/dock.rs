@@ -274,7 +274,11 @@ impl CirrusApp {
             .window_bounds(bounds)
             .show_inside(ui, &mut PanelViewer { app: self, active });
         if let Some(main) = main {
-            *dock.main_surface_mut() = main;
+            // A window dropped on the strip lands in the stand-in tree; keep it.
+            let stand_in = std::mem::replace(dock.main_surface_mut(), main);
+            for &panel in stand_in.tabs() {
+                dock.push_to_first_leaf(panel);
+            }
         }
         self.dock = dock;
         self.dock_rect = ui.min_rect();
@@ -783,6 +787,19 @@ mod tests {
         );
         // The panel's outer edge includes its margin, so compare with a margin's slack.
         assert!((state.dock_rect.width() - before).abs() < 20.0);
+    }
+
+    #[test]
+    fn the_strip_expand_button_restores_the_dock_width() {
+        let mut harness = super::super::tests::app_harness();
+        harness.state_mut().startup_error = None;
+        harness.run();
+        let before = harness.state().dock_width;
+        command(&mut harness, Command::TogglePanelIcons);
+        harness.get_by_label("Expand panels").click();
+        harness.run();
+        let width = harness.state().dock_width;
+        assert!((width - before).abs() < 0.5, "{width} not {before}");
     }
 
     #[test]
