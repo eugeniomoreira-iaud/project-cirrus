@@ -76,8 +76,12 @@ impl Panel {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Place {
     Leaf(NodeIndex),
-    Floating(egui::Rect),
+    /// Its window's rectangle, and whether it was minimised.
+    Floating(egui::Rect, bool),
 }
+
+/// What a floating window's frame adds to its inner size.
+const WINDOW_FRAME: f32 = 26.0;
 
 /// The Pairs window's default height.
 const PAIRS_HEIGHT: f32 = 480.0;
@@ -371,7 +375,10 @@ impl CirrusApp {
                     let place = if surface.is_main() {
                         Place::Leaf(node)
                     } else {
-                        Place::Floating(window_rect(ctx, surface).unwrap_or(egui::Rect::NOTHING))
+                        Place::Floating(
+                            window_rect(ctx, surface).unwrap_or(egui::Rect::NOTHING),
+                            crate::layout::is_minimized(&self.dock, surface),
+                        )
                     };
                     self.last_place.insert(panel, place);
                     self.remove_panel(found);
@@ -409,8 +416,12 @@ impl CirrusApp {
             {
                 return self.dock.main_surface_mut()[node].append_tab(panel);
             }
-            Some(Place::Floating(rect)) if rect.is_positive() => {
-                return self.float_panel(panel, rect);
+            Some(Place::Floating(rect, minimized)) if rect.is_positive() => {
+                self.float_panel(panel, rect);
+                if let Some((surface, ..)) = self.dock.find_tab(&panel).filter(|_| minimized) {
+                    crate::layout::minimize(&mut self.dock, surface);
+                }
+                return;
             }
             _ => {}
         }
@@ -463,7 +474,9 @@ impl CirrusApp {
         match self.dock.find_tab(&panel) {
             Some(found) => self.remove_panel(found),
             None => {
-                let at = self.dock_rect.left_top() + egui::vec2(-theme::DOCK_WIDTH - 8.0, 40.0);
+                // The window's frame adds `WINDOW_FRAME` to the inner size.
+                let at = self.dock_rect.left_top()
+                    + egui::vec2(-theme::DOCK_WIDTH - 8.0 - WINDOW_FRAME, 40.0);
                 self.float_panel(
                     panel,
                     egui::Rect::from_min_size(at, egui::vec2(theme::DOCK_WIDTH, 400.0)),
@@ -689,7 +702,7 @@ mod tests {
         assert_eq!(harness.state().dock.surfaces_count(), 1);
         assert_eq!(
             harness.state().last_place.get(&Panel::Charts),
-            Some(&Place::Floating(at))
+            Some(&Place::Floating(at, false))
         );
 
         // The next open lands there.
@@ -745,8 +758,11 @@ mod tests {
         assert!(!surface.is_main());
         let dock = harness.state().dock_rect;
         let rect = super::window_rect(&harness.ctx, surface).expect("a window");
-        let want = dock.left_top() + egui::vec2(-theme::DOCK_WIDTH - 8.0, 40.0);
-        assert!((rect.min - want).length() < 1.0, "{rect:?} not at {want:?}");
+        assert!(
+            rect.max.x <= dock.left() - 7.0,
+            "{rect:?} overlaps {dock:?}"
+        );
+        assert!((rect.min.y - dock.top() - 40.0).abs() < 1.0, "{rect:?}");
         open_menu(&mut harness);
         assert!(ticked(&harness, Panel::History));
     }

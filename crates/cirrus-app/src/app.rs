@@ -608,15 +608,15 @@ impl CirrusApp {
         self.dock_width = layout.dock_width;
         self.rail_shown.extend(layout.shown);
         self.clamp_windows = true;
-        // ponytail: a minimised Charts window reopens expanded.
         if let Some(found) = self.dock.find_tab(&Panel::Charts) {
             let rect = self
                 .dock
                 .get_window_state(found.0)
                 .map(|window| window.rect());
             if let Some(rect) = rect.filter(|rect| rect.is_positive()) {
+                let minimized = crate::layout::is_minimized(&self.dock, found.0);
                 self.last_place
-                    .insert(Panel::Charts, dock::Place::Floating(rect));
+                    .insert(Panel::Charts, dock::Place::Floating(rect, minimized));
             }
             dock::remove_tab(&mut self.dock, found);
         }
@@ -633,10 +633,25 @@ impl CirrusApp {
             return;
         }
         let defaults = crate::commands::default_shown();
+        // Charts is closed until reopened; its last place stays in the file.
+        let mut dock = self.dock.clone();
+        let mut closed = None;
+        if dock.find_tab(&Panel::Charts).is_none() {
+            if let Some(&dock::Place::Floating(rect, minimized)) =
+                self.last_place.get(&Panel::Charts)
+            {
+                closed = Some((dock.add_window(vec![Panel::Charts]), rect, minimized));
+            }
+        }
+        let mut dock = crate::layout::with_window_rects(&dock, |surface| match closed {
+            Some((closed, rect, _)) if closed == surface => Some(rect),
+            _ => dock::window_rect(ctx, surface),
+        });
+        if let Some((surface, _, true)) = closed {
+            crate::layout::minimize(&mut dock, surface);
+        }
         let layout = crate::layout::Layout {
-            dock: crate::layout::with_window_rects(&self.dock, |surface| {
-                dock::window_rect(ctx, surface)
-            }),
+            dock,
             icons: self.dock_icons,
             dock_width: self.dock_width,
             shown: self

@@ -204,7 +204,7 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 | `pairs` | Align by pairs | `egui_phosphor::regular::CROSSHAIR` | R | A crosshair: picking matching points. |
 | `reg` | Fine align (ICP) | `egui_phosphor::regular::MAGNET` | Shift R (next Register tool) | ICP pulls the moving cloud onto the reference; the Fine align panel uses the same glyph. |
 | `rotate` | Rotate | `egui_phosphor::regular::ARROW_CLOCKWISE` | | Transform member. |
-| `section` | Section | `icons::SECTION` (custom, U+F000) | S | Planned; the glyph ships with the icon font. |
+| `section` | Section | `icons::SECTION` (custom, U+F000) | | Planned, no key yet; the glyph ships with the icon font. |
 
 Group members and one-shot commands added by round 06 (icon rev 2, [tool-icons.md](tool-icons.md); "icon new" means the glyph differs from the board's list above):
 
@@ -360,7 +360,7 @@ Rules:
 | File | New scene (Ctrl N) · Open cloud… (Ctrl O) · Open .octree folder… · Open scene… (Ctrl Shift O) · Open recent ▸ · Save scene (Ctrl S) · Save scene as… (Ctrl Shift S) · Export LAS/LAZ… (Ctrl E) · Export processing report… · Close scene (Ctrl W) · Quit (Ctrl Q) |
 | Edit | Undo (Ctrl Z) · Redo (Ctrl Y) · Delete selection (Del) · Assign to Building (Enter) · Assign to ▸ · New class from selection… (Ctrl Shift N) · Reset transform · Reset clip box · Preferences… (Ctrl ,) |
 | Select | Select all (Ctrl A) · Invert (Ctrl I) · Clear (Esc) · Points of class ▸ · Points of deleted layer ▸ · By filter ▸. Note: "builds a pending selection". |
-| View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E) · Display options · Full screen (F11). Panels open and close from the Window menu; none has a default key. |
+| View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E). Panels open and close from the Window menu; none has a default key. |
 | Classes | New class… · Rename… · Recolour… · Remove class · Show all · Hide all · Show only selected (Alt click) · Restore all deleted |
 | Filters | Statistical outlier (SOR)… · Radius outlier (ROR)… · Small clusters… · Run adds to selection (Shift Run) · Run subtracts (Alt Run) · About these filters. Note: "result = pending selection". |
 | Tools | Every tool member in rail group order, a separator between groups: Navigate (Esc) · Lasso (L), Plane (P) · Clip box (C) · Transform (T), Move, Rotate · Measure (M), Inspect (I) · Align by pairs (R), Fine align (ICP). |
@@ -541,7 +541,7 @@ Rules:
 
 - Single-letter keys are ignored while a text field has focus.
 - `Ctrl /` opens the shortcut sheet. The sheet lists every menu command that has a key, generated from the command registry, so it also shows the menu-only Quit Ctrl Q and Select all Ctrl A.
-- Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Full screen F11, Show only selected Alt click.
+- Menu-only shortcuts (not in the sheet map above): New scene Ctrl N, Open scene Ctrl Shift O, Close scene Ctrl W, Quit Ctrl Q, Select all Ctrl A, New class from selection Ctrl Shift N, Show only selected Alt click.
 - Modifier keys while selecting: Shift adds, Alt subtracts.
 - In Align by pairs and Fine align, `Tab` cycles the Show control (Both, Target, Moving); it is a tool key, not a command, so the sheet does not list it.
 - Esc cancels the current tool operation, clears the pending selection and returns to Navigate. The boards do not define the order when several apply; open item for the owner.
@@ -718,7 +718,7 @@ Registration brings a moving cloud onto a target cloud in two tools: Align by pa
 
 ### Matrix dialog
 
-- Non-modal dialog (section 10, charts window style), titled "Cloud matrix" with the subtitle "{name}: source coordinates to scene coordinates" in `INK_3`. Opened by "Matrix…" in the Inspector's History.
+- Non-modal dialog (section 10, floating-window style, as the Charts panel), titled "Cloud matrix" with the subtitle "{name}: source coordinates to scene coordinates" in `INK_3`. Opened by "Matrix…" in the Inspector's History.
 - A 4 × 4 grid of mono text cells prefilled with the cloud's current matrix, and the hint "Type values or paste a 4×4 matrix into any cell.". Pasting a whole matrix into one cell fills all sixteen.
 - Checkbox "Apply on top of the current matrix" (hover "As CloudCompare's Apply transformation: the new matrix is this one times the current one."). Buttons: "Invert" and "Copy" on the left; "Cancel" and, primary and rightmost, "Apply" on the right. Esc closes.
 - Refusals in `WARNING` under the grid: "A matrix is 16 numbers, four per row.", "Not a number: {token}", "The last row must be 0 0 0 1.", "The matrix must be a rotation with one uniform scale (no shear, no mirror).". Apply says "Applied the matrix to {name}. Ctrl Z undoes it." and adds a `Matrix` step.
@@ -749,5 +749,5 @@ Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/r
 
 ### Layout file
 
-- `%LOCALAPPDATA%\Cirrus\layout.json`, per user, written when the layout changes (on pointer release and after layout commands), read at start. Holds the dock state, strip collapsed, dock width and each group's shown member by stable id.
+- `layout.json` in the per-user data folder (`%LOCALAPPDATA%\Cirrus`, `~/Library/Application Support/Cirrus` or `~/.local/share/Cirrus`), per user, written when the layout changes (on pointer release and after layout commands), read at start. Holds the dock state, strip collapsed, dock width and each group's shown member by stable id.
 - Contextual panels are not saved. A missing file gives the default layout; an unknown version, parse error or unknown id resets only the part that failed, with "Layout reset: {reason}" in the status line. A write failure shows "Layout not saved: {error}". An unreadable file is kept, not overwritten.

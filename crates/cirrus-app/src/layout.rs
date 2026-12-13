@@ -33,7 +33,7 @@ impl Default for Layout {
     }
 }
 
-/// `%LOCALAPPDATA%\Cirrus\layout.json`, beside the debug-mode marker.
+/// `layout.json` in the per-user data folder, beside the debug-mode marker.
 pub fn path() -> io::Result<PathBuf> {
     Ok(crate::dev_log::data_dir()?.join("layout.json"))
 }
@@ -150,6 +150,23 @@ pub fn with_window_rects(
     serde_json::from_value(value).unwrap_or_else(|_| dock.clone())
 }
 
+/// Whether the floating window `surface` is minimised; egui_dock exposes it
+/// only through serde.
+pub fn is_minimized(dock: &DockState<Panel>, surface: SurfaceIndex) -> bool {
+    serde_json::to_value(dock)
+        .is_ok_and(|value| value["surfaces"][surface.0]["Window"][1]["minimized"] == json!(true))
+}
+
+/// Minimises the floating window `surface`.
+pub fn minimize(dock: &mut DockState<Panel>, surface: SurfaceIndex) {
+    let mut value = serde_json::to_value(&*dock).expect("a dock is plain data");
+    value["surfaces"][surface.0]["Window"][1]["minimized"] = json!(true);
+    finite_rects(&mut value);
+    if let Ok(minimised) = serde_json::from_value(value) {
+        *dock = minimised;
+    }
+}
+
 /// Moves every floating window inside `bounds`, shrinking it when it is larger.
 pub fn clamp_windows(dock: &mut DockState<Panel>, bounds: egui::Rect) {
     for index in 1..dock.surfaces_count() {
@@ -224,6 +241,14 @@ mod tests {
         let window = back.dock.get_window_state(surface).unwrap();
         assert_eq!(window.rect(), rect(100.0, 100.0, 660.0, 520.0));
         assert_eq!(window_json(&back.dock)["minimized"], json!(true));
+    }
+
+    #[test]
+    fn minimize_sets_the_flag() {
+        let mut dock = with_charts_window(rect(100.0, 100.0, 660.0, 520.0)).dock;
+        assert!(!is_minimized(&dock, SurfaceIndex(1)));
+        minimize(&mut dock, SurfaceIndex(1));
+        assert!(is_minimized(&dock, SurfaceIndex(1)));
     }
 
     #[test]

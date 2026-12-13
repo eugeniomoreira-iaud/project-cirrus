@@ -138,7 +138,7 @@ Scene, Classes, Measures, Inspector and History are tabs in one dock on the righ
   click it again or press Esc to close it. **Reset layout** restores the default
   dock and every group's shown tool.
 - The layout, collapsed state and shown tools are remembered per user in
-  `%LOCALAPPDATA%\Cirrus\layout.json`. If that file cannot be read the app starts
+  `layout.json` in the per-user data folder (`%LOCALAPPDATA%\Cirrus`, `~/Library/Application Support/Cirrus` or `~/.local/share/Cirrus`). If that file cannot be read the app starts
   with the default layout and says so in the status line.
 
 ## Registration

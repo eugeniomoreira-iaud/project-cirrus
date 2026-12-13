@@ -96,7 +96,7 @@ Rulings (what — why — cost if wrong):
 - R13: `Rect::NOTHING` is saved as a finite zero rect — egui_dock serialises it as null and cannot read it back — none visible.
 - R14: Real window rects are patched into the JSON through serde before saving and applied on load by `clamp_windows` — egui_dock has no `screen_rect` setter — couples the layout file to egui_dock's JSON shape.
 - R15: `reset_width` means one frame of exact `dock_width` (on Reset layout and on leaving icon mode); the width readback skips those frames and icon mode (completed in 4573aa8 for the strip's Expand button) — egui keeps panel widths in its own memory — none.
-- R16: A Charts window loaded from the layout file is moved into the session's last place and reopens there on the next "Charts…" — Charts is tied to a live session, so it cannot be open at startup — a minimised Charts reopens expanded, and its place is dropped from the file if the layout is saved before Charts is reopened.
+- R16: A Charts window loaded from the layout file is moved into the session's last place and reopens there on the next "Charts…" — Charts is tied to a live session, so it cannot be open at startup — fixed in the dock polish commit: the place and minimised state are kept and saved while Charts is closed.
 - R17: Only a missing layout file is silent; any other read error keeps the default layout, shows `Layout reset: {error}` and never overwrites the file that session — prevents data loss — none.
 - R18: The final fix wave overrides `WidgetInfo` only on icon menu rows — egui 0.33.3 `Button` reports no selected state, so check rows expose none, as on main — screen readers do not announce check rows as toggled.
 - D-127 (no Results panel) was added as `defer` by Task 6 — the feature has not shipped — owner may decide otherwise.
@@ -105,7 +105,6 @@ Parked items:
 
 - Spike test name `a_tab_dragged_out_of_a_side_dock_floats` overstates it (the drop is on a leaf body); no negative test pins "drop over the viewport stays docked"; magic offset (12, -48); `egui_dock` sits after `egui_plot` in Cargo.toml.
 - Dock tests hard-code `NodeIndex(2)` and `NodeIndex(5)`; the hovered tab text keeps the default colour, not `INK`.
-- Panels opened from the Window menu overlap the dock by about 18 px (Charts about 5 px), because `set_size` is the inner size.
 - `session_charts` runs twice per frame while Charts is open.
 - Icon-mode popovers see the empty stand-in dock (nothing reads it today).
 - No test removes a non-last floating surface; Task 3 tests were written after the code.
@@ -114,4 +113,3 @@ Parked items:
 - A non-bool `icons` or bad `dock_width` in the layout file falls back silently; `clamp_windows` runs after the first draw (one-frame flash); no test for a non-NotFound read error.
 - No tests for the final fix wave's widget-info, strip-drop and `layout_dirty` changes.
 - Commit 2a9149a's trailer names Sonnet 5.5.
-- design-system.md: §5 `section` row lists key S for a planned tool; §16 layout path names Windows only; ~721 still says "charts window style"; the View menu row lists "Display options" and "Full screen (F11)", which the app does not have.
