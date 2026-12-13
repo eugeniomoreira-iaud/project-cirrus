@@ -23,7 +23,8 @@ use crate::export::local_to_world;
 use crate::registration::{PickRef, RecordCloud, RegistrationRecord, DRAFT};
 use crate::scene::{transformed_bounds, CloudState, Scene};
 use crate::scene_file::TransformDto;
-use crate::theme::{PAIR_COLOURS, SKY, TINT_MOVING, TINT_TARGET};
+use crate::theme::{MUTED, PAIR_COLOURS, SKY, TINT_MOVING, TINT_TARGET};
+use crate::transform_steps::StepSource;
 use crate::viewport::PickMark;
 
 /// Later estimates of a running refine wait this long to reach the preview.
@@ -59,6 +60,13 @@ impl Step {
     }
 }
 
+/// Which tool the session serves: Align by pairs or Fine align (ICP).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Pairs,
+    Fine,
+}
+
 /// Which clouds of the pair the viewport draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Show {
@@ -89,6 +97,8 @@ pub struct Pick {
 pub struct PairPicks {
     pub target: Option<Pick>,
     pub moving: Option<Pick>,
+    /// Left out of the solve and the record.
+    pub disabled: bool,
 }
 
 impl PairPicks {
@@ -106,6 +116,7 @@ impl PairPicks {
 }
 
 pub struct Session {
+    pub kind: Kind,
     /// Persistent cloud IDs.
     pub moving: u64,
     pub target: u64,
@@ -317,7 +328,7 @@ pub(crate) fn cloud(scene: &Scene, id: u64) -> Option<&CloudState> {
 }
 
 /// A pick of `c` in world coordinates under the scene's transform.
-fn world(c: &CloudState, pick: &Pick) -> [f64; 3] {
+pub(crate) fn world(c: &CloudState, pick: &Pick) -> [f64; 3] {
     let offset = DVec3::from_array(c.metadata.offset);
     c.view
         .transform
@@ -328,7 +339,7 @@ fn world(c: &CloudState, pick: &Pick) -> [f64; 3] {
 impl Session {
     /// Target = the reference; moving = the selected cloud, else the first
     /// cloud without a current record, else the first. `None` below two clouds.
-    pub fn new(scene: &Scene) -> Option<Session> {
+    pub fn new(scene: &Scene, kind: Kind) -> Option<Session> {
         let target = scene.reference_id().filter(|_| scene.clouds.len() > 1)?;
         let others: Vec<_> = scene
             .clouds
@@ -351,11 +362,16 @@ impl Session {
             .into_iter()
             .filter_map(|id| Some((id, cloud(scene, id)?.name.clone())))
             .collect();
+        let first = match kind {
+            Kind::Pairs => Step::Pairs,
+            Kind::Fine => Step::Clouds,
+        };
         Some(Session {
+            kind,
             moving,
             target,
-            step: Step::Clouds,
-            furthest: Step::Clouds,
+            step: first,
+            furthest: first,
             pairs: Vec::new(),
             selected: None,
             params: Params::default(),
@@ -381,14 +397,22 @@ impl Session {
         })
     }
 
+    /// The tool's steps, in order.
+    pub fn steps(&self) -> &'static [Step] {
+        match self.kind {
+            Kind::Pairs => &[Step::Pairs],
+            Kind::Fine => &[Step::Clouds, Step::Region, Step::Refine, Step::Review],
+        }
+    }
+
     /// Changing either cloud drops everything picked, computed or running
-    /// for the old pair and starts over at Clouds.
+    /// for the old pair and starts over at the first step.
     pub fn set_clouds(&mut self, moving: u64, target: u64) {
         if (self.moving, self.target) != (moving, target) {
             self.moving = moving;
             self.target = target;
-            self.step = Step::Clouds;
-            self.furthest = Step::Clouds;
+            self.step = self.steps()[0];
+            self.furthest = self.step;
             self.pairs.clear();
             self.selected = None;
             self.preview = false;
@@ -446,13 +470,28 @@ impl Session {
     }
 
     pub fn remove_selected(&mut self) -> bool {
-        match self.selected.take().filter(|&i| i < self.pairs.len()) {
-            Some(i) => {
-                self.pairs.remove(i);
-                true
-            }
-            None => false,
+        self.selected.take().is_some_and(|i| self.remove_pair(i))
+    }
+
+    /// Removes pair `index`; a selection stays on its pair.
+    pub fn remove_pair(&mut self, index: usize) -> bool {
+        if index >= self.pairs.len() {
+            return false;
         }
+        self.pairs.remove(index);
+        self.selected = match self.selected {
+            Some(i) if i == index => None,
+            Some(i) if i > index => Some(i - 1),
+            other => other,
+        };
+        true
+    }
+
+    /// No pairs, no selection, preview off.
+    pub fn clear_pairs(&mut self) {
+        self.pairs.clear();
+        self.selected = None;
+        self.preview = false;
     }
 
     /// The number of the incomplete last pair, whose match is awaited; none
@@ -464,22 +503,28 @@ impl Session {
             .map(|_| self.pairs.len())
     }
 
-    /// The complete pairs in world coordinates under the scene's transforms.
+    /// The moving and target picks of the enabled, complete pairs: what the
+    /// solve and the record use.
+    fn picks(&self) -> impl Iterator<Item = (&Pick, &Pick)> {
+        self.pairs
+            .iter()
+            .filter(|p| !p.disabled)
+            .filter_map(|p| Some((p.moving.as_ref()?, p.target.as_ref()?)))
+    }
+
+    /// The enabled, complete pairs in world coordinates under the scene's
+    /// transforms.
     pub fn pairs(&self, scene: &Scene) -> Vec<Pair> {
         let (Some(moving), Some(target)) = (cloud(scene, self.moving), cloud(scene, self.target))
         else {
             return Vec::new();
         };
-        self.pairs
-            .iter()
-            .filter_map(|p| {
-                let (m, t) = (p.moving.as_ref()?, p.target.as_ref()?);
-                Some(Pair {
-                    moving: world(moving, m),
-                    target: world(target, t),
-                    sigma_moving: m.sigma,
-                    sigma_target: t.sigma,
-                })
+        self.picks()
+            .map(|(m, t)| Pair {
+                moving: world(moving, m),
+                target: world(target, t),
+                sigma_moving: m.sigma,
+                sigma_target: t.sigma,
             })
             .collect()
     }
@@ -492,9 +537,13 @@ impl Session {
         solve_pairs(&self.pairs(scene), options).map_err(|e| e.to_string())
     }
 
-    /// The target's pending selection and clip box, as chosen.
+    /// The target's pending selection and clip box, as chosen; none for
+    /// Align by pairs.
     pub fn region(&self, scene: &Scene) -> Result<Region, String> {
         let mut region = Region::default();
+        if self.kind == Kind::Pairs {
+            return Ok(region);
+        }
         if self.use_selection {
             if let Some((cloud, spec)) = scene.selection.and_then(|id| scene.edits.spec(id)) {
                 if cloud == self.target {
@@ -785,14 +834,17 @@ impl Session {
         }
     }
 
-    /// A mark per pick on a shown cloud, where the viewport draws it: `SKY`
-    /// for the selected pair, the awaited pair's pick labelled.
+    /// A mark per pick on a shown cloud, where the viewport draws it: `MUTED`
+    /// for a disabled pair, `SKY` for the selected one, the awaited pair's
+    /// pick labelled.
     pub fn marks(&self, scene: &Scene) -> Vec<PickMark> {
         let shown = self.shown(scene);
         let mut marks = Vec::new();
         for (index, pair) in self.pairs.iter().enumerate() {
             let number = index + 1;
-            let colour = if self.selected == Some(index) {
+            let colour = if pair.disabled {
+                MUTED
+            } else if self.selected == Some(index) {
                 SKY
             } else {
                 PAIR_COLOURS[index % PAIR_COLOURS.len()]
@@ -901,9 +953,8 @@ impl Session {
             &delta,
         ));
         let picks = self
-            .pairs
-            .iter()
-            .filter_map(|p| Some([p.moving.as_ref()?.at.clone(), p.target.as_ref()?.at.clone()]))
+            .picks()
+            .map(|(m, t)| [m.at.clone(), t.at.clone()])
             .collect();
         let created = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -929,7 +980,16 @@ impl Session {
         let key = cloud(scene, self.moving)
             .ok_or("That cloud is no longer open.")?
             .key;
-        scene.set_transform(key, Transform::from(&record.result))?;
+        let transform = Transform::from(&record.result);
+        match self.kind {
+            Kind::Pairs => scene.set_transform_as(
+                key,
+                transform,
+                StepSource::Pairs,
+                Some(record.setup.start.rmse),
+            )?,
+            Kind::Fine => scene.set_transform(key, transform)?,
+        }
         // What the scene holds, as it saves it.
         record.result = cloud(scene, self.moving)
             .map(|c| TransformDto::from(&c.view.transform))
@@ -992,7 +1052,7 @@ pub(crate) mod tests {
 
     /// Target picks `targets`, each with its moving match 0.5 m along x.
     fn picked(scene: &Scene, targets: &[[f64; 3]]) -> Session {
-        let mut session = Session::new(scene).unwrap();
+        let mut session = Session::new(scene, Kind::Pairs).unwrap();
         for t in targets {
             session.pick(scene, &point(scene, 0, "r", *t)).unwrap();
             let m = [t[0] + 0.5, t[1], t[2]];
@@ -1006,17 +1066,24 @@ pub(crate) mod tests {
     #[test]
     fn new_needs_two_clouds_and_picks_defaults() {
         let mut scene = two_cloud_scene();
-        let session = Session::new(&scene).unwrap();
+        let session = Session::new(&scene, Kind::Fine).unwrap();
         assert_eq!((session.target, session.moving), (1, 2));
         assert_eq!(session.step, Step::Clouds);
+        let pairs = Session::new(&scene, Kind::Pairs).unwrap();
+        assert_eq!((pairs.step, pairs.furthest), (Step::Pairs, Step::Pairs));
+        assert_eq!(pairs.steps(), [Step::Pairs]);
+        assert_eq!(
+            session.steps(),
+            [Step::Clouds, Step::Region, Step::Refine, Step::Review]
+        );
         scene.clouds.pop();
-        assert!(Session::new(&scene).is_none());
+        assert!(Session::new(&scene, Kind::Pairs).is_none());
     }
 
     #[test]
     fn picks_fill_slots_in_either_order() {
         let mut scene = two_cloud_scene();
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Pairs).unwrap();
         let p = |s: &Scene, i, w| point(s, i, "r0", w);
 
         assert_eq!(session.pick(&scene, &p(&scene, 0, [0.0; 3])), Ok(1));
@@ -1135,6 +1202,62 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn disabled_pairs_leave_the_solve_and_the_record() {
+        let scene = two_cloud_scene();
+        let mut session = picked(
+            &scene,
+            &[TRIANGLE[0], TRIANGLE[1], TRIANGLE[2], [3.0, 3.0, 0.0]],
+        );
+        session.pairs[3].disabled = true;
+        assert_eq!(session.pairs(&scene).len(), 3);
+        assert_eq!(session.solve(&scene).unwrap().errors.len(), 3);
+        assert_eq!(session.record(&scene).unwrap().picks.len(), 3);
+        let marks = session.marks(&scene);
+        let fourth: Vec<_> = marks.iter().filter(|m| m.number == 4).collect();
+        assert_eq!(fourth.len(), 2);
+        assert!(fourth.iter().all(|m| m.colour == MUTED));
+        assert!(marks
+            .iter()
+            .filter(|m| m.number < 4)
+            .all(|m| m.colour != MUTED));
+    }
+
+    #[test]
+    fn clear_and_remove_pairs() {
+        let scene = two_cloud_scene();
+        let mut session = picked(&scene, &TRIANGLE);
+        assert!(session.remove_pair(0));
+        assert_eq!(session.pairs.len(), 2);
+        assert!(!session.remove_pair(2));
+        session.preview = true;
+        session.selected = Some(0);
+        session.clear_pairs();
+        assert!(session.pairs.is_empty());
+        assert_eq!(session.selected, None);
+        assert!(!session.preview);
+    }
+
+    #[test]
+    fn pairs_apply_records_a_pairs_step() {
+        let mut scene = two_cloud_scene();
+        let key = scene.clouds[0].key;
+        let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
+        let plane = plane_in_cloud(&scene.clouds[0], corner, 0.01).unwrap();
+        scene
+            .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)
+            .unwrap();
+        let session = picked(&scene, &TRIANGLE);
+        let rmse = session.solve(&scene).unwrap().rmse;
+        session.apply(&mut scene).unwrap();
+        let last = *scene.steps(2).last().unwrap();
+        assert_eq!(last.source, StepSource::Pairs);
+        assert_eq!(last.rms, Some(rmse));
+        let record = &scene.registrations[0];
+        assert!(record.refinement.is_none());
+        assert_eq!(record.setup.region, Region::default());
+    }
+
+    #[test]
     fn moved_composes_on_the_left() {
         let t = Transform {
             translation: DVec3::new(5.0, -2.0, 0.5),
@@ -1165,7 +1288,7 @@ pub(crate) mod tests {
     fn region_takes_shapes_and_the_clip_box() {
         let mut scene = two_cloud_scene();
         let key = scene.clouds[0].key;
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
         assert_eq!(session.region(&scene).unwrap(), Region::default());
 
         let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
@@ -1451,7 +1574,7 @@ pub(crate) mod tests {
     fn session_poll_throttles_the_preview_and_lands_in_review() {
         let dir = tempfile::tempdir().unwrap();
         let (scene, octrees) = lattice_scene(dir.path());
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
         let record = registration_record(false);
         session.params = record.setup.params.clone();
         for pair in &record.setup.pairs {
@@ -1499,7 +1622,7 @@ pub(crate) mod tests {
     fn residual_map_follows_the_shown_result() {
         let dir = tempfile::tempdir().unwrap();
         let (scene, octrees) = lattice_scene(dir.path());
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
         let record = registration_record(false);
         session.params = record.setup.params.clone();
         for pair in &record.setup.pairs {
@@ -1565,7 +1688,7 @@ pub(crate) mod tests {
     #[test]
     fn the_log_follows_the_events_and_survives_cancel_and_failure() {
         let scene = two_cloud_scene();
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
         let row = registration_record(true).refinement.unwrap().log[0];
         let estimate = Similarity::IDENTITY;
         for (end, status) in [
@@ -1655,7 +1778,7 @@ pub(crate) mod tests {
     #[test]
     fn each_show_mode_keeps_its_camera() {
         let scene = two_cloud_scene();
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
         let mut camera = scene.camera.clone();
         let first = camera.yaw;
         assert!(session.set_show(Show::Target, &mut camera));
@@ -1670,7 +1793,7 @@ pub(crate) mod tests {
     #[test]
     fn closed_names_the_pair_cloud_that_is_gone() {
         let mut scene = two_cloud_scene();
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
         assert_eq!(session.closed(&scene), None);
         scene.clouds.remove(0);
         assert_eq!(session.closed(&scene).as_deref(), Some("cloud 1"));
@@ -1679,7 +1802,7 @@ pub(crate) mod tests {
     #[test]
     fn progress_counts_reading_then_levels() {
         let scene = two_cloud_scene();
-        let mut session = Session::new(&scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
         assert_eq!(session.progress(&scene), None);
 
         session.job = Some(dead_job());

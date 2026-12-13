@@ -107,7 +107,8 @@ impl Command {
                 Tool::Measure => "Measure",
                 Tool::Lasso => "Lasso select",
                 Tool::Plane => "Plane",
-                Tool::Register => "Register",
+                Tool::AlignPairs => "Align by pairs",
+                Tool::Register => "Fine align (ICP)",
             }
             .into(),
             Self::ToggleDebugMode => "Debug mode".into(),
@@ -145,7 +146,8 @@ impl Command {
             Self::Tool(Tool::Measure) => (Modifiers::NONE, Key::M),
             Self::Tool(Tool::Lasso) => (Modifiers::NONE, Key::L),
             Self::Tool(Tool::Plane) => (Modifiers::NONE, Key::P),
-            Self::Tool(Tool::Register) => (Modifiers::NONE, Key::R),
+            Self::Tool(Tool::AlignPairs) => (Modifiers::NONE, Key::R),
+            Self::Tool(Tool::Register) => (Modifiers::SHIFT, Key::R),
             _ => return None,
         };
         Some(KeyboardShortcut::new(modifiers, key))
@@ -181,7 +183,8 @@ impl Command {
             Self::Tool(Tool::Measure) => "M",
             Self::Tool(Tool::Lasso) => "L",
             Self::Tool(Tool::Plane) => "P",
-            Self::Tool(Tool::Register) => "R",
+            Self::Tool(Tool::AlignPairs) => "R",
+            Self::Tool(Tool::Register) => "Shift R",
             _ => return None,
         })
     }
@@ -207,6 +210,7 @@ impl Command {
             Self::Tool(Tool::Measure) => icons::RULER,
             Self::Tool(Tool::Lasso) => icons::LASSO,
             Self::Tool(Tool::Plane) => icons::POLYGON,
+            Self::Tool(Tool::AlignPairs) => icons::CROSSHAIR,
             Self::Tool(Tool::Register) => icons::INTERSECT,
             _ => return None,
         })
@@ -241,6 +245,7 @@ pub const KEYED: &[Command] = &[
     Command::Tool(Tool::Measure),
     Command::Tool(Tool::Lasso),
     Command::Tool(Tool::Plane),
+    Command::Tool(Tool::AlignPairs),
     Command::Tool(Tool::Register),
 ];
 
@@ -346,6 +351,7 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::Tool(Tool::Measure)),
             I(C::Tool(Tool::Inspect)),
+            I(C::Tool(Tool::AlignPairs)),
             I(C::Tool(Tool::Register)),
         ],
     },
@@ -505,6 +511,7 @@ mod tests {
             Tool::Measure,
             Tool::Lasso,
             Tool::Plane,
+            Tool::AlignPairs,
             Tool::Register,
         ];
         let mut seen = std::collections::HashSet::new();
@@ -559,6 +566,7 @@ mod tests {
             C::Tool(Tool::Measure),
             C::Tool(Tool::Lasso),
             C::Tool(Tool::Plane),
+            C::Tool(Tool::AlignPairs),
             C::Tool(Tool::Register),
         ];
         let mut listed: Vec<Command> = MENUS

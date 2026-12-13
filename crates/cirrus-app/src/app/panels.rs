@@ -24,7 +24,7 @@ use crate::theme;
 const MAX_TITLE_WIDTH: f32 = 360.0;
 
 /// Rail order by design group; a divider precedes each index in `TOOL_GROUP_STARTS`.
-const TOOLS: [Tool; 8] = [
+const TOOLS: [Tool; 9] = [
     Tool::Navigate,
     Tool::Lasso,
     Tool::Plane,
@@ -32,6 +32,7 @@ const TOOLS: [Tool; 8] = [
     Tool::Clip,
     Tool::Measure,
     Tool::Inspect,
+    Tool::AlignPairs,
     Tool::Register,
 ];
 const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
@@ -46,25 +47,26 @@ enum RowAction {
 
 impl CirrusApp {
     pub(super) fn set_tool(&mut self, tool: Tool) {
-        if tool == Tool::Register {
-            self.start_register();
+        if tool != self.tool {
+            // A pending clip or transform edit ends when the tool changes.
+            self.scene.commit_preview();
+            self.edit_cancelled = false;
+            self.inspector.invalidate();
+            self.measure.cancel();
+            self.measure_missed = false;
+            self.edit_tool.lasso.clear();
+            self.edit_tool.picks.clear();
+            self.edit_tool.message = None;
+            self.tool = tool;
+            self.tool_changed = true;
+            if tool == Tool::Measure {
+                self.left_tab = LeftTab::Measures;
+            }
         }
-        if tool == self.tool {
-            return;
-        }
-        // A pending clip or transform edit ends when the tool changes.
-        self.scene.commit_preview();
-        self.edit_cancelled = false;
-        self.inspector.invalidate();
-        self.measure.cancel();
-        self.measure_missed = false;
-        self.edit_tool.lasso.clear();
-        self.edit_tool.picks.clear();
-        self.edit_tool.message = None;
-        self.tool = tool;
-        self.tool_changed = true;
-        if tool == Tool::Measure {
-            self.left_tab = LeftTab::Measures;
+        match tool {
+            Tool::AlignPairs => self.start_align(),
+            Tool::Register => self.start_register(),
+            _ => {}
         }
     }
 
@@ -160,10 +162,12 @@ impl CirrusApp {
         if pressed(Modifiers::NONE, Key::Backspace) {
             self.run_command(ctx, Command::DeleteSelection);
         }
-        if self.tool == Tool::Register && pressed(Modifiers::NONE, Key::Tab) {
+        if matches!(self.tool, Tool::AlignPairs | Tool::Register)
+            && pressed(Modifiers::NONE, Key::Tab)
+        {
             // Tab also asked egui to move the keyboard focus; it cycles Show instead.
             ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-            if let Some(show) = self.register.as_ref().map(|s| s.show.next()) {
+            if let Some(show) = self.session().map(|s| s.show.next()) {
                 self.register_show(show);
             }
         }

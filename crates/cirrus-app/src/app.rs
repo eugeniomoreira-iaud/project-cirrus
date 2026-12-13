@@ -116,6 +116,9 @@ pub enum Tool {
     Measure,
     Lasso,
     Plane,
+    /// Align by pairs.
+    AlignPairs,
+    /// Fine align (ICP).
     Register,
 }
 
@@ -265,7 +268,9 @@ pub struct CirrusApp {
     edit_jobs: EditJobs,
     /// Readers of the open clouds, for selection jobs.
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
-    /// The registration session; kept while another tool is active.
+    /// The Align by pairs session; kept while another tool is active.
+    align: Option<crate::register_tool::Session>,
+    /// The Fine align session; kept while another tool is active.
     register: Option<crate::register_tool::Session>,
     /// The open Registration charts window's selected tab title.
     charts: Option<String>,
@@ -466,6 +471,7 @@ impl CirrusApp {
                 EditJobs::new(move || repaint.request_repaint())
             },
             octrees: HashMap::new(),
+            align: None,
             register: None,
             charts: None,
             residual_shown: None,
@@ -1061,7 +1067,9 @@ impl CirrusApp {
                         self.plane_pick(hit);
                     }
                 }
-                RenderEvent::Pick { request, hit } if self.tool == Tool::Register => {
+                RenderEvent::Pick { request, hit }
+                    if matches!(self.tool, Tool::AlignPairs | Tool::Register) =>
+                {
                     if self.inspector.is_current(request) {
                         self.register_pick(hit);
                     }
@@ -1205,15 +1213,13 @@ impl CirrusApp {
         }
     }
 
-    /// A pending selection exists and Ctrl+Z edits it: the tool is not
-    /// Register, or the session is in the Region step.
+    /// A pending selection exists and Ctrl+Z edits it: no registration
+    /// session is active, or it is in the Region step.
     fn undo_pops_selection(&self) -> bool {
         self.scene.selection.is_some()
-            && (self.tool != Tool::Register
-                || self
-                    .register
-                    .as_ref()
-                    .is_none_or(|s| s.step == crate::register_tool::Step::Region))
+            && self
+                .session()
+                .is_none_or(|s| s.step == crate::register_tool::Step::Region)
     }
 
     /// Redoes the last undone scene edit.
@@ -1415,16 +1421,21 @@ impl CirrusApp {
             {
                 Err(BUSY)
             }
-            Command::Tool(Tool::Register) if self.scene.clouds.len() < 2 => {
-                Err("Register needs two clouds")
+            Command::Tool(Tool::AlignPairs) if self.scene.clouds.len() < 2 => {
+                Err("Align by pairs needs two clouds")
             }
-            // While registering, Del removes the selected pair.
-            Command::DeleteSelection if self.tool == Tool::Register => {
-                match self.register.as_ref() {
-                    Some(s) if s.running() => Err("Refining · Cancel stops it"),
+            Command::Tool(Tool::Register) if self.scene.clouds.len() < 2 => {
+                Err("Fine align needs two clouds")
+            }
+            // Aligning by pairs, Del removes the selected pair.
+            Command::DeleteSelection if self.tool == Tool::AlignPairs => {
+                match self.align.as_ref() {
                     Some(s) if s.selected.is_some() => Ok(()),
                     _ => Err("Select a pair first"),
                 }
+            }
+            Command::DeleteSelection if self.tool == Tool::Register => {
+                Err("The selection is the registration region")
             }
             Command::AssignLastClass | Command::AssignClass(_) | Command::NewClassFromSelection
                 if self.tool == Tool::Register =>
@@ -1513,8 +1524,8 @@ impl CirrusApp {
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
-            Command::DeleteSelection if self.tool == Tool::Register => {
-                if let Some(session) = &mut self.register {
+            Command::DeleteSelection if self.tool == Tool::AlignPairs => {
+                if let Some(session) = &mut self.align {
                     session.remove_selected();
                 }
             }
@@ -1557,7 +1568,7 @@ impl CirrusApp {
                     self.edit_tool.message = None;
                 }
             }
-            Command::FitSelected if self.tool == Tool::Register => self.register_fit(),
+            Command::FitSelected if self.session().is_some() => self.register_fit(),
             Command::FitSelected => self.scene.fit_selected(self.viewport),
             Command::FitAll => self.scene.fit_all(self.viewport),
             Command::ViewFront => self.scene.front(),
@@ -1795,6 +1806,7 @@ impl CirrusApp {
         self.scene_queue.clear();
         self.scene_opens.clear();
         self.open_approved = None;
+        self.align = None;
         self.register = None;
         self.replacing = Some((file, path, Instant::now()));
     }
@@ -2072,7 +2084,7 @@ impl CirrusApp {
             }
             .to_owned(),
             Tool::Inspect => "Click a displayed point".to_owned(),
-            Tool::Register => self.register_hint(),
+            Tool::AlignPairs | Tool::Register => self.register_hint(),
         }
     }
 
@@ -2269,7 +2281,7 @@ impl eframe::App for CirrusApp {
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
             // With nothing to clear, Escape leaves the tool.
-            if self.tool == Tool::Register {
+            if matches!(self.tool, Tool::AlignPairs | Tool::Register) {
                 self.register_escape();
             } else if self.command_state(Command::ClearSelection).is_ok() {
                 self.run_command(ctx, Command::ClearSelection);
@@ -2320,11 +2332,7 @@ impl eframe::App for CirrusApp {
             .iter()
             .map(|cloud| cloud.view.clone())
             .collect::<Vec<_>>();
-        let (register_step, pair_marks) = match self
-            .register
-            .as_ref()
-            .filter(|_| self.tool == Tool::Register)
-        {
+        let (register_step, pair_marks) = match self.session() {
             Some(session) => {
                 session.display(&self.scene, &mut cloud_views);
                 (Some(session.step), session.marks(&self.scene))
@@ -2483,6 +2491,9 @@ impl eframe::App for CirrusApp {
                 response.context_menu(|ui| self.viewport_menu(ui, ctx));
             }
         }
+        // By the area, which also exists headless; before the Show control,
+        // which stays on top where they meet.
+        self.pairs_dialog(ctx, viewport_frame.area);
         if viewport_frame.rect.is_positive() {
             self.view_bar(ctx, viewport_frame.rect);
             self.show_control(ctx, viewport_frame.rect);
@@ -2837,6 +2848,7 @@ mod tests {
             Tool::Measure,
             Tool::Lasso,
             Tool::Plane,
+            Tool::AlignPairs,
             Tool::Register,
         ] {
             app.set_tool(tool);
@@ -2856,7 +2868,8 @@ mod tests {
         }
         // Register's hint follows the session's step.
         app.scene = crate::scene::tests::two_cloud_scene();
-        app.register = crate::register_tool::Session::new(&app.scene);
+        app.register =
+            crate::register_tool::Session::new(&app.scene, crate::register_tool::Kind::Fine);
         let label = Command::Tool(Tool::Register).label();
         for step in crate::register_tool::Step::ALL {
             app.register.as_mut().unwrap().step = step;

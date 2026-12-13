@@ -198,7 +198,8 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 | `box` | Clip box | `egui_phosphor::regular::BOUNDING_BOX` | C | |
 | `ruler` | Measure | `egui_phosphor::regular::RULER` | M | |
 | `info` | Inspect | `egui_phosphor::regular::INFO` | I | Board glyph is an info circle. |
-| `reg` | Register | `egui_phosphor::regular::INTERSECT` | R | Two overlapping shapes: two clouds brought together. |
+| `pairs` | Align by pairs | `egui_phosphor::regular::CROSSHAIR` | R | A crosshair: picking matching points. |
+| `reg` | Fine align (ICP) | `egui_phosphor::regular::INTERSECT` | Shift R | Two overlapping shapes: two clouds brought together. |
 
 ### View
 
@@ -494,7 +495,8 @@ Board: Icons (Keyboard map).
 | Clip box | C |
 | Measure | M |
 | Inspect | I |
-| Register | R |
+| Align by pairs | R |
+| Fine align (ICP) | Shift R |
 | Fit selected | F |
 | Fit all | Shift F |
 | Front / side / top | 1 3 7 |

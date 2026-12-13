@@ -1,19 +1,19 @@
-//! The Register tool: its panel, step bar, Show control and frame-loop glue.
+//! The two registration tools: Align by pairs' floating dialog, Fine align's
+//! panel and step bar, their Show control and frame-loop glue.
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use cirrus_core::register::{Pair, PairSolve, Params, Similarity, Which};
+use cirrus_core::register::{Params, Which};
 use cirrus_core::NodeData;
 use cirrus_render::{PickHit, ScalarOverlay};
 use eframe::egui;
 use egui_phosphor::regular as icons;
-use glam::DVec3;
 
 use super::charts_window::plot_chart;
-use super::panels::view_bar_style;
+use super::panels::{icon_button, view_bar_style};
 use super::{CirrusApp, DialogKind, JobStatus, Tool, REGISTER_JOB};
-use crate::register_tool::{self, pick_sigma, Session, Show, Step};
+use crate::register_tool::{self, pick_sigma, world, Kind, Session, Show, Step};
 use crate::registration::{convergence, mm, utc_date, DRAFT};
 use crate::scene::ppm_text;
 use crate::theme;
@@ -23,27 +23,63 @@ const STEP_DISC: f32 = 16.0;
 /// The residual legend's ramp bar and the colour slices it is drawn in.
 const LEGEND_BAR: egui::Vec2 = egui::vec2(160.0, 10.0);
 const LEGEND_SLICES: usize = 32;
+/// Content width of the pairs dialog: survey coordinates fit both columns.
+const PAIRS_DIALOG_WIDTH: f32 = 640.0;
 
 impl CirrusApp {
-    /// Starts a session unless one is kept, and selects its target so the
-    /// selection tools act on it.
+    /// Starts a Fine align session unless one is kept.
     pub(super) fn start_register(&mut self) {
         if self.register.is_none() {
-            self.register = Session::new(&self.scene);
+            self.register = Session::new(&self.scene, Kind::Fine);
         }
-        self.select_register_target();
+        self.select_session_cloud();
     }
 
-    fn select_register_target(&mut self) {
-        let Some(target) = self.register.as_ref().map(|s| s.target) else {
+    /// Starts an Align by pairs session unless one is kept.
+    pub(super) fn start_align(&mut self) {
+        if self.align.is_none() {
+            self.align = Session::new(&self.scene, Kind::Pairs);
+        }
+        self.select_session_cloud();
+    }
+
+    /// The active tool's session.
+    pub(super) fn session(&self) -> Option<&Session> {
+        match self.tool {
+            Tool::AlignPairs => self.align.as_ref(),
+            Tool::Register => self.register.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn session_mut(&mut self) -> Option<&mut Session> {
+        Self::active(self.tool, &mut self.align, &mut self.register)
+    }
+
+    /// `tool`'s session, borrowed apart from the rest of the app.
+    fn active<'a>(
+        tool: Tool,
+        align: &'a mut Option<Session>,
+        register: &'a mut Option<Session>,
+    ) -> Option<&'a mut Session> {
+        match tool {
+            Tool::AlignPairs => align.as_mut(),
+            Tool::Register => register.as_mut(),
+            _ => None,
+        }
+    }
+
+    /// Selects the cloud the tool acts on: Align by pairs' moving cloud, so
+    /// the Inspector shows its History; Fine align's target, so the
+    /// selection tools act on it.
+    fn select_session_cloud(&mut self) {
+        let Some(id) = self.session().map(|s| match s.kind {
+            Kind::Pairs => s.moving,
+            Kind::Fine => s.target,
+        }) else {
             return;
         };
-        let key = self
-            .scene
-            .clouds
-            .iter()
-            .find(|c| c.persistent_cloud_id == target)
-            .map(|c| c.key);
+        let key = register_tool::cloud(&self.scene, id).map(|c| c.key);
         if key.is_some() && self.scene.selected_cloud != key {
             self.scene.commit_preview();
             self.scene.selected_cloud = key;
@@ -51,14 +87,15 @@ impl CirrusApp {
     }
 
     pub(super) fn register_hint(&self) -> String {
-        let Some(session) = &self.register else {
+        let Some(session) = self.session() else {
             return "Open two clouds first".to_owned();
         };
         match session.step {
             Step::Clouds => "Choose the cloud to align and the cloud to align it to".to_owned(),
-            Step::Pairs => match session.awaiting() {
-                Some(n) => format!("Click the match for pair {n} · Esc cancels"),
-                None => {
+            Step::Pairs => match (session.selected, session.awaiting()) {
+                (Some(i), _) => format!("Click the new point for pair {} on either cloud", i + 1),
+                (None, Some(n)) => format!("Click the match for pair {n} · Esc cancels"),
+                (None, None) => {
                     "Click a target point, then the same feature on the moving cloud".to_owned()
                 }
             },
@@ -71,7 +108,7 @@ impl CirrusApp {
         }
     }
 
-    /// Replaces the Inspector while the tool is active.
+    /// Replaces the Inspector while Fine align is active.
     pub(super) fn register_panel(&mut self, ui: &mut egui::Ui) {
         let Some(session) = &self.register else {
             ui.label(egui::RichText::new("Open two clouds first").color(theme::INK_3));
@@ -79,7 +116,8 @@ impl CirrusApp {
         };
         match session.step {
             Step::Clouds => self.clouds_step(ui),
-            Step::Pairs => self.pairs_step(ui),
+            // Align by pairs lists its pairs in the dialog.
+            Step::Pairs => {}
             Step::Region => self.region_step(ui),
             Step::Refine => self.refine_step(ui),
             Step::Review => self.review_step(ui),
@@ -319,14 +357,16 @@ impl CirrusApp {
             }
         }
         if apply || discard {
-            self.register = Session::new(&self.scene);
-            self.select_register_target();
+            self.register = Session::new(&self.scene, Kind::Fine);
+            self.select_session_cloud();
         }
     }
 
     /// Feeds a viewport pick to the session; the status line says what it did.
     pub(super) fn register_pick(&mut self, hit: Option<PickHit>) {
-        let Some(session) = self.register.as_mut().filter(|s| s.step == Step::Pairs) else {
+        let Some(session) = Self::active(self.tool, &mut self.align, &mut self.register)
+            .filter(|s| s.step == Step::Pairs)
+        else {
             return;
         };
         let message = match hit {
@@ -347,53 +387,123 @@ impl CirrusApp {
         self.edit_tool.message = Some(message);
     }
 
-    /// The pair rows, the solve's options and its quality; a row click
-    /// selects (or deselects) its pair.
-    fn pairs_step(&mut self, ui: &mut egui::Ui) {
-        let Some(session) = &self.register else {
+    /// Align by pairs' dialog at the viewport's top left.
+    pub(super) fn pairs_dialog(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
+        if self.tool != Tool::AlignPairs || self.align.is_none() {
+            return;
+        }
+        let inset = egui::vec2(theme::VIEWPORT_INSET, theme::VIEWPORT_INSET);
+        egui::Area::new(egui::Id::new("pairs_dialog"))
+            .pivot(egui::Align2::LEFT_TOP)
+            .fixed_pos(viewport.left_top() + inset)
+            .movable(false)
+            .show(ctx, |ui| {
+                theme::dialog_frame().show(ui, |ui| {
+                    ui.set_width(PAIRS_DIALOG_WIDTH);
+                    self.pairs_dialog_ui(ui);
+                });
+            });
+    }
+
+    /// The clouds, one row per pair, the solve's options and quality, and
+    /// Apply; a number click selects (or deselects) its pair.
+    fn pairs_dialog_ui(&mut self, ui: &mut egui::Ui) {
+        caps_header(ui, "Point pairs", "3 needed, 4+ better");
+        self.cloud_choice(ui);
+        let Some(session) = &self.align else {
             return;
         };
         let scene = &self.scene;
+        let (Some(target), Some(moving)) = (
+            register_tool::cloud(scene, session.target),
+            register_tool::cloud(scene, session.moving),
+        ) else {
+            return;
+        };
         let solve = session.solve(scene);
         let complete = session.pairs(scene);
-        let refined = session.refined(scene).map(|r| r.refined);
-        caps_header(ui, "Point pairs", "3 needed, 4+ better");
-
-        let mut clicked = None;
-        let mut rows = complete.iter().enumerate();
-        for (index, picks) in session.pairs.iter().enumerate() {
-            let selected = session.selected == Some(index);
-            let n = index + 1;
-            let both = picks.target.is_some() && picks.moving.is_some();
-            let row = match both.then(|| rows.next()).flatten() {
-                Some((j, pair)) => pair_row(ui, n, selected, j, pair, &solve, refined),
-                None => ui.selectable_label(
-                    selected,
-                    theme::mono(format!("{n}  pick…"), theme::CHROME_TEXT),
-                ),
-            };
-            if row.clicked() {
-                clicked = Some(index);
-            }
-        }
+        let mono = |text: String| theme::mono(text, theme::CHROME_TEXT);
+        let (mut toggled, mut clicked, mut repick, mut remove) = (None, None, None, None);
+        // Twice the item gap, so the coordinate columns read apart.
+        let spacing = ui.spacing().item_spacing * egui::vec2(2.0, 1.0);
+        egui::Grid::new("pairs_rows")
+            .num_columns(7)
+            .spacing(spacing)
+            .show(ui, |ui| {
+                ui.label("");
+                for head in ["#", "Reference x y z", "Moving x y z", "Residual"] {
+                    ui.label(egui::RichText::new(head).color(theme::INK_3));
+                }
+                ui.end_row();
+                // The enabled, complete pairs are the solve's, in order.
+                let mut solved = 0;
+                for (index, pair) in session.pairs.iter().enumerate() {
+                    let mut enabled = !pair.disabled;
+                    if ui.add(egui::Checkbox::without_text(&mut enabled)).changed() {
+                        toggled = Some(index);
+                    }
+                    let number = mono((index + 1).to_string());
+                    if ui
+                        .selectable_label(session.selected == Some(index), number)
+                        .clicked()
+                    {
+                        clicked = Some(index);
+                    }
+                    for (pick, c) in [(&pair.target, target), (&pair.moving, moving)] {
+                        let text = pick.as_ref().map_or("pick…".to_owned(), |pick| {
+                            let [x, y, z] = world(c, pick);
+                            format!("{x:.3} {y:.3} {z:.3}")
+                        });
+                        ui.label(mono(text));
+                    }
+                    if pair.disabled {
+                        ui.label(mono("off".to_owned()));
+                    } else if pair.target.is_none() || pair.moving.is_none() {
+                        ui.label("");
+                    } else {
+                        let j = solved;
+                        solved += 1;
+                        match &solve {
+                            Ok(s) if s.flagged[j] => {
+                                let text =
+                                    mono(format!("{} mm", mm(s.errors[j]))).color(theme::ERROR);
+                                ui.label(text).on_hover_text("Check this pair");
+                            }
+                            Ok(s) => {
+                                ui.label(mono(format!("{} mm", mm(s.errors[j]))));
+                            }
+                            Err(_) => {
+                                ui.label("");
+                            }
+                        }
+                    }
+                    let hint = "Re-pick: click the new point on either cloud";
+                    if icon_button(ui, true, icons::CROSSHAIR_SIMPLE, hint).clicked() {
+                        repick = Some(index);
+                    }
+                    if icon_button(ui, true, icons::TRASH, "Remove pair (Del)").clicked() {
+                        remove = Some(index);
+                    }
+                    ui.end_row();
+                }
+            });
 
         let (mut keep_vertical, mut estimate_scale) =
             (session.params.keep_vertical, session.params.estimate_scale);
         let implied = |ui: &mut egui::Ui, text: String| {
             ui.label(egui::RichText::new(text).color(theme::INK_3));
         };
-        ui.checkbox(&mut keep_vertical, "Keep vertical axis (no tilt)");
-        if let Ok(s) = &solve {
-            implied(ui, format!("Pairs imply tilt {:.2}°", s.implied_tilt_deg));
-        }
-        ui.checkbox(&mut estimate_scale, "Estimate scale");
-        if let Ok(s) = &solve {
-            let scale = s.implied_scale;
-            implied(
-                ui,
-                format!("Pairs imply scale {scale:.4} ({})", ppm_text(scale)),
-            );
-        }
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut keep_vertical, "Keep vertical axis (no tilt)");
+            if let Ok(s) = &solve {
+                implied(ui, format!("tilt {:.2}°", s.implied_tilt_deg));
+            }
+            ui.checkbox(&mut estimate_scale, "Estimate scale");
+            if let Ok(s) = &solve {
+                let scale = s.implied_scale;
+                implied(ui, format!("{scale:.4} ({})", ppm_text(scale)));
+            }
+        });
         if complete.len() >= 3 {
             match &solve {
                 Ok(s) => {
@@ -413,30 +523,64 @@ impl CirrusApp {
                 }
             }
         }
-        let (mut preview, mut next) = (false, false);
+        let name = moving.name.clone();
+        let (mut clear, mut preview, mut discard, mut apply) = (false, false, false, false);
         ui.horizontal(|ui| {
+            clear = ui
+                .add_enabled(!session.pairs.is_empty(), egui::Button::new("Clear all"))
+                .clicked();
+            preview = ui
+                .add_enabled(
+                    solve.is_ok() || session.preview,
+                    egui::Button::selectable(session.preview, "Preview"),
+                )
+                .clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                next = ui
-                    .add_enabled(solve.is_ok(), theme::primary_button("Next"))
-                    .clicked();
-                preview = ui
+                apply = ui
                     .add_enabled(
-                        solve.is_ok() || session.preview,
-                        egui::Button::selectable(session.preview, "Preview"),
+                        solve.is_ok(),
+                        theme::primary_button(&format!("Apply to {name}")),
                     )
                     .clicked();
+                discard = ui.button("Discard").clicked();
             });
         });
 
-        let session = self.register.as_mut().expect("checked above");
+        let session = self.align.as_mut().expect("checked above");
+        if let Some(index) = toggled {
+            session.pairs[index].disabled ^= true;
+        }
         if let Some(index) = clicked {
             session.selected = (session.selected != Some(index)).then_some(index);
+        }
+        if let Some(index) = repick {
+            session.selected = Some(index);
+        }
+        if let Some(index) = remove {
+            session.remove_pair(index);
         }
         session.params.keep_vertical = keep_vertical;
         session.params.estimate_scale = estimate_scale;
         session.preview ^= preview;
-        if next {
-            session.go(Step::Region);
+        if clear {
+            session.clear_pairs();
+        }
+        if apply {
+            match session.apply(&mut self.scene) {
+                Ok(_) => {
+                    self.edit_tool.message = Some(format!(
+                        "Applied to {name}. Ctrl Z undoes it · Shift R refines it."
+                    ))
+                }
+                Err(error) => {
+                    self.edit_tool.message = Some(error);
+                    return;
+                }
+            }
+        }
+        if apply || discard {
+            self.align = Session::new(&self.scene, Kind::Pairs);
+            self.select_session_cloud();
         }
     }
 
@@ -503,7 +647,28 @@ impl CirrusApp {
     }
 
     fn clouds_step(&mut self, ui: &mut egui::Ui) {
-        let (Some(session), Some(reference)) = (&self.register, self.scene.reference_id()) else {
+        let Some(running) = self.register.as_ref().map(Session::running) else {
+            return;
+        };
+        ui.label(theme::label_caps("Clouds"));
+        self.cloud_choice(ui);
+        let mut next = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                next = ui
+                    .add_enabled(!running, theme::primary_button("Next"))
+                    .clicked();
+            });
+        });
+        if let (true, Some(session)) = (next, &mut self.register) {
+            session.go(Step::Region);
+        }
+    }
+
+    /// The Reference, Align and To choice and its notes, for the active
+    /// tool's session.
+    pub(super) fn cloud_choice(&mut self, ui: &mut egui::Ui) {
+        let (Some(session), Some(reference)) = (self.session(), self.scene.reference_id()) else {
             return;
         };
         let scene = &self.scene;
@@ -530,7 +695,6 @@ impl CirrusApp {
         to.sort_by_key(|&id| (id != reference, !aligned(id)));
 
         let (mut new_reference, mut new_moving, mut new_target) = (reference, moving, target);
-        ui.label(theme::label_caps("Clouds"));
         ui.add_enabled_ui(!session.running(), |ui| {
             egui::Grid::new("register_clouds")
                 .num_columns(2)
@@ -561,51 +725,37 @@ impl CirrusApp {
                 .color(theme::WARNING),
             );
         }
-        let mut next = false;
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                next = ui
-                    .add_enabled(
-                        !session.running(),
-                        theme::primary_button("Next: pick pairs"),
-                    )
-                    .clicked();
-            });
-        });
 
-        let session = self.register.as_mut().expect("checked above");
-        if next {
-            session.go(Step::Pairs);
-        }
-        if new_reference != reference {
+        let clouds = if new_reference != reference {
             self.scene.set_reference(new_reference);
             // The reference never moves: the old target takes its place.
-            if moving == new_reference {
-                session.set_clouds(target, new_reference);
-            }
+            (moving == new_reference).then_some((target, new_reference))
         } else if new_moving != moving {
             let target = if new_moving == target {
                 reference
             } else {
                 target
             };
-            session.set_clouds(new_moving, target);
+            Some((new_moving, target))
         } else if new_target != target {
-            session.set_clouds(moving, new_target);
+            Some((moving, new_target))
         } else {
             return;
+        };
+        if let (Some((moving, target)), Some(session)) = (clouds, self.session_mut()) {
+            session.set_clouds(moving, target);
         }
-        self.select_register_target();
+        self.select_session_cloud();
     }
 
-    /// `Clouds · Pairs · Region (optional) · Refine · Review`: the current
-    /// step filled, done steps ticked; a click goes to a step that can be entered.
+    /// `Clouds · Region (optional) · Refine · Review`: the current step
+    /// filled, done steps ticked; a click goes to a step that can be entered.
     pub(super) fn step_bar(&mut self, ui: &mut egui::Ui) {
         let Some(session) = &self.register else {
             return;
         };
         let mut go = None;
-        for (index, step) in Step::ALL.into_iter().enumerate() {
+        for (index, &step) in session.steps().iter().enumerate() {
             if index > 0 {
                 ui.label(egui::RichText::new("·").color(theme::INK_3));
             }
@@ -668,11 +818,7 @@ impl CirrusApp {
 
     /// Both, Target or Moving and the Tint switch, at the viewport's top centre.
     pub(super) fn show_control(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
-        let Some(session) = self
-            .register
-            .as_mut()
-            .filter(|_| self.tool == Tool::Register)
-        else {
+        let Some(session) = self.session_mut() else {
             return;
         };
         let mut show = session.show;
@@ -795,7 +941,7 @@ impl CirrusApp {
 
     /// Switches the Show mode with its own camera, fitting a mode seen first.
     pub(super) fn register_show(&mut self, show: Show) {
-        let Some(session) = &mut self.register else {
+        let Some(session) = Self::active(self.tool, &mut self.align, &mut self.register) else {
             return;
         };
         if session.set_show(show, &mut self.scene.camera) {
@@ -805,11 +951,7 @@ impl CirrusApp {
 
     /// Fits the clouds the Show mode draws.
     pub(super) fn register_fit(&mut self) {
-        if let Some(bounds) = self
-            .register
-            .as_ref()
-            .and_then(|s| s.shown_bounds(&self.scene))
-        {
+        if let Some(bounds) = self.session().and_then(|s| s.shown_bounds(&self.scene)) {
             self.scene.fit(bounds, self.viewport);
         }
     }
@@ -817,33 +959,42 @@ impl CirrusApp {
     /// Esc cancels the pick in progress, else leaves the tool; the pending
     /// selection stays as the region.
     pub(super) fn register_escape(&mut self) {
-        if !self.register.as_mut().is_some_and(Session::cancel_pick) {
+        if !self.session_mut().is_some_and(Session::cancel_pick) {
             self.set_tool(Tool::Navigate);
         }
     }
 
-    /// Ends the session when a cloud of the pair was closed, keeps the
-    /// reference out of the moving slot, and, while the tool is active, starts
-    /// a session when none is kept and two clouds are open.
+    /// Ends a session when a cloud of its pair was closed, keeps the
+    /// reference out of the moving slot, and, while a tool is active, starts
+    /// its session when none is kept and two clouds are open.
     pub(super) fn poll_register(&mut self) {
-        if let Some(session) = &mut self.register {
+        let mut swapped = false;
+        for slot in [&mut self.align, &mut self.register] {
+            let Some(session) = slot.as_mut() else {
+                continue;
+            };
             if let Some(name) = session.closed(&self.scene) {
-                self.register = None;
+                *slot = None;
                 self.edit_tool.message = Some(format!("Registration ended: {name} was closed."));
             } else if self.scene.reference_id() == Some(session.moving) {
                 // The reference never moves, whichever way it was chosen: the
                 // old target takes its place, as in the Reference combo.
                 session.set_clouds(session.target, session.moving);
-                if self.tool == Tool::Register {
-                    self.select_register_target();
-                }
+                swapped = true;
             } else if let Some(status) = session.poll(Instant::now()) {
                 self.edit_tool.message = Some(status);
             }
         }
+        if swapped {
+            self.select_session_cloud();
+        }
         // Not while a scene replacement is closing the old clouds.
-        if self.tool == Tool::Register && self.register.is_none() && self.replacing.is_none() {
-            self.start_register();
+        if self.session().is_none() && self.replacing.is_none() {
+            match self.tool {
+                Tool::AlignPairs => self.start_align(),
+                Tool::Register => self.start_register(),
+                _ => {}
+            }
         }
         // The job row exists exactly while a refine runs.
         let row = self.register.as_ref().and_then(|session| {
@@ -941,39 +1092,6 @@ fn caps_header(ui: &mut egui::Ui, caps: &str, note: &str) {
     });
 }
 
-/// A complete pair's row: its number, error and error after refine, the
-/// points on hover, and a flag when the solve doubts the pair.
-fn pair_row(
-    ui: &mut egui::Ui,
-    n: usize,
-    selected: bool,
-    j: usize,
-    pair: &Pair,
-    solve: &Result<PairSolve, String>,
-    refined: Option<Similarity>,
-) -> egui::Response {
-    let millimetres = |metres| format!("{} mm", mm(metres));
-    let error = solve
-        .as_ref()
-        .map_or("—".to_owned(), |s| millimetres(s.errors[j]));
-    let after = refined.map_or("—".to_owned(), |r| {
-        let moved = DVec3::from_array(r.apply(pair.moving));
-        millimetres(moved.distance(DVec3::from_array(pair.target)))
-    });
-    let ([tx, ty, tz], [mx, my, mz]) = (pair.target, pair.moving);
-    ui.horizontal(|ui| {
-        let text = theme::mono(format!("{n}  {error}  {after}"), theme::CHROME_TEXT);
-        let row = ui.selectable_label(selected, text).on_hover_text(format!(
-            "Target {tx:.2} {ty:.2} {tz:.2} · Moving {mx:.2} {my:.2} {mz:.2}"
-        ));
-        if solve.as_ref().is_ok_and(|s| s.flagged[j]) {
-            ui.label(egui::RichText::new("Check this pair").color(theme::ERROR));
-        }
-        row
-    })
-    .inner
-}
-
 /// A labelled cloud choice in the Clouds grid.
 fn cloud_combo(
     ui: &mut egui::Ui,
@@ -1019,6 +1137,7 @@ mod tests {
     use crate::scene::{plane_in_cloud, Scene};
     use crate::scene_file::{snapshot, TransformDto};
     use crate::test_support::{lattice_offset, registration_record};
+    use egui_phosphor::regular as icons;
 
     fn harness(scene: Scene) -> Harness<'static, CirrusApp> {
         let mut harness = super::super::tests::app_harness();
@@ -1034,41 +1153,143 @@ mod tests {
         harness.run();
     }
 
+    /// Shift R: Fine align.
+    fn fine(harness: &mut Harness<'static, CirrusApp>) {
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::R);
+        harness.run();
+    }
+
     fn step(harness: &Harness<'static, CirrusApp>) -> Step {
         harness.state().register.as_ref().unwrap().step
     }
 
     #[test]
-    fn r_needs_two_clouds() {
+    fn r_opens_the_pairs_dialog_and_shift_r_the_fine_tool() {
+        let mut harness = harness(two_cloud_scene());
+        press(&mut harness, Key::R);
+        assert_eq!(harness.state().tool, Tool::AlignPairs);
+        harness.get_by_label("POINT PAIRS");
+        harness.get_by_label("Info");
+        // The moving cloud is selected, so the Inspector shows its History.
+        let moving = harness.state().scene.clouds[1].key;
+        assert_eq!(harness.state().scene.selected_cloud, Some(moving));
+
+        fine(&mut harness);
+        assert_eq!(harness.state().tool, Tool::Register);
+        harness.get_by_label("CLOUDS");
+        assert!(harness.query_by_label("Info").is_none());
+        assert!(harness.query_by_label("POINT PAIRS").is_none());
+        let target = harness.state().scene.clouds[0].key;
+        assert_eq!(harness.state().scene.selected_cloud, Some(target));
+
+        press(&mut harness, Key::Escape);
+        assert_eq!(harness.state().tool, Tool::Navigate);
+        harness.get_by_label("Info");
+
         let mut scene = two_cloud_scene();
         scene.clouds.pop();
-        let mut harness = harness(scene);
-        press(&mut harness, Key::R);
-        let app = harness.state();
-        assert_eq!(app.tool, Tool::Navigate);
+        let mut one = self::harness(scene);
+        press(&mut one, Key::R);
+        assert_eq!(one.state().tool, Tool::Navigate);
         assert_eq!(
-            app.edit_tool.message.as_deref(),
-            Some("Register needs two clouds")
+            one.state().edit_tool.message.as_deref(),
+            Some("Align by pairs needs two clouds")
+        );
+        fine(&mut one);
+        assert_eq!(one.state().tool, Tool::Navigate);
+        assert_eq!(
+            one.state().edit_tool.message.as_deref(),
+            Some("Fine align needs two clouds")
         );
     }
 
     #[test]
-    fn r_opens_the_clouds_step_and_resumes() {
-        let mut harness = harness(two_cloud_scene());
-        press(&mut harness, Key::R);
-        harness.get_by_label("CLOUDS");
-        assert!(harness.query_by_label("Info").is_none());
-        let target = harness.state().scene.clouds[0].key;
-        assert_eq!(harness.state().scene.selected_cloud, Some(target));
-
-        harness.get_by_label("Next: pick pairs").click();
+    fn each_tool_keeps_its_own_session() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        harness.state_mut().align.as_mut().unwrap().preview = true;
         harness.run();
-        assert_eq!(step(&harness), Step::Pairs);
-        press(&mut harness, Key::Escape);
-        assert_eq!(harness.state().tool, Tool::Navigate);
-        harness.get_by_label("Info");
+        let base = harness.state().scene.clouds[1].view.transform;
+        fine(&mut harness);
+        let app = harness.state();
+        assert!(app.register.as_ref().unwrap().pairs.is_empty());
+        let session = app.session().unwrap();
+        assert!(session.marks(&app.scene).is_empty());
+        // Only the active tool's preview moves the drawn cloud.
+        let mut views: Vec<_> = app.scene.clouds.iter().map(|c| c.view.clone()).collect();
+        session.display(&app.scene, &mut views);
+        assert_eq!(views[1].transform, base);
+
         press(&mut harness, Key::R);
-        assert_eq!(step(&harness), Step::Pairs);
+        assert_eq!(pairs(&harness), 3);
+        harness.get_by_label("2.500 0.000 0.000");
+        let app = harness.state();
+        assert_eq!(app.session().unwrap().marks(&app.scene).len(), 6);
+    }
+
+    /// The enable checkboxes of the dialog's rows, top to bottom.
+    fn row_boxes<'h>(harness: &'h Harness<'static, CirrusApp>) -> Vec<egui_kittest::Node<'h>> {
+        harness
+            .get_all_by_role(Role::CheckBox)
+            .filter(|node| node.accesskit_node().label().unwrap_or_default().is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn pairs_dialog_rows_toggle_repick_delete_clear() {
+        let mut harness = pairs_harness(&[TRIANGLE[0], TRIANGLE[1], TRIANGLE[2], [3.0, 3.0, 0.0]]);
+        assert_eq!(row_boxes(&harness).len(), 4);
+        row_boxes(&harness)[1].click();
+        harness.run();
+        harness.get_by_label("off");
+        let app = harness.state();
+        let session = app.align.as_ref().unwrap();
+        assert!(session.pairs[1].disabled);
+        assert_eq!(session.solve(&app.scene).unwrap().errors.len(), 3);
+
+        harness
+            .get_all_by_label(icons::CROSSHAIR_SIMPLE)
+            .next()
+            .unwrap()
+            .click();
+        harness.run();
+        assert_eq!(harness.state().align.as_ref().unwrap().selected, Some(0));
+        assert_eq!(
+            harness.state().tool_hint(),
+            "Click the new point for pair 1 on either cloud"
+        );
+
+        harness
+            .get_all_by_label(icons::TRASH)
+            .nth(2)
+            .unwrap()
+            .click();
+        harness.run();
+        assert_eq!(pairs(&harness), 3);
+        harness.get_by_label("Clear all").click();
+        harness.run();
+        assert_eq!(pairs(&harness), 0);
+    }
+
+    #[test]
+    fn apply_from_the_dialog_moves_the_cloud() {
+        let mut harness = pairs_harness(&TRIANGLE);
+        let base = harness.state().scene.clouds[1].view.transform;
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        let app = harness.state();
+        let offset = DVec3::from_array(app.scene.clouds[1].metadata.offset);
+        let local = DVec3::new(0.3, -0.2, 0.7);
+        let shift = app.scene.clouds[1]
+            .view
+            .transform
+            .local_to_world(local, offset)
+            - base.local_to_world(local, offset);
+        assert!(shift.distance(DVec3::new(-0.5, 0.0, 0.0)) < 1e-9, "{shift}");
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Applied to cloud 2. Ctrl Z undoes it · Shift R refines it.")
+        );
+        assert!(app.align.as_ref().unwrap().pairs.is_empty());
     }
 
     #[test]
@@ -1080,7 +1301,7 @@ mod tests {
         scene.add_registration(record);
         scene.selected_cloud = Some(scene.clouds[1].key);
         let mut harness = harness(scene);
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         harness.get_by_label(
             "cloud 2 is already registered to cloud 3 (12 Dec 2026). A new run replaces it on Apply.",
         );
@@ -1123,7 +1344,7 @@ mod tests {
         press(&mut harness, Key::R);
         for want in [Show::Target, Show::Moving, Show::Both] {
             press(&mut harness, Key::Tab);
-            assert_eq!(harness.state().register.as_ref().unwrap().show, want);
+            assert_eq!(harness.state().session().unwrap().show, want);
         }
     }
 
@@ -1140,11 +1361,11 @@ mod tests {
         let selection = scene.selection;
         let mut harness = harness(scene);
         let layers = harness.state().scene.edits.layers().len();
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         press(&mut harness, Key::Delete);
         assert_eq!(
             harness.state().edit_tool.message.as_deref(),
-            Some("Select a pair first")
+            Some("The selection is the registration region")
         );
         press(&mut harness, Key::Enter);
         let app = harness.state();
@@ -1160,7 +1381,7 @@ mod tests {
     #[test]
     fn enter_without_a_selection_names_the_region() {
         let mut harness = harness(two_cloud_scene());
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         press(&mut harness, Key::Enter);
         assert_eq!(
             harness.state().edit_tool.message.as_deref(),
@@ -1171,7 +1392,7 @@ mod tests {
     #[test]
     fn the_reference_never_becomes_the_moving_cloud() {
         let mut harness = harness(two_cloud_scene());
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         let session = harness.state().register.as_ref().unwrap();
         assert_eq!((session.moving, session.target), (2, 1));
 
@@ -1188,7 +1409,7 @@ mod tests {
         let mut scene = two_cloud_scene();
         scene.clouds.push(cloud(3, 1.0, 3.0, Vec::new()));
         let mut harness = harness(scene);
-        press(&mut harness, Key::R);
+        fine(&mut harness);
 
         let key = harness.state().scene.clouds[1].key;
         harness.state_mut().scene.remove_cloud(key);
@@ -1246,18 +1467,32 @@ mod tests {
         harness.run();
     }
 
-    /// The Pairs step of `two_cloud_scene` with `targets` picked.
+    /// Align by pairs on `two_cloud_scene` with `targets` picked.
     fn pairs_harness(targets: &[[f64; 3]]) -> Harness<'static, CirrusApp> {
         let mut harness = harness(two_cloud_scene());
         press(&mut harness, Key::R);
-        harness.get_by_label("Next: pick pairs").click();
-        harness.run();
         pick_pairs(&mut harness, targets);
         harness
     }
 
+    /// Fine align on `two_cloud_scene` with `targets` picked into its session.
+    fn fine_harness(targets: &[[f64; 3]]) -> Harness<'static, CirrusApp> {
+        let mut harness = harness(two_cloud_scene());
+        fine(&mut harness);
+        let app = harness.state_mut();
+        let session = app.register.as_mut().unwrap();
+        for t in targets {
+            for (index, at) in [(0, *t), (1, [t[0] + 0.5, t[1], t[2]])] {
+                let point = hit(&app.scene, index, at).unwrap().point;
+                session.pick(&app.scene, &point).unwrap();
+            }
+        }
+        harness.run();
+        harness
+    }
+
     fn pairs(harness: &Harness<'static, CirrusApp>) -> usize {
-        harness.state().register.as_ref().unwrap().pairs.len()
+        harness.state().align.as_ref().unwrap().pairs.len()
     }
 
     #[test]
@@ -1269,27 +1504,27 @@ mod tests {
             "{message}"
         );
         harness.get_by_label("3 needed, 4+ better");
-        harness.get_by_label("1  —  —");
-        harness.get_by_label("2  —  —");
+        harness.get_by_label("0.000 0.000 0.000");
+        harness.get_by_label("2.500 0.000 0.000");
+        assert!(harness.query_by_label("0.0 mm").is_none());
         assert!(harness.query_by_label_contains("Pair RMSE").is_none());
+        let apply = harness.get_by_role_and_label(Role::Button, "Apply to cloud 2");
+        assert!(apply.accesskit_node().is_disabled());
 
         pick_pairs(&mut harness, &TRIANGLE[2..]);
-        harness.get_by_label("3  0.0 mm  —");
+        assert_eq!(harness.get_all_by_label("0.0 mm").count(), 3);
         harness.get_by_label_contains("Pair RMSE 0.0 mm · pick precision ±707.1 mm");
-        harness.get_by_label_contains("Pairs imply tilt 0.00°");
-        let next = harness.get_by_role_and_label(Role::Button, "Next");
-        assert!(!next.accesskit_node().is_disabled());
-        next.click();
-        harness.run();
-        assert_eq!(step(&harness), Step::Region);
+        harness.get_by_label("tilt 0.00°");
+        let apply = harness.get_by_role_and_label(Role::Button, "Apply to cloud 2");
+        assert!(!apply.accesskit_node().is_disabled());
     }
 
     #[test]
     fn del_removes_the_selected_pair_and_esc_cancels_a_pick() {
         let mut harness = pairs_harness(&TRIANGLE);
-        harness.get_by_label("2  0.0 mm  —").click();
+        harness.get_by_label("2").click();
         harness.run();
-        assert_eq!(harness.state().register.as_ref().unwrap().selected, Some(1));
+        assert_eq!(harness.state().align.as_ref().unwrap().selected, Some(1));
         press(&mut harness, Key::Delete);
         assert_eq!(pairs(&harness), 2);
 
@@ -1297,9 +1532,9 @@ mod tests {
         app.register_pick(hit(&app.scene, 0, [5.0; 3]));
         harness.run();
         assert_eq!(pairs(&harness), 3);
-        harness.get_by_label("3  pick…");
+        harness.get_by_label("pick…");
         press(&mut harness, Key::Escape);
-        assert_eq!(harness.state().tool, Tool::Register);
+        assert_eq!(harness.state().tool, Tool::AlignPairs);
         assert_eq!(pairs(&harness), 2);
         press(&mut harness, Key::Escape);
         assert_eq!(harness.state().tool, Tool::Navigate);
@@ -1314,10 +1549,7 @@ mod tests {
 
         let app = harness.state();
         let mut views: Vec<_> = app.scene.clouds.iter().map(|c| c.view.clone()).collect();
-        app.register
-            .as_ref()
-            .unwrap()
-            .display(&app.scene, &mut views);
+        app.session().unwrap().display(&app.scene, &mut views);
         let offset = DVec3::from_array(app.scene.clouds[1].metadata.offset);
         let local = DVec3::new(0.3, -0.2, 0.7);
         let shift =
@@ -1331,7 +1563,7 @@ mod tests {
     #[test]
     fn region_step_uses_the_targets_selection() {
         let mut harness = harness(two_cloud_scene());
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         harness
             .state_mut()
             .register
@@ -1369,13 +1601,14 @@ mod tests {
         let (scene, octrees) = lattice_scene(dir);
         let mut harness = harness(scene);
         harness.state_mut().octrees = octrees;
-        press(&mut harness, Key::R);
-        harness.get_by_label("Next: pick pairs").click();
-        harness.run();
+        fine(&mut harness);
         for pair in registration_record(false).setup.pairs {
             let app = harness.state_mut();
-            app.register_pick(hit(&app.scene, 0, pair.target));
-            app.register_pick(hit(&app.scene, 1, lattice_offset().apply(pair.target)));
+            let session = app.register.as_mut().unwrap();
+            for (index, at) in [(0, pair.target), (1, lattice_offset().apply(pair.target))] {
+                let point = hit(&app.scene, index, at).unwrap().point;
+                session.pick(&app.scene, &point).unwrap();
+            }
         }
         harness.run();
         harness.get_by_role_and_label(Role::Button, "Next").click();
@@ -1454,15 +1687,15 @@ mod tests {
     #[test]
     fn ctrl_z_after_apply_undoes_it_and_leaves_the_region() {
         let mut harness = pairs_harness(&TRIANGLE);
+        // On the moving cloud, which Align by pairs selects.
         let app = harness.state_mut();
-        let key = app.scene.clouds[0].key;
+        let key = app.scene.clouds[1].key;
         let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
-        let plane = plane_in_cloud(&app.scene.clouds[0], corner, 0.01).unwrap();
+        let plane = plane_in_cloud(&app.scene.clouds[1], corner, 0.01).unwrap();
         app.scene
             .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)
             .unwrap();
         let (selection, base) = (app.scene.selection, app.scene.clouds[1].view.transform);
-        app.register.as_mut().unwrap().go(Step::Review);
         harness.run();
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();
@@ -1496,26 +1729,24 @@ mod tests {
             harness.state().command_state(Command::Undo),
             Err("Nothing to undo")
         );
-        harness
-            .state_mut()
-            .register
-            .as_mut()
-            .unwrap()
-            .go(Step::Region);
+        // Fine align's Region step edits it.
+        fine(&mut harness);
+        let app = harness.state_mut();
+        select_plane(app);
+        app.register.as_mut().unwrap().go(Step::Region);
         assert_eq!(harness.state().command_state(Command::Undo), Ok(()));
     }
 
     #[test]
     fn preview_can_be_turned_off_when_pairs_stop_solving() {
         let mut harness = pairs_harness(&TRIANGLE);
-        let preview = |harness: &Harness<'static, CirrusApp>| {
-            harness.state().register.as_ref().unwrap().preview
-        };
+        let preview =
+            |harness: &Harness<'static, CirrusApp>| harness.state().align.as_ref().unwrap().preview;
         harness.get_by_label("Preview").click();
         harness.run();
         assert!(preview(&harness));
 
-        harness.state_mut().register.as_mut().unwrap().selected = Some(2);
+        harness.state_mut().align.as_mut().unwrap().selected = Some(2);
         press(&mut harness, Key::Delete);
         assert_eq!(pairs(&harness), 2);
         let button = harness.get_by_role_and_label(Role::Button, "Preview");
@@ -1532,7 +1763,7 @@ mod tests {
     #[test]
     fn assign_here_is_disabled_while_registering() {
         let mut harness = harness(two_cloud_scene());
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         let app = harness.state_mut();
         select_plane(app);
         app.scene.classes.register_histogram(&[1, 0, 1]);
@@ -1548,13 +1779,7 @@ mod tests {
     #[test]
     fn a_late_pick_outside_the_pairs_step_is_ignored() {
         let mut harness = pairs_harness(&TRIANGLE[..2]);
-        harness
-            .state_mut()
-            .register
-            .as_mut()
-            .unwrap()
-            .go(Step::Region);
-        harness.run();
+        fine(&mut harness);
         let message = harness.state().edit_tool.message.clone();
         let app = harness.state_mut();
         app.register_pick(hit(&app.scene, 0, [5.0; 3]));
@@ -1572,10 +1797,10 @@ mod tests {
         harness.step();
         let app = harness.state();
         assert!(app.register.as_ref().unwrap().running());
-        assert_eq!(pairs(&harness), 4);
+        assert_eq!(app.register.as_ref().unwrap().pairs.len(), 4);
         assert_eq!(
             app.edit_tool.message.as_deref(),
-            Some("Refining · Cancel stops it")
+            Some("The selection is the registration region")
         );
     }
 
@@ -1625,7 +1850,7 @@ mod tests {
 
     /// Review of the triangle pairs after the record's refine, as `edit` changes it.
     fn review_harness(edit: impl FnOnce(&mut Refinement)) -> Harness<'static, CirrusApp> {
-        let mut harness = pairs_harness(&TRIANGLE);
+        let mut harness = fine_harness(&TRIANGLE);
         let mut refinement = registration_record(true).refinement.unwrap();
         edit(&mut refinement);
         finish(&mut harness, refinement);
@@ -1742,7 +1967,7 @@ mod tests {
 
         press(&mut harness, Key::Escape);
         assert_eq!(residual_shown(&harness), None);
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         assert!(residual_shown(&harness).is_some());
 
         harness.get_by_label("Apply to cloud 2").click();
@@ -1764,7 +1989,7 @@ mod tests {
 
     #[test]
     fn draft_report_needs_a_session() {
-        let mut harness = pairs_harness(&TRIANGLE);
+        let mut harness = fine_harness(&TRIANGLE);
         harness
             .state_mut()
             .register
@@ -1805,7 +2030,7 @@ mod tests {
 
     #[test]
     fn charts_window_follows_the_session() {
-        let mut harness = pairs_harness(&TRIANGLE);
+        let mut harness = fine_harness(&TRIANGLE);
         harness
             .state_mut()
             .register
@@ -1857,7 +2082,7 @@ mod tests {
 
     #[test]
     fn refine_step_plots_the_log() {
-        let mut harness = pairs_harness(&TRIANGLE);
+        let mut harness = fine_harness(&TRIANGLE);
         let session = |harness: &mut Harness<'static, CirrusApp>| {
             harness
                 .state_mut()
@@ -1896,7 +2121,7 @@ mod tests {
     #[test]
     #[ignore]
     fn snapshot_register_refine_log() {
-        let mut harness = pairs_harness(&TRIANGLE);
+        let mut harness = fine_harness(&TRIANGLE);
         let app = harness.state_mut();
         let session = app.register.as_mut().unwrap();
         session.go(Step::Refine);
@@ -1915,7 +2140,7 @@ mod tests {
     #[test]
     #[ignore]
     fn snapshot_register_refine() {
-        let mut harness = pairs_harness(&TRIANGLE);
+        let mut harness = fine_harness(&TRIANGLE);
         harness
             .state_mut()
             .register
@@ -1967,15 +2192,10 @@ mod tests {
     #[test]
     #[ignore]
     fn snapshot_register_region() {
-        let mut harness = pairs_harness(&TRIANGLE);
+        let mut harness = fine_harness(&TRIANGLE);
         let app = harness.state_mut();
-        let key = app.scene.clouds[0].key;
-        let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
-        let plane = plane_in_cloud(&app.scene.clouds[0], corner, 0.01).unwrap();
-        app.scene
-            .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)
-            .unwrap();
-        harness.get_by_role_and_label(Role::Button, "Next").click();
+        select_plane(app);
+        app.register.as_mut().unwrap().go(Step::Region);
         harness.run();
         harness.snapshot_options(
             "register_region",
@@ -1987,7 +2207,7 @@ mod tests {
     #[ignore]
     fn snapshot_register_clouds() {
         let mut harness = harness(two_cloud_scene());
-        press(&mut harness, Key::R);
+        fine(&mut harness);
         harness.snapshot_options(
             "register_clouds",
             &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
