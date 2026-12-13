@@ -32,8 +32,8 @@ adds point classes and non-destructive edits (lasso, plane and filter selections
 that move points into named deleted layers), LAS/LAZ export of the edited clouds
 and a processing report. Round 04 brings the interface to the design system
 ([`docs/design/design-system.md`](docs/design/design-system.md)). Round 05 adds
-registration: the Register tool aligns one cloud to another from picked point
-pairs, optionally refines the result with a multi-level ICP on the shared part,
+registration: Align by pairs aligns one cloud to another from picked point
+pairs, and Fine align (ICP) refines the result with a multi-level ICP on the shared part,
 and lets you review the result (with charts and a residual colour map) before
 you apply it as one undo step. A registration report records the pairs, the
 refinement and the charts. Registration is tested on synthetic scenes;

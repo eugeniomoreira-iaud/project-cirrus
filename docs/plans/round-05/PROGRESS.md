@@ -267,9 +267,49 @@ File: [06-register-split.md](06-register-split.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Transform steps and the matrix text format | done | |
-| 2 | History in the scene, undo and the scene file | done | |
-| 3 | History section, matrix dialog and CSV export | done | |
-| 4 | Two tools and the floating pairs dialog | done | |
-| 5 | Fine align from the current transform | done | |
-| 6 | Design system, divergences and the viewer guide | done | |
+| 1 | Transform steps and the matrix text format | done | 877bc6a |
+| 2 | History in the scene, undo and the scene file | done | f9430f9 |
+| 3 | History section, matrix dialog and CSV export | done | 17a1afd, 6f3a006 |
+| 4 | Two tools and the floating pairs dialog | done | a909e7e, 2b4cbd3 |
+| 5 | Fine align from the current transform | done | 32743eb |
+| 6 | Design system, divergences and the viewer guide | done | 5e3f966 |
+
+### Plan 06 rulings and parked items (owner to review)
+
+Rulings (controller, during execution):
+
+- Ruling: history-versus-cloud checks compare `cloud_matrix` entrywise within 1e-9 instead of exact `Transform` equality, because quaternion renormalisation breaks exact equality; pivot-only edits add no step. Cost if wrong: a weaker test.
+- Ruling: `apply_inverse` and `apply_matrix` share one private helper (matrix, `transform_for`, `set_transform_as`). Cost if wrong: none.
+- Ruling: the staleness test gives the second cloud two transforms before `finished`, so reverting to step 0 is real; the plan's test reverted a cloud with no steps. Cost if wrong: none.
+- Ruling: `picks()` (enabled, complete pairs) is introduced in Task 4 and used by `pairs()` and `record()`; Task 5 reuses it. Cost if wrong: none.
+- Ruling: the Task 4 commit may ship the Fine align tool before it can run (Task 5 wires start and entry); the branch merges whole. Cost if wrong: one intermediate commit has a dead tool.
+- Ruling: Task 4's snapshot step runs the ignored tests filtered to the snapshot names, because the plan's filter would also run parked failing tests. Cost if wrong: none.
+- Ruling: Task 4 replaces the design-system section 5 `reg` row and the section 13 `Register | R` row, so `R` is not listed twice. Cost if wrong: none.
+- Ruling: the rotation check in the matrix round-trip test uses entrywise `abs_diff_eq` at 1e-12 instead of `angle_between`, whose acos floor is about 1e-8. Cost if wrong: none.
+- Ruling: the round-trip tolerance is `|a-b| <= 1e-12 * max(1, |a|)`, since pure relative fails small entries and pure absolute fails survey translations. Cost if wrong: none.
+- Ruling: the survey-offset test compares points against the parsed matrix applied directly, at 1e-6, since 12-decimal rounding at coordinates near 2e6 already reaches about 1e-6 against the original. Cost if wrong: a looser tolerance if orthonormalisation exceeds it.
+- Ruling: the `Scene` and `SceneFileV1` literal sites the plan lists were wrong; the real ones are `app.rs`, the `scene.rs` tests, `scene_file.rs` and `view_cube.rs`. Cost if wrong: none.
+- Ruling: the matrix dialog uses the charts window style, as the spec says (section 3.2), not the plan's `filter_dialog` style. Cost if wrong: none.
+- Ruling: Task 3 also runs its new snapshots with `--ignored`, so they are verified when created. Cost if wrong: none.
+- Ruling: clicking a row number in the pairs dialog selects the row (spec 2.1), which neither task listed. Cost if wrong: a little extra code.
+- Ruling: Task 5's test command is `cargo test -p cirrus-core -- guard refine_without`, since cargo takes one filter before `--`. Cost if wrong: none.
+- Ruling: Task 5 keeps the plan's scope for report wording (Start paragraph, guard text, series name); leftover pair wording in no-anchor Fine records is parked. Cost if wrong: slightly misleading report wording for no-anchor Fine records.
+- Ruling: the Task 4 fix round (`Order::Foreground` on the Show control) was re-reviewed by the controller on the one-line diff, not by a reviewer seat. Cost if wrong: an overlap regression unseen until the final review.
+- Ruling: accept the implementer's change to `refine_without_pairs_starts_at_max_start` (max start 10.0, recovery 5 mm and 0.02 degrees), because the plan's test could not fail on the old code and no-anchor recovery is 2.4 mm. Cost if wrong: a looser recovery bound than the plan wanted.
+- Ruling: accept the charts window guard that closes the window on an empty chart list instead of indexing `charts[0]`, which would panic for no-anchor Fine. Cost if wrong: none.
+- Ruling: the final review's new Minors are parked (Show control over the pairs dialog header at 1600 px, matrix dialog taking any paste in the frame, Apply inverse on an untouched cloud's Start row doing nothing silently, `assert_history_matches` passing vacuously). The reviewer rated them non-blocking and the layout is an owner call. Cost if wrong: small UX papercuts ship.
+- Ruling: all deferred Task 1 to 5 Minors, the parked P1 and the leftovers of the Task 5 wording ruling are parked per the final reviewer's triage; none is load-bearing. Cost if wrong: follow-up cleanup.
+
+Parked (owner to review; none blocks the release):
+
+- Closed clouds keep their history steps in memory for the session (not saved; `scene.rs` `remove_cloud` could filter them).
+- No-anchor Fine records keep pair wording in the Method paragraphs (Fine alignment, Scores), the `Applied: pair result` and `Error, pair result` chart series, `pair_rmse` 0 in `summary.csv`, and "Refine was skipped; the pair result was applied."
+- Show control covers the pairs dialog's header row at the default 1600 px window, wider with survey coordinates; the dialog could start below the control or cap its width. Not verified in the real app.
+- The matrix dialog reads every paste in the frame, so pasting 16 numbers into another text field with the dialog open overwrites the grid.
+- Apply inverse on the Start row of a cloud still at identity does nothing and says nothing; an "Inverse of n" label can name a step number that later belongs to another step.
+- `assert_history_matches` returns early with no steps, and the opened scene's matrix is not checked against its last step.
+- Task 1: extra NaN and empty-RMS asserts missing; `change` panics on an out-of-range index (callers pass validated ones); `steps_csv` was public before use.
+- Task 2: history can outlive the 128-step undo stack (by spec).
+- Task 3: the cloud lookup is repeated three times; history rows are rebuilt while the section is collapsed; the silent `Ok(false)` and missing-cloud Matrix paths; Invert, Copy, Esc and Cancel are untested; hardcoded offsets.
+- Task 4: `undo_pops_selection` under Align by pairs; a reference swap in the inactive session reselects; no `poll_register` Align test; the pairs dialog has no scroll or height cap; Apply and Discard recreate the session by hand; the row checkbox has no accessible label.
+- Task 5: the pair-gap tolerance in the panel tests is 0.005 (was 0.002); Charts… opens then closes for a no-anchor Fine without a refinement (disable the button); no anchors test with picks different from pairs; one doc line is about 118 characters; the no-anchor recovery tolerance is loose.

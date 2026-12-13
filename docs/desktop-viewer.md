@@ -147,7 +147,7 @@ reached to go back; later inputs are kept.
    pasted matrix), with a progress line, a live convergence plot and **Cancel**.
    "Hold n point pairs as anchors" keeps the pairs of the cloud's point-pair
    alignment to this target in the solve; it is disabled when there is none.
-   Advanced holds the parameters. **Skip refine** goes straight to Review.
+   Advanced holds the parameters.
 4. **Review.** The Before and Refined columns list the score, RMSE, overlap and
    scale (and the pair RMSE with anchors); hover a label for its definition. The
    refinement is never allowed to be worse than where it started: if it made the
@@ -182,7 +182,7 @@ for Pairs and ICP, the RMS. Click a row to see its 4×4 matrix.
 - **Copy** puts the step's matrix on the clipboard.
 - **Matrix…** opens the Cloud matrix dialog: type values or paste a 4×4 matrix
   into any cell (a whole matrix pasted into one cell fills the grid). **Invert**
-  and **Copy** act on the grid. With "Apply on top of the current matrix" the new
+  and **Copy** act on the grid. Esc closes the dialog when no cell has focus. With "Apply on top of the current matrix" the new
   matrix is multiplied by the current one, as in CloudCompare's Apply
   transformation. **Apply** adds a Matrix step; `Ctrl+Z` undoes it.
 - **Export CSV…** saves one row per step with its matrix at full precision.
