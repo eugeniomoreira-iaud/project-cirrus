@@ -16,7 +16,7 @@ File: [01-handles-and-select.md](01-handles-and-select.md)
 | 1 | Cloud selection set, Scene rows and the Inspector summary | done | |
 | 2 | Click-select in the viewport and the selection box | done | |
 | 3 | Group transform commands with Move and Rotate steps | done | |
-| 4 | Handle geometry and drag math | todo | |
+| 4 | Handle geometry and drag math | done | |
 | 5 | Handles in the Transform tool | todo | |
 | 6 | Design system, divergences and the viewer guide | todo | |
 

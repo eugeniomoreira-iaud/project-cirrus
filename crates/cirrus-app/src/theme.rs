@@ -194,6 +194,14 @@ pub const GUIDE_DASH: f32 = 6.0;
 pub const GUIDE_GAP: f32 = 4.0;
 /// Width of the dashed box around each selected cloud.
 pub const SELECTION_BOX_WIDTH: f32 = 1.0;
+/// Transform handles (logical px): arrow length, ring radius, arrow head, line width,
+/// hovered or dragged line width, and the pointer hit radius.
+pub const HANDLE_ARROW: f32 = 90.0;
+pub const HANDLE_RING: f32 = 70.0;
+pub const HANDLE_HEAD: f32 = 10.0;
+pub const HANDLE_WIDTH: f32 = 2.0;
+pub const HANDLE_HOVER_WIDTH: f32 = 4.0;
+pub const HANDLE_HIT: f32 = 6.0;
 /// Transparent fill for buttons and rows that show no background at rest.
 pub const NO_FILL: Color32 = Color32::TRANSPARENT;
 /// View bar padding around its buttons.

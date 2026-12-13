@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod edits;
 pub mod export;
 pub mod gpu_memory;
+pub mod handles;
 pub mod health;
 pub mod input;
 pub mod measurements;
