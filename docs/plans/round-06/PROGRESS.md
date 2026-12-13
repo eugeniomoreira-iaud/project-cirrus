@@ -63,3 +63,16 @@ Parked minor findings (left for owner triage; final review judged none merge-blo
 - Final: pivot cross missing when group shrinks to 1 visible cloud (app.rs:2385)
 - Final: stale-key pick race (app.rs:1096)
 - Final: Esc case in pointer test never releases button, doesn't check cancelled clears
+
+## Plan 02 — Dock panels, grouped tool rail and tool icons
+
+File: [02-dock-and-grouped-tools.md](02-dock-and-grouped-tools.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Spike: egui_dock in a side panel | todo | |
+| 2 | The dock | todo | |
+| 3 | Floating and contextual panels, Window menu, icon strip | todo | |
+| 4 | Grouped rail, Shift cycling and icon swaps | todo | |
+| 5 | Layout file | todo | |
+| 6 | Icon font, design system and guide | todo | |
