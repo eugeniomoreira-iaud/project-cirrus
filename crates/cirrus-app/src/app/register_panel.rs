@@ -823,6 +823,7 @@ impl CirrusApp {
         };
         let mut show = session.show;
         egui::Area::new(egui::Id::new("register_show"))
+            .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_TOP)
             .fixed_pos(viewport.center_top() + egui::vec2(0.0, theme::VIEWPORT_INSET))
             .movable(false)
