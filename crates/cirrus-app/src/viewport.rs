@@ -2,6 +2,7 @@ use cirrus_render::{Camera, CloudView, PickHit, ViewerEngine};
 use eframe::egui;
 use glam::DVec3;
 
+use crate::handles::{handle_lines, GizmoView, Handle};
 use crate::input::{
     apply_navigation, logical_delta_to_physical, logical_position_to_physical, ViewportInput,
 };
@@ -235,6 +236,7 @@ pub fn show(
     selection_edges: &[[DVec3; 2]],
     plane_picks: &[DVec3],
     pair_marks: &[PickMark],
+    gizmo: Option<&GizmoView>,
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -272,7 +274,9 @@ pub fn show(
                 ui.allocate_exact_size(logical_size, egui::Sense::click_and_drag());
             frame.rect = rect;
             let pointer_delta = response.drag_delta();
-            let wheel = if response.hovered() {
+            // A handle drag owns the left button and the wheel.
+            let captured = gizmo.is_some_and(|gizmo| gizmo.captured);
+            let wheel = if response.hovered() && !captured {
                 ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
             } else {
                 0.0
@@ -297,7 +301,7 @@ pub fn show(
                     wheel: f64::from(wheel),
                     middle_down,
                     // The lasso tool draws with the left button instead of orbiting.
-                    left_down: left_down && lasso.is_none(),
+                    left_down: left_down && lasso.is_none() && !captured,
                     right_down,
                 },
                 viewport,
@@ -328,6 +332,7 @@ pub fn show(
                 )
             });
             frame.clicked = usable
+                && !captured
                 && response.clicked()
                 && response
                     .interact_pointer_pos()
@@ -416,8 +421,74 @@ pub fn show(
                     egui::Stroke::new(2.0_f32, crate::theme::PENDING),
                 ));
             }
+            if let Some(gizmo) = gizmo {
+                paint_gizmo(&painter, camera, viewport, gizmo, pixels_per_point);
+            }
         });
     frame
+}
+
+/// Draws the Transform handles in axis colours, the active one wider, with
+/// a letter per axis and the drag's delta beside the centre.
+fn paint_gizmo(
+    painter: &egui::Painter,
+    camera: &Camera,
+    viewport: [u32; 2],
+    gizmo: &GizmoView,
+    pixels_per_point: f32,
+) {
+    use crate::theme::{
+        AXIS_X, AXIS_Y, AXIS_Z, CHROME_TEXT, HANDLE_HEAD, HANDLE_HOVER_WIDTH, HANDLE_WIDTH,
+        LABEL_GAP,
+    };
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    let lines = handle_lines(camera, viewport, gizmo.center, gizmo.mode, pixels_per_point);
+    for (handle, points) in lines {
+        let (Handle::Arrow(axis) | Handle::Ring(axis)) = handle;
+        let colour = [AXIS_X, AXIS_Y, AXIS_Z][axis];
+        let width = if gizmo.active == Some(handle) {
+            HANDLE_HOVER_WIDTH
+        } else {
+            HANDLE_WIDTH
+        };
+        let points: Vec<egui::Pos2> = points.into_iter().map(&to_screen).collect();
+        let letter_at = match handle {
+            Handle::Arrow(_) => {
+                let (start, tip) = (points[0], points[1]);
+                let along = (tip - start).normalized();
+                let across = along.rot90() * HANDLE_HEAD * 0.5;
+                let base = tip - along * HANDLE_HEAD;
+                painter.line_segment([start, base], egui::Stroke::new(width, colour));
+                painter.add(egui::Shape::convex_polygon(
+                    vec![tip, base + across, base - across],
+                    colour,
+                    egui::Stroke::NONE,
+                ));
+                tip + along * (LABEL_GAP + CHROME_TEXT * 0.5)
+            }
+            Handle::Ring(_) => {
+                let top = points
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| a.y.total_cmp(&b.y))
+                    .unwrap_or_default();
+                painter.add(egui::Shape::line(points, egui::Stroke::new(width, colour)));
+                top - egui::vec2(0.0, LABEL_GAP + CHROME_TEXT * 0.5)
+            }
+        };
+        painter.text(
+            letter_at,
+            egui::Align2::CENTER_CENTER,
+            ["X", "Y", "Z"][axis],
+            egui::FontId::monospace(CHROME_TEXT),
+            colour,
+        );
+    }
+    let center = project_segment(camera, viewport, gizmo.center, gizmo.center);
+    if let (Some(label), Some([center, _])) = (&gizmo.label, center) {
+        let at = to_screen(center) + egui::vec2(LABEL_GAP * 4.0, -LABEL_GAP * 4.0);
+        paint_label(painter, egui::Align2::LEFT_BOTTOM, at, label);
+    }
 }
 
 /// Draws the numbered plane pick discs and, until the plane is complete,

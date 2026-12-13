@@ -39,6 +39,7 @@ mod palette;
 mod panels;
 mod register_panel;
 mod states;
+mod transform_handles;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
 /// Saved clouds opened at once; the rest wait so the opening queue never fills.
@@ -217,6 +218,8 @@ pub struct CirrusApp {
     awaiting_first_draw: HashSet<CloudKey>,
     transient_error: Option<String>,
     viewport: [u32; 2],
+    /// The viewport's screen area last frame, for the handles' hit test.
+    viewport_rect: egui::Rect,
     /// Close progress and when closing started.
     shutdown: Option<(ShutdownReport, Instant)>,
     /// Escape cancelled a drag that is still held; ignore it until release.
@@ -280,6 +283,7 @@ pub struct CirrusApp {
     history_row: Option<(u64, usize)>,
     /// The open Cloud matrix dialog.
     matrix: Option<history_panel::MatrixDialog>,
+    handles: crate::handles::HandleState,
 }
 
 struct PickerJob {
@@ -433,6 +437,7 @@ impl CirrusApp {
             awaiting_first_draw: HashSet::new(),
             transient_error: None,
             viewport: [1, 1],
+            viewport_rect: egui::Rect::NOTHING,
             shutdown: None,
             edit_cancelled: false,
             tool: Tool::Navigate,
@@ -477,6 +482,7 @@ impl CirrusApp {
             residual_shown: None,
             history_row: None,
             matrix: None,
+            handles: Default::default(),
         }
     }
 
@@ -1609,6 +1615,10 @@ impl CirrusApp {
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
+            Command::TransformMode(mode) => {
+                self.handles.mode = mode;
+                self.set_tool(Tool::Transform);
+            }
             Command::ToggleDebugMode => {
                 let on = self.dev_log.is_none();
                 self.set_debug_mode(on);
@@ -2090,7 +2100,18 @@ impl CirrusApp {
                 _ => "Drag the thickness to adjust, or click to start again",
             }
             .to_owned(),
-            Tool::Transform => "Edit Move, Rotate, Pivot and Scale in the Inspector".to_owned(),
+            Tool::Transform if self.gizmo_group().is_empty() => {
+                "Select a cloud first to transform it".to_owned()
+            }
+            Tool::Transform => match self.handles.mode {
+                crate::handles::TransformMode::Move => {
+                    "Drag an arrow to move · Ctrl snaps to 0.1 · Esc cancels"
+                }
+                crate::handles::TransformMode::Rotate => {
+                    "Drag a ring to rotate · Ctrl snaps to 5° · Esc cancels"
+                }
+            }
+            .to_owned(),
             Tool::Clip => "Edit Min and Max in the Inspector".to_owned(),
             Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
                 (true, _) => "No displayed point there · click again",
@@ -2246,8 +2267,9 @@ impl eframe::App for CirrusApp {
             && self.scene.preview.is_none()
             && self.filter_dialog.kind.is_none()
             && self.charts.is_none()
-            && self.matrix.is_none();
-        if !modal {
+            && self.matrix.is_none()
+            && self.handles.drag.is_none();
+        if !modal && self.handles.drag.is_none() {
             self.handle_shortcuts(ctx, text_focus);
         }
 
@@ -2357,11 +2379,17 @@ impl eframe::App for CirrusApp {
         // Clicks pick pairs in Pairs; a left drag draws the region in Region.
         let register_picks = register_step == Some(crate::register_tool::Step::Pairs);
         let register_lasso = register_step == Some(crate::register_tool::Step::Region);
-        let overlay = self
-            .scene
-            .selected()
-            .filter(|cloud| cloud.view.visible)
-            .map(|cloud| (pivot_world(cloud), clip_edges(cloud)));
+        // Before the overlay, so the pivot cross follows this frame's drag.
+        let gizmo = self.update_handles(ctx, self.viewport_rect);
+        let group = self.gizmo_group();
+        let overlay = if group.len() > 1 {
+            crate::handles::group_center(&group).map(|center| (center, Vec::new()))
+        } else {
+            self.scene
+                .selected()
+                .filter(|cloud| cloud.view.visible)
+                .map(|cloud| (pivot_world(cloud), clip_edges(cloud)))
+        };
         // A pending endpoint never outlives its cloud.
         let pending = self
             .measure
@@ -2466,7 +2494,9 @@ impl eframe::App for CirrusApp {
             &selection_edges,
             &plane_picks,
             &pair_marks,
+            gizmo.as_ref(),
         );
+        self.viewport_rect = viewport_frame.rect;
         self.state_cards(ctx, viewport_frame.area);
         if viewport_frame.lasso_released {
             self.apply_lasso(viewport_frame.lasso_modifiers);
@@ -2956,6 +2986,27 @@ mod tests {
             app.tool_hint(),
             "Click selects (Shift adds) · drag orbits · middle pans · wheel zooms"
         );
+        use crate::handles::TransformMode;
+        app.set_tool(Tool::Transform);
+        assert_eq!(app.tool_hint(), "Select a cloud first to transform it");
+        app.scene = crate::scene::tests::two_cloud_scene();
+        app.scene.selected_clouds = vec![app.scene.clouds[0].key];
+        for (mode, hint) in [
+            (
+                TransformMode::Move,
+                "Drag an arrow to move · Ctrl snaps to 0.1 · Esc cancels",
+            ),
+            (
+                TransformMode::Rotate,
+                "Drag a ring to rotate · Ctrl snaps to 5° · Esc cancels",
+            ),
+        ] {
+            app.handles.mode = mode;
+            assert_eq!(app.tool_hint(), hint);
+            assert!(hint.chars().count() <= 70);
+        }
+        app.scene.selected_clouds.clear();
+        assert_eq!(app.tool_hint(), "Select a cloud first to transform it");
         // Register's hint follows the session's step.
         app.scene = crate::scene::tests::two_cloud_scene();
         app.register =

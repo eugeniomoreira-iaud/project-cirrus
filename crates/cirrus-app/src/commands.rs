@@ -7,6 +7,7 @@ use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use egui_phosphor::regular as icons;
 
 use crate::app::Tool;
+use crate::handles::TransformMode;
 
 /// Menu index into `FILTERS`.
 pub type FilterKind = usize;
@@ -50,6 +51,8 @@ pub enum Command {
     CommandPalette,
     KeyboardShortcuts,
     Tool(Tool),
+    /// Opens the Transform tool with its arrows or rings.
+    TransformMode(TransformMode),
     ToggleDebugMode,
     OpenLogFolder,
 }
@@ -111,6 +114,8 @@ impl Command {
                 Tool::Register => "Fine align (ICP)",
             }
             .into(),
+            Self::TransformMode(TransformMode::Move) => "Move".into(),
+            Self::TransformMode(TransformMode::Rotate) => "Rotate".into(),
             Self::ToggleDebugMode => "Debug mode".into(),
             Self::OpenLogFolder => "Open log folder".into(),
         }
@@ -205,6 +210,8 @@ impl Command {
             Self::KeyboardShortcuts => icons::KEYBOARD,
             Self::Tool(Tool::Navigate) => icons::HAND,
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
+            Self::TransformMode(TransformMode::Move) => icons::ARROWS_OUT_CARDINAL,
+            Self::TransformMode(TransformMode::Rotate) => icons::ARROW_CLOCKWISE,
             Self::Tool(Tool::Clip) => icons::BOUNDING_BOX,
             Self::Tool(Tool::Inspect) => icons::INFO,
             Self::Tool(Tool::Measure) => icons::RULER,
@@ -347,6 +354,8 @@ pub const MENUS: &[Menu] = &[
             I(C::Tool(Tool::Plane)),
             S,
             I(C::Tool(Tool::Transform)),
+            I(C::TransformMode(TransformMode::Move)),
+            I(C::TransformMode(TransformMode::Rotate)),
             I(C::Tool(Tool::Clip)),
             S,
             I(C::Tool(Tool::Measure)),
@@ -461,6 +470,7 @@ mod tests {
             C::KeyboardShortcuts => 33,
             C::ExportLas => 34,
             C::ExportReport => 35,
+            C::TransformMode(_) => 36,
         }
     }
 
@@ -502,6 +512,8 @@ mod tests {
             C::ExportReport,
             C::ToggleDebugMode,
             C::OpenLogFolder,
+            C::TransformMode(TransformMode::Move),
+            C::TransformMode(TransformMode::Rotate),
         ];
         let tools = [
             Tool::Navigate,
@@ -521,7 +533,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 36);
+        assert_eq!(seen.len(), 37);
     }
 
     #[test]
@@ -561,6 +573,8 @@ mod tests {
             C::ExportReport,
             C::Tool(Tool::Navigate),
             C::Tool(Tool::Transform),
+            C::TransformMode(TransformMode::Move),
+            C::TransformMode(TransformMode::Rotate),
             C::Tool(Tool::Clip),
             C::Tool(Tool::Inspect),
             C::Tool(Tool::Measure),

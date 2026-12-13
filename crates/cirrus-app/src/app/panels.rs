@@ -12,6 +12,7 @@ use super::{
     SelectMode, Tool,
 };
 use crate::commands::{filter_commands, Command, MenuItem, DIAGNOSTICS, KEYED, MENUS};
+use crate::handles::TransformMode;
 use crate::health::Health;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
@@ -439,6 +440,13 @@ impl CirrusApp {
                     .on_hover_text("Invert  Ctrl I")
                     .on_disabled_hover_text(state.err().unwrap_or_default())
                     .clicked();
+            }
+            if self.tool == Tool::Transform {
+                ui.separator();
+                for mode in [TransformMode::Move, TransformMode::Rotate] {
+                    let name = Command::TransformMode(mode).label();
+                    ui.selectable_value(&mut self.handles.mode, mode, name);
+                }
             }
             if self.tool == Tool::Clip {
                 ui.separator();
@@ -1109,7 +1117,8 @@ impl CirrusApp {
         let mut edits = Ok(());
         let finished = moved.1 || turned.1 || pivoted.1 || scaled.1 || clipped.1;
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-            self.edit_cancelled = self.scene.preview.is_some() && !finished;
+            self.edit_cancelled =
+                self.scene.preview.is_some() && !finished && self.handles.drag.is_none();
             self.scene.cancel_preview();
         } else if self.edit_cancelled {
             self.edit_cancelled = !finished;

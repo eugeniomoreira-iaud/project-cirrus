@@ -1,7 +1,7 @@
 //! Transform handle geometry and drag math. Pure, so it is tested without a GPU.
 //! Pixels are physical, origin top-left, as `scene::project_segment`.
 
-use cirrus_render::{Camera, Transform};
+use cirrus_render::{Camera, CloudKey, Transform};
 use glam::{DQuat, DVec2, DVec3, DVec4};
 
 use crate::scene::{pivot_world, project_segment, CloudState};
@@ -25,6 +25,26 @@ pub enum TransformMode {
 pub enum Handle {
     Arrow(usize),
     Ring(usize),
+}
+
+/// The Transform tool's handle state, kept between frames.
+#[derive(Default)]
+pub struct HandleState {
+    pub mode: TransformMode,
+    pub hover: Option<Handle>,
+    pub drag: Option<Drag>,
+    /// Escape cancelled a drag whose button is still held.
+    pub cancelled: bool,
+}
+
+pub struct Drag {
+    pub handle: Handle,
+    pub press: DVec2,
+    pub center: DVec3,
+    /// Each cloud's key, transform and offset when the drag began.
+    pub start: Vec<(CloudKey, Transform, DVec3)>,
+    /// Scene units for an arrow, radians for a ring.
+    pub amount: f64,
 }
 
 /// What the viewport draws for the handles.
