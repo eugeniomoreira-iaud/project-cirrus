@@ -35,3 +35,6 @@ crates/cirrus-app/tests/snapshots/*.diff.png
 crates/cirrus-app/tests/snapshots/*.old.png
 __pycache__/
 .shots/
+
+# mdBook output
+/docs/site/book/

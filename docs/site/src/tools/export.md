@@ -1,0 +1,66 @@
+# Export
+
+Export writes new LAS or LAZ files with your edits, classes and transforms
+applied. The source files and the cache are not changed.
+
+## Export LAS/LAZ (Ctrl E)
+
+![The Export LAS/LAZ dialog](../images/export_dialog.png)
+
+1. Choose **File > Export LAS/LAZ…** (Ctrl E) or the Export group on the rail.
+2. Under **Clouds**, tick the clouds to export. Visible clouds start ticked.
+3. Under **Files**, choose **One per cloud** or **Merged** (one file for all).
+4. Under **Format**, choose **LAS 1.4 PDRF 7 (RGB)** to keep colour, or
+   **LAS 1.4 PDRF 6** without colour. Tick **LAZ (compressed)** for smaller
+   files.
+5. Under **Classes to include**, tick the classes to write. These are the same
+   switches as the export icons in the Classes panel. Deleted layers are left
+   out unless you tick them.
+6. Leave **Processing report** ticked to write a report next to each file.
+7. Under **Folder**, click **Choose…**. The default is the saved scene's
+   folder.
+8. Click **Export N files**. The footer shows an upper estimate of the size
+   for LAS.
+
+The export runs in the background; follow and cancel it from the jobs button
+in the status line. Cirrus never overwrites a file: if a file of the same name
+exists in the folder, choose another folder.
+
+### What is written
+
+- Every point at full resolution whose class is ticked, with the cloud's
+  transform (move, rotation, scale and registration) applied.
+- X, Y, Z, intensity, RGB (PDRF 7 only) and classification. Points without
+  intensity or colour get 0. Other per-point values (normals, extra scalars)
+  are not exported.
+- Deleted points, when you include them, carry the LAS **withheld** flag and
+  the class they would have without the deletion.
+- Coordinates keep the precision of the cache, with an offset at the first
+  cloud's origin. The report records the scale and offset.
+
+File names are the cloud name (one per cloud) or the scene name (merged),
+with `.las` or `.laz`.
+
+What the export does **not** filter: class visibility (the eye), the clip box,
+and cloud visibility. Only the class export switches and the cloud ticks
+decide what is written. Delete points you do not want.
+
+## Processing report
+
+With **Processing report** ticked, each export writes `<file>.report.md` next
+to the file. **File > Export processing report…** writes the same report for
+the whole scene without exporting points.
+
+The report is a Markdown text file with:
+
+- **Export**: file, format, number of points, coordinate scale and offset,
+  classes, and how deleted points were handled;
+- **Sources**: for each cloud, its cache, its source files (path, size, date),
+  its transform (translation, rotation, pivot, scale in ppm) and its current
+  registration;
+- **Edits**: a table of every edit (the selection shapes or filter parameters,
+  the target class and the number of points);
+- **Citations**: the published methods of any filter used.
+
+It is written to document a deliverable: it states that the source point data
+was never modified.

@@ -1,0 +1,99 @@
+# Files and formats
+
+## Point cloud caches (`.octree`)
+
+Each converted cloud is a folder named `<source name>.octree`, next to its
+source file. It holds `metadata.json`, `hierarchy.bin` and `octree.bin` in the
+Potree 2.0 format, and opens in the Potree web viewer as well as in Cirrus.
+While a conversion runs, the folder is named `<name>.octree.partial`.
+
+The cache records the source files' path, size and modification time. If the
+source changes, Cirrus rebuilds the cache the next time it opens it. You can
+delete a cache to free space; Cirrus rebuilds it from the source when needed.
+
+## Scene file (`.cirrus-scene`)
+
+A scene is saved as a `.cirrus-scene` file (JSON text), currently **version
+4**. Cirrus opens scene versions 1 to 4; older scenes open with the missing
+parts at their defaults (the standard class table, no edits, scale 1, no
+registrations or history).
+
+The scene stores:
+
+- each cloud: its name, source and cache paths, a fingerprint of its source
+  files, visibility, point size, colour mode, transform (translation,
+  rotation, pivot, scale) and clip box;
+- the camera, the memory limits and the eye-dome lighting settings;
+- measurements;
+- the class table;
+- edit layers, registration records, the reference cloud, and each cloud's
+  transform history.
+
+It does not store the undo history, the current selection, registration
+sessions in progress, or the panel layout.
+
+Paths are stored relative to the scene's folder when they share its drive, so
+a project folder can be moved as a whole. Saving writes a temporary file first,
+so a failed save never damages the previous scene.
+
+### Edit layers (`.cirrus-edits`)
+
+Edits are saved in a folder next to the scene, `<scene name>.cirrus-edits/`,
+one `.layer` file per edit. Keep it with the scene file. If a layer cannot be
+read, the scene opens without that edit and says so. If a cloud's source has
+changed since an edit was made, that edit is disabled.
+
+Scenes saved by this version may contain history steps (Move, Rotate) that
+earlier builds cannot read.
+
+## Layout file (`layout.json`)
+
+Cirrus saves the dock arrangement, the icon-strip mode, the dock width and the
+member shown on each rail group in `layout.json`:
+
+| System | Path |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Cirrus\layout.json` |
+| macOS | `~/Library/Application Support/Cirrus/layout.json` |
+| Linux | `~/.local/share/Cirrus/layout.json` (or `$XDG_DATA_HOME/Cirrus`) |
+
+If the file is unreadable, Cirrus starts with the default layout and shows
+"Layout reset: …" in the status line. **Window > Reset layout** restores the
+default at any time. Debug logs are in the `logs` folder beside it.
+
+## Exported files
+
+| Output | Name | Where |
+|---|---|---|
+| LAS or LAZ, one per cloud | `<cloud name>.las` / `.laz` | The folder chosen in the Export dialog |
+| LAS or LAZ, merged | `<scene name>.las` / `.laz` | Same |
+| Processing report with an export | `<file>.report.md` | Next to each exported file |
+| Processing report alone | `<scene name> report.md` (default) | Where you save it |
+| Transform history | `<cloud name> transforms.csv` (default) | Where you save it |
+
+Exports are LAS 1.4, point format 7 (with RGB) or 6. See [Export](tools/export.md).
+
+## Registration report folder
+
+A registration report is a folder you choose, which must be empty:
+
+```
+my-report/
+  report.md
+  chart-1-convergence.svg
+  chart-2-overlap.svg
+  chart-3-residuals.svg
+  chart-4-pairs.svg
+  chart-5-scale.svg
+  pairs.csv
+  parameters.csv
+  sampling.csv
+  iterations.csv
+  summary.csv
+  histogram.csv
+```
+
+Charts and CSV files appear only when they apply: a registration without
+refinement has no convergence, overlap, sampling or iteration files, and the
+scale chart needs an estimated scale. Chart numbers follow the charts present.
+See [Registration report](registration/report.md).

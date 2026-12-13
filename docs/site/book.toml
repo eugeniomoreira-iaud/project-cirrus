@@ -1,0 +1,8 @@
+[book]
+title = "Cirrus User Guide"
+language = "en"
+src = "src"
+
+[output.html]
+site-url = "/project-cirrus/"
+git-repository-url = "https://github.com/eugeniomoreira-iaud/project-cirrus"
