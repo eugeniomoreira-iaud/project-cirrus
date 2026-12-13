@@ -34,6 +34,7 @@ mod class_tree;
 mod dialogs;
 mod export_dialog;
 mod filter_dialog;
+mod history_panel;
 mod palette;
 mod panels;
 mod register_panel;
@@ -270,6 +271,10 @@ pub struct CirrusApp {
     charts: Option<String>,
     /// The cloud and result the residual overlay is installed for.
     residual_shown: Option<(CloudKey, cirrus_core::register::Similarity)>,
+    /// The selected History row: cloud ID and step index.
+    history_row: Option<(u64, usize)>,
+    /// The open Cloud matrix dialog.
+    matrix: Option<history_panel::MatrixDialog>,
 }
 
 struct PickerJob {
@@ -303,6 +308,10 @@ enum DialogKind {
     ExportFolder,
     /// Where to write the processing report.
     SaveReport,
+    /// Save a cloud's transform history as CSV.
+    TransformHistory {
+        cloud: u64,
+    },
     /// The empty folder for registration record `id`'s report.
     RegistrationReport {
         id: u64,
@@ -460,6 +469,8 @@ impl CirrusApp {
             register: None,
             charts: None,
             residual_shown: None,
+            history_row: None,
+            matrix: None,
         }
     }
 
@@ -581,6 +592,16 @@ impl CirrusApp {
         let repaint = ctx.clone();
         let stored = kind.clone();
         let report_name = format!("{} report.md", self.scene_name());
+        let history_name = match &kind {
+            DialogKind::TransformHistory { cloud } => self
+                .scene
+                .clouds
+                .iter()
+                .find(|c| c.persistent_cloud_id == *cloud)
+                .map(|c| format!("{} transforms.csv", c.name))
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         let spawn = std::thread::Builder::new()
             .name("cirrus-file-picker".to_owned())
             .spawn(move || {
@@ -626,6 +647,10 @@ impl CirrusApp {
                     DialogKind::RegistrationReport { .. } => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
+                    DialogKind::TransformHistory { .. } => rfd::FileDialog::new()
+                        .add_filter("CSV", &["csv"])
+                        .set_file_name(history_name)
+                        .save_file(),
                 };
                 let _ = sender.try_send(Ok(selected));
                 repaint.request_repaint();
@@ -664,6 +689,7 @@ impl CirrusApp {
                     | DialogKind::Relink { .. }
                     | DialogKind::SaveReport
                     | DialogKind::RegistrationReport { .. }
+                    | DialogKind::TransformHistory { .. }
             );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
@@ -696,6 +722,9 @@ impl CirrusApp {
                 DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
+                DialogKind::TransformHistory { cloud } => {
+                    self.save_transform_history(cloud, &path);
+                }
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -2189,7 +2218,8 @@ impl eframe::App for CirrusApp {
         let escape_idle = !egui::Popup::is_any_open(ctx)
             && self.scene.preview.is_none()
             && self.filter_dialog.kind.is_none()
-            && self.charts.is_none();
+            && self.charts.is_none()
+            && self.matrix.is_none();
         if !modal {
             self.handle_shortcuts(ctx, text_focus);
         }
@@ -2234,6 +2264,7 @@ impl eframe::App for CirrusApp {
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
         self.charts_window(ctx);
+        self.matrix_dialog(ctx);
         self.export_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {

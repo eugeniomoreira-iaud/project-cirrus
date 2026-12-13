@@ -1018,6 +1018,10 @@ impl CirrusApp {
                 });
                 reset_transform = ui.button("Reset transform").clicked();
             });
+        self.history_section(ui, key);
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
 
         let mut clip = cloud.view.clip;
         let mut clipped = (false, false);
