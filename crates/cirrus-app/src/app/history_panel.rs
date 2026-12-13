@@ -1,4 +1,4 @@
-//! The Inspector's History section, the cloud matrix dialog and the history
+//! The History panel's body, the cloud matrix dialog and the history
 //! CSV export.
 
 use std::path::Path;
@@ -87,68 +87,64 @@ impl CirrusApp {
             .map(|(_, index)| index);
         let matrix = selected.map(|i| cloud_matrix(&Transform::from(&steps[i].transform), offset));
         let mut act = None;
-        egui::CollapsingHeader::new("History")
-            .default_open(false)
-            .show(ui, |ui| {
-                if rows.is_empty() {
-                    ui.label(egui::RichText::new("No transform changes yet").color(theme::INK_3));
-                }
-                for (i, row) in rows.iter().enumerate() {
-                    let colour = if i + 1 == count {
-                        theme::INK
-                    } else {
-                        theme::INK_2
-                    };
-                    let text = theme::mono(row, theme::CHROME_TEXT).color(colour);
-                    if ui.selectable_label(selected == Some(i), text).clicked() {
-                        act = Some(Act::Select(i));
+        if rows.is_empty() {
+            ui.label(egui::RichText::new("No transform changes yet").color(theme::INK_3));
+        }
+        for (i, row) in rows.iter().enumerate() {
+            let colour = if i + 1 == count {
+                theme::INK
+            } else {
+                theme::INK_2
+            };
+            let text = theme::mono(row, theme::CHROME_TEXT).color(colour);
+            if ui.selectable_label(selected == Some(i), text).clicked() {
+                act = Some(Act::Select(i));
+            }
+        }
+        if let (Some(index), Some(matrix)) = (selected, matrix) {
+            egui::Grid::new("history_matrix").show(ui, |ui| {
+                for row in 0..4 {
+                    for col in 0..4 {
+                        let places = if col == 3 { 3 } else { 6 };
+                        let text = format!("{:.*}", places, matrix.col(col)[row]);
+                        ui.label(theme::mono(text, theme::CHROME_TEXT));
                     }
+                    ui.end_row();
                 }
-                if let (Some(index), Some(matrix)) = (selected, matrix) {
-                    egui::Grid::new("history_matrix").show(ui, |ui| {
-                        for row in 0..4 {
-                            for col in 0..4 {
-                                let places = if col == 3 { 3 } else { 6 };
-                                let text = format!("{:.*}", places, matrix.col(col)[row]);
-                                ui.label(theme::mono(text, theme::CHROME_TEXT));
-                            }
-                            ui.end_row();
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Copy").clicked() {
-                            act = Some(Act::Copy(matrix));
-                        }
-                        let current = index + 1 == count;
-                        let revert = ui
-                            .add_enabled(!current, egui::Button::new("Revert to here"))
-                            .on_disabled_hover_text("This is the current step");
-                        let revert = revert.on_hover_text(format!(
-                            "Moves {name} back to this step and drops the later steps. Ctrl Z restores them."
-                        ));
-                        if revert.clicked() {
-                            act = Some(Act::Revert(index));
-                        }
-                        let unmoved = change(&steps, index, offset).abs_diff_eq(DMat4::IDENTITY, 1e-12);
-                        if ui
-                            .add_enabled(!unmoved, egui::Button::new("Apply inverse"))
-                            .on_disabled_hover_text("This step changed nothing, so it has no inverse to apply.")
-                            .on_hover_text("Applies the inverse of this step's change on top of the current matrix, as a new step.")
-                            .clicked()
-                        {
-                            act = Some(Act::Inverse(index));
-                        }
-                    });
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Matrix…").clicked() {
-                        act = Some(Act::Matrix);
-                    }
-                    if ui.button("Export CSV…").clicked() {
-                        act = Some(Act::Export);
-                    }
-                });
             });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Copy").clicked() {
+                    act = Some(Act::Copy(matrix));
+                }
+                let current = index + 1 == count;
+                let revert = ui
+                    .add_enabled(!current, egui::Button::new("Revert to here"))
+                    .on_disabled_hover_text("This is the current step");
+                let revert = revert.on_hover_text(format!(
+                    "Moves {name} back to this step and drops the later steps. Ctrl Z restores them."
+                ));
+                if revert.clicked() {
+                    act = Some(Act::Revert(index));
+                }
+                let unmoved = change(&steps, index, offset).abs_diff_eq(DMat4::IDENTITY, 1e-12);
+                if ui
+                    .add_enabled(!unmoved, egui::Button::new("Apply inverse"))
+                    .on_disabled_hover_text("This step changed nothing, so it has no inverse to apply.")
+                    .on_hover_text("Applies the inverse of this step's change on top of the current matrix, as a new step.")
+                    .clicked()
+                {
+                    act = Some(Act::Inverse(index));
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Matrix…").clicked() {
+                act = Some(Act::Matrix);
+            }
+            if ui.button("Export CSV…").clicked() {
+                act = Some(Act::Export);
+            }
+        });
         let Some(act) = act else {
             return;
         };

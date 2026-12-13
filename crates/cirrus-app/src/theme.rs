@@ -148,10 +148,10 @@ pub const RAIL_DIVIDER_GAP: f32 = 4.0;
 pub const FOCUS_RING: f32 = 2.0;
 /// Space before the first item on the options bar.
 pub const OPTIONS_BAR_LEAD: f32 = 4.0;
-pub const LEFT_PANEL_WIDTH: f32 = 260.0;
-pub const LEFT_PANEL_MIN: f32 = 220.0;
+pub const DOCK_WIDTH: f32 = 320.0;
+pub const DOCK_TAB_HEIGHT: f32 = 28.0;
 pub const INSPECTOR_WIDTH: f32 = 280.0;
-pub const PANEL_MAX: f32 = 420.0;
+pub const PANEL_MAX: f32 = 480.0;
 pub const ROW_RADIUS: f32 = 5.0;
 pub const ROW_MARGIN: Margin = Margin::symmetric(4, 1);
 pub const COUNT_TEXT: f32 = 11.0;
@@ -293,6 +293,51 @@ pub fn label_caps(text: &str) -> egui::RichText {
         .extra_letter_spacing(11.0 * 0.06)
         .family(egui::FontFamily::Name(SEMIBOLD.into()))
         .color(INK_3)
+}
+
+/// The dock's look: `CANVAS` tab bar, `SURFACE` body, `DIVIDER` separators,
+/// `ACCENT` focus and drop hints. The active tab's underline is drawn by the dock.
+pub fn dock_style(style: &egui::Style) -> egui_dock::Style {
+    let mut dock = egui_dock::Style::from_egui(style);
+    dock.tab_bar.bg_fill = CANVAS;
+    dock.tab_bar.height = DOCK_TAB_HEIGHT;
+    dock.tab_bar.hline_color = DIVIDER;
+    dock.tab.tab_body.bg_fill = SURFACE;
+    dock.tab.tab_body.stroke = Stroke::NONE;
+    for tab in [&mut dock.tab.inactive, &mut dock.tab.inactive_with_kb_focus] {
+        tab.text_color = INK_2;
+        tab.bg_fill = CANVAS;
+    }
+    dock.tab.hovered.bg_fill = CANVAS;
+    for tab in [
+        &mut dock.tab.active,
+        &mut dock.tab.focused,
+        &mut dock.tab.active_with_kb_focus,
+        &mut dock.tab.focused_with_kb_focus,
+    ] {
+        tab.text_color = INK;
+        tab.bg_fill = SURFACE;
+    }
+    for tab in [
+        &mut dock.tab.inactive_with_kb_focus,
+        &mut dock.tab.active_with_kb_focus,
+        &mut dock.tab.focused_with_kb_focus,
+    ] {
+        tab.outline_color = ACCENT;
+    }
+    dock.separator.width = 1.0;
+    dock.separator.color_idle = DIVIDER;
+    dock.separator.color_hovered = ACCENT;
+    dock.separator.color_dragged = ACCENT;
+    dock.overlay.selection_color = ACCENT.gamma_multiply(0.2);
+    dock.overlay.button_color = ACCENT;
+    dock.overlay.button_border_stroke.color = ACCENT;
+    // egui_dock draws the close cross on every closable tab; a transparent idle
+    // colour shows it only while the pointer is over it.
+    dock.buttons.close_tab_color = Color32::TRANSPARENT;
+    dock.buttons.close_tab_active_color = INK;
+    dock.buttons.close_tab_bg_fill = CANVAS;
+    dock
 }
 
 /// An icon at 16 and its text at 12 in one layout job; the text colour comes from the widget.

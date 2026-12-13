@@ -32,6 +32,7 @@ use crate::scene_file::{
 mod charts_window;
 mod class_tree;
 mod dialogs;
+mod dock;
 mod export_dialog;
 mod filter_dialog;
 mod history_panel;
@@ -40,6 +41,8 @@ mod panels;
 mod register_panel;
 mod states;
 mod transform_handles;
+
+pub use dock::Panel;
 
 const FORCE_CLOSE_AFTER: Duration = Duration::from_secs(5);
 /// Saved clouds opened at once; the rest wait so the opening queue never fills.
@@ -98,13 +101,6 @@ struct SceneSave {
     revision: u64,
     epoch: u64,
     started: Instant,
-}
-
-/// The left panel's tab.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LeftTab {
-    Scene,
-    Measures,
 }
 
 /// What a left click in the viewport does and which property section opens.
@@ -227,7 +223,11 @@ pub struct CirrusApp {
     tool: Tool,
     /// The tool changed this frame, so its property section opens.
     tool_changed: bool,
-    left_tab: LeftTab,
+    dock: egui_dock::DockState<Panel>,
+    /// The dock's screen area last frame.
+    dock_rect: egui::Rect,
+    /// A panel to bring to front once the dock is drawn.
+    panel_focus: Option<Panel>,
     edl: EdlSettings,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
@@ -442,7 +442,9 @@ impl CirrusApp {
             edit_cancelled: false,
             tool: Tool::Navigate,
             tool_changed: false,
-            left_tab: LeftTab::Scene,
+            dock: dock::default_dock(),
+            dock_rect: egui::Rect::NOTHING,
+            panel_focus: None,
             edl: EdlSettings {
                 enabled: performance.tier().edl_default(),
                 ..Default::default()
@@ -2293,26 +2295,16 @@ impl eframe::App for CirrusApp {
         egui::TopBottomPanel::bottom("status")
             .exact_height(crate::theme::STATUS_LINE_HEIGHT)
             .show(ctx, |ui| self.status_bar(ui, &status));
+        let bounds = ctx.available_rect();
         egui::SidePanel::left("tool_rail")
             .resizable(false)
             .exact_width(crate::theme::RAIL_WIDTH)
             .show(ctx, |ui| self.tool_rail(ctx, ui));
-        egui::SidePanel::left("scene")
-            .default_width(crate::theme::LEFT_PANEL_WIDTH)
-            .width_range(crate::theme::LEFT_PANEL_MIN..=crate::theme::PANEL_MAX)
-            .show(ctx, |ui| self.left_panel(ctx, ui));
-        egui::SidePanel::right("properties")
-            .default_width(crate::theme::INSPECTOR_WIDTH)
+        egui::SidePanel::right("dock")
+            .default_width(crate::theme::DOCK_WIDTH)
             .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if self.tool == Tool::Register {
-                        self.register_panel(ui);
-                    } else {
-                        self.inspector(ui);
-                    }
-                });
-            });
+            .show(ctx, |ui| self.dock_panel(ui, bounds));
+        self.sync_panels();
         self.unsaved_dialog(ctx);
         self.class_dialog(ctx);
         self.open_dialog_ui(ctx);

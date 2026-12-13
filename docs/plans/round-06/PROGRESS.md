@@ -71,7 +71,7 @@ File: [02-dock-and-grouped-tools.md](02-dock-and-grouped-tools.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Spike: egui_dock in a side panel | done | |
-| 2 | The dock | todo | |
+| 2 | The dock | done | |
 | 3 | Floating and contextual panels, Window menu, icon strip | todo | |
 | 4 | Grouped rail, Shift cycling and icon swaps | todo | |
 | 5 | Layout file | todo | |

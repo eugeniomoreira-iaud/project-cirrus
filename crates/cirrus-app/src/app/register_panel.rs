@@ -1692,6 +1692,9 @@ mod tests {
         assert_eq!(step(&harness), Step::Review);
         harness.run();
 
+        // Below the fold of the Inspector leaf.
+        harness.get_by_label("Apply to cloud 2").scroll_to_me();
+        harness.run();
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();
         let app = harness.state();
@@ -1951,6 +1954,9 @@ mod tests {
 
         let mut harness = review_harness(|r| r.offered = Which::Refined);
         assert!(apply(&harness));
+        // Below the fold of the Inspector leaf.
+        harness.get_by_label("Apply to cloud 2").scroll_to_me();
+        harness.run();
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();
         let scene = &harness.state().scene;
@@ -2064,6 +2070,9 @@ mod tests {
 
         // Apply takes the refined result only.
         harness.state_mut().register.as_mut().unwrap().which = Which::Refined;
+        harness.run();
+        // Below the fold of the Inspector leaf.
+        harness.get_by_label("Apply to cloud 2").scroll_to_me();
         harness.run();
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();

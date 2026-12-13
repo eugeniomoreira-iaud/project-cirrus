@@ -1,8 +1,12 @@
 use cirrus_app::app::CirrusApp;
 
 fn harness(ppp: f32) -> egui_kittest::Harness<'static, CirrusApp> {
+    sized_harness(ppp, eframe::egui::vec2(1440.0, 900.0))
+}
+
+fn sized_harness(ppp: f32, size: eframe::egui::Vec2) -> egui_kittest::Harness<'static, CirrusApp> {
     let mut h = egui_kittest::Harness::builder()
-        .with_size(eframe::egui::vec2(1440.0, 900.0))
+        .with_size(size)
         .with_pixels_per_point(ppp)
         .with_theme(eframe::egui::Theme::Light)
         .build_eframe(|cc| CirrusApp::new(cc));
@@ -23,6 +27,13 @@ fn snap(h: &mut egui_kittest::Harness<'_, CirrusApp>, name: &str) {
 #[ignore]
 fn empty_workspace() {
     snap(&mut harness(1.0), "empty_workspace");
+}
+
+#[test]
+#[ignore]
+fn dock_default() {
+    let mut h = sized_harness(1.0, eframe::egui::vec2(1600.0, 1000.0));
+    snap(&mut h, "dock_default");
 }
 
 #[test]

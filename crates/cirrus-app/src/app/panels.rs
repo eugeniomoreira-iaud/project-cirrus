@@ -8,8 +8,8 @@ use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::{
-    format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, LeftTab,
-    SelectMode, Tool,
+    format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, SelectMode,
+    Tool,
 };
 use crate::commands::{filter_commands, Command, MenuItem, DIAGNOSTICS, KEYED, MENUS};
 use crate::handles::TransformMode;
@@ -62,7 +62,7 @@ impl CirrusApp {
             self.tool = tool;
             self.tool_changed = true;
             if tool == Tool::Measure {
-                self.left_tab = LeftTab::Measures;
+                self.panel_focus = Some(Panel::Measures);
             }
         }
         match tool {
@@ -508,45 +508,7 @@ impl CirrusApp {
         }
     }
 
-    /// Tabs and the add button over the active tab's content.
-    pub(super) fn left_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let count = self.scene.measurements.len();
-            let measures = if count > 0 {
-                format!("Measures {count}")
-            } else {
-                "Measures".to_owned()
-            };
-            for (tab, name) in [(LeftTab::Scene, "Scene"), (LeftTab::Measures, &measures)] {
-                if ui
-                    .selectable_label(self.left_tab == tab, theme::label_caps(name))
-                    .clicked()
-                {
-                    self.left_tab = tab;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let state = self.command_state(Command::OpenCloud);
-                let hint = match state {
-                    Ok(()) => "Add clouds  Ctrl O",
-                    Err(reason) => reason,
-                };
-                if icon_button(ui, state.is_ok(), icons::PLUS, hint).clicked() {
-                    self.run_command(ctx, Command::OpenCloud);
-                }
-            });
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| match self.left_tab {
-            LeftTab::Scene => {
-                self.scene_panel(ui);
-                self.class_tree(ui);
-            }
-            LeftTab::Measures => self.measurements_section(ui),
-        });
-    }
-
-    fn scene_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let mut cancel = None;
         // The export and the refine have their own status line and popover row.
         for (job, status) in self
@@ -1055,7 +1017,6 @@ impl CirrusApp {
                 });
                 reset_transform = ui.button("Reset transform").clicked();
             });
-        self.history_section(ui, key);
         let Some(cloud) = self.scene.selected() else {
             return;
         };
@@ -1142,7 +1103,7 @@ impl CirrusApp {
     }
 
     /// Measurements may span clouds, so this shows with or without a selection.
-    fn measurements_section(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn measurements_section(&mut self, ui: &mut egui::Ui) {
         let mut measure_action = None;
         {
             ui.small("Distances in source units. Measure tool (M): click two displayed points.");
@@ -1925,6 +1886,9 @@ mod tests {
         let key = app.scene.clouds[0].key;
         app.scene.selected_clouds = vec![key];
         harness.key_press(egui::Key::T);
+        harness.run();
+        // Below the fold of the Inspector leaf.
+        harness.get_by_value("1.0000000").scroll_to_me();
         harness.run();
         harness.get_by_value("1.0000000").click();
         harness.run();
