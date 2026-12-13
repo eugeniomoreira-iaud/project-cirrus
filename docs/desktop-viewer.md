@@ -87,7 +87,18 @@ all-zero RGB range) is disabled with an explanation.
 ## Tools
 
 The rail on the left selects exactly one tool. The active tool decides what a
-left-click does in the viewport.
+left-click does in the viewport. Each rail button stands for a group and shows the
+group's last used member: Navigate, Select (Lasso select, Plane), Clip (Clip box),
+Transform (Move, Rotate), Measure (Distance, Inspect point) and Register (Align by
+pairs, Fine align). Below one divider are command groups: Filters, Classify and
+Export.
+
+- A button with a small corner triangle has a flyout. Click runs the shown member;
+  hold the button for 0.3 s, right-click it, or click the triangle to list all
+  members, and pick one to run it and make it the shown member. Esc closes the flyout.
+- A tool's own key selects it. Shift plus a tool's key selects the next member of
+  its group: Shift L (Select), Shift T (Transform), Shift M (Measure), Shift R
+  (Register).
 
 - **Select** (default): navigation, plus click selection. A plain click
   selects only the cloud under the cursor, Shift or Ctrl click toggles it, and a
@@ -112,11 +123,29 @@ Clipping and transforms only change what is shown. They do not delete or move
 points in the files. Transform and clip edits can be undone and redone (Ctrl+Z, Ctrl+Y). Display
 settings such as color and point size are not part of the undo history.
 
+## Panels
+
+Scene, Classes, Measures, Inspector and History are tabs in one dock on the right
+(Charts floats; Pairs and Fine align appear while their tool is active).
+
+- **Dock**: drag a tab between leaves or to a leaf edge to split; drag it out to
+  float it and back onto a leaf to dock it. The collapse button of a leaf folds it to
+  its tab bar; click a tab to expand it. The tab's X (or right-click, Close) closes
+  a panel.
+- **Window menu**: tick a panel to show it (it opens floating), untick to close it.
+  **Collapse panels to icons** (also the double-caret button on the tab bar) shrinks
+  the dock to a narrow icon strip; click an icon to open that panel as a popover,
+  click it again or press Esc to close it. **Reset layout** restores the default
+  dock and every group's shown tool.
+- The layout, collapsed state and shown tools are remembered per user in
+  `%LOCALAPPDATA%\Cirrus\layout.json`. If that file cannot be read the app starts
+  with the default layout and says so in the status line.
+
 ## Registration
 
 Registration moves one cloud onto another with two tools, **Align by pairs**
-(key `R`) and **Fine align (ICP)** (`Shift R`). Both are the last buttons on the
-rail and are disabled with fewer than two clouds. While one is active only the two
+(key `R`) and **Fine align (ICP)**. Both are in the Register group on the
+rail (`Shift R` runs the next one) and are disabled with fewer than two clouds. While one is active only the two
 clouds of the pair are drawn. The Show control at the top of the viewport picks
 Both, Target or Moving, and `Tab` cycles them. Each mode keeps its own camera, and
 Tint colours the two clouds so they can be told apart. `Esc` cancels a pick in
@@ -197,7 +226,7 @@ not count toward the centre. Inspector fields keep working for a single cloud.
 
 ### History
 
-The Inspector's **History** section (collapsed by default) lists every change to
+The **History** panel (a tab beside the Inspector) lists every change to
 the selected cloud's transform, oldest first: Start (the placement before the first
 change), Transform, Reset, Move, Rotate, Pairs, ICP, Matrix and Inverse of n, with the date and,
 for Pairs and ICP, the RMS. Click a row to see its 4×4 matrix.

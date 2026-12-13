@@ -1,10 +1,10 @@
 //! The command registry: every action a menu, shortcut or button can run.
 //! `CirrusApp::run_command` is the single place that runs them.
 
+use crate::icons;
 use cirrus_core::edits::FILTERS;
 use cirrus_render::ColorMode;
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
-use egui_phosphor::regular as icons;
 
 use crate::app::{Panel, Tool};
 use crate::handles::TransformMode;

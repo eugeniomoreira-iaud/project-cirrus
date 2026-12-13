@@ -164,8 +164,11 @@ Chrome sizes:
 | Options bar | 40 high |
 | Tool rail | 48 wide |
 | Status line | 28 high |
-| Left panel | 260 wide |
-| Inspector | 280 wide |
+| Dock | 320 wide, resizable 280 to 480 (`DOCK_WIDTH`, `INSPECTOR_WIDTH`, `PANEL_MAX`) |
+| Dock icon strip | 40 wide (`DOCK_STRIP_WIDTH`) |
+| Dock tab bar | 28 high (`DOCK_TAB_HEIGHT`) |
+| Group triangle | Right triangle, legs 4 (`GROUP_TRIANGLE`) |
+| Group flyout hold | 300 ms (`GROUP_HOLD`) |
 | Tool button | 32 × 32, radius 6, icon 20 |
 | Chrome icon button | 32 × 32 minimum hit target, icon 16 |
 | Touch hit target | 44 × 44 |
@@ -193,13 +196,36 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 |---|---|---|---|---|
 | `nav` | Navigate | `egui_phosphor::regular::HAND` | Esc | Board glyph revised to a hand. |
 | `lasso` | Lasso | `egui_phosphor::regular::LASSO` | L | |
-| `plane` | Plane | `egui_phosphor::regular::POLYGON` | P | Board glyph is a slab (parallelogram with two posts); POLYGON is the closest. |
+| `plane` | Plane | `egui_phosphor::regular::PARALLELOGRAM` | P | A plane in perspective; the board glyph is a slab (parallelogram with two posts). |
 | `move` | Transform | `egui_phosphor::regular::ARROWS_OUT_CARDINAL` | T | |
-| `box` | Clip box | `egui_phosphor::regular::BOUNDING_BOX` | C | |
+| `box` | Clip box | `egui_phosphor::regular::CUBE_TRANSPARENT` | C | A 3D box, not a 2D frame. |
 | `ruler` | Measure | `egui_phosphor::regular::RULER` | M | |
 | `info` | Inspect | `egui_phosphor::regular::INFO` | I | Board glyph is an info circle. |
 | `pairs` | Align by pairs | `egui_phosphor::regular::CROSSHAIR` | R | A crosshair: picking matching points. |
-| `reg` | Fine align (ICP) | `egui_phosphor::regular::INTERSECT` | Shift R | Two overlapping shapes: two clouds brought together. |
+| `reg` | Fine align (ICP) | `egui_phosphor::regular::MAGNET` | Shift R (next Register tool) | ICP pulls the moving cloud onto the reference; the Fine align panel uses the same glyph. |
+| `rotate` | Rotate | `egui_phosphor::regular::ARROW_CLOCKWISE` | | Transform member. |
+| `section` | Section | `icons::SECTION` (custom, U+F000) | S | Planned; the glyph ships with the icon font. |
+
+Group members and one-shot commands added by round 06 (icon rev 2, [tool-icons.md](tool-icons.md); "icon new" means the glyph differs from the board's list above):
+
+| Member | Constant | Note |
+|---|---|---|
+| Polyline | `LINE_SEGMENTS` | Icon new. Straight legs with vertices. |
+| Area | `POLYGON` | Icon new. Picked vertices closing a shape. |
+| Height | `ARROWS_VERTICAL` | Icon new. A vertical dimension. |
+| Georeference | `MAP_PIN_AREA` | Icon new. A control point on the ground. |
+| Thin overlaps | `INTERSECT` | Icon new. |
+| Detect planes | `STACK_SIMPLE` | Icon new. |
+| Export section | `BLUEPRINT` | Icon new. |
+| Compute normals | `NORMALS` | Custom, U+F001. |
+| Height above ground | `HEIGHT_ABOVE_GROUND` | Custom, U+F002. |
+| Cloud-to-cloud distance | `CLOUD_DISTANCE` | Custom, U+F003. |
+| M3C2 distance | `M3C2` | Custom, U+F004. |
+| Flatness and verticality | `LEVEL` | Custom, U+F005. |
+
+Panel icons (dock icon strip and Window menu): Scene `STACK`, Classes `SWATCHES`, Measures `CLIPBOARD_TEXT`, Inspector `SLIDERS_HORIZONTAL`, History `CLOCK_COUNTER_CLOCKWISE`, Charts `CHART_LINE`, Pairs `LIST_NUMBERS`, Fine align `MAGNET`; Results `LIST_CHECKS` when that panel is built. Strip toggle `CARET_DOUBLE_RIGHT` and `CARET_DOUBLE_LEFT`.
+
+Custom glyphs: the six glyphs above are drawn on Phosphor's 256 grid (16-unit stroke, round caps and joins, dots of radius 12) and ship as a second icon font, `crates/cirrus-app/assets/fonts/cirrus-icons.ttf` (family "Cirrus Icons", code points U+F000 to U+F005). `theme::font_definitions` adds it to the Proportional family right after Phosphor, so the constants in `crates/cirrus-app/src/icons.rs` (`pub use egui_phosphor::regular::*` plus the six) draw like any Phosphor glyph. Sources are `crates/cirrus-app/assets/icons/*.svg`; `scripts/build-icon-font.py` rebuilds the font by hand (`pip install picosvg fonttools`).
 
 ### View
 
@@ -276,19 +302,19 @@ Rules:
 
 Board: Workspace (01), Main (window anatomy).
 
-Window, top to bottom: menu bar (A), options bar (B), main row, status line (G). Main row, left to right: tool rail (C), left panel (D), viewport (E), Inspector (F).
+Window, top to bottom: menu bar (A), options bar (B), main row, status line (G). Main row, left to right: tool rail (C), viewport (E), dock (D, on the right).
 
 | Region | Rules |
 |---|---|
-| A. Menu bar | 36 high. File, Edit, Select, View, Classes, Filters, Tools, Help. Centred scene name with "· N clouds" in `INK_3`; unsaved dot in `ACCENT_TEXT`. Right side: "Search commands" button with the `Ctrl K` key cap. |
+| A. Menu bar | 36 high. File, Edit, Select, View, Classes, Filters, Tools, Window, Help. Centred scene name with "· N clouds" in `INK_3`; unsaved dot in `ACCENT_TEXT`. Right side: "Search commands" button with the `Ctrl K` key cap. |
 | B. Options bar | 40 high, below the menu bar. Left: active tool icon and name. Then the tool's hint and settings. Empty for Navigate except the orbit and speed settings. Fill is a light neutral, separated by 1 px rules. |
-| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure, Inspect, Align by pairs and Fine align form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
-| D. Left panel | 260 wide. Tabs: Scene, Measures (with count badge). "+" add-clouds button on the tab row. Scene (clouds) on top, resizable split (6 px drag handle), Classes below with a "+" New class button. |
+| C. Tool rail | 48 wide. One 32 × 32 button per group (radius 6, 2 px gap, 8 px padding); a corner triangle marks a group with two or more members and its flyout lists them (section 16). Tool groups first (Navigate, Select, Clip, Transform, Measure, Register), one divider, then one-shot command groups (Filters, Classify, Analyse, Export). Preferences button pinned at the bottom. Order matches the Tools menu. |
+| D. Dock | Right column, 320 wide by default (280 to 480), tabbed panels in leaves that split, float, collapse and close (section 16). Default leaves top to bottom: Scene; Classes and Measures; Inspector and History. The Scene panel has a "+" add-clouds button on its tab row, its clouds on top and Classes below with a "+" New class button. The icon strip (40 wide) replaces the column when collapsed. |
 | E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
-| F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box, and Registration on a cloud with a registration record. Transform and Clip box are always editable. With several clouds selected the Inspector shows only a summary: "{n} clouds selected", each name, then "Move or rotate them together with the Transform tool (T). Select one cloud to edit its values." With none selected and clouds open it reads "Select a cloud to view its properties". Collapsible to an icon strip. |
+| F. Inspector panel | A dock tab. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box, and Registration on a cloud with a registration record. Transform and Clip box are always editable. With several clouds selected the Inspector shows only a summary: "{n} clouds selected", each name, then "Move or rotate them together with the Transform tool (T). Select one cloud to edit its values." With none selected and clouds open it reads "Select a cloud to view its properties". Lives in the dock like every panel. |
 | G. Status line | 28 high. Last message, then the Activity button ("1 job · 62%"), then the performance indicator. A compact readout holds two numbers (points, fps) and the health badge. |
 
-Left panel rows:
+Scene panel rows:
 
 - Cloud row: icon, name (flex), point count in mono 11 (`INK_3`). Selected row uses `SELECTED` fill, radius 5, name in SemiBold. Plain click selects only that row; Shift or Ctrl click adds or removes it, and every selected row is filled. The row hover ends with "Shift or Ctrl click adds or removes · double-click fits · right-click for more".
 - Hidden cloud row: dimmed text. Missing-source row: `WARNING` text with a "Relink…" link.
@@ -337,7 +363,8 @@ Rules:
 | View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E) · Display options · Scene panel (Ctrl 1) · Inspector (Ctrl 2) · Full screen (F11) |
 | Classes | New class… · Rename… · Recolour… · Remove class · Show all · Hide all · Show only selected (Alt click) · Restore all deleted |
 | Filters | Statistical outlier (SOR)… · Radius outlier (ROR)… · Small clusters… · Run adds to selection (Shift Run) · Run subtracts (Alt Run) · About these filters. Note: "result = pending selection". |
-| Tools | Navigate (Esc) · Lasso (L) · Plane (P) · Transform (T) · Clip box (C) · Measure (M) · Inspect (I) · Align by pairs (R) · Fine align (ICP) (Shift R). Same order as the rail, grouped by separators. |
+| Tools | Every tool member in rail group order, a separator between groups: Navigate (Esc) · Lasso (L), Plane (P) · Clip box (C) · Transform (T), Move, Rotate · Measure (M), Inspect (I) · Align by pairs (R), Fine align (ICP). |
+| Window | One check row per closable panel with its icon (Scene, Classes, Measures, Inspector, History, Charts) · Collapse panels to icons · Reset layout. |
 | Help | Command palette (Ctrl K) · Keyboard shortcuts (Ctrl /) · Filters guide · Diagnostics ▸ · Check for updates… · About Cirrus |
 
 Context menus (right-click without drag):
@@ -497,7 +524,10 @@ Board: Icons (Keyboard map).
 | Measure | M |
 | Inspect | I |
 | Align by pairs | R |
-| Fine align (ICP) | Shift R |
+| Next Select tool | Shift L |
+| Next Transform tool | Shift T |
+| Next Measure tool | Shift M |
+| Next Register tool | Shift R |
 | Fit selected | F |
 | Fit all | Shift F |
 | Front / side / top | 1 3 7 |
@@ -603,7 +633,7 @@ Registration brings a moving cloud onto a target cloud in two tools: Align by pa
 
 ### Tools
 
-- Rail: Align by pairs and Fine align (ICP) are the last two buttons, in the group with Measure and Inspect. Align by pairs: key `R`, glyph `CROSSHAIR`. Fine align: key `Shift R`, glyph `INTERSECT` (section 5). The Tools menu lists "Align by pairs (R)" and "Fine align (ICP) (Shift R)".
+- Rail: Align by pairs and Fine align (ICP) are the Register group's members (section 16). Align by pairs: key `R`, glyph `CROSSHAIR`. Fine align: no key of its own, `Shift R` cycles Register members; glyph `MAGNET` (section 5). The Tools menu lists "Align by pairs (R)" and "Fine align (ICP) (Shift R)".
 - With fewer than two clouds both buttons are disabled: `MUTED` icon and the tooltips "Align by pairs needs two clouds" and "Fine align needs two clouds".
 - Align by pairs: the right panel stays the Inspector, so the moving cloud's History updates live. Options bar: tool icon, name, hint. Hints: "Click a target point, then the same feature on the moving cloud", while a match is awaited "Click the match for pair 3 · Esc cancels", while a row is selected "Click the new point for pair {n} on either cloud". Moves the cloud by the pair solve; its history step is `Pairs`, RMS the pair RMSE.
 - Fine align (ICP): the Register panel replaces the Inspector. Options bar: tool icon, name, step bar, hint. Refines from the cloud's current transform; its history step is `ICP`, RMS the refined point-to-plane RMSE.
@@ -693,3 +723,31 @@ Registration brings a moving cloud onto a target cloud in two tools: Align by pa
 - Checkbox "Apply on top of the current matrix" (hover "As CloudCompare's Apply transformation: the new matrix is this one times the current one."). Buttons: "Invert" and "Copy" on the left; "Cancel" and, primary and rightmost, "Apply" on the right. Esc closes.
 - Refusals in `WARNING` under the grid: "A matrix is 16 numbers, four per row.", "Not a number: {token}", "The last row must be 0 0 0 1.", "The matrix must be a rotation with one uniform scale (no shear, no mirror).". Apply says "Applied the matrix to {name}. Ctrl Z undoes it." and adds a `Matrix` step.
 - Text format: four lines, row-major, four numbers with 12 decimals separated by one space, each line ending in a newline (CloudCompare compatible).
+
+## 16. Tools and panels
+
+Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/round-06/toolbars.md). Icons: [tool-icons.md](tool-icons.md).
+
+### Grouped tool rail
+
+- One 32 × 32 button per group, radius 6, icon 20, shown member's icon. Tool groups: Navigate, Select (Lasso select, Plane), Clip (Clip box), Transform (Move, Rotate), Measure (Distance, Inspect point), Register (Align by pairs, Fine align). One divider, then command groups: Filters, Classify, Export (Analyse joins when its first command ships). A group with one member is a plain button.
+- A filled corner triangle (legs 4, 3 px in from the bottom-right corner, `INK_2`; `MUTED` when disabled, `ACCENT_TEXT` when selected) marks a group with two or more members. Selected (`SELECTED` fill, `ACCENT_TEXT`) when the active tool belongs to the group; command groups never show selected.
+- Click runs the shown member. Press and hold 300 ms, right-click, or click the corner zone opens the flyout; a held press that opens it does not also run the member. A disabled shown member still opens the flyout.
+- Tooltip: "Name  Key", the disabled reason on line 2 when there is one, and for groups "Hold or right-click for N more" in `MUTED`.
+- Flyout: popover to the right of the button, 4 px gap, radius 8, `SURFACE`, 6 px padding, at least 220 wide. One menu row per member: a 6 px `ACCENT` dot for the shown member, icon 16, label, key cap. Clicking a row runs it, makes it the shown member and closes the flyout; Esc or an outside click closes it.
+- Keys: a tool's own key selects it and makes it shown. Shift plus the key of any tool of a group runs the next member after the shown one, wrapping, skipping disabled ones: Shift L (Select), Shift T (Transform), Shift M (Measure and Inspect), Shift R (Register; right after Align by pairs it lands on Fine align). Command groups have no cycling keys.
+- Below 560 px of height the rail scrolls with no visible scrollbar.
+
+### Dock
+
+- One right column, 320 wide by default, 280 to 480, built on `egui_dock` 0.18. Panels (Scene, Classes, Measures, Inspector, History, Charts, plus the contextual Pairs and Fine align) are tabs: split into leaves, drag between leaves, tear off into floating windows and back, collapse a leaf to its tab bar, close and reopen from the Window menu. Floating windows stay within the area below the menu and options bars.
+- Tab bar 28 high, panel name only in the label style (`INK_2`, active `INK` on `SURFACE`, 2 px `ACCENT` underline); the tab context menu offers Float and Close. Colours come from `theme::dock_style`.
+- Default layout, top to bottom: Scene 30 %, Classes and Measures 25 %, Inspector and History 45 %. Charts opens floating when first shown.
+- Contextual panels: Pairs exists only while Align by pairs is the tool, Fine align only while Fine align is; they cannot be closed. Other panels stay open whatever the tool.
+- Icon strip: the double-caret button at the tab bar's right end shrinks the column to a 40 px strip with one 32 × 32 icon per panel; a click opens the panel as a 300 wide popover left of the strip (up to 70 % of the window high), one at a time. Floating windows are unaffected.
+- Window menu: one check row per closable panel, Collapse panels to icons, Reset layout (default dock, expanded, every group's shown member reset, saved; not undoable).
+
+### Layout file
+
+- `%LOCALAPPDATA%\Cirrus\layout.json`, per user, written when the layout changes (on pointer release and after layout commands), read at start. Holds the dock state, strip collapsed, dock width and each group's shown member by stable id.
+- Contextual panels are not saved. A missing file gives the default layout; an unknown version, parse error or unknown id resets only the part that failed, with "Layout reset: {reason}" in the status line. A write failure shows "Layout not saved: {error}". An unreadable file is kept, not overwritten.

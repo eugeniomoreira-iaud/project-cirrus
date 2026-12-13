@@ -8,6 +8,7 @@ pub mod export;
 pub mod gpu_memory;
 pub mod handles;
 pub mod health;
+pub mod icons;
 pub mod input;
 pub mod layout;
 pub mod measurements;

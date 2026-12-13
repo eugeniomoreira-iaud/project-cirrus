@@ -70,9 +70,9 @@ File: [02-dock-and-grouped-tools.md](02-dock-and-grouped-tools.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Spike: egui_dock in a side panel | done | |
-| 2 | The dock | done | |
-| 3 | Floating and contextual panels, Window menu, icon strip | done | |
-| 4 | Grouped rail, Shift cycling and icon swaps | done | |
-| 5 | Layout file | done | |
-| 6 | Icon font, design system and guide | todo | |
+| 1 | Spike: egui_dock in a side panel | done | d91e9f7 |
+| 2 | The dock | done | 1934eac |
+| 3 | Floating and contextual panels, Window menu, icon strip | done | 38175f7 |
+| 4 | Grouped rail, Shift cycling and icon swaps | done | d37f250 |
+| 5 | Layout file | done | 27ad727, 2a9149a |
+| 6 | Icon font, design system and guide | done | |

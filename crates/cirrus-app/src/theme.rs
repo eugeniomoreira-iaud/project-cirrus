@@ -464,6 +464,19 @@ fn font_definitions() -> egui::FontDefinitions {
         vec!["roboto-slab".to_owned()],
     );
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    // Custom tool glyphs (U+F000..F005), a fallback right after phosphor.
+    fonts.font_data.insert(
+        "cirrus-icons".to_owned(),
+        std::sync::Arc::new(FontData::from_static(include_bytes!(
+            "../assets/fonts/cirrus-icons.ttf"
+        ))),
+    );
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    let after_phosphor = proportional
+        .iter()
+        .position(|n| n == "phosphor")
+        .map_or(proportional.len(), |i| i + 1);
+    proportional.insert(after_phosphor, "cirrus-icons".to_owned());
     let semibold: Vec<String> = std::iter::once("inter-semibold".to_owned())
         .chain(fonts.families[&FontFamily::Proportional].iter().cloned())
         .collect();
@@ -667,6 +680,56 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn icon_font_has_the_custom_glyphs() {
+        use crate::icons;
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let font = egui::FontId::proportional(20.0);
+        ctx.fonts_mut(|fonts| {
+            for glyph in [
+                icons::SECTION,
+                icons::NORMALS,
+                icons::HEIGHT_ABOVE_GROUND,
+                icons::CLOUD_DISTANCE,
+                icons::M3C2,
+                icons::LEVEL,
+                icons::HAND,
+            ] {
+                assert!(fonts.has_glyphs(&font, glyph), "missing icon {glyph:?}");
+            }
+        });
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_icon_font_glyphs() {
+        use crate::icons;
+        let glyphs = [
+            icons::SECTION,
+            icons::NORMALS,
+            icons::HEIGHT_ABOVE_GROUND,
+            icons::CLOUD_DISTANCE,
+            icons::M3C2,
+            icons::LEVEL,
+        ];
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(300.0, 80.0))
+            .build_ui(|ui| {
+                install(ui.ctx());
+                for size in [20.0_f32, 16.0] {
+                    ui.horizontal(|ui| {
+                        for glyph in glyphs {
+                            ui.label(egui::RichText::new(glyph).size(size).color(INK_2));
+                        }
+                    });
+                }
+            });
+        harness.run();
+        harness.snapshot("icon_font_glyphs");
     }
 
     #[test]

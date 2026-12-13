@@ -134,16 +134,17 @@ Column values:
 | D-114 | 05 | Registration (design-system section 15) | The residual legend sits at the viewport's bottom left above the scale bar: the ramp, "−18 mm … +18 mm" and "grey: no match" (spec 8.10). | The legend sits at the bottom left with no scale bar under it, because the app has no scale bar (D-059). | missing feature | defer | |
 | D-115 | 06 | Registration (design-system section 15) | Board 07 shows the point pairs as a panel section with the Pairs step, in the Register panel. | Align by pairs shows the pairs in a floating dialog at the viewport's top left, with a Residual column, an enable checkbox per pair, re-pick and remove buttons, and Clear all; the Inspector stays in place so History updates live. | behaviour | revise design | a909e7e |
 | D-116 | 06 | Registration (design-system section 15) | One Register tool (`R`, `INTERSECT`) with a five-step bar: Clouds, Pairs, Region, Refine, Review. | Two tools: Align by pairs (`R`, `CROSSHAIR`, no step bar) and Fine align (ICP) (`Shift R`, `INTERSECT`, four steps: Clouds, Region, Refine, Review) that refines from the cloud's current transform with optional anchors. | behaviour | revise design | a909e7e, 32743eb |
-| D-117 | 06 | Inspector (design-system section 15) | No board shows a transform history or a matrix editor. | The Inspector has a collapsed History section (rows, Copy, Revert to here, Apply inverse, Matrix…, Export CSV…) and a non-modal "Cloud matrix" dialog. | missing feature | revise design | 17a1afd |
+| D-117 | 06 | Inspector (design-system section 15) | No board shows a transform history or a matrix editor. | The History panel (a dock tab beside the Inspector; rows, Copy, Revert to here, Apply inverse, Matrix…, Export CSV…) and a non-modal "Cloud matrix" dialog. | missing feature | revise design | 17a1afd |
 | D-118 | 06 | Transform tool (design-system section 9) | A Space toggle (World, Cloud) in the options bar. | No Space toggle; the handles follow the scene X, Y and Z axes only. | missing feature | defer | |
 | D-119 | 06 | Transform tool (design-system section 9) | A Snap checkbox "Snap 0.01 m". | Snap is Ctrl held while dragging, in steps of 0.1 and 5°; no checkbox. 0.01 m is sub-pixel at site zoom and would look like no snap, and Shift stays free for selection. | behaviour | revise design | |
 | D-120 | 06 | Cloud selection (design-system sections 6 and 9) | No board shows a selection highlight in the viewport or an Inspector for several clouds. | Selected visible clouds get a dashed `SKY` box; with several clouds selected the Inspector shows a summary only. | missing feature | revise design | |
-| D-121 | 06 | 10 Toolbars, grouped rail | One button per group with triangle, flyout and Shift cycling. | One button per tool, no groups. | missing feature | fix app | |
-| D-122 | 06 | 10 Toolbars, dock | Panels dock, float, collapse and close; right column only. | Fixed left and right side panels. | missing feature | fix app | |
-| D-123 | 06 | 10 Toolbars, icon strip | Dock collapses to a 40 px icon strip with popovers. | No icon strip. | missing feature | fix app | |
-| D-124 | 06 | 10 Toolbars, layout file | Layout and shown tools remembered per user; Reset layout. | Not built. | missing feature | fix app | |
-| D-125 | 06 | 04 Icons, button states (DS §4) | A disabled button keeps its name and key in the tooltip and adds the reason. | The rail's tooltip shows only the reason. | behaviour | fix app | |
-| D-126 | 06 | 01 Workspace, view bar | View bar has Fit selected. | View bar starts at Fit all. | missing feature | fix app | |
+| D-121 | 06 | 10 Toolbars, grouped rail | One button per group with triangle, flyout and Shift cycling. | One button per tool, no groups. | missing feature | fix app | d37f250 |
+| D-122 | 06 | 10 Toolbars, dock | Panels dock, float, collapse and close; right column only. | Fixed left and right side panels. | missing feature | fix app | 38175f7 |
+| D-123 | 06 | 10 Toolbars, icon strip | Dock collapses to a 40 px icon strip with popovers. | No icon strip. | missing feature | fix app | 38175f7 |
+| D-124 | 06 | 10 Toolbars, layout file | Layout and shown tools remembered per user; Reset layout. | Not built. | missing feature | fix app | 27ad727 |
+| D-125 | 06 | 04 Icons, button states (DS §4) | A disabled button keeps its name and key in the tooltip and adds the reason. | The rail's tooltip shows only the reason. | behaviour | fix app | d37f250 |
+| D-126 | 06 | 01 Workspace, view bar | View bar has Fit selected. | View bar starts at Fit all. | missing feature | fix app | d37f250 |
+| D-127 | 06 | 10 Toolbars, dock | A Results panel (`LIST_CHECKS`) is a dock tab and a Window menu row. | No Results panel; the Window menu lists Scene, Classes, Measures, Inspector, History and Charts. | missing feature | defer | |
 
 ## Plan 03 rulings
 
@@ -210,6 +211,12 @@ Ruling: D-103 — revise design — measure labels are light text on a dark plat
 Ruling: D-115 — revise design — pairs sit in a floating dialog so the Inspector's History stays visible while picking; board 07 to be edited. Controller, 2026-12-13; owner review pending.
 Ruling: D-116 — revise design — pair picking and ICP are two tools with their own keys and sessions; board 07 to be edited. Controller, 2026-12-13; owner review pending.
 Ruling: D-117 — revise design — the History section and matrix dialog are on no board; boards to gain them. Controller, 2026-12-13; owner review pending.
+
+## Round 06 plan 02 rulings
+
+Ruling: D-121 to D-126 — fix app — grouped rail, dock, floating panels, icon strip, layout file, tooltips with name and key, and Fit selected on the view bar are built. Plan 02.
+Ruling: D-127 — defer — the Results list belongs to a later round; its panel is added with it. Plan 02, owner review pending.
+Ruling: board check — the image-level comparison of `dock_default`, `rail_groups`, `rail_flyout_measure` and `dock_icon_strip` with boards 00 and 10 was not made (boards unreachable to the implementer); the rows above record the differences found against the spec. Parked for the owner.
 
 ## Board updates (plan 05)
 
