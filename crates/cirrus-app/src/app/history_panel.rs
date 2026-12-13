@@ -311,10 +311,13 @@ impl CirrusApp {
                 if edited {
                     dialog.error = None;
                 }
-                // A whole matrix pasted into one cell fills the grid.
-                let pasted = dialog.cells.iter().find_map(|cell| {
-                    let whole = cell.trim().contains(|c: char| c.is_whitespace() || c == ',' || c == ';');
-                    whole.then(|| parse_matrix(cell).ok()).flatten()
+                // A whole matrix pasted into a cell fills the grid, whatever
+                // the cell held before.
+                let pasted = ui.input(|input| {
+                    input.events.iter().find_map(|event| match event {
+                        egui::Event::Paste(text) => parse_matrix(text).ok(),
+                        _ => None,
+                    })
                 });
                 if let Some(matrix) = pasted {
                     dialog.cells = cells(matrix);
@@ -502,9 +505,13 @@ mod tests {
         };
         assert_eq!(cell(&harness, 0), "1");
         assert!(harness.state().scene.steps(2).is_empty());
-        harness.state_mut().matrix.as_mut().unwrap().cells[0] =
-            "1 0 0 10\n0 1 0 20\n0 0 1 30\n0 0 0 1\n".into();
+        harness.get_all_by_value("1").next().unwrap().click();
         harness.run();
+        harness.event(egui::Event::Paste(
+            "1 0 0 10\n0 1 0 20\n0 0 1 30\n0 0 0 1\n".into(),
+        ));
+        harness.run();
+        assert_eq!(cell(&harness, 0), "1");
         assert_eq!(cell(&harness, 3), "10");
         harness.get_by_label("Apply").click();
         harness.run();
