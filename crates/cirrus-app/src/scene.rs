@@ -190,6 +190,28 @@ pub fn clip_edges(cloud: &CloudState) -> Vec<[DVec3; 2]> {
         .collect()
 }
 
+/// The 12 world edges of the cloud's bounding box under its transform.
+pub fn selection_edges(cloud: &CloudState) -> Vec<[DVec3; 2]> {
+    let bounds = &cloud.metadata.bounding_box;
+    let offset = DVec3::from_array(cloud.metadata.offset);
+    let corner = |index: usize| {
+        let pick = |axis: usize| {
+            if index & (1 << axis) == 0 {
+                bounds.min[axis]
+            } else {
+                bounds.max[axis]
+            }
+        };
+        let global = DVec3::new(pick(0), pick(1), pick(2));
+        cloud.view.transform.local_to_world(global - offset, offset)
+    };
+    (0..8)
+        .flat_map(|index| (0..3).map(move |axis| (index, index | 1 << axis)))
+        .filter(|(start, end)| start != end)
+        .map(|(start, end)| [corner(start), corner(end)])
+        .collect()
+}
+
 /// Projects a world segment to physical viewport pixels (origin top-left)
 /// with camera-relative f64 math, clipped to the near plane and viewport.
 pub fn project_segment(
@@ -1528,6 +1550,26 @@ pub(crate) mod tests {
         assert_eq!(scene.selected().unwrap().view.point_size, 20.0);
         assert!(scene.set_point_size(key(9), 3.0).is_err());
         assert!(scene.set_visible(key(9), false).is_err());
+    }
+
+    #[test]
+    fn selection_edges_follow_the_transform() {
+        let mut scene = two_cloud_scene();
+        let edges = super::selection_edges(&scene.clouds[0]);
+        assert_eq!(edges.len(), 12);
+        let coords = |edges: &[[DVec3; 2]]| {
+            edges
+                .iter()
+                .flatten()
+                .flat_map(|p| p.to_array())
+                .collect::<Vec<_>>()
+        };
+        assert!(coords(&edges).iter().all(|c| c.abs() == 1.0));
+        let mut transform = scene.clouds[0].view.transform;
+        transform.translation = DVec3::new(1.0, 0.0, 0.0);
+        scene.set_transform(key(1), transform).unwrap();
+        let edges = super::selection_edges(&scene.clouds[0]);
+        assert!(edges.iter().flatten().all(|p| p.x == 0.0 || p.x == 2.0));
     }
 
     #[test]

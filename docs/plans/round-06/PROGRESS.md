@@ -14,7 +14,7 @@ File: [01-handles-and-select.md](01-handles-and-select.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Cloud selection set, Scene rows and the Inspector summary | done | |
-| 2 | Click-select in the viewport and the selection box | todo | |
+| 2 | Click-select in the viewport and the selection box | done | |
 | 3 | Group transform commands with Move and Rotate steps | todo | |
 | 4 | Handle geometry and drag math | todo | |
 | 5 | Handles in the Transform tool | todo | |

@@ -1069,8 +1069,27 @@ impl CirrusApp {
                         self.register_pick(hit);
                     }
                 }
+                RenderEvent::Pick { request, hit }
+                    if matches!(self.tool, Tool::Navigate | Tool::Transform) =>
+                {
+                    if self.inspector.is_current(request) {
+                        self.click_select(hit, self.edit_tool.pick_modifiers);
+                    }
+                }
                 RenderEvent::Pick { request, hit } => self.inspector.accept(request, hit),
             }
+        }
+    }
+
+    /// A viewport click: a hit selects its cloud (Shift or Ctrl toggles it);
+    /// empty space clears the selection unless Shift or Ctrl is held.
+    fn click_select(&mut self, hit: Option<PickHit>, modifiers: egui::Modifiers) {
+        let additive = modifiers.shift || modifiers.command;
+        match hit {
+            Some(hit) if additive => self.scene.toggle_selected(hit.point.cloud),
+            Some(hit) => self.scene.select_only(hit.point.cloud),
+            None if !additive => self.scene.clear_cloud_selection(),
+            None => {}
         }
     }
 
@@ -2054,7 +2073,7 @@ impl CirrusApp {
     pub(crate) fn tool_hint(&self) -> String {
         match self.tool {
             Tool::Navigate => {
-                "Left or right drag orbits · middle drag pans · wheel zooms".to_owned()
+                "Click selects (Shift adds) · drag orbits · middle pans · wheel zooms".to_owned()
             }
             Tool::Lasso => {
                 let verb = match self.edit_tool.select_mode {
@@ -2383,6 +2402,16 @@ impl eframe::App for CirrusApp {
             label: String::new(),
             selected: false,
         }));
+        let selection_edges = if matches!(self.tool, Tool::Navigate | Tool::Transform) {
+            self.scene
+                .selected_states()
+                .into_iter()
+                .filter(|cloud| cloud.view.visible)
+                .flat_map(crate::scene::selection_edges)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let plane_picks = if self.tool == Tool::Plane {
             self.edit_tool.picks.clone()
         } else {
@@ -2434,6 +2463,7 @@ impl eframe::App for CirrusApp {
             self.performance.moving_cap(),
             (self.tool == Tool::Lasso || register_lasso).then_some(&mut self.edit_tool.lasso),
             &slab,
+            &selection_edges,
             &plane_picks,
             &pair_marks,
         );
@@ -2466,13 +2496,16 @@ impl eframe::App for CirrusApp {
             face.apply(&mut self.scene);
         }
         if let (true, true, Some(pixel), Some(engine)) = (
-            matches!(self.tool, Tool::Inspect | Tool::Measure | Tool::Plane) || register_picks,
+            matches!(
+                self.tool,
+                Tool::Inspect | Tool::Measure | Tool::Plane | Tool::Navigate | Tool::Transform
+            ) || register_picks,
             viewport_frame.clicked && cube_face.is_none(),
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),
         ) {
             self.inspector.request(engine, pixel);
-            self.edit_tool.pick_modifiers = ctx.input(|input| input.modifiers);
+            self.edit_tool.pick_modifiers = click_modifiers(ctx);
         }
         if let Some(response) = &viewport_frame.response {
             // egui reports a secondary click only without a drag, so right-drag orbit never opens it.
@@ -2852,6 +2885,41 @@ mod tests {
     }
 
     #[test]
+    fn click_select_follows_picks() {
+        use cirrus_render::{CloudKey, PickHit, PointRef};
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let hit = |id| {
+            Some(PickHit {
+                point: PointRef {
+                    cloud: CloudKey { id, generation: 0 },
+                    node_name: "r0".to_owned(),
+                    record_index: 0,
+                    local_position: glam::DVec3::ZERO,
+                },
+                rgb: None,
+                intensity: None,
+                normal: None,
+                extras: Vec::new(),
+            })
+        };
+        let key = |id| CloudKey { id, generation: 0 };
+        let shift = egui::Modifiers::SHIFT;
+        let ctrl = egui::Modifiers::COMMAND;
+        app.click_select(hit(2), egui::Modifiers::NONE);
+        assert_eq!(app.scene.selected_clouds, [key(2)]);
+        app.click_select(hit(1), shift);
+        assert_eq!(app.scene.selected_clouds, [key(2), key(1)]);
+        app.click_select(hit(1), ctrl);
+        assert_eq!(app.scene.selected_clouds, [key(2)]);
+        app.click_select(None, shift);
+        assert_eq!(app.scene.selected_clouds, [key(2)]);
+        app.click_select(None, egui::Modifiers::NONE);
+        assert!(app.scene.selected_clouds.is_empty());
+    }
+
+    #[test]
     fn tool_hints_are_short_and_unprefixed() {
         use super::SelectMode;
         use crate::commands::Command;
@@ -2883,6 +2951,11 @@ mod tests {
                 }
             }
         }
+        app.set_tool(Tool::Navigate);
+        assert_eq!(
+            app.tool_hint(),
+            "Click selects (Shift adds) · drag orbits · middle pans · wheel zooms"
+        );
         // Register's hint follows the session's step.
         app.scene = crate::scene::tests::two_cloud_scene();
         app.register =

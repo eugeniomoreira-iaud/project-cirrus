@@ -232,6 +232,7 @@ pub fn show(
     moving_draw_cap: u64,
     mut lasso: Option<&mut Vec<[f64; 2]>>,
     slab: &[[DVec3; 2]],
+    selection_edges: &[[DVec3; 2]],
     plane_picks: &[DVec3],
     pair_marks: &[PickMark],
 ) -> ViewportFrame {
@@ -381,9 +382,21 @@ pub fn show(
             if let Some((pivot, edges)) = overlay {
                 paint_overlay(ui.painter_at(rect), camera, viewport, pivot, &edges);
             }
-            paint_measurements(ui.painter_at(rect), camera, viewport, marks);
             let painter = ui.painter_at(rect);
             let to_screen = screen_mapper(rect, viewport);
+            let box_stroke =
+                egui::Stroke::new(crate::theme::SELECTION_BOX_WIDTH, crate::theme::SKY);
+            for [start, end] in selection_edges {
+                if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
+                    painter.extend(egui::Shape::dashed_line(
+                        &[to_screen(start), to_screen(end)],
+                        box_stroke,
+                        crate::theme::GUIDE_DASH,
+                        crate::theme::GUIDE_GAP,
+                    ));
+                }
+            }
+            paint_measurements(ui.painter_at(rect), camera, viewport, marks);
             let stroke = egui::Stroke::new(1.5_f32, crate::theme::PENDING);
             for [start, end] in slab {
                 if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {

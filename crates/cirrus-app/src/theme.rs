@@ -192,6 +192,8 @@ pub const PICK_TEXT: f32 = 11.0;
 pub const GUIDE_WIDTH: f32 = 1.5;
 pub const GUIDE_DASH: f32 = 6.0;
 pub const GUIDE_GAP: f32 = 4.0;
+/// Width of the dashed box around each selected cloud.
+pub const SELECTION_BOX_WIDTH: f32 = 1.0;
 /// Transparent fill for buttons and rows that show no background at rest.
 pub const NO_FILL: Color32 = Color32::TRANSPARENT;
 /// View bar padding around its buttons.
