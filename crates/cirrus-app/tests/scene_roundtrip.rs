@@ -85,7 +85,7 @@ fn new_scene() -> Scene {
         clouds: Vec::new(),
         camera: Camera::fit(Aabb::new([0.0; 3], [1.0; 3]), 1.0),
         limits: RenderLimits::default(),
-        selected_cloud: None,
+        selected_clouds: Vec::new(),
         history: Default::default(),
         preview: None,
         revision: 0,
@@ -141,7 +141,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     scene.set_clip(b, Some(clip)).unwrap();
     scene.set_visible(b, false).unwrap();
     scene.set_point_size(b, 7.5).unwrap();
-    scene.selected_cloud = Some(a);
+    scene.select_only(a);
     scene
         .set_color_mode(ColorMode::Uniform([0.2, 0.4, 0.6]))
         .unwrap();

@@ -141,7 +141,7 @@ impl CirrusApp {
         }
         if dismiss {
             if let (Some(key), Some(error)) = (
-                self.scene.selected_cloud,
+                self.scene.selected().map(|cloud| cloud.key),
                 self.selected_cloud_error().cloned(),
             ) {
                 self.dismissed_cloud_errors.insert(key, error);

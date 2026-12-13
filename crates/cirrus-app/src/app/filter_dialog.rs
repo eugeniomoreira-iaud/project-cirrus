@@ -101,7 +101,7 @@ impl CirrusApp {
                                 .spec
                                 .as_ref()
                                 .map(|_| ())
-                                .ok_or("Select a cloud first"),
+                                .ok_or("Select one cloud first"),
                             primary_hint: Some("Shift adds, Alt subtracts"),
                         },
                     ) {

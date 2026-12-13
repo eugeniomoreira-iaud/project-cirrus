@@ -81,10 +81,8 @@ impl CirrusApp {
         }) else {
             return;
         };
-        let key = register_tool::cloud(&self.scene, id).map(|c| c.key);
-        if key.is_some() && self.scene.selected_cloud != key {
-            self.scene.commit_preview();
-            self.scene.selected_cloud = key;
+        if let Some(key) = register_tool::cloud(&self.scene, id).map(|c| c.key) {
+            self.scene.select_only(key);
         }
     }
 
@@ -1215,7 +1213,7 @@ mod tests {
         harness.get_by_label("Info");
         // The moving cloud is selected, so the Inspector shows its History.
         let moving = harness.state().scene.clouds[1].key;
-        assert_eq!(harness.state().scene.selected_cloud, Some(moving));
+        assert_eq!(harness.state().scene.selected_clouds, [moving]);
 
         fine(&mut harness);
         assert_eq!(harness.state().tool, Tool::Register);
@@ -1223,7 +1221,7 @@ mod tests {
         assert!(harness.query_by_label("Info").is_none());
         assert!(harness.query_by_label("POINT PAIRS").is_none());
         let target = harness.state().scene.clouds[0].key;
-        assert_eq!(harness.state().scene.selected_cloud, Some(target));
+        assert_eq!(harness.state().scene.selected_clouds, [target]);
 
         press(&mut harness, Key::Escape);
         assert_eq!(harness.state().tool, Tool::Navigate);
@@ -1347,7 +1345,7 @@ mod tests {
         let mut record = registration_record(true);
         record.target = RecordCloud::of(&scene.clouds[2]);
         scene.add_registration(record);
-        scene.selected_cloud = Some(scene.clouds[1].key);
+        scene.selected_clouds = vec![scene.clouds[1].key];
         let mut harness = harness(scene);
         fine(&mut harness);
         harness.get_by_label(
@@ -1383,7 +1381,7 @@ mod tests {
         let session = app.register.as_ref().unwrap();
         assert_eq!((session.moving, session.target), (3, 2));
         assert_eq!(app.scene.reference, Some(2));
-        assert_eq!(app.scene.selected_cloud, Some(app.scene.clouds[1].key));
+        assert_eq!(app.scene.selected_clouds, [app.scene.clouds[1].key]);
     }
 
     #[test]
@@ -1400,7 +1398,7 @@ mod tests {
     fn del_and_enter_leave_the_region_alone() {
         let mut scene = two_cloud_scene();
         let key = scene.clouds[0].key;
-        scene.selected_cloud = Some(key);
+        scene.selected_clouds = vec![key];
         let corner = [DVec3::ZERO, DVec3::X, DVec3::Y];
         let plane = plane_in_cloud(&scene.clouds[0], corner, 0.01).unwrap();
         scene

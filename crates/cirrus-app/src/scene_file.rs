@@ -730,7 +730,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
             cpu_bytes: file.limits.cpu_bytes,
             gpu_bytes: file.limits.gpu_bytes,
         },
-        selected_cloud: None,
+        selected_clouds: Vec::new(),
         history: Default::default(),
         preview: None,
         revision: 0,
@@ -813,7 +813,9 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     });
     scene.last_cloud_id = scene.last_cloud_id.max(saved.id);
     scene.register_classes(&cloud.metadata);
-    scene.selected_cloud.get_or_insert(cloud.key);
+    if scene.selected_clouds.is_empty() {
+        scene.selected_clouds.push(cloud.key);
+    }
     scene.clouds.push(cloud);
     if changed {
         scene.mark_dirty();

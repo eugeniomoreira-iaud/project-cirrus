@@ -395,7 +395,7 @@ impl CirrusApp {
                 clouds: Vec::new(),
                 camera: Camera::fit(cirrus_core_bounds(), 16.0 / 9.0),
                 limits,
-                selected_cloud: None,
+                selected_clouds: Vec::new(),
                 history: Default::default(),
                 preview: None,
                 revision: 0,
@@ -978,12 +978,7 @@ impl CirrusApp {
     }
 
     fn rebuild_selected_cloud(&mut self) {
-        let Some(cloud) = self
-            .scene
-            .clouds
-            .iter()
-            .find(|cloud| Some(cloud.key) == self.scene.selected_cloud)
-        else {
+        let Some(cloud) = self.scene.selected() else {
             return;
         };
         let source = match rebuild_source(&cloud.metadata.sources) {
@@ -1082,8 +1077,8 @@ impl CirrusApp {
     /// Adds a plane point; the third selects the plane, a fourth click
     /// starts a new plane.
     fn plane_pick(&mut self, hit: Option<PickHit>) {
-        if self.scene.selected_cloud.is_none() {
-            self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+        if self.scene.selected().is_none() {
+            self.edit_tool.message = Some("Select one cloud to edit.".to_owned());
             return;
         }
         let Some(hit) = hit else {
@@ -1115,8 +1110,8 @@ impl CirrusApp {
 
     /// Adds `op` to the selection on the selected cloud and restarts its job.
     fn select(&mut self, op: cirrus_core::edits::SelectOp, replace: bool) {
-        let Some(key) = self.scene.selected_cloud else {
-            self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+        let Some(key) = self.scene.selected().map(|cloud| cloud.key) else {
+            self.edit_tool.message = Some("Select one cloud to edit.".to_owned());
             return;
         };
         match self.scene.select(key, op, replace) {
@@ -1273,7 +1268,7 @@ impl CirrusApp {
     fn apply_lasso(&mut self, modifiers: egui::Modifiers) {
         let polygon = std::mem::take(&mut self.edit_tool.lasso);
         let Some(cloud) = self.scene.selected() else {
-            self.edit_tool.message = Some("Select a cloud to edit.".to_owned());
+            self.edit_tool.message = Some("Select one cloud to edit.".to_owned());
             return;
         };
         if polygon.len() < 3 {
@@ -1408,7 +1403,7 @@ impl CirrusApp {
     /// Why `command` cannot run now; the reason shows on a greyed item.
     pub(crate) fn command_state(&self, command: Command) -> Result<(), &'static str> {
         const BUSY: &str = "Wait for the scene save or open to finish";
-        const NO_CLOUD: &str = "Select a cloud first";
+        const NO_CLOUD: &str = "Select one cloud first";
         let cloud = self.scene.selected();
         match command {
             Command::OpenCloud
@@ -1453,13 +1448,13 @@ impl CirrusApp {
             Command::ResetTransform
             | Command::SelectAll
             | Command::InvertSelection
-            | Command::FitSelected
             | Command::ColorBy(_)
             | Command::Filter(_)
                 if cloud.is_none() =>
             {
                 Err(NO_CLOUD)
             }
+            Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
                 Err("No clip box to reset")
             }
@@ -1504,7 +1499,7 @@ impl CirrusApp {
         if self.command_state(command).is_err() {
             return;
         }
-        let key = self.scene.selected_cloud;
+        let key = self.scene.selected().map(|cloud| cloud.key);
         let mut edit = Ok(());
         match command {
             Command::OpenCloud => self.start_picker(ctx, DialogKind::File),
@@ -2040,7 +2035,7 @@ impl CirrusApp {
 
     /// The selected cloud's render error unless the user dismissed it.
     fn selected_cloud_error(&self) -> Option<&String> {
-        let key = self.scene.selected_cloud?;
+        let key = self.scene.selected()?.key;
         self.cloud_errors
             .get(&key)
             .filter(|error| self.dismissed_cloud_errors.get(&key) != Some(*error))
@@ -2606,6 +2601,27 @@ impl eframe::App for CirrusApp {
     }
 }
 
+/// The modifiers of this frame's last primary-button release, else the
+/// current ones; kittest resets modifiers within the frame of a click.
+pub(super) fn click_modifiers(ctx: &egui::Context) -> egui::Modifiers {
+    ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(input.modifiers)
+    })
+}
+
 fn limits_json(limits: RenderLimits) -> serde_json::Value {
     serde_json::json!({
         "point_budget": limits.point_budget,
@@ -2783,7 +2799,7 @@ mod tests {
         let app = harness.state_mut();
         app.scene = crate::scene::tests::two_cloud_scene();
         let key = app.scene.clouds[1].key;
-        app.scene.selected_cloud = Some(key);
+        app.scene.selected_clouds = vec![key];
         let mut transform = app.scene.clouds[1].view.transform;
         transform.scale = 2.0;
         app.scene.set_transform(key, transform).unwrap();
@@ -3174,6 +3190,25 @@ mod tests {
             app.run_command(&ctx, command);
         }
         assert_eq!(app.scene.history.undo_len(), before);
+    }
+
+    #[test]
+    fn several_clouds_disable_single_cloud_commands() {
+        use crate::commands::Command;
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.scene = crate::scene::tests::two_cloud_scene();
+        app.scene.selected_clouds = app.scene.clouds.iter().map(|c| c.key).collect();
+        for command in [
+            Command::ResetTransform,
+            Command::ColorBy(ColorMode::Elevation),
+            Command::Filter(0),
+            Command::SelectAll,
+            Command::InvertSelection,
+        ] {
+            assert_eq!(app.command_state(command), Err("Select one cloud first"));
+        }
+        assert_eq!(app.command_state(Command::FitSelected), Ok(()));
     }
 
     #[test]

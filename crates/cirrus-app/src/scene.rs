@@ -26,7 +26,8 @@ pub struct Scene {
     pub clouds: Vec<CloudState>,
     pub camera: Camera,
     pub limits: RenderLimits,
-    pub selected_cloud: Option<CloudKey>,
+    /// Selected clouds in click order, no duplicates.
+    pub selected_clouds: Vec<CloudKey>,
     pub history: UndoStack,
     /// Uncommitted numeric-edit preview: the state before it and its latest value.
     pub preview: Option<EditCommand>,
@@ -256,11 +257,67 @@ fn valid_clip(clip: ClipBox) -> Result<ClipBox, String> {
     }
 }
 
+/// The union of the visible clouds' transformed bounds.
+fn visible_union<'a>(clouds: impl Iterator<Item = &'a CloudState>) -> Option<Aabb> {
+    clouds
+        .filter(|cloud| cloud.view.visible)
+        .map(transformed_bounds)
+        .reduce(|a, b| {
+            Aabb::new(
+                DVec3::from_array(a.min)
+                    .min(DVec3::from_array(b.min))
+                    .to_array(),
+                DVec3::from_array(a.max)
+                    .max(DVec3::from_array(b.max))
+                    .to_array(),
+            )
+        })
+}
+
 impl Scene {
+    /// The selected cloud when exactly one is selected.
     pub fn selected(&self) -> Option<&CloudState> {
+        match self.selected_clouds[..] {
+            [key] => self.clouds.iter().find(|cloud| cloud.key == key),
+            _ => None,
+        }
+    }
+
+    pub fn is_selected(&self, key: CloudKey) -> bool {
+        self.selected_clouds.contains(&key)
+    }
+
+    /// The selected clouds in scene order.
+    pub fn selected_states(&self) -> Vec<&CloudState> {
         self.clouds
             .iter()
-            .find(|cloud| Some(cloud.key) == self.selected_cloud)
+            .filter(|cloud| self.is_selected(cloud.key))
+            .collect()
+    }
+
+    /// Selects only `key`.
+    pub fn select_only(&mut self, key: CloudKey) {
+        if self.selected_clouds != [key] {
+            self.commit_preview();
+            self.selected_clouds = vec![key];
+        }
+    }
+
+    /// Adds `key` to the selection or removes it.
+    pub fn toggle_selected(&mut self, key: CloudKey) {
+        self.commit_preview();
+        if let Some(index) = self.selected_clouds.iter().position(|k| *k == key) {
+            self.selected_clouds.remove(index);
+        } else {
+            self.selected_clouds.push(key);
+        }
+    }
+
+    pub fn clear_cloud_selection(&mut self) {
+        if !self.selected_clouds.is_empty() {
+            self.commit_preview();
+            self.selected_clouds.clear();
+        }
     }
 
     fn cloud_mut(&mut self, key: CloudKey) -> Result<&mut CloudState, String> {
@@ -305,7 +362,7 @@ impl Scene {
             .ok_or("This scene has no persistent cloud ID left.")?;
         self.last_cloud_id = cloud.persistent_cloud_id;
         self.register_classes(&cloud.metadata);
-        self.selected_cloud = Some(cloud.key);
+        self.select_only(cloud.key);
         self.clouds.push(cloud);
         self.mark_dirty();
         Ok(())
@@ -343,8 +400,12 @@ impl Scene {
         {
             self.preview = None;
         }
-        if self.selected_cloud == Some(key) {
-            self.selected_cloud = self.clouds.first().map(|cloud| cloud.key);
+        if self.is_selected(key) {
+            self.selected_clouds.retain(|selected| *selected != key);
+            if self.selected_clouds.is_empty() {
+                self.selected_clouds
+                    .extend(self.clouds.first().map(|cloud| cloud.key));
+            }
         }
         if self.clouds.len() != count {
             self.mark_dirty();
@@ -888,7 +949,7 @@ impl Scene {
                 ));
             }
         }
-        let key = self.selected_cloud.ok_or("Select a cloud first.")?;
+        let key = self.selected().ok_or("Select one cloud first.")?.key;
         let cloud = self.cloud_mut(key)?;
         let available = color_availability(&cloud.metadata.attributes);
         if !color_supported(
@@ -922,32 +983,14 @@ impl Scene {
     }
 
     pub fn fit_all(&mut self, viewport: [u32; 2]) {
-        let bounds = self
-            .clouds
-            .iter()
-            .filter(|cloud| cloud.view.visible)
-            .map(transformed_bounds)
-            .reduce(|a, b| {
-                Aabb::new(
-                    DVec3::from_array(a.min)
-                        .min(DVec3::from_array(b.min))
-                        .to_array(),
-                    DVec3::from_array(a.max)
-                        .max(DVec3::from_array(b.max))
-                        .to_array(),
-                )
-            });
-        if let Some(bounds) = bounds {
+        if let Some(bounds) = visible_union(self.clouds.iter()) {
             self.fit(bounds, viewport);
         }
     }
 
+    /// Fits the union of the selected visible clouds.
     pub fn fit_selected(&mut self, viewport: [u32; 2]) {
-        if let Some(bounds) = self
-            .selected()
-            .filter(|cloud| cloud.view.visible)
-            .map(transformed_bounds)
-        {
+        if let Some(bounds) = visible_union(self.selected_states().into_iter()) {
             self.fit(bounds, viewport);
         }
     }
@@ -1326,7 +1369,7 @@ pub(crate) mod tests {
             ],
             camera: Camera::fit(cirrus_core::Aabb::new([-1.0; 3], [1.0; 3]), 1.0),
             limits: RenderLimits::default(),
-            selected_cloud: None,
+            selected_clouds: Vec::new(),
             history: UndoStack::default(),
             preview: None,
             revision: 0,
@@ -1463,7 +1506,7 @@ pub(crate) mod tests {
         let intensity = Attribute::new("intensity", AttributeType::Uint16, 1);
         let mut scene = two_cloud_scene();
         scene.clouds[0] = cloud(1, -1.0, 1.0, vec![intensity]);
-        scene.selected_cloud = Some(key(1));
+        scene.select_only(key(1));
 
         assert!(scene.set_color_mode(ColorMode::Rgb).is_err());
         assert_eq!(scene.selected().unwrap().view.color, ColorMode::Elevation);
@@ -1512,7 +1555,7 @@ pub(crate) mod tests {
     #[test]
     fn fitting_uses_transformed_visible_bounds() {
         let mut scene = two_cloud_scene();
-        scene.selected_cloud = Some(key(2));
+        scene.select_only(key(2));
         scene.fit_selected([800, 600]);
         assert_near(scene.camera.target, [2.0; 3]);
 
@@ -1529,10 +1572,54 @@ pub(crate) mod tests {
         scene.fit_all([800, 600]);
         assert_near(scene.camera.target, [0.0; 3]);
 
-        scene.selected_cloud = None;
+        scene.clear_cloud_selection();
         let before = scene.camera.clone();
         scene.fit_selected([800, 600]);
         assert_eq!(scene.camera.target, before.target);
+    }
+
+    #[test]
+    fn cloud_selection_selects_toggles_and_clears() {
+        let mut scene = two_cloud_scene();
+        let names = |scene: &Scene| {
+            scene
+                .selected_states()
+                .iter()
+                .map(|cloud| cloud.name.clone())
+                .collect::<Vec<_>>()
+        };
+        scene.select_only(key(1));
+        assert_eq!(scene.selected().unwrap().key, key(1));
+        scene.toggle_selected(key(2));
+        assert!(scene.selected().is_none());
+        assert!(scene.is_selected(key(1)) && scene.is_selected(key(2)));
+        assert_eq!(names(&scene), ["cloud 1", "cloud 2"]);
+        scene.toggle_selected(key(1));
+        assert_eq!(scene.selected().unwrap().key, key(2));
+        scene.clear_cloud_selection();
+        assert!(scene.selected_clouds.is_empty());
+
+        scene.select_only(key(2));
+        scene.remove_cloud(key(2));
+        assert_eq!(scene.selected().unwrap().key, key(1));
+        scene.add_cloud(cloud(3, 5.0, 6.0, Vec::new())).unwrap();
+        assert_eq!(scene.selected_clouds, [key(3)]);
+        scene.toggle_selected(key(1));
+        scene.remove_cloud(key(1));
+        assert_eq!(scene.selected_clouds, [key(3)]);
+    }
+
+    #[test]
+    fn fit_selected_fits_every_selected_cloud() {
+        let mut scene = two_cloud_scene();
+        scene.select_only(key(1));
+        scene.toggle_selected(key(2));
+        scene.fit_selected([800, 600]);
+        assert_near(scene.camera.target, [1.0; 3]);
+
+        scene.set_visible(key(2), false).unwrap();
+        scene.fit_selected([800, 600]);
+        assert_near(scene.camera.target, [0.0; 3]);
     }
 
     #[test]

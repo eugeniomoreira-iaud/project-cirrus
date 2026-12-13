@@ -39,6 +39,7 @@ const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
 
 enum RowAction {
     Select,
+    Toggle,
     Fit,
     Close,
     Rebuild,
@@ -443,7 +444,7 @@ impl CirrusApp {
                 ui.separator();
                 let clip = self.scene.selected().map(|cloud| cloud.view.clip);
                 let reason = match clip {
-                    None => "Select a cloud first",
+                    None => "Select one cloud first",
                     Some(None) => "Turn on the clip box in the Inspector",
                     Some(Some(_)) => "",
                 };
@@ -572,7 +573,7 @@ impl CirrusApp {
         let reference = self.scene.reference_id();
         for cloud in &self.scene.clouds {
             let key = cloud.key;
-            let selected = self.scene.selected_cloud == Some(key);
+            let selected = self.scene.is_selected(key);
             let visible = cloud.view.visible;
             let fill = if selected {
                 theme::SELECTED
@@ -636,7 +637,7 @@ impl CirrusApp {
                                     let row = ui
                                         .add(egui::Label::new(name).truncate().sense(egui::Sense::click()))
                                         .on_hover_text(format!(
-                                            "{}\n{} points\n{}\nDouble-click to fit (shown clouds), right-click for more",
+                                            "{}\n{} points\n{}\nShift or Ctrl click adds or removes · double-click fits · right-click for more",
                                             cloud.name,
                                             cloud.metadata.points,
                                             cloud.output_path.display()
@@ -644,7 +645,12 @@ impl CirrusApp {
                                     if row.double_clicked() && visible {
                                         action = Some((key, RowAction::Fit));
                                     } else if row.clicked() {
-                                        action = Some((key, RowAction::Select));
+                                        let modifiers = super::click_modifiers(ui.ctx());
+                                        let toggle = modifiers.shift || modifiers.command;
+                                        action = Some((
+                                            key,
+                                            if toggle { RowAction::Toggle } else { RowAction::Select },
+                                        ));
                                     }
                                     row.context_menu(|ui| {
                                         if ui
@@ -799,13 +805,10 @@ impl CirrusApp {
         let Some((key, action)) = action else {
             return;
         };
-        if matches!(action, RowAction::Close) {
-            self.open_manager.close_cloud(key);
-            return;
-        }
-        if self.scene.selected_cloud != Some(key) {
-            self.scene.commit_preview();
-            self.scene.selected_cloud = Some(key);
+        match action {
+            RowAction::Close => return self.open_manager.close_cloud(key),
+            RowAction::Toggle => return self.scene.toggle_selected(key),
+            _ => self.scene.select_only(key),
         }
         match action {
             RowAction::Fit => {
@@ -818,7 +821,7 @@ impl CirrusApp {
                     self.scene.set_reference(id);
                 }
             }
-            RowAction::Select | RowAction::Close => {}
+            RowAction::Select | RowAction::Toggle | RowAction::Close => {}
         }
     }
 
@@ -915,7 +918,29 @@ impl CirrusApp {
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
         let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
         let Some(cloud) = self.scene.selected() else {
-            ui.label("Open a cloud to view its properties");
+            let selected = self.scene.selected_states();
+            if self.scene.clouds.is_empty() {
+                ui.label("Open a cloud to view its properties");
+            } else if selected.is_empty() {
+                ui.label("Select a cloud to view its properties");
+            } else {
+                ui.label(
+                    egui::RichText::new(format!("{} clouds selected", selected.len()))
+                        .size(theme::NAME_TEXT)
+                        .family(egui::FontFamily::Name(theme::SEMIBOLD.into()))
+                        .color(theme::INK),
+                );
+                for cloud in selected {
+                    ui.label(egui::RichText::new(&cloud.name).color(theme::INK_2));
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "Move or rotate them together with the Transform tool (T). Select one cloud to edit its values.",
+                    )
+                    .small()
+                    .color(theme::INK_3),
+                );
+            }
             return;
         };
         let key = cloud.key;
@@ -1656,7 +1681,7 @@ fn display_controls(
         ),
     };
     if !selected {
-        ui.small("Select a cloud first");
+        ui.small("Select one cloud first");
     }
     let uniform = match *color {
         ColorMode::Uniform(color) => color,
@@ -1730,7 +1755,7 @@ fn display_controls(
                 .step_by(0.25)
                 .text("Point size"),
         )
-        .on_disabled_hover_text("Select a cloud first")
+        .on_disabled_hover_text("Select one cloud first")
     });
     ui.checkbox(adaptive, "Adaptive size")
         .on_hover_text("Size follows point spacing and zoom; the slider sets the minimum.");
@@ -1784,7 +1809,7 @@ mod tests {
             display_controls(ui, None, &mut edl, &mut adaptive);
         });
         harness.run();
-        harness.get_by_label("Select a cloud first");
+        harness.get_by_label("Select one cloud first");
         assert!(harness.get_by_label("RGB").accesskit_node().is_disabled());
         assert!(harness
             .get_by_role_and_label(egui::accesskit::Role::Slider, "Point size")
@@ -1832,13 +1857,48 @@ mod tests {
     }
 
     #[test]
+    fn shift_and_ctrl_click_rows_select_several_clouds() {
+        use egui::Modifiers;
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let keys: Vec<_> = app.scene.clouds.iter().map(|cloud| cloud.key).collect();
+        harness.run();
+        // The scene row comes before any Inspector label with the same name.
+        let click = |harness: &mut egui_kittest::Harness<'_, crate::app::CirrusApp>,
+                     name: &str,
+                     modifiers: Modifiers| {
+            harness
+                .get_all_by_label(name)
+                .next()
+                .unwrap()
+                .click_modifiers(modifiers);
+            harness.run();
+        };
+        click(&mut harness, "cloud 1", Modifiers::NONE);
+        assert_eq!(harness.state().scene.selected_clouds, [keys[0]]);
+        click(&mut harness, "cloud 2", Modifiers::SHIFT);
+        assert_eq!(harness.state().scene.selected_clouds, keys);
+        harness.get_by_label("2 clouds selected");
+        click(&mut harness, "cloud 1", Modifiers::COMMAND);
+        assert_eq!(harness.state().scene.selected_clouds, [keys[1]]);
+        assert_eq!(harness.get_all_by_label("cloud 2").count(), 2);
+        click(&mut harness, "cloud 1", Modifiers::NONE);
+        assert_eq!(harness.state().scene.selected_clouds, [keys[0]]);
+        harness.state_mut().scene.clear_cloud_selection();
+        harness.run();
+        harness.get_by_label("Select a cloud to view its properties");
+    }
+
+    #[test]
     fn inspector_shows_scale_and_ppm() {
         let mut harness = super::super::tests::app_harness();
         let app = harness.state_mut();
         app.startup_error = None;
         app.scene = crate::scene::tests::two_cloud_scene();
         let key = app.scene.clouds[0].key;
-        app.scene.selected_cloud = Some(key);
+        app.scene.selected_clouds = vec![key];
         let mut transform = app.scene.clouds[0].view.transform;
         transform.scale = 1.0127;
         app.scene.set_transform(key, transform).unwrap();
@@ -1854,7 +1914,7 @@ mod tests {
         app.startup_error = None;
         app.scene = crate::scene::tests::two_cloud_scene();
         let key = app.scene.clouds[0].key;
-        app.scene.selected_cloud = Some(key);
+        app.scene.selected_clouds = vec![key];
         harness.key_press(egui::Key::T);
         harness.run();
         harness.get_by_value("1.0000000").click();

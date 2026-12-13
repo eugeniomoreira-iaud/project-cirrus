@@ -392,7 +392,7 @@ mod tests {
         let app = harness.state_mut();
         app.startup_error = None;
         app.scene = two_cloud_scene();
-        app.scene.selected_cloud = Some(app.scene.clouds[1].key);
+        app.scene.selected_clouds = vec![app.scene.clouds[1].key];
         harness.run();
         harness
     }

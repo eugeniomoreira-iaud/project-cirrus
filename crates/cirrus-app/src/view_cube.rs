@@ -282,7 +282,7 @@ mod tests {
                 clouds: Vec::new(),
                 camera: camera(1.0, 0.3),
                 limits: RenderLimits::default(),
-                selected_cloud: None,
+                selected_clouds: Vec::new(),
                 history: Default::default(),
                 preview: None,
                 revision: 0,

@@ -610,7 +610,7 @@ mod tests {
         let (mut harness, _trees) = export_harness();
         let app = harness.state_mut();
         let key = app.scene.clouds[1].key;
-        app.scene.selected_cloud = Some(key);
+        app.scene.selected_clouds = vec![key];
         app.scene.add_registration(registration_record(true));
         harness.run();
         let record = harness.state().scene.registrations[0].clone();
