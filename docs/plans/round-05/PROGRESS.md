@@ -268,7 +268,7 @@ File: [06-register-split.md](06-register-split.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Transform steps and the matrix text format | done | |
-| 2 | History in the scene, undo and the scene file | todo | |
+| 2 | History in the scene, undo and the scene file | done | |
 | 3 | History section, matrix dialog and CSV export | todo | |
 | 4 | Two tools and the floating pairs dialog | todo | |
 | 5 | Fine align from the current transform | todo | |

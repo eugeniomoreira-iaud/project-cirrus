@@ -98,6 +98,7 @@ fn new_scene() -> Scene {
         selection: None,
         registrations: Vec::new(),
         reference: None,
+        transform_steps: Vec::new(),
     }
 }
 

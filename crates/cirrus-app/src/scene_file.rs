@@ -17,6 +17,7 @@ use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::measurements::{Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
 use crate::scene::{color_availability, color_supported, CloudState, Scene, SourceIdentity};
+use crate::transform_steps::TransformStep;
 
 /// The scene format version this build writes; it also reads version 1,
 /// which has no class table, version 2, which has no edit layers, and
@@ -43,6 +44,9 @@ pub struct SceneFileV1 {
     /// ID of the reference cloud; absent before it was stored.
     #[serde(default)]
     pub reference: Option<u64>,
+    /// Every cloud's transform history; absent in older files.
+    #[serde(default)]
+    pub transform_steps: Vec<TransformStep>,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -275,23 +279,7 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
                 ));
             }
         }
-        let transform = &cloud.transform;
-        finite(&at("transform.translation"), &transform.translation)?;
-        finite(&at("transform.pivot"), &transform.pivot)?;
-        let length = DQuat::from_array(transform.rotation_xyzw).length();
-        if !length.is_finite() || (length - 1.0).abs() > 1e-6 {
-            return Err(format!(
-                "{}: must be a unit quaternion, not length {length}",
-                at("transform.rotation_xyzw")
-            ));
-        }
-        if !(transform.scale.is_finite() && transform.scale > 0.0) {
-            return Err(format!(
-                "{}: must be a positive finite number, not {}",
-                at("transform.scale"),
-                transform.scale
-            ));
-        }
+        check_transform(&at("transform"), &cloud.transform)?;
         if let Some(clip) = &cloud.clip {
             finite(&at("clip.min"), &clip.min)?;
             finite(&at("clip.max"), &clip.max)?;
@@ -321,6 +309,18 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
             ));
         }
     }
+    for (index, step) in file.transform_steps.iter().enumerate() {
+        if !ids.contains(&step.cloud) {
+            return Err(format!(
+                "transform_steps[{index}].cloud: no cloud with ID {}",
+                step.cloud
+            ));
+        }
+        check_transform(
+            &format!("transform_steps[{index}].transform"),
+            &step.transform,
+        )?;
+    }
     for (index, measurement) in file.measurements.iter().enumerate() {
         for (end, endpoint) in [
             ("first", &measurement.first),
@@ -343,6 +343,24 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
             }
             finite(&at("local_position"), &endpoint.local_position)?;
         }
+    }
+    Ok(())
+}
+
+fn check_transform(at: &str, transform: &TransformDto) -> Result<(), String> {
+    finite(&format!("{at}.translation"), &transform.translation)?;
+    finite(&format!("{at}.pivot"), &transform.pivot)?;
+    let length = DQuat::from_array(transform.rotation_xyzw).length();
+    if !length.is_finite() || (length - 1.0).abs() > 1e-6 {
+        return Err(format!(
+            "{at}.rotation_xyzw: must be a unit quaternion, not length {length}"
+        ));
+    }
+    if !(transform.scale.is_finite() && transform.scale > 0.0) {
+        return Err(format!(
+            "{at}.scale: must be a positive finite number, not {}",
+            transform.scale
+        ));
     }
     Ok(())
 }
@@ -602,6 +620,12 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
         .filter(|record| clouds.iter().any(|cloud| cloud.id == record.moving.id))
         .cloned()
         .collect();
+    let transform_steps = scene
+        .transform_steps
+        .iter()
+        .filter(|step| clouds.iter().any(|cloud| cloud.id == step.cloud))
+        .cloned()
+        .collect();
     let reference = scene
         .reference
         .filter(|id| clouds.iter().any(|cloud| cloud.id == *id));
@@ -662,6 +686,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             .collect(),
         registrations,
         reference,
+        transform_steps,
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -741,6 +766,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         selection: None,
         registrations: file.registrations.clone(),
         reference: file.reference,
+        transform_steps: file.transform_steps.clone(),
     }
 }
 
@@ -839,6 +865,7 @@ mod tests {
             layers: Vec::new(),
             registrations: Vec::new(),
             reference: None,
+            transform_steps: Vec::new(),
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -1064,6 +1091,55 @@ mod tests {
         scene.remove_cloud(key(2));
         assert_eq!(snapshot(&scene, &[], edl).reference, None);
         assert_eq!(snapshot(&scene, &[cloud(2)], edl).reference, Some(2));
+    }
+
+    #[test]
+    fn transform_steps_round_trip_and_older_scenes_open_empty() {
+        use crate::transform_steps::StepSource;
+
+        let key = |id| cirrus_render::CloudKey { id, generation: 0 };
+        let edl = EdlSettings::default();
+        let mut scene = two_cloud_scene();
+        for cloud in &mut scene.clouds {
+            cloud.original_input = PathBuf::from("C:/data/scan.las");
+            cloud.output_path = PathBuf::from("C:/data/scan.octree");
+        }
+        for id in [1, 2] {
+            let mut moved = scene.clouds[id as usize - 1].view.transform;
+            moved.translation.x = 1.0;
+            scene.set_transform(key(id), moved).unwrap();
+        }
+        let file = snapshot(&scene, &[], edl);
+        assert_eq!(file.transform_steps.len(), 4);
+        let json = serde_json::to_value(&file).unwrap();
+        let back: SceneFileV1 = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back, file);
+        assert_eq!(validate(&back), Ok(()));
+
+        let mut old = json;
+        old.as_object_mut().unwrap().remove("transform_steps");
+        let old: SceneFileV1 = serde_json::from_value(old).unwrap();
+        assert!(old.transform_steps.is_empty());
+
+        scene.remove_cloud(key(2));
+        let file = snapshot(&scene, &[], edl);
+        assert!(file.transform_steps.iter().all(|step| step.cloud == 1));
+        assert_eq!(file.transform_steps.len(), 2);
+
+        let mut bad = file.clone();
+        bad.transform_steps[0].cloud = 9;
+        assert_eq!(
+            validate(&bad),
+            Err("transform_steps[0].cloud: no cloud with ID 9".to_owned())
+        );
+        let mut bad = file;
+        bad.transform_steps[0].transform.scale = 0.0;
+        assert_eq!(bad.transform_steps[0].source, StepSource::Initial);
+        let error = validate(&bad).unwrap_err();
+        assert!(
+            error.contains("transform_steps[0].transform.scale"),
+            "{error}"
+        );
     }
 
     #[test]

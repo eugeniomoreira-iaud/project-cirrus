@@ -295,6 +295,7 @@ mod tests {
                 selection: None,
                 registrations: Vec::new(),
                 reference: None,
+                transform_steps: Vec::new(),
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

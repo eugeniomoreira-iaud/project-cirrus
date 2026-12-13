@@ -394,6 +394,7 @@ impl CirrusApp {
                 selection: None,
                 registrations: Vec::new(),
                 reference: None,
+                transform_steps: Vec::new(),
             },
             startup_error,
             engine,

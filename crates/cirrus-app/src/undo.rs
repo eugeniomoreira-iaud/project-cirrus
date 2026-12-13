@@ -1,11 +1,22 @@
 use cirrus_render::{ClipBox, CloudKey, Transform};
 
+use crate::transform_steps::TransformStep;
+
+/// History steps a transform command appended (`added`) and removed
+/// (`dropped`) at the end of its cloud's steps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepChange {
+    pub added: Vec<TransformStep>,
+    pub dropped: Vec<TransformStep>,
+}
+
 #[derive(Clone, Debug)]
 pub enum EditCommand {
     Transform {
         key: CloudKey,
         before: Transform,
         after: Transform,
+        steps: StepChange,
     },
     Clip {
         key: CloudKey,
@@ -108,7 +119,12 @@ mod tests {
         let before = Transform::identity(glam::DVec3::ZERO);
         let mut after = before;
         after.translation = glam::DVec3::X;
-        history.push(EditCommand::Transform { key, before, after });
+        history.push(EditCommand::Transform {
+            key,
+            before,
+            after,
+            steps: Default::default(),
+        });
         assert!(history.undo().is_some());
         history.push(EditCommand::Clip {
             key,

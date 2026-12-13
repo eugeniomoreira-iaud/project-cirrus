@@ -1,6 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cirrus_core::edits::{
     plane_from_points, ClassIndex, LayerKind, LayerSpec, PlaneGeometry, SelectOp,
@@ -17,7 +18,9 @@ use crate::edits::{EditStack, LayerState};
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::registration::RegistrationRecord;
-use crate::undo::{EditCommand, UndoStack};
+use crate::scene_file::TransformDto;
+use crate::transform_steps::{cloud_matrix, StepSource, TransformStep};
+use crate::undo::{EditCommand, StepChange, UndoStack};
 
 pub struct Scene {
     pub clouds: Vec<CloudState>,
@@ -47,6 +50,9 @@ pub struct Scene {
     pub registrations: Vec<RegistrationRecord>,
     /// Persistent ID of the cloud the others register to; see [`Scene::reference_id`].
     pub reference: Option<u64>,
+    /// Every cloud's transform history, each cloud's steps in order; see
+    /// [`Scene::steps`].
+    pub transform_steps: Vec<TransformStep>,
 }
 
 pub struct CloudState {
@@ -408,9 +414,70 @@ impl Scene {
     }
 
     pub fn set_transform(&mut self, key: CloudKey, value: Transform) -> Result<(), String> {
+        self.set_transform_as(key, value, StepSource::Transform, None)
+    }
+
+    /// [`Scene::set_transform`] recording the history step as `source`.
+    pub fn set_transform_as(
+        &mut self,
+        key: CloudKey,
+        value: Transform,
+        source: StepSource,
+        rms: Option<f64>,
+    ) -> Result<(), String> {
         self.preview_transform(key, value)?;
-        self.commit_preview();
+        self.commit_preview_as(source, rms);
         Ok(())
+    }
+
+    /// One cloud's transform history in order.
+    pub fn steps(&self, cloud: u64) -> Vec<&TransformStep> {
+        self.transform_steps
+            .iter()
+            .filter(|step| step.cloud == cloud)
+            .collect()
+    }
+
+    /// Removes the last `count` history steps of `cloud`.
+    fn drop_steps(&mut self, cloud: u64, count: usize) {
+        for _ in 0..count {
+            if let Some(index) = self.transform_steps.iter().rposition(|s| s.cloud == cloud) {
+                self.transform_steps.remove(index);
+            }
+        }
+    }
+
+    /// Moves the cloud back to history step `index` and drops the later
+    /// steps as one undoable command; `false` when `index` is the last step.
+    pub fn revert_transform(&mut self, key: CloudKey, index: usize) -> Result<bool, String> {
+        self.commit_preview();
+        let cloud = self.cloud_mut(key)?;
+        let (id, before) = (cloud.persistent_cloud_id, cloud.view.transform);
+        let steps = self.steps(id);
+        let step = steps
+            .get(index)
+            .ok_or("That history step no longer exists.")?;
+        if index + 1 == steps.len() {
+            return Ok(false);
+        }
+        let after = Transform::from(&step.transform);
+        let dropped: Vec<TransformStep> = steps[index + 1..]
+            .iter()
+            .map(|step| (*step).clone())
+            .collect();
+        self.drop_steps(id, dropped.len());
+        self.cloud_mut(key)?.view.transform = after;
+        self.history.push(EditCommand::Transform {
+            key,
+            before,
+            after,
+            steps: StepChange {
+                added: Vec::new(),
+                dropped,
+            },
+        });
+        self.mark_dirty();
+        Ok(true)
     }
 
     pub fn set_clip(&mut self, key: CloudKey, value: Option<ClipBox>) -> Result<(), String> {
@@ -422,7 +489,7 @@ impl Scene {
     /// Clears translation and rotation and restores the default pivot.
     pub fn reset_transform(&mut self, key: CloudKey) -> Result<(), String> {
         let pivot = default_pivot(&self.cloud_mut(key)?.metadata);
-        self.set_transform(key, Transform::identity(pivot))
+        self.set_transform_as(key, Transform::identity(pivot), StepSource::Reset, None)
     }
 
     pub fn reset_clip(&mut self, key: CloudKey) -> Result<(), String> {
@@ -434,7 +501,12 @@ impl Scene {
     pub fn preview_transform(&mut self, key: CloudKey, value: Transform) -> Result<(), String> {
         let after = valid_transform(value)?;
         let before = std::mem::replace(&mut self.cloud_mut(key)?.view.transform, after);
-        self.stage(EditCommand::Transform { key, before, after });
+        self.stage(EditCommand::Transform {
+            key,
+            before,
+            after,
+            steps: StepChange::default(),
+        });
         Ok(())
     }
 
@@ -453,7 +525,12 @@ impl Scene {
                 EditCommand::Transform {
                     key: next, after, ..
                 },
-            ) if key == next => Some(EditCommand::Transform { key, before, after }),
+            ) if key == next => Some(EditCommand::Transform {
+                key,
+                before,
+                after,
+                steps: StepChange::default(),
+            }),
             (
                 Some(EditCommand::Clip { key, before, .. }),
                 EditCommand::Clip {
@@ -470,7 +547,13 @@ impl Scene {
 
     /// Records the pending preview as one command if it changed anything.
     pub fn commit_preview(&mut self) {
-        let Some(command) = self.preview.take() else {
+        self.commit_preview_as(StepSource::Transform, None);
+    }
+
+    /// [`Scene::commit_preview`] recording a transform history step as
+    /// `source` when the cloud matrix changed (a pivot move does not).
+    pub fn commit_preview_as(&mut self, source: StepSource, rms: Option<f64>) {
+        let Some(mut command) = self.preview.take() else {
             return;
         };
         let changed = match &command {
@@ -478,10 +561,41 @@ impl Scene {
             EditCommand::Clip { before, after, .. } => before != after,
             EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => true,
         };
-        if changed {
-            self.history.push(command);
-            self.mark_dirty();
+        if !changed {
+            return;
         }
+        if let EditCommand::Transform {
+            key,
+            before,
+            after,
+            steps,
+        } = &mut command
+        {
+            let cloud = self.clouds.iter().find(|cloud| cloud.key == *key);
+            if let Some((id, offset)) =
+                cloud.map(|cloud| (cloud.persistent_cloud_id, cloud.metadata.offset))
+            {
+                if !cloud_matrix(before, offset).abs_diff_eq(cloud_matrix(after, offset), 1e-9) {
+                    let created = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64);
+                    let step = |transform: &Transform, source, rms| TransformStep {
+                        cloud: id,
+                        transform: TransformDto::from(transform),
+                        source,
+                        created,
+                        rms,
+                    };
+                    if self.steps(id).is_empty() {
+                        steps.added.push(step(before, StepSource::Initial, None));
+                    }
+                    steps.added.push(step(after, source, rms));
+                    self.transform_steps.extend(steps.added.iter().cloned());
+                }
+            }
+        }
+        self.history.push(command);
+        self.mark_dirty();
     }
 
     /// Restores the state from before the pending preview.
@@ -527,6 +641,22 @@ impl Scene {
             self.pending_reloads
                 .push((key, self.edits.node_names(layer_id)));
             return;
+        }
+        if let EditCommand::Transform { key, steps, .. } = command {
+            if let Some(id) = self
+                .clouds
+                .iter()
+                .find(|cloud| cloud.key == *key)
+                .map(|cloud| cloud.persistent_cloud_id)
+            {
+                let (remove, append) = if undo {
+                    (&steps.added, &steps.dropped)
+                } else {
+                    (&steps.dropped, &steps.added)
+                };
+                self.drop_steps(id, remove.len());
+                self.transform_steps.extend(append.iter().cloned());
+            }
         }
         let Ok(cloud) = self.cloud_mut(command.key()) else {
             return;
@@ -1131,8 +1261,12 @@ pub(crate) mod tests {
     use cirrus_core::format::metadata::{
         Attribute, AttributeType, BoundingBox, HierarchyInfo, Metadata, SourceFingerprint,
     };
-    use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
+    use cirrus_render::{
+        Camera, ClipBox, CloudKey, CloudView, ColorMode, EdlSettings, RenderLimits, Transform,
+    };
     use glam::{DQuat, DVec3};
+
+    use crate::transform_steps::{cloud_matrix, StepSource};
 
     use super::{
         clip_edges, color_supported, default_clip, move_pivot, pivot_world, ppm_text,
@@ -1205,6 +1339,7 @@ pub(crate) mod tests {
             selection: None,
             registrations: Vec::new(),
             reference: None,
+            transform_steps: Vec::new(),
         }
     }
 
@@ -1721,6 +1856,144 @@ pub(crate) mod tests {
         scene.commit_preview();
         assert!(scene.redo(), "cancelled preview keeps redo");
         assert_eq!(scene.clouds[0].view.transform, moved);
+    }
+
+    fn sources(scene: &Scene, cloud: u64) -> Vec<StepSource> {
+        scene.steps(cloud).iter().map(|step| step.source).collect()
+    }
+
+    fn translated(scene: &Scene, index: usize, x: f64) -> Transform {
+        let mut transform = scene.clouds[index].view.transform;
+        transform.translation = DVec3::new(x, 0.0, 0.0);
+        transform
+    }
+
+    #[test]
+    fn history_follows_undo_and_revert() {
+        let mut scene = two_cloud_scene();
+        let identity = scene.clouds[1].view.transform;
+        let t1 = translated(&scene, 1, 1.0);
+        let t2 = translated(&scene, 1, 2.0);
+        scene.set_transform(key(2), t1).unwrap();
+        assert_eq!(
+            sources(&scene, 2),
+            [StepSource::Initial, StepSource::Transform]
+        );
+        assert_eq!(Transform::from(&scene.steps(2)[0].transform), identity);
+        scene
+            .set_transform_as(key(2), t2, StepSource::Pairs, Some(0.004))
+            .unwrap();
+        assert_eq!(scene.steps(2).len(), 3);
+        assert_eq!(scene.steps(2)[2].rms, Some(0.004));
+        assert!(scene.steps(1).is_empty());
+
+        assert_eq!(scene.revert_transform(key(2), 1), Ok(true));
+        assert_eq!(scene.clouds[1].view.transform, t1);
+        assert_eq!(scene.steps(2).len(), 2);
+        assert_eq!(scene.revert_transform(key(2), 1), Ok(false));
+
+        assert!(scene.undo());
+        assert_eq!(scene.clouds[1].view.transform, t2);
+        assert_eq!(
+            sources(&scene, 2),
+            [
+                StepSource::Initial,
+                StepSource::Transform,
+                StepSource::Pairs
+            ]
+        );
+        assert!(scene.redo());
+        assert_eq!(scene.steps(2).len(), 2);
+        assert!(scene.undo() && scene.undo());
+        assert_eq!(
+            sources(&scene, 2),
+            [StepSource::Initial, StepSource::Transform]
+        );
+        assert!(scene.undo());
+        assert!(scene.steps(2).is_empty());
+        assert_eq!(scene.clouds[1].view.transform, identity);
+    }
+
+    #[test]
+    fn pivot_moves_and_unchanged_commits_add_no_step() {
+        let mut scene = two_cloud_scene();
+        scene
+            .set_transform(key(2), translated(&scene, 1, 1.0))
+            .unwrap();
+        let count = scene.steps(2).len();
+        let current = scene.clouds[1].view.transform;
+        scene
+            .set_transform(key(2), move_pivot(current, DVec3::new(4.0, 5.0, 6.0)))
+            .unwrap();
+        assert_eq!(scene.steps(2).len(), count);
+        let current = scene.clouds[1].view.transform;
+        scene.set_transform(key(2), current).unwrap();
+        assert_eq!(scene.steps(2).len(), count);
+    }
+
+    #[test]
+    fn reset_records_a_reset_step() {
+        let mut scene = two_cloud_scene();
+        scene
+            .set_transform(key(2), translated(&scene, 1, 1.0))
+            .unwrap();
+        scene.reset_transform(key(2)).unwrap();
+        assert_eq!(scene.steps(2).last().unwrap().source, StepSource::Reset);
+    }
+
+    fn assert_history_matches(scene: &Scene) {
+        let cloud = &scene.clouds[1];
+        let Some(last) = scene.steps(2).last().copied() else {
+            return;
+        };
+        let offset = cloud.metadata.offset;
+        let want = cloud_matrix(&cloud.view.transform, offset);
+        let got = cloud_matrix(&Transform::from(&last.transform), offset);
+        assert!(
+            want.abs_diff_eq(got, 1e-9),
+            "history {got} differs from the cloud {want}"
+        );
+    }
+
+    #[test]
+    fn history_matches_the_cloud_through_undo_and_save() {
+        let mut scene = two_cloud_scene();
+        scene
+            .set_transform(key(2), translated(&scene, 1, 1.0))
+            .unwrap();
+        assert_history_matches(&scene);
+        let mut t = translated(&scene, 1, 2.0);
+        t.rotation = rotation_from_degrees(DVec3::new(0.0, 0.0, 30.0));
+        scene
+            .set_transform_as(key(2), t, StepSource::Pairs, Some(0.002))
+            .unwrap();
+        assert_history_matches(&scene);
+        for degrees in [10.0, 20.0, 45.0] {
+            let mut t = scene.clouds[1].view.transform;
+            t.rotation = rotation_from_degrees(DVec3::new(degrees, 0.0, 0.0));
+            scene.preview_transform(key(2), t).unwrap();
+        }
+        scene.commit_preview();
+        assert_history_matches(&scene);
+        assert_eq!(scene.revert_transform(key(2), 1), Ok(true));
+        assert_history_matches(&scene);
+        assert!(scene.undo());
+        assert_history_matches(&scene);
+        assert!(scene.redo());
+        assert_history_matches(&scene);
+        scene.reset_transform(key(2)).unwrap();
+        assert_history_matches(&scene);
+        assert!(scene.undo());
+        assert_history_matches(&scene);
+        assert!(scene.undo());
+        assert_history_matches(&scene);
+
+        let file = crate::scene_file::snapshot(&scene, &[], EdlSettings::default());
+        let json = serde_json::to_string(&file).unwrap();
+        let file: crate::scene_file::SceneFileV1 = serde_json::from_str(&json).unwrap();
+        let opened = crate::scene_file::scene_from_file(&file);
+        assert!(!scene.transform_steps.is_empty());
+        assert_eq!(opened.transform_steps, scene.transform_steps);
     }
 
     fn recorded(path: &str) -> SourceFingerprint {
