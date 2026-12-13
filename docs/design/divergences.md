@@ -132,6 +132,9 @@ Column values:
 | D-112 | 05 | Registration (design-system section 15) | Review puts each label and its Pairs and Refined values on one line, the Show radio and Colour by residual on one line, and Charts… and Export report… on the row with Discard and Apply (spec 7.2.5). | Each label takes its own line with the two values in columns below it, because two values beside a label do not fit 280 px. The Show radio and Colour by residual are on lines of their own and hidden without a current refinement (Colour by residual also while the map cannot show). Charts… and Export report… are on a row above Discard and Apply. | design error | revise design | `d78702b` |
 | D-113 | 05 | Registration (design-system section 15) | `WARNING` marks slow, stale and missing states (section 2). | Review draws the guard's refusal, the "Refine is out of date" note, engine warnings ("! …") and the reasons the pairs do not solve in `WARNING`. | behaviour | revise design | `d78702b` |
 | D-114 | 05 | Registration (design-system section 15) | The residual legend sits at the viewport's bottom left above the scale bar: the ramp, "−18 mm … +18 mm" and "grey: no match" (spec 8.10). | The legend sits at the bottom left with no scale bar under it, because the app has no scale bar (D-059). | missing feature | defer | |
+| D-115 | 06 | Registration (design-system section 15) | Board 07 shows the point pairs as a panel section with the Pairs step, in the Register panel. | Align by pairs shows the pairs in a floating dialog at the viewport's top left, with a Residual column, an enable checkbox per pair, re-pick and remove buttons, and Clear all; the Inspector stays in place so History updates live. | behaviour | revise design | |
+| D-116 | 06 | Registration (design-system section 15) | One Register tool (`R`, `INTERSECT`) with a five-step bar: Clouds, Pairs, Region, Refine, Review. | Two tools: Align by pairs (`R`, `CROSSHAIR`, no step bar) and Fine align (ICP) (`Shift R`, `INTERSECT`, four steps: Clouds, Region, Refine, Review) that refines from the cloud's current transform with optional anchors. | behaviour | revise design | |
+| D-117 | 06 | Inspector (design-system section 15) | No board shows a transform history or a matrix editor. | The Inspector has a collapsed History section (rows, Copy, Revert to here, Apply inverse, Matrix…, Export CSV…) and a non-modal "Cloud matrix" dialog. | missing feature | revise design | |
 
 ## Plan 03 rulings
 
@@ -192,6 +195,12 @@ Ruling: D-100 — revise design — the highlighted measure is SKY on Tools and 
 Ruling: D-101 — revise design — the stale-cache banner is a warning banner; board edited. Controller, 2026-12-11; owner review pending.
 Ruling: D-102 — revise design — the error toast is ERROR on ERROR_FILL; board edited. Controller, 2026-12-11; owner review pending.
 Ruling: D-103 — revise design — measure labels are light text on a dark plate, as the app draws them; board edited. Controller, 2026-12-11; owner review pending.
+
+## Round 05 plan 06 rulings
+
+Ruling: D-115 — revise design — pairs sit in a floating dialog so the Inspector's History stays visible while picking; board 07 to be edited. Controller, 2026-12-13; owner review pending.
+Ruling: D-116 — revise design — pair picking and ICP are two tools with their own keys and sessions; board 07 to be edited. Controller, 2026-12-13; owner review pending.
+Ruling: D-117 — revise design — the History section and matrix dialog are on no board; boards to gain them. Controller, 2026-12-13; owner review pending.
 
 ## Board updates (plan 05)
 

@@ -282,7 +282,7 @@ Window, top to bottom: menu bar (A), options bar (B), main row, status line (G).
 |---|---|
 | A. Menu bar | 36 high. File, Edit, Select, View, Classes, Filters, Tools, Help. Centred scene name with "· N clouds" in `INK_3`; unsaved dot in `ACCENT_TEXT`. Right side: "Search commands" button with the `Ctrl K` key cap. |
 | B. Options bar | 40 high, below the menu bar. Left: active tool icon and name. Then the tool's hint and settings. Empty for Navigate except the orbit and speed settings. Fill is a light neutral, separated by 1 px rules. |
-| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure, Inspect and Register form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
+| C. Tool rail | 48 wide. Tool buttons 32 × 32, 2 px gap, 8 px padding. Groups separated by a divider that falls after Navigate, after Lasso and Plane, and after Transform and Clip box; Measure, Inspect, Align by pairs and Fine align form the last group. Preferences button pinned at the bottom. Order matches the Tools menu. |
 | D. Left panel | 260 wide. Tabs: Scene, Measures (with count badge). "+" add-clouds button on the tab row. Scene (clouds) on top, resizable split (6 px drag handle), Classes below with a "+" New class button. |
 | E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
 | F. Inspector | 280 wide. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box, and Registration on a cloud with a registration record. Transform and Clip box are always editable. Collapsible to an icon strip. |
@@ -337,7 +337,7 @@ Rules:
 | View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E) · Display options · Scene panel (Ctrl 1) · Inspector (Ctrl 2) · Full screen (F11) |
 | Classes | New class… · Rename… · Recolour… · Remove class · Show all · Hide all · Show only selected (Alt click) · Restore all deleted |
 | Filters | Statistical outlier (SOR)… · Radius outlier (ROR)… · Small clusters… · Run adds to selection (Shift Run) · Run subtracts (Alt Run) · About these filters. Note: "result = pending selection". |
-| Tools | Navigate (Esc) · Lasso (L) · Plane (P) · Transform (T) · Clip box (C) · Measure (M) · Inspect (I) · Register (R). Same order as the rail, grouped by separators. |
+| Tools | Navigate (Esc) · Lasso (L) · Plane (P) · Transform (T) · Clip box (C) · Measure (M) · Inspect (I) · Align by pairs (R) · Fine align (ICP) (Shift R). Same order as the rail, grouped by separators. |
 | Help | Command palette (Ctrl K) · Keyboard shortcuts (Ctrl /) · Filters guide · Diagnostics ▸ · Check for updates… · About Cirrus |
 
 Context menus (right-click without drag):
@@ -407,7 +407,8 @@ Per tool (options bar contents, on-canvas behaviour):
 | Clip box | Keep inside / Keep outside, Fit to selection, Reset. | Face handles. Drag a face to move it. Label "+X face · 0.84 m". Clipped points dim instead of vanishing while the tool is open. Min and Max fields in the Inspector. |
 | Measure | Snap to (Nearest point, Plane), "Esc cancels". | Picks and lines in `MEASURE`. Live length follows the cursor (dashed). Labels "#3 · 8.412 m"; the "Δx · Δy · Δz" line shows only under the highlighted measure. Click a row in Measures to select and frame that measure. Delete removes it. |
 | Inspect | | Inspect card: X Y Z, RGB, Intensity, Class, Cloud, then Normal and any other attribute the hit has, a footer "Node r0 record 7" and a note that picks use the loaded detail. Pin button. |
-| Register | Tool icon and name, step bar, step hint (section 15). | Pair markers, Show control, lasso in Region, residual legend in Review. |
+| Align by pairs | Tool icon (`CROSSHAIR`), name, hint (section 15). | Pair markers, Show control, the Point pairs dialog at the top left. |
+| Fine align (ICP) | Tool icon (`INTERSECT`), name, step bar, hint (section 15). | Pair markers (anchors), Show control, lasso in Region, residual legend in Review. |
 
 Measures list (left panel, Measures tab): rows "#1 3.210 m", mono. Footer links "Copy as CSV" and "Delete all".
 
@@ -598,68 +599,97 @@ Notes:
 
 Board: Registration (07).
 
-Registration brings a moving cloud onto a target cloud: pick point pairs, optionally refine with ICP on the shared part, review, apply. These are the rules as built in round 05. Where the app differs from board 07 the divergence log has a row (D-105 onwards); this section describes the app.
+Registration brings a moving cloud onto a target cloud in two tools: Align by pairs (pick point pairs, apply) and Fine align (ICP) (refine the current alignment on the shared part, review, apply). Every committed transform change is a step in the cloud's History. These are the rules as built in round 05. Where the app differs from board 07 the divergence log has a row (D-105 onwards); this section describes the app.
 
-### Tool
+### Tools
 
-- Rail: Register is the last button, in the group with Measure and Inspect. Key `R`, glyph `INTERSECT` (section 5). The Tools menu lists it as "Register (R)".
-- With fewer than two clouds the button is disabled: `MUTED` icon and the tooltip "Register needs two clouds".
-- Options bar: tool icon and name, then the step bar, then the step's hint in `INK_3`. Hints by step: Clouds "Choose the cloud to align and the cloud to align it to"; Pairs "Click a target point, then the same feature on the moving cloud", and while a match is awaited "Click the match for pair 3 · Esc cancels"; Region "Left drag draws a lasso on the target · Shift adds · Alt subtracts"; Refine "Run refines the pair result on the shared part", and while it runs "Refining · Cancel stops it"; Review "Apply moves the cloud as one undo step". With no session the hint reads "Open two clouds first".
-- Esc cancels the pick in progress, otherwise leaves the tool. The session is kept, so `R` returns to it, and the pending selection stays as the region.
-- The session works on a pair: the moving cloud (aligned) and the target (the cloud it is aligned to). The reference cloud is the scene's fixed cloud and never moves.
+- Rail: Align by pairs and Fine align (ICP) are the last two buttons, in the group with Measure and Inspect. Align by pairs: key `R`, glyph `CROSSHAIR`. Fine align: key `Shift R`, glyph `INTERSECT` (section 5). The Tools menu lists "Align by pairs (R)" and "Fine align (ICP) (Shift R)".
+- With fewer than two clouds both buttons are disabled: `MUTED` icon and the tooltips "Align by pairs needs two clouds" and "Fine align needs two clouds".
+- Align by pairs: the right panel stays the Inspector, so the moving cloud's History updates live. Options bar: tool icon, name, hint. Hints: "Click a target point, then the same feature on the moving cloud", while a match is awaited "Click the match for pair 3 · Esc cancels", while a row is selected "Click the new point for pair {n} on either cloud". Moves the cloud by the pair solve; its history step is `Pairs`, RMS the pair RMSE.
+- Fine align (ICP): the Register panel replaces the Inspector. Options bar: tool icon, name, step bar, hint. Refines from the cloud's current transform; its history step is `ICP`, RMS the refined point-to-plane RMSE.
+- Each tool keeps its own session in memory. Switching tools keeps the other's picks or refinement and draws only the active tool's markers, tints and preview. Both draw only the two clouds, with the Show control, tints and `Tab`.
+- Esc cancels the pick in progress, otherwise leaves the tool. The session is kept, so `R` or `Shift R` returns to it, and the pending selection stays as the region.
+- A session works on a pair: the moving cloud (aligned) and the target (the cloud it is aligned to). The reference cloud is the scene's fixed cloud and never moves. Apply in either tool stores a registration record (one per moving cloud, the latest wins).
+
+### Pairs dialog
+
+- Align by pairs only. Anchored at the viewport's top left (`VIEWPORT_INSET`), dialog frame (section 10), not movable: the view cube owns the top right and the Show control the top centre, and the Show control draws above the dialog.
+- Header: label-caps "Point pairs" with the note "3 needed, 4+ better" right-aligned in `INK_3`. Below, the grid of three combos Reference, Align and To, with the same entries and notes as Fine align's Clouds step.
+- Table, mono, columns: enable checkbox, `#`, "Reference x y z", "Moving x y z", "Residual", then two icon buttons. Coordinates are world (scene) coordinates at the clouds' current transforms, three decimals. An unfinished pair reads "pick…" in the missing cell.
+- Residual: `{mm} mm`; in `ERROR` with the hover "Check this pair" when the solve doubts the pair; "off" for a disabled pair; empty for an unfinished one. A disabled pair leaves the solve, the record and later anchors, and its markers draw in `MUTED`.
+- Re-pick (`CROSSHAIR_SIMPLE`, hover "Re-pick: click the new point on either cloud") selects the row, and the next pick on either cloud replaces that pair's point on that cloud. Clicking the number also selects. Remove (`TRASH`, hover "Remove pair (Del)") removes the pair; `Del` or Backspace removes the selected pair.
+- Below the table, the checkboxes "Keep vertical axis (no tilt)" and "Estimate scale", each followed in `INK_3` by what the pairs imply: "tilt 0.04°", "1.0132 (+13,200 ppm)". With three or more pairs "Pair RMSE {mm} mm · pick precision ±{mm} mm", or the reason the pairs do not solve in `WARNING`. The status line repeats each pick's precision: "Picked ±4 mm at this zoom · zoom in to refine".
+- Buttons: "Clear all" and "Preview" (toggle) on the left; "Discard" and, primary and rightmost, "Apply to {moving}" on the right. Apply moves the cloud as one undo step, stores the record and says "Applied to {moving}. Ctrl Z undoes it · Shift R refines it." in the status line. Discard and Apply start a fresh session.
 
 ### Step bar
 
-- Five steps in the options bar: `Clouds · Pairs · Region (optional) · Refine · Review`, with a `·` in `INK_3` between them. Each is a 16 px marker with the step number, or a bare tick once the step is done, then the name at 12.
+- Fine align only. Four steps in the options bar: `Clouds · Region (optional) · Refine · Review`, with a `·` in `INK_3` between them. Each is a 16 px marker with the step number (1 to 4), or a bare tick once the step is done, then the name at 12.
 - Three states. Current: filled `ACCENT` disc, number in `SURFACE`, name in `INK`. Done: a tick in `OK`, name in `INK_2`. Not yet reached: a 1 px `INK_3` ring, number in `INK_3`, name in `INK_2`.
-- A step is done when it has its result: Clouds always, Pairs while the pairs solve, Region once the session went past it (Skip counts), Refine while a current refinement exists. Review is never done.
-- Revisiting: a click goes to any step already reached, and beyond Pairs only while the pairs solve. A step that cannot be entered is disabled, and the whole bar is disabled while a refine runs. Going back keeps later inputs. Changing the pairs, region, options or visible points makes an earlier refinement out of date.
+- A step is done when it has its result: Clouds always, Region once the session went past it (Skip counts), Refine while a current refinement exists. Review is never done.
+- Revisiting: a click goes to any step already reached. The whole bar is disabled while a refine runs. Going back keeps later inputs. Changing the clouds, region, options, anchors, visible points or either cloud's transform makes an earlier refinement out of date.
+- Hints by step: Clouds "Choose the cloud to align and the cloud to align it to"; Region "Left drag draws a lasso on the target · Shift adds · Alt subtracts"; Refine "Run refines the current alignment on the shared part", and while it runs "Refining · Cancel stops it"; Review "Apply moves the cloud as one undo step". With no session the hint reads "Open two clouds first".
 
-### Panel
+### Fine align panel
 
-- While the tool is active the Register panel takes the Inspector's place: 280 wide, scrolling, with one label-caps header per step ("Clouds", "Point pairs", "Region", "Refine", "Result"). A header's note sits right-aligned in `INK_3`.
-- Footer buttons are right-aligned, the step's primary rightmost: "Next: pick pairs", "Next", "Run", "Apply to {moving}". Secondary buttons sit to its left.
-- Clouds: a grid of three combos, Reference, Align and To. An entry reads "{name} (reference)" or "{tick} {name}" for a cloud already aligned. Notes: "{moving} is already registered to {target} ({date}). A new run replaces it on Apply." in `INK_2`, and in `WARNING` "{target} is not aligned yet. {moving} will follow it, not the reference.". The combos are disabled while a refine runs.
-- Pairs: header "Point pairs" with the note "3 needed, 4+ better". One mono row per pair: its number, its error and its error after refine ("1  3.2 mm  2.1 mm"); an unfinished pair reads "2  pick…". The picked points are in the row's hover ("Target x y z · Moving x y z"). A click selects the row (a second click deselects it); `Del` or Backspace removes the selected pair, and is refused with a reason ("Select a pair first", "Refining · Cancel stops it"). A pair the solve doubts shows "Check this pair" in `ERROR`. Below: the checkboxes "Keep vertical axis (no tilt)" and "Estimate scale", each followed by what the pairs imply in `INK_3` ("Pairs imply tilt 0.04°", "Pairs imply scale 1.0132 (+13,200 ppm)"); with three or more pairs "Pair RMSE {mm} mm · pick precision ±{mm} mm", or the reason the pairs do not solve in `WARNING`. Buttons: Preview (toggle) and Next. The status line repeats each pick's precision: "Picked ±4 mm at this zoom · zoom in to refine".
+- While Fine align is active its panel takes the Inspector's place: 280 wide, scrolling, with one label-caps header per step ("Clouds", "Region", "Refine", "Result"). A header's note sits right-aligned in `INK_3`.
+- Footer buttons are right-aligned, the step's primary rightmost: "Next", "Run", "Apply to {moving}". Secondary buttons sit to its left.
+- Clouds: a grid of three combos, Reference, Align and To. An entry reads "{name} (reference)" or "{tick} {name}" for a cloud already aligned. Notes: "{moving} is already registered to {target} ({date}). A new run replaces it on Apply." in `INK_2`, and in `WARNING` "{target} is not aligned yet. {moving} will follow it, not the reference.". The combos are disabled while a refine runs. Button: "Next".
 - Region: header "Region" with the note "optional · whole clouds if empty". A checkbox "Use the pending selection on {name} (2 shapes)", or the line "No pending selection on {name}"; a checkbox "Use the clip box of {name}", disabled with "{name} has no clip box"; the selection count in mono; a refusal in `WARNING`. Buttons: Skip and Next. A left drag draws the lasso on the target (`PENDING` outline, Shift adds, Alt subtracts, as in section 8).
-- Refine: header "Refine". Checkbox "Estimate scale" with "bound ± n %", checkbox "Keep vertical axis", and a collapsed "Advanced" header holding Max start distance (m), Levels, Iterations / level, Sample (points per cloud) and Anchor weight (%). Buttons: Run and Skip refine. While it runs the inputs are disabled and a mono progress line shows "Reading points · 40 %" and then "Level 2 of 3 · iteration 4 · threshold 12 mm · RMSE 5.1 mm · overlap 84 %", with Cancel on its own row below. The job also shows in the Activity popover as "Register {moving} to {target}". A live convergence plot of the rows so far sits under the buttons, 120 high and fixed (no zoom or drag); it stays after a cancel or a failure.
+- Refine: header "Refine". Checkbox "Hold {n} point pairs as anchors", on by default, available when the moving cloud's record is a point-pair alignment to this target; otherwise disabled as "Hold point pairs as anchors" with the hover "No point-pair alignment of {moving} to {target}". Then "Estimate scale" with "bound ± n %", "Keep vertical axis", and a collapsed "Advanced" header holding Max start distance (m), Levels, Iterations / level, Sample (points per cloud) and Anchor weight (%). Buttons: Run and Skip refine. While it runs the inputs are disabled and a mono progress line shows "Reading points · 40 %" and then "Level 2 of 3 · iteration 4 · threshold 12 mm · RMSE 5.1 mm · overlap 84 %", with Cancel on its own row below. The job also shows in the Activity popover as "Register {moving} to {target}". A live convergence plot of the rows so far sits under the buttons, 120 high and fixed; it stays after a cancel or a failure.
 - Review: see below.
 
 ### Pair markers
 
 - A marker is a numbered disc (the plane pick disc, section 9) in its pair's data colour (section 2), pair `n` taking colour `(n − 1) mod 3`, with the number in `SURFACE`. The markers of the selected pair draw in `SKY`.
 - The pick whose match is awaited carries a dashed ring in the pair colour and the label "Click the match for pair 3" on a `VIEWPORT` plate. While a row is selected no match is awaited, because a pick then replaces that pair's slot.
-- Markers draw in every step while the tool is active, on the clouds Show draws, and the moving marker follows the result the moving cloud shows.
+- Markers draw in every step while a tool is active, on the clouds Show draws, and the moving marker follows the result the moving cloud shows.
 
 ### Show control, tints and cameras
 
 - Floating at the viewport's top centre, in the view bar's container: Both, Target and Moving as selectable buttons, then a Tint checkbox with a dark box so its light tick shows. `Tab` cycles the three (tooltip "Tab cycles"). `F` frames the clouds Show draws.
 - Each Show mode keeps its own camera, so the two clouds can be far apart before the first solve. The first visit to a mode frames the clouds it shows.
 - Tint is on by default. The target draws in the target tint and the moving cloud in the moving tint (section 2), as uniform colours that leave the saved colour mode alone. Colour by residual draws over the tint.
-- Every other cloud is hidden while the tool is active. The moving cloud draws where the shown result puts it: the pair result with Preview on or in Review, the running estimate (taken at most every 250 ms) while Refine runs, and in Review the result chosen in Show. Nothing is saved until Apply.
+- Every other cloud is hidden while the tool is active. The moving cloud draws where the shown result puts it: the pair result with Preview on (Align by pairs), the current transform before a refinement, the running estimate (taken at most every 250 ms) while Refine runs, and in Review the result chosen in Show. Nothing is saved until Apply.
 
 ### Review
 
-- Header "Result". The panel is too narrow for a label and two values, so each measure's label takes its own line and the two values sit in two columns below it, under the column heads "Pairs" and "Refined" (`INK_2`). Rows: "Score (truncated RMS, {mm} mm cut)", "RMSE (point-to-plane, {mm} mm threshold)", "Overlap (moving points within {mm} mm)", "Pair RMSE" and "Scale". Values are mono: millimetres, percent, and scale to four decimals with "± σ" on the refined one. Every label has a hover definition. Without a current refinement only the Pairs column shows, with the Pair RMSE and Scale rows.
-- The never-worse guard: when the refinement was rejected, the Refined column is `INK_3`, the "Refined result" radio is disabled and the engine's refusal shows in `WARNING`: "Refine made the fit worse (score {mm} mm to {mm} mm). Keeping the pair result." or "Refine moved the pairs more than their pick precision (pair RMSE {mm} mm to {mm} mm, allowed {mm} mm). Keeping the pair result.". Other engine warnings follow, each as "! {warning}" in `WARNING`.
-- An out-of-date refinement (pairs, region, options or visible points changed since it ran) shows "Refine is out of date: the pairs, region, options or visible points changed since it ran." in `WARNING`. Its columns, radio, charts and residual map are gone until Refine runs again.
-- With a current refinement, a radio line "Show: Pairs result · Refined result" picks the result the viewport draws and Apply uses. Below it, on its own line, the checkbox "Colour by residual" (on by default), offered only while the map can show: a current refinement, its residual field, no refine running.
-- Two button rows. Above: "Charts…" and "Export report…". Below: "Discard" and, primary and rightmost, "Apply to {moving}". Export report… before Apply writes a report marked "not applied yet", built from what Apply would store; it is refused with "Report not saved: {reason}" when the pairs do not solve.
+- Header "Result". The panel is too narrow for a label and two values, so each measure's label takes its own line and the two values sit in two columns below it, under the column heads "Before" and "Refined" (`INK_2`). Rows: "Score (truncated RMS, {mm} mm cut)", "RMSE (point-to-plane, {mm} mm threshold)", "Overlap (moving points within {mm} mm)", "Scale", and "Pair RMSE" only with anchors. Values are mono: millimetres, percent, and scale to four decimals with "± σ" on the refined one. Every label has a hover definition. Without a current refinement only the Before column shows.
+- The never-worse guard: when the refinement was rejected, the Refined column is `INK_3`, the "Refined result" radio is disabled and the engine's refusal shows in `WARNING`, ending "Keeping the current alignment." (for example "Refine made the fit worse (score {mm} mm to {mm} mm). Keeping the current alignment."). Other engine warnings follow, each as "! {warning}" in `WARNING`.
+- An out-of-date refinement shows "Refine is out of date: the clouds, region, options or visible points changed since it ran." in `WARNING`. Its columns, radio, charts and residual map are gone until Refine runs again, and Apply is disabled.
+- With a current refinement, a radio line "Show: Before · Refined result" picks the result the viewport draws and Apply uses. Below it, on its own line, the checkbox "Colour by residual" (on by default), offered only while the map can show: a current refinement, its residual field, no refine running.
+- Two button rows. Above: "Charts…" and "Export report…". Below: "Discard" and, primary and rightmost, "Apply to {moving}", disabled with the hover "Apply needs a current refined result" when no refined result is current. Export report… writes a report built from what Apply would store.
 - Apply moves the cloud as one undo step, stores the record and says "Applied to {moving}. Ctrl Z undoes it." in the status line. Discard and Apply both start a fresh session.
+- Report: the Method opens with "Start. The fine alignment started from {moving}'s transform at the time, holding {n} picked pairs from its point-pair alignment as weighted anchors." or "… with no anchors."; the residual series is named "Before"; the guard text ends "The alignment it started from was kept."; the Pairs chart is left out without anchors.
 
 ### Charts window
 
 - "Registration charts": a dialog (section 10) with the `CHART_LINE` icon, 560 wide, one selectable tab per chart, a plot 300 high and a Close button. Esc closes it.
-- Tabs: Convergence, Overlap, Residuals, Pairs, and Scale when scale was estimated. With no current refinement only Pairs shows.
+- Tabs: Convergence, Overlap, Residuals, Pairs (only with anchors), and Scale when scale was estimated.
 - Plots draw the same charts as the report with `egui_plot`, series in the chart series colours (section 2) by order, a dashed series as a dashed line, markers as dashed vertical lines in `MUTED`, the band as a faint fill. They zoom and drag; a double click resets to the report's axes.
 - The window follows the session each frame, with no frozen copy, and closes when the session ends or its pairs stop solving.
 
 ### Residual map
 
 - "Colour by residual" paints the moving cloud at the shown result by each point's distance to the target surface, through the five-stop residual ramp (section 2): `−limit` at the cool end, `0` light yellow, `+limit` at the warm end, interpolated in sRGB and clamped at ±d_final, the refine's final threshold. Positive (warm) means the moving point lies on the side facing away from the target's centre. A point with no planar target sample within the score cut (d_eval, the cut of the Score row) draws `Residual, no match`; a point further than ±d_final from the surface but inside the cut draws the end-of-ramp colour.
-- The map shows only in Review, with a current refinement. Unticking it, leaving Review or the tool, Apply or a stale refinement removes it. Flipping Pairs result or Refined result recomputes it. The moving cloud streams its nodes again when the map turns on or off, so its detail refills for a moment.
+- The map shows only in Review, with a current refinement. Unticking it, leaving Review or the tool, Apply or a stale refinement removes it. Flipping Before or Refined result recomputes it. The moving cloud streams its nodes again when the map turns on or off, so its detail refills for a moment.
 - Legend: at the viewport's bottom left while the map shows, in the view bar's container: the ramp as a 160 × 10 bar, then "−18 mm … +18 mm" in mono, then a swatch and "grey: no match". There is no scale bar to sit above (D-059).
 
 ### Inspector: Registration section
 
 - A cloud with a registration record shows a "Registration" section in the Inspector, open by default, after Clip box. Its first line is the headline: "Aligned to TLS_01 · 12 Dec 2026 · score 6.1 mm · scale 1.0127 ± 0.0004" (without Refine, "pair RMSE 6.1 mm" replaces the score). Notes follow in `WARNING`: "Not current: the transform changed since", "{target} moved after this alignment", "{target} was removed after this alignment". A link "Export report…" writes the stored record's report.
+
+### Inspector: History
+
+- After Transform, collapsed by default. One mono row per step, oldest first: "3  ICP · 13 Dec 2026 14:02 · RMS 4.1 mm" (the RMS only when the step has one); the current (last) row in `INK`, earlier rows in `INK_2`; "No transform changes yet" when empty.
+- Step labels: `Start` (the transform before the first change), `Transform`, `Reset`, `Pairs`, `ICP`, `Matrix`, `Inverse of {n}`. Pivot-only edits and commits that change nothing add no step; previews add nothing until committed.
+- A click selects a row and shows its cloud matrix below as a 4-column mono grid (rotation-scale columns 6 decimals, translation 3) with the buttons "Copy", "Revert to here" and "Apply inverse". Revert is disabled on the current step ("This is the current step"); its hover reads "Moves {name} back to this step and drops the later steps. Ctrl Z restores them."; Apply inverse's hover reads "Applies the inverse of this step's change on top of the current matrix, as a new step.".
+- Footer links: "Matrix…" and "Export CSV…". Messages in the status line: "Reverted {name} to step {n}. Ctrl Z undoes it.", "Matrix copied", "Saved {path}", "History not saved: {error}".
+- History follows the transform: Ctrl Z of a transform change removes the steps it added and restores the ones it dropped, so the last step always equals the cloud's transform. Registration records stay separate and "Not current" is still derived from transform equality.
+
+### Matrix dialog
+
+- Non-modal dialog (section 10, charts window style), titled "Cloud matrix" with the subtitle "{name}: source coordinates to scene coordinates" in `INK_3`. Opened by "Matrix…" in the Inspector's History.
+- A 4 × 4 grid of mono text cells prefilled with the cloud's current matrix, and the hint "Type values or paste a 4×4 matrix into any cell.". Pasting a whole matrix into one cell fills all sixteen.
+- Checkbox "Apply on top of the current matrix" (hover "As CloudCompare's Apply transformation: the new matrix is this one times the current one."). Buttons: "Invert" and "Copy" on the left; "Cancel" and, primary and rightmost, "Apply" on the right. Esc closes.
+- Refusals in `WARNING` under the grid: "A matrix is 16 numbers, four per row.", "Not a number: {token}", "The last row must be 0 0 0 1.", "The matrix must be a rotation with one uniform scale (no shear, no mirror).". Apply says "Applied the matrix to {name}. Ctrl Z undoes it." and adds a `Matrix` step.
+- Text format: four lines, row-major, four numbers with 12 decimals separated by one space, each line ending in a newline (CloudCompare compatible).
