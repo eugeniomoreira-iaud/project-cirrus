@@ -160,7 +160,6 @@ impl Command {
             Self::Tool(Tool::Lasso) => (Modifiers::NONE, Key::L),
             Self::Tool(Tool::Plane) => (Modifiers::NONE, Key::P),
             Self::Tool(Tool::AlignPairs) => (Modifiers::NONE, Key::R),
-            Self::Tool(Tool::Register) => (Modifiers::SHIFT, Key::R),
             _ => return None,
         };
         Some(KeyboardShortcut::new(modifiers, key))
@@ -197,7 +196,6 @@ impl Command {
             Self::Tool(Tool::Lasso) => "L",
             Self::Tool(Tool::Plane) => "P",
             Self::Tool(Tool::AlignPairs) => "R",
-            Self::Tool(Tool::Register) => "Shift R",
             _ => return None,
         })
     }
@@ -220,13 +218,19 @@ impl Command {
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Move) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Rotate) => icons::ARROW_CLOCKWISE,
-            Self::Tool(Tool::Clip) => icons::BOUNDING_BOX,
+            Self::Tool(Tool::Clip) => icons::CUBE_TRANSPARENT,
             Self::Tool(Tool::Inspect) => icons::INFO,
             Self::Tool(Tool::Measure) => icons::RULER,
             Self::Tool(Tool::Lasso) => icons::LASSO,
-            Self::Tool(Tool::Plane) => icons::POLYGON,
+            Self::Tool(Tool::Plane) => icons::PARALLELOGRAM,
             Self::Tool(Tool::AlignPairs) => icons::CROSSHAIR,
-            Self::Tool(Tool::Register) => icons::INTERSECT,
+            Self::Tool(Tool::Register) => icons::MAGNET,
+            Self::Filter(0) => icons::FUNNEL,
+            Self::Filter(1) => icons::CIRCLE_DASHED,
+            Self::Filter(2) => icons::CIRCLES_THREE,
+            Self::AssignLastClass => icons::TAG,
+            Self::RestoreAllDeleted => icons::ARROW_COUNTER_CLOCKWISE,
+            Self::FitSelected => icons::FRAME_CORNERS,
             Self::TogglePanel(panel) => panel.icon(),
             Self::TogglePanelIcons => icons::CARET_DOUBLE_RIGHT,
             _ => return None,
@@ -263,7 +267,6 @@ pub const KEYED: &[Command] = &[
     Command::Tool(Tool::Lasso),
     Command::Tool(Tool::Plane),
     Command::Tool(Tool::AlignPairs),
-    Command::Tool(Tool::Register),
 ];
 
 pub enum MenuItem {
@@ -365,13 +368,15 @@ pub const MENUS: &[Menu] = &[
             I(C::Tool(Tool::Lasso)),
             I(C::Tool(Tool::Plane)),
             S,
+            I(C::Tool(Tool::Clip)),
+            S,
             I(C::Tool(Tool::Transform)),
             I(C::TransformMode(TransformMode::Move)),
             I(C::TransformMode(TransformMode::Rotate)),
-            I(C::Tool(Tool::Clip)),
             S,
             I(C::Tool(Tool::Measure)),
             I(C::Tool(Tool::Inspect)),
+            S,
             I(C::Tool(Tool::AlignPairs)),
             I(C::Tool(Tool::Register)),
         ],
@@ -399,7 +404,8 @@ pub const MENUS: &[Menu] = &[
     },
 ];
 
-/// The keyboard sheet: label and key of every menu command that has a key, in menu order.
+/// The keyboard sheet: label and key of every menu command that has a key, in menu order,
+/// then the Shift cycling rows.
 pub fn sheet_rows() -> Vec<(String, &'static str)> {
     MENUS
         .iter()
@@ -408,7 +414,164 @@ pub fn sheet_rows() -> Vec<(String, &'static str)> {
             MenuItem::Command(command) => Some((command.label(), command.shortcut_text()?)),
             _ => None,
         })
+        .chain(
+            RAIL_GROUPS
+                .iter()
+                .filter_map(|(group, _)| group.cycle_text())
+                .map(|(label, key)| (label.to_owned(), key)),
+        )
         .collect()
+}
+
+/// A button on the tool rail; its members share it and one of them is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RailGroup {
+    Navigate,
+    Select,
+    Clip,
+    Transform,
+    Measure,
+    Register,
+    Filters,
+    Classify,
+    Export,
+}
+
+impl RailGroup {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Navigate => "navigate",
+            Self::Select => "select",
+            Self::Clip => "clip",
+            Self::Transform => "transform",
+            Self::Measure => "measure",
+            Self::Register => "register",
+            Self::Filters => "filters",
+            Self::Classify => "classify",
+            Self::Export => "export",
+        }
+    }
+
+    /// Tool groups hold modal tools; the others hold one-shot commands.
+    pub fn is_tool(self) -> bool {
+        !matches!(self, Self::Filters | Self::Classify | Self::Export)
+    }
+
+    /// Shift plus any of these keys runs the group's next member.
+    pub fn cycle_keys(self) -> &'static [Key] {
+        match self {
+            Self::Select => &[Key::L, Key::P],
+            Self::Clip => &[Key::C],
+            Self::Transform => &[Key::T],
+            Self::Measure => &[Key::M, Key::I],
+            Self::Register => &[Key::R],
+            _ => &[],
+        }
+    }
+
+    /// The keyboard sheet's row for the cycling keys: label and key.
+    pub fn cycle_text(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Self::Select => ("Next Select tool", "Shift L"),
+            Self::Transform => ("Next Transform tool", "Shift T"),
+            Self::Measure => ("Next Measure tool", "Shift M"),
+            Self::Register => ("Next Register tool", "Shift R"),
+            _ => return None,
+        })
+    }
+}
+
+/// The rail's groups top to bottom, each with its members in flyout order.
+pub const RAIL_GROUPS: &[(RailGroup, &[Command])] = &[
+    (RailGroup::Navigate, &[C::Tool(Tool::Navigate)]),
+    (
+        RailGroup::Select,
+        &[C::Tool(Tool::Lasso), C::Tool(Tool::Plane)],
+    ),
+    (RailGroup::Clip, &[C::Tool(Tool::Clip)]),
+    (
+        RailGroup::Transform,
+        &[
+            C::TransformMode(TransformMode::Move),
+            C::TransformMode(TransformMode::Rotate),
+        ],
+    ),
+    (
+        RailGroup::Measure,
+        &[C::Tool(Tool::Measure), C::Tool(Tool::Inspect)],
+    ),
+    (
+        RailGroup::Register,
+        &[C::Tool(Tool::AlignPairs), C::Tool(Tool::Register)],
+    ),
+    (
+        RailGroup::Filters,
+        &[C::Filter(0), C::Filter(1), C::Filter(2)],
+    ),
+    (
+        RailGroup::Classify,
+        &[C::AssignLastClass, C::RestoreAllDeleted],
+    ),
+    (RailGroup::Export, &[C::ExportLas, C::ExportReport]),
+];
+
+/// Each group's first member, as a fresh layout shows it.
+pub fn default_shown() -> std::collections::HashMap<RailGroup, Command> {
+    RAIL_GROUPS
+        .iter()
+        .map(|(group, members)| (*group, members[0]))
+        .collect()
+}
+
+/// The stable id of a rail member, for the layout file.
+pub fn member_id(command: Command) -> Option<&'static str> {
+    Some(match command {
+        C::Tool(Tool::Navigate) => "navigate",
+        C::Tool(Tool::Lasso) => "lasso",
+        C::Tool(Tool::Plane) => "plane",
+        C::Tool(Tool::Clip) => "clip_box",
+        C::TransformMode(TransformMode::Move) => "move",
+        C::TransformMode(TransformMode::Rotate) => "rotate",
+        C::Tool(Tool::Measure) => "distance",
+        C::Tool(Tool::Inspect) => "inspect_point",
+        C::Tool(Tool::AlignPairs) => "align_pairs",
+        C::Tool(Tool::Register) => "fine_align",
+        C::Filter(0) => "statistical_outlier",
+        C::Filter(1) => "radius_outlier",
+        C::Filter(2) => "small_cluster",
+        C::AssignLastClass => "assign_last_class",
+        C::RestoreAllDeleted => "restore_all_deleted",
+        C::ExportLas => "export_las",
+        C::ExportReport => "export_report",
+        _ => return None,
+    })
+}
+
+pub fn member_by_id(id: &str) -> Option<Command> {
+    RAIL_GROUPS
+        .iter()
+        .flat_map(|(_, members)| members.iter().copied())
+        .find(|command| member_id(*command) == Some(id))
+}
+
+pub fn group_of(command: Command) -> Option<RailGroup> {
+    RAIL_GROUPS
+        .iter()
+        .find(|(_, members)| members.contains(&command))
+        .map(|(group, _)| *group)
+}
+
+/// The member after `shown`, wrapping and skipping disabled ones; `shown` when none other is enabled.
+pub fn next_in_group(
+    members: &[Command],
+    shown: Command,
+    enabled: impl Fn(Command) -> bool,
+) -> Command {
+    let start = members.iter().position(|c| *c == shown).unwrap_or(0);
+    (1..=members.len())
+        .map(|step| members[(start + step) % members.len()])
+        .find(|command| enabled(*command))
+        .unwrap_or(shown)
 }
 
 #[cfg(test)]
@@ -441,6 +604,8 @@ mod tests {
         assert_eq!(Command::FitAll.shortcut_text(), Some("Shift F"));
         assert_eq!(Command::DeleteSelection.shortcut_text(), Some("Del"));
         assert_eq!(Command::Tool(Tool::Navigate).shortcut(), None);
+        assert_eq!(Command::Tool(Tool::Register).shortcut(), None);
+        assert_eq!(Command::Tool(Tool::Register).shortcut_text(), None);
     }
 
     #[test]
@@ -672,5 +837,97 @@ mod tests {
             );
         }
         assert!(rows.iter().any(|(_, key)| *key == "Esc"));
+        for (label, key) in [
+            ("Next Select tool", "Shift L"),
+            ("Next Transform tool", "Shift T"),
+            ("Next Measure tool", "Shift M"),
+            ("Next Register tool", "Shift R"),
+        ] {
+            assert!(rows.contains(&(label.to_owned(), key)), "{label}");
+        }
+    }
+
+    fn members() -> impl Iterator<Item = Command> {
+        RAIL_GROUPS
+            .iter()
+            .flat_map(|(_, members)| members.iter().copied())
+    }
+
+    #[test]
+    fn rail_members_have_icons_labels_and_ids() {
+        let mut ids = std::collections::HashSet::new();
+        for command in members() {
+            assert!(command.icon().is_some(), "{command:?}");
+            assert!(!command.label().is_empty(), "{command:?}");
+            let id = member_id(command).unwrap();
+            assert!(ids.insert(id), "{id}");
+            assert_eq!(member_by_id(id), Some(command));
+        }
+        let groups: std::collections::HashSet<_> =
+            RAIL_GROUPS.iter().map(|(group, _)| group.id()).collect();
+        assert_eq!(groups.len(), RAIL_GROUPS.len());
+    }
+
+    #[test]
+    fn rail_members_are_in_menus_once() {
+        let listed: Vec<Command> = MENUS
+            .iter()
+            .flat_map(|menu| menu.items)
+            .flat_map(|item| match item {
+                MenuItem::Command(command) => vec![*command],
+                MenuItem::Filters => filter_commands().collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        for command in members() {
+            assert_eq!(
+                listed.iter().filter(|c| **c == command).count(),
+                1,
+                "{command:?}"
+            );
+            let groups = RAIL_GROUPS
+                .iter()
+                .filter(|(_, members)| members.contains(&command))
+                .count();
+            assert_eq!(groups, 1, "{command:?}");
+            assert!(group_of(command).is_some());
+        }
+    }
+
+    #[test]
+    fn icons_are_unique_across_rail_view_bar_and_window() {
+        let mut all: Vec<&str> = members().map(|c| c.icon().unwrap()).collect();
+        all.extend([
+            icons::FRAME_CORNERS,
+            icons::CORNERS_OUT,
+            icons::PERSPECTIVE,
+            icons::SQUARE,
+            icons::CIRCLE_HALF,
+            icons::PALETTE,
+        ]);
+        // Only the Window menu's panels; Fine align's panel shares MAGNET with its tool.
+        all.extend(Panel::MENU.map(|panel| C::TogglePanel(panel).icon().unwrap()));
+        all.push(C::TogglePanelIcons.icon().unwrap());
+        for (index, a) in all.iter().enumerate() {
+            assert!(!all[index + 1..].contains(a), "{a:?} twice");
+        }
+    }
+
+    #[test]
+    fn next_in_group_wraps_and_skips_disabled() {
+        let [a, b, c] = [C::Filter(0), C::Filter(1), C::Filter(2)];
+        let group = [a, b, c];
+        assert_eq!(next_in_group(&group, c, |_| true), a);
+        assert_eq!(next_in_group(&group, a, |x| x != b), c);
+        assert_eq!(next_in_group(&group, a, |x| x == a), a);
+        let register = RAIL_GROUPS
+            .iter()
+            .find(|(group, _)| *group == RailGroup::Register)
+            .unwrap()
+            .1;
+        assert_eq!(
+            next_in_group(register, C::Tool(Tool::AlignPairs), |_| true),
+            C::Tool(Tool::Register)
+        );
     }
 }

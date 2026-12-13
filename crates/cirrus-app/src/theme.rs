@@ -144,6 +144,10 @@ pub const CHROME_TEXT: f32 = 12.0;
 pub const MENU_GAP: f32 = 8.0;
 /// Space above a rail divider; below it is this plus the 1 px rule.
 pub const RAIL_DIVIDER_GAP: f32 = 4.0;
+/// Legs of a group button's corner triangle.
+pub const GROUP_TRIANGLE: f32 = 4.0;
+/// Seconds a group button is held before its flyout opens.
+pub const GROUP_HOLD: f64 = 0.3;
 /// Stroke width of the keyboard focus ring.
 pub const FOCUS_RING: f32 = 2.0;
 /// Space before the first item on the options bar.

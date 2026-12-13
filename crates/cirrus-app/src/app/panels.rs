@@ -11,7 +11,10 @@ use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, SelectMode,
     Tool,
 };
-use crate::commands::{filter_commands, Command, MenuItem, DIAGNOSTICS, KEYED, MENUS};
+use crate::commands::{
+    filter_commands, group_of, next_in_group, Command, MenuItem, RailGroup, DIAGNOSTICS, KEYED,
+    MENUS, RAIL_GROUPS,
+};
 use crate::handles::TransformMode;
 use crate::health::Health;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
@@ -23,20 +26,8 @@ use crate::theme;
 
 /// The centred scene title never grows past this many points.
 const MAX_TITLE_WIDTH: f32 = 360.0;
-
-/// Rail order by design group; a divider precedes each index in `TOOL_GROUP_STARTS`.
-const TOOLS: [Tool; 9] = [
-    Tool::Navigate,
-    Tool::Lasso,
-    Tool::Plane,
-    Tool::Transform,
-    Tool::Clip,
-    Tool::Measure,
-    Tool::Inspect,
-    Tool::AlignPairs,
-    Tool::Register,
-];
-const TOOL_GROUP_STARTS: [usize; 3] = [1, 3, 5];
+/// A rail flyout's outer width.
+const FLYOUT_WIDTH: f32 = 220.0;
 
 enum RowAction {
     Select,
@@ -158,6 +149,27 @@ impl CirrusApp {
         if text_focus {
             return;
         }
+        // Shift plus a tool key runs the next member of that tool's group.
+        for &(group, members) in RAIL_GROUPS {
+            for &key in group.cycle_keys() {
+                if pressed(Modifiers::SHIFT, key) {
+                    let shown = self.rail_shown[&group];
+                    let next = next_in_group(members, shown, |c| self.command_state(c).is_ok());
+                    match self.command_state(next) {
+                        Ok(()) => {
+                            self.run_command(ctx, next);
+                            self.rail_shown.insert(group, next);
+                        }
+                        // None is enabled: say why the member after the shown one is not.
+                        Err(_) => {
+                            let after = next_in_group(members, shown, |_| true);
+                            let reason = self.command_state(after).err().unwrap_or_default();
+                            self.edit_tool.message = Some(reason.to_owned());
+                        }
+                    }
+                }
+            }
+        }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
             self.run_command(ctx, Command::Redo);
         }
@@ -258,7 +270,7 @@ impl CirrusApp {
         match item {
             MenuItem::Command(command) => {
                 let on = *command == Command::TogglePanelIcons && self.dock_icons;
-                self.menu_command(ui, ctx, *command, on);
+                self.menu_command(ui, ctx, *command, on, None);
             }
             MenuItem::Panels => {
                 for panel in super::Panel::MENU {
@@ -303,13 +315,13 @@ impl CirrusApp {
                         let on = current.is_some_and(|c| {
                             std::mem::discriminant(&c) == std::mem::discriminant(&mode)
                         });
-                        self.menu_command(ui, ctx, Command::ColorBy(mode), on);
+                        self.menu_command(ui, ctx, Command::ColorBy(mode), on, None);
                     }
                 });
             }
             MenuItem::Filters => {
                 for command in filter_commands() {
-                    self.menu_command(ui, ctx, command, false);
+                    self.menu_command(ui, ctx, command, false, None);
                 }
             }
             MenuItem::Diagnostics => {
@@ -322,7 +334,7 @@ impl CirrusApp {
                                 self.run_command(ctx, command);
                             }
                         } else {
-                            self.menu_command(ui, ctx, command, false);
+                            self.menu_command(ui, ctx, command, false, None);
                         }
                     }
                 });
@@ -330,84 +342,207 @@ impl CirrusApp {
         }
     }
 
-    /// One menu row: label, right-aligned shortcut, the disabled reason on hover.
-    fn menu_command(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, command: Command, on: bool) {
+    /// One menu row: optional icon, label, right-aligned shortcut, the disabled reason on
+    /// hover. True when it ran.
+    fn menu_command(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        command: Command,
+        on: bool,
+        icon: Option<&str>,
+    ) -> bool {
         let state = self.command_state(command);
-        let mut button = egui::Button::new(command.label()).selected(on);
+        let label = command.label();
+        let text = match icon {
+            Some(icon) => theme::icon_label(icon, &label),
+            None => label.clone().into(),
+        };
+        let mut button = egui::Button::new(text).selected(on);
         if let Some(text) = command.shortcut_text() {
             button = button.shortcut_text(egui::RichText::new(text).color(theme::INK_3));
         }
-        let response = ui
-            .add_enabled(state.is_ok(), button)
-            .on_disabled_hover_text(state.err().unwrap_or_default());
-        if response.clicked() {
+        let response = ui.add_enabled(state.is_ok(), button);
+        // Screen readers and tests find the row by its label, not the icon glyph.
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, state.is_ok(), &label)
+        });
+        let clicked = response
+            .on_disabled_hover_text(state.err().unwrap_or_default())
+            .clicked();
+        if clicked {
             self.run_command(ctx, command);
             ui.close();
         }
+        clicked
     }
 
+    /// One button per group; a group with more than one member has a flyout.
     pub(super) fn tool_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.y = theme::RAIL_GAP;
-        ui.add_space(theme::RAIL_PADDING);
-        for (index, tool) in TOOLS.into_iter().enumerate() {
-            let command = Command::Tool(tool);
-            let (icon, name) = (command.icon().unwrap_or_default(), command.label());
-            let key = command.shortcut_text().unwrap_or_default();
-            if TOOL_GROUP_STARTS.contains(&index) {
-                ui.add_space(theme::RAIL_DIVIDER_GAP);
-                let y = ui.cursor().top();
-                let rect = ui.max_rect();
-                ui.painter().hline(
-                    rect.x_range().shrink(theme::RAIL_PADDING),
-                    y,
-                    egui::Stroke::new(1.0_f32, theme::DIVIDER),
-                );
-                ui.add_space(theme::RAIL_DIVIDER_GAP + 1.0);
-            }
-            let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(theme::TOOL_BUTTON, theme::TOOL_BUTTON),
-                egui::Sense::click(),
-            );
-            let active = self.tool == tool;
-            let state = self.command_state(command);
-            let fill = if active {
-                theme::SELECTED
-            } else if response.hovered() && state.is_ok() {
-                theme::HOVER
-            } else {
-                theme::NO_FILL
-            };
-            ui.painter().rect_filled(rect, theme::BUTTON_RADIUS, fill);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                icon,
-                egui::FontId::proportional(theme::ICON_RAIL),
-                if active {
-                    theme::ACCENT_TEXT
-                } else if state.is_ok() {
-                    theme::INK_2
-                } else {
-                    theme::MUTED
-                },
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, state.is_ok(), &name)
+        let active = match self.tool {
+            Tool::Transform => Command::TransformMode(self.handles.mode),
+            tool => Command::Tool(tool),
+        };
+        let active_group = group_of(active);
+        if let Some(group) = active_group {
+            self.rail_shown.insert(group, active);
+        }
+        egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = theme::RAIL_GAP;
+                ui.add_space(theme::RAIL_PADDING);
+                for &(group, members) in RAIL_GROUPS {
+                    if group == RailGroup::Filters {
+                        ui.add_space(theme::RAIL_DIVIDER_GAP);
+                        let y = ui.cursor().top();
+                        let rect = ui.max_rect();
+                        ui.painter().hline(
+                            rect.x_range().shrink(theme::RAIL_PADDING),
+                            y,
+                            egui::Stroke::new(1.0_f32, theme::DIVIDER),
+                        );
+                        ui.add_space(theme::RAIL_DIVIDER_GAP + 1.0);
+                    }
+                    let selected = group.is_tool() && active_group == Some(group);
+                    self.rail_button(ctx, ui, group, members, selected);
+                }
             });
-            if response.has_focus() {
-                ui.painter().rect_stroke(
-                    rect,
-                    theme::BUTTON_RADIUS,
-                    egui::Stroke::new(theme::FOCUS_RING, theme::ACCENT),
-                    egui::StrokeKind::Inside,
-                );
+    }
+
+    fn rail_button(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        group: RailGroup,
+        members: &[Command],
+        selected: bool,
+    ) {
+        let shown = self.rail_shown[&group];
+        let name = shown.label();
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(theme::TOOL_BUTTON, theme::TOOL_BUTTON),
+            egui::Sense::click(),
+        );
+        let state = self.command_state(shown);
+        let fill = if selected {
+            theme::SELECTED
+        } else if response.hovered() && state.is_ok() {
+            theme::HOVER
+        } else {
+            theme::NO_FILL
+        };
+        let ink = if selected {
+            theme::ACCENT_TEXT
+        } else if state.is_ok() {
+            theme::INK_2
+        } else {
+            theme::MUTED
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, theme::BUTTON_RADIUS, fill);
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            shown.icon().unwrap_or_default(),
+            egui::FontId::proportional(theme::ICON_RAIL),
+            ink,
+        );
+        let flyout = members.len() > 1;
+        if flyout {
+            let corner = rect.max - egui::vec2(3.0, 3.0);
+            let leg = theme::GROUP_TRIANGLE;
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    corner,
+                    corner - egui::vec2(0.0, leg),
+                    corner - egui::vec2(leg, 0.0),
+                ],
+                ink,
+                egui::Stroke::NONE,
+            ));
+        }
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect,
+                theme::BUTTON_RADIUS,
+                egui::Stroke::new(theme::FOCUS_RING, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+        }
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, state.is_ok(), &name)
+        });
+        let response = response.on_hover_text(command_tooltip(shown, state, members.len() - 1));
+        if !flyout {
+            if response.clicked() {
+                self.run_command(ctx, shown);
             }
-            let hint = state
-                .err()
-                .map_or_else(|| format!("{name}  {key}"), str::to_owned);
-            if response.on_hover_text(hint).clicked() {
-                self.run_command(ctx, command);
+            return;
+        }
+        // A press held for `GROUP_HOLD` opens the flyout; the release that ends it runs nothing.
+        // The press start is kept so the release frame still knows how long it was held.
+        let press = response.id.with("press");
+        let now = ctx.input(|input| input.time);
+        let down = response.is_pointer_button_down_on();
+        let kept = ctx.data_mut(|data| data.remove_temp::<f64>(press));
+        let start = if down {
+            ctx.input(|input| input.pointer.press_start_time())
+        } else {
+            kept
+        };
+        let held = start.is_some_and(|start| now - start >= theme::GROUP_HOLD);
+        if let (true, Some(start)) = (down, start) {
+            ctx.data_mut(|data| data.insert_temp(press, start));
+            if !held {
+                let left = theme::GROUP_HOLD - (now - start);
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
             }
+        }
+        let zone = egui::Rect::from_min_max(rect.max - egui::vec2(10.0, 10.0), rect.max);
+        let in_zone = response
+            .interact_pointer_pos()
+            .is_some_and(|pos| zone.contains(pos));
+        let clicked = response.clicked();
+        let open =
+            response.secondary_clicked() || (held && (down || clicked)) || (clicked && in_zone);
+        if clicked && !held && !in_zone {
+            self.run_command(ctx, shown);
+        }
+        let popup = Popup::from_response(&response)
+            .open_memory(None)
+            .align(egui::RectAlign::RIGHT_START)
+            .gap(4.0)
+            .width(FLYOUT_WIDTH)
+            .style(egui::containers::menu::menu_style)
+            .frame(theme::popover_frame());
+        let id = popup.get_id();
+        if open {
+            Popup::open_id(ctx, id);
+        }
+        popup.show(|ui| {
+            theme::menu_items(ui);
+            ui.set_min_width(FLYOUT_WIDTH - 2.0 * theme::POPOVER_PADDING as f32 - 2.0);
+            for &member in members {
+                let row = ui.horizontal(|ui| {
+                    // The dot column: the shown member's dot is painted once the row is laid out.
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                        if self.menu_command(ui, ctx, member, false, member.icon()) {
+                            self.rail_shown.insert(group, member);
+                        }
+                    });
+                });
+                if member == shown {
+                    let rect = row.response.rect;
+                    let centre = egui::pos2(rect.left() + 3.0, rect.center().y);
+                    ui.painter().circle_filled(centre, 3.0, theme::ACCENT);
+                }
+            }
+        });
+        // The click that opened the flyout must not also close it.
+        if open {
+            Popup::open_id(ctx, id);
         }
     }
 
@@ -1361,6 +1496,19 @@ impl CirrusApp {
                     .show(ui, |ui| {
                         view_bar_style(ui);
                         ui.horizontal(|ui| {
+                            let fit = Command::FitSelected;
+                            let state = self.command_state(fit);
+                            if view_bar_button(
+                                ui,
+                                state.is_ok(),
+                                false,
+                                fit.icon().unwrap_or_default(),
+                                &command_tooltip(fit, state, 0),
+                            )
+                            .clicked()
+                            {
+                                self.run_command(ctx, fit);
+                            }
                             let any_visible =
                                 self.scene.clouds.iter().any(|cloud| cloud.view.visible);
                             if view_bar_button(
@@ -1481,6 +1629,22 @@ fn view_bar_button(
     ui.add_enabled(enabled, button)
         .on_hover_text(hint)
         .on_disabled_hover_text(hint)
+}
+
+/// A command's tooltip: "Name  Key", then the reason it is disabled, then for a group button
+/// how many more members its flyout holds.
+pub(super) fn command_tooltip(command: Command, state: Result<(), &str>, more: usize) -> String {
+    let mut text = command.label();
+    if let Some(key) = command.shortcut_text() {
+        text = format!("{text}  {key}");
+    }
+    if let Err(reason) = state {
+        text = format!("{text}\n{reason}");
+    }
+    if more > 0 {
+        text = format!("{text}\nHold or right-click for {more} more");
+    }
+    text
 }
 
 fn icon_text(icon: &str, size: f32) -> egui::RichText {
@@ -1923,5 +2087,192 @@ mod tests {
         let app = harness.state();
         assert_eq!(app.transient_error, None);
         assert_eq!(app.scene.clouds[0].view.transform.scale, 0.98);
+    }
+
+    type AppHarness = egui_kittest::Harness<'static, crate::app::CirrusApp>;
+
+    fn rail_harness(clouds: bool) -> AppHarness {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        if clouds {
+            app.scene = crate::scene::tests::two_cloud_scene();
+        }
+        harness.run();
+        harness
+    }
+
+    fn rail_button(harness: &AppHarness, name: &str) -> egui::Rect {
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, name)
+            .rect()
+    }
+
+    fn pointer(harness: &AppHarness, pos: egui::Pos2, pressed: bool) {
+        harness.event(egui::Event::PointerMoved(pos));
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+
+    fn flyout_open(harness: &AppHarness) -> bool {
+        Popup::is_any_open(&harness.ctx)
+    }
+
+    #[test]
+    fn right_click_opens_the_select_flyout() {
+        use crate::commands::RailGroup;
+        let mut harness = rail_harness(false);
+        harness.get_by_label("Lasso select").click_secondary();
+        harness.run();
+        assert_eq!(harness.get_all_by_label("Lasso select").count(), 2);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Plane")
+            .click();
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.tool, Tool::Plane);
+        assert_eq!(
+            app.rail_shown[&RailGroup::Select],
+            Command::Tool(Tool::Plane)
+        );
+        assert!(!flyout_open(&harness));
+        rail_button(&harness, "Plane");
+        assert!(harness.query_by_label("Lasso select").is_none());
+    }
+
+    #[test]
+    fn corner_click_opens_the_flyout() {
+        let mut harness = rail_harness(false);
+        let corner = rail_button(&harness, "Lasso select").max - egui::vec2(3.0, 3.0);
+        pointer(&harness, corner, true);
+        pointer(&harness, corner, false);
+        harness.run();
+        assert!(flyout_open(&harness));
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Plane");
+        assert_eq!(harness.state().tool, Tool::Navigate);
+    }
+
+    #[test]
+    fn holding_a_group_opens_the_flyout_without_running() {
+        let mut harness = rail_harness(true);
+        let export = "Export LAS/LAZ…";
+        let centre = rail_button(&harness, export).center();
+        pointer(&harness, centre, true);
+        harness.step();
+        harness.step();
+        pointer(&harness, centre, false);
+        harness.run();
+        assert!(flyout_open(&harness));
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export processing report…");
+        assert!(!harness.state().export_dialog.open);
+        // A plain click still runs the shown member.
+        harness.key_press(Key::Escape);
+        harness.run();
+        harness.get_by_label(export).click();
+        harness.run();
+        assert!(harness.state().export_dialog.open);
+    }
+
+    #[test]
+    fn disabled_shown_member_still_opens_the_flyout() {
+        let mut harness = rail_harness(true);
+        let assign = "Assign last class";
+        harness.get_by_label(assign).click();
+        harness.run();
+        assert!(!flyout_open(&harness));
+        assert_eq!(harness.state().edit_tool.message, None);
+        harness.get_by_label(assign).click_secondary();
+        harness.run();
+        assert!(flyout_open(&harness));
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Restore all deleted");
+    }
+
+    #[test]
+    fn shift_l_cycles_select() {
+        let mut harness = rail_harness(false);
+        harness.key_press(Key::L);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Lasso);
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Plane);
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Lasso);
+
+        let mut harness = rail_harness(true);
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::R);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Register);
+    }
+
+    #[test]
+    fn shift_cycling_ignores_text_fields() {
+        use crate::commands::RailGroup;
+        // The palette is modal, so its search box would skip every shortcut anyway; the
+        // Inspector's Scale field is a text field with the shortcuts live.
+        let mut harness = rail_harness(true);
+        let key = harness.state().scene.clouds[0].key;
+        harness.state_mut().scene.selected_clouds = vec![key];
+        harness.key_press(Key::T);
+        harness.run();
+        harness.get_by_value("1.0000000").scroll_to_me();
+        harness.run();
+        harness.get_by_value("1.0000000").click();
+        harness.run();
+        assert!(
+            harness.ctx.wants_keyboard_input(),
+            "the Scale field has focus"
+        );
+        let shown = harness.state().rail_shown.clone();
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+        harness.event(egui::Event::Text("L".into()));
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.tool, Tool::Transform);
+        assert_eq!(app.rail_shown, shown);
+        assert_eq!(
+            app.rail_shown[&RailGroup::Select],
+            Command::Tool(Tool::Lasso)
+        );
+        assert_eq!(app.edit_tool.message, None);
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_rail_groups() {
+        use crate::commands::RailGroup;
+        let mut harness = rail_harness(false);
+        let shown = &mut harness.state_mut().rail_shown;
+        shown.insert(RailGroup::Register, Command::Tool(Tool::Register));
+        harness.run();
+        harness.snapshot_options(
+            "rail_groups",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    fn rail_tooltip_keeps_name_and_reason() {
+        let mut harness = rail_harness(false);
+        let assign = Command::AssignLastClass;
+        harness.get_by_label(&assign.label()).hover();
+        harness.run();
+        let tip = command_tooltip(assign, Err("Select points first"), 1);
+        assert_eq!(
+            tip,
+            "Assign last class  Enter\nSelect points first\nHold or right-click for 1 more"
+        );
+        harness.get_by_label(&tip);
+        let lasso = Command::Tool(Tool::Lasso);
+        harness.get_by_label(&lasso.label()).hover();
+        harness.run();
+        let tip = command_tooltip(lasso, Ok(()), 1);
+        assert_eq!(tip, "Lasso select  L\nHold or right-click for 1 more");
+        harness.get_by_label(&tip);
     }
 }

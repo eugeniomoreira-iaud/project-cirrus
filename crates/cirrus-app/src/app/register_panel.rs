@@ -1179,8 +1179,16 @@ mod tests {
         harness.run();
     }
 
-    /// Shift R: Fine align.
+    /// Fine align, as the Tools menu runs it; Shift R reaches it only after Align by pairs.
     fn fine(harness: &mut Harness<'static, CirrusApp>) {
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::Tool(Tool::Register));
+        harness.run();
+    }
+
+    fn shift_r(harness: &mut Harness<'static, CirrusApp>) {
         harness.key_press_modifiers(Modifiers::SHIFT, Key::R);
         harness.run();
     }
@@ -1200,7 +1208,7 @@ mod tests {
         let moving = harness.state().scene.clouds[1].key;
         assert_eq!(harness.state().scene.selected_clouds, [moving]);
 
-        fine(&mut harness);
+        shift_r(&mut harness);
         assert_eq!(harness.state().tool, Tool::Register);
         harness.get_by_label("CLOUDS");
         assert!(harness.query_by_label("Info").is_none());
@@ -1221,7 +1229,7 @@ mod tests {
             one.state().edit_tool.message.as_deref(),
             Some("Align by pairs needs two clouds")
         );
-        fine(&mut one);
+        shift_r(&mut one);
         assert_eq!(one.state().tool, Tool::Navigate);
         assert_eq!(
             one.state().edit_tool.message.as_deref(),

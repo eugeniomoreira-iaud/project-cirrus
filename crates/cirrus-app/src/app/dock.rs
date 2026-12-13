@@ -467,6 +467,7 @@ impl CirrusApp {
         self.reset_width = true;
         self.charts = None;
         self.last_place.clear();
+        self.rail_shown = crate::commands::default_shown();
     }
 }
 
@@ -623,7 +624,10 @@ mod tests {
     fn fine_align_sits_beside_the_inspector() {
         let mut harness = clouds_harness();
         let fine = |harness: &mut AppHarness| {
-            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::R);
+            let ctx = harness.ctx.clone();
+            harness
+                .state_mut()
+                .run_command(&ctx, Command::Tool(Tool::Register));
             harness.run();
         };
         let leave = |harness: &mut AppHarness| {

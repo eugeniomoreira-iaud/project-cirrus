@@ -138,12 +138,12 @@ Column values:
 | D-118 | 06 | Transform tool (design-system section 9) | A Space toggle (World, Cloud) in the options bar. | No Space toggle; the handles follow the scene X, Y and Z axes only. | missing feature | defer | |
 | D-119 | 06 | Transform tool (design-system section 9) | A Snap checkbox "Snap 0.01 m". | Snap is Ctrl held while dragging, in steps of 0.1 and 5°; no checkbox. 0.01 m is sub-pixel at site zoom and would look like no snap, and Shift stays free for selection. | behaviour | revise design | |
 | D-120 | 06 | Cloud selection (design-system sections 6 and 9) | No board shows a selection highlight in the viewport or an Inspector for several clouds. | Selected visible clouds get a dashed `SKY` box; with several clouds selected the Inspector shows a summary only. | missing feature | revise design | |
-| D-121 | 06 | 10 Toolbars, grouped rail | One button per group with triangle, flyout and Shift cycling. | One button per tool, no groups. | missing feature | | |
+| D-121 | 06 | 10 Toolbars, grouped rail | One button per group with triangle, flyout and Shift cycling. | One button per tool, no groups. | missing feature | fix app | |
 | D-122 | 06 | 10 Toolbars, dock | Panels dock, float, collapse and close; right column only. | Fixed left and right side panels. | missing feature | fix app | |
 | D-123 | 06 | 10 Toolbars, icon strip | Dock collapses to a 40 px icon strip with popovers. | No icon strip. | missing feature | fix app | |
 | D-124 | 06 | 10 Toolbars, layout file | Layout and shown tools remembered per user; Reset layout. | Not built. | missing feature | | |
-| D-125 | 06 | 04 Icons, button states (DS §4) | A disabled button keeps its name and key in the tooltip and adds the reason. | The rail's tooltip shows only the reason. | behaviour | | |
-| D-126 | 06 | 01 Workspace, view bar | View bar has Fit selected. | View bar starts at Fit all. | missing feature | | |
+| D-125 | 06 | 04 Icons, button states (DS §4) | A disabled button keeps its name and key in the tooltip and adds the reason. | The rail's tooltip shows only the reason. | behaviour | fix app | |
+| D-126 | 06 | 01 Workspace, view bar | View bar has Fit selected. | View bar starts at Fit all. | missing feature | fix app | |
 
 ## Plan 03 rulings
 

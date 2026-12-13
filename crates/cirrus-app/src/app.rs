@@ -234,6 +234,8 @@ pub struct CirrusApp {
     reset_width: bool,
     /// Where each contextual panel was when it last left the dock.
     last_place: HashMap<Panel, dock::Place>,
+    /// The member each rail group's button shows and runs.
+    rail_shown: HashMap<crate::commands::RailGroup, Command>,
     edl: EdlSettings,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
@@ -454,6 +456,7 @@ impl CirrusApp {
             dock_icons: false,
             reset_width: false,
             last_place: HashMap::new(),
+            rail_shown: crate::commands::default_shown(),
             edl: EdlSettings {
                 enabled: performance.tier().edl_default(),
                 ..Default::default()

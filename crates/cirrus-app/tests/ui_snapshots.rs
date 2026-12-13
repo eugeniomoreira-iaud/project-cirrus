@@ -171,6 +171,26 @@ fn keyboard_sheet() {
     snap(&mut h, "keyboard_sheet");
 }
 
+#[test]
+#[ignore]
+fn rail_flyout_measure() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Measure").click_secondary();
+    h.run();
+    snap(&mut h, "rail_flyout_measure");
+}
+
+#[test]
+#[ignore]
+fn rail_disabled_tooltip() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Assign last class").hover();
+    h.run();
+    snap(&mut h, "rail_disabled_tooltip");
+}
+
 /// Picking a tier or a budget must not close the Performance popover.
 #[test]
 #[ignore]
