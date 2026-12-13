@@ -171,6 +171,12 @@ pub fn utc_date(secs: i64) -> String {
     format!("{day} {} {year}", MONTHS[month as usize - 1])
 }
 
+/// `13 Dec 2026 14:02`, from Unix seconds.
+pub fn utc_date_time(secs: i64) -> String {
+    let minutes = secs.rem_euclid(86_400) / 60;
+    format!("{} {:02}:{:02}", utc_date(secs), minutes / 60, minutes % 60)
+}
+
 /// `6.1`: metres as millimetres, one decimal.
 pub(crate) fn mm(metres: f64) -> String {
     format!("{:.1}", metres * MM)
@@ -977,6 +983,12 @@ mod tests {
         ] {
             assert_eq!(utc_date(secs), date);
         }
+    }
+
+    #[test]
+    fn utc_date_time_formats() {
+        assert_eq!(utc_date_time(0), "1 Jan 1970 00:00");
+        assert_eq!(utc_date_time(31_586_520), "1 Jan 1971 14:02");
     }
 
     #[test]

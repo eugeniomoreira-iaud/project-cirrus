@@ -17,6 +17,7 @@ pub mod report;
 pub mod scene;
 pub mod scene_file;
 pub mod theme;
+pub mod transform_steps;
 pub mod undo;
 pub mod view_cube;
 pub mod viewport;
