@@ -670,6 +670,37 @@ mod tests {
         assert_eq!((surface, node), (SurfaceIndex::main(), classes));
     }
 
+    #[test]
+    fn loaded_floating_charts_waits_for_the_next_open() {
+        let mut harness = clouds_harness();
+        let at = egui::Rect::from_min_size(egui::pos2(120.0, 140.0), egui::vec2(500.0, 380.0));
+        let mut layout = crate::layout::Layout::default();
+        layout.dock.add_window(vec![Panel::Charts]);
+        layout.dock = crate::layout::with_window_rects(&layout.dock, |surface| {
+            (surface.0 == 1).then_some(at)
+        });
+        harness.state_mut().apply_layout(layout);
+        harness.run();
+        assert!(found(&harness, Panel::Charts).is_none());
+        assert_eq!(harness.state().dock.surfaces_count(), 1);
+        assert_eq!(
+            harness.state().last_place.get(&Panel::Charts),
+            Some(&Place::Floating(at))
+        );
+
+        // The next open lands there.
+        harness
+            .state_mut()
+            .insert_panel(Panel::Charts, egui::Rect::EVERYTHING);
+        let (surface, ..) = found(&harness, Panel::Charts).expect("Charts reopened");
+        harness.run();
+        let shown = super::window_rect(&harness.ctx, surface).expect("a window");
+        assert!(
+            (shown.min - at.min).length() < 3.0,
+            "{shown:?} not at {at:?}"
+        );
+    }
+
     /// The open Window menu's check row of `panel`.
     fn menu_row(harness: &AppHarness, panel: Panel) -> egui_kittest::Node<'_> {
         harness

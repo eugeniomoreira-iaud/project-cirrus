@@ -577,23 +577,49 @@ impl CirrusApp {
         app
     }
 
-    /// Reads the layout file; a missing one is the default layout.
+    /// Reads the layout file; a missing one is the default layout. Any other
+    /// read error keeps the default and leaves the file alone for the session.
     fn load_layout(&mut self) {
         let Ok(path) = crate::layout::path() else {
             return;
         };
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let (layout, reason) = crate::layout::parse(&text);
-            self.dock = layout.dock;
-            self.dock_icons = layout.icons;
-            self.dock_width = layout.dock_width;
-            self.rail_shown.extend(layout.shown);
-            self.clamp_windows = true;
-            if let Some(reason) = reason {
-                self.edit_tool.message = Some(format!("Layout reset: {reason}"));
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let (layout, reason) = crate::layout::parse(&text);
+                self.apply_layout(layout);
+                if let Some(reason) = reason {
+                    self.edit_tool.message = Some(format!("Layout reset: {reason}"));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                self.edit_tool.message = Some(format!("Layout reset: {error}"));
+                return;
             }
         }
         self.layout_path = Some(path);
+    }
+
+    /// Takes a loaded layout. Charts follows `charts`, which starts closed, so
+    /// a saved Charts window becomes the place the next open uses.
+    fn apply_layout(&mut self, layout: crate::layout::Layout) {
+        self.dock = layout.dock;
+        self.dock_icons = layout.icons;
+        self.dock_width = layout.dock_width;
+        self.rail_shown.extend(layout.shown);
+        self.clamp_windows = true;
+        // ponytail: a minimised Charts window reopens expanded.
+        if let Some(found) = self.dock.find_tab(&Panel::Charts) {
+            let rect = self
+                .dock
+                .get_window_state(found.0)
+                .map(|window| window.rect());
+            if let Some(rect) = rect.filter(|rect| rect.is_positive()) {
+                self.last_place
+                    .insert(Panel::Charts, dock::Place::Floating(rect));
+            }
+            dock::remove_tab(&mut self.dock, found);
+        }
     }
 
     /// Writes the layout file when it changed, on a pointer release or after
