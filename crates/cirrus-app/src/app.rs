@@ -1455,6 +1455,7 @@ impl CirrusApp {
                 Err(NO_CLOUD)
             }
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
+            Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
                 Err("No clip box to reset")
             }
@@ -3205,6 +3206,7 @@ mod tests {
             Command::Filter(0),
             Command::SelectAll,
             Command::InvertSelection,
+            Command::ResetClip,
         ] {
             assert_eq!(app.command_state(command), Err("Select one cloud first"));
         }
