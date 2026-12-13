@@ -96,10 +96,15 @@ pub(crate) fn default_dock() -> DockState<Panel> {
         0.25_f32 / 0.70,
         vec![Panel::Inspector, Panel::History],
     );
+    translate(&mut dock);
+    dock
+}
+
+/// The tab menu's labels; a dock read from the layout file needs them again.
+pub(crate) fn translate(dock: &mut DockState<Panel>) {
     let menu = &mut dock.translations.tab_context_menu;
     menu.eject_button = "Float".to_owned();
     menu.close_button = "Close".to_owned();
-    dock
 }
 
 struct PanelViewer<'a> {
@@ -191,10 +196,21 @@ fn strip_button(
     response.on_hover_text(name)
 }
 
+/// Removes a tab, and any window surfaces left empty at the end.
+pub(crate) fn remove_tab(dock: &mut DockState<Panel>, found: (SurfaceIndex, NodeIndex, TabIndex)) {
+    dock.remove_tab(found);
+    while let Some(last) = dock.surfaces_count().checked_sub(1) {
+        if last == 0 || dock.is_surface_valid(SurfaceIndex(last)) {
+            break;
+        }
+        dock.remove_surface(SurfaceIndex(last));
+    }
+}
+
 /// A floating window's screen rect. `WindowState::rect` is never set in
 /// egui_dock 0.18, so this reads the egui area of the window, whose id
 /// `show_window_surface` makes from the surface index.
-fn window_rect(ctx: &egui::Context, surface: SurfaceIndex) -> Option<egui::Rect> {
+pub(super) fn window_rect(ctx: &egui::Context, surface: SurfaceIndex) -> Option<egui::Rect> {
     ctx.memory(|mem| mem.area_rect(egui::Id::new(format!("window {surface:?}"))))
 }
 
@@ -428,15 +444,8 @@ impl CirrusApp {
         }
     }
 
-    /// Removes a tab, and any window surfaces left empty at the end.
     fn remove_panel(&mut self, found: (SurfaceIndex, NodeIndex, TabIndex)) {
-        self.dock.remove_tab(found);
-        while let Some(last) = self.dock.surfaces_count().checked_sub(1) {
-            if last == 0 || self.dock.is_surface_valid(SurfaceIndex(last)) {
-                break;
-            }
-            self.dock.remove_surface(SurfaceIndex(last));
-        }
+        remove_tab(&mut self.dock, found);
     }
 
     /// `TogglePanel`: closes an open panel, else opens it floating left of the dock.
@@ -465,6 +474,7 @@ impl CirrusApp {
         self.dock = default_dock();
         self.dock_icons = false;
         self.reset_width = true;
+        self.dock_width = theme::DOCK_WIDTH;
         self.charts = None;
         self.last_place.clear();
         self.rail_shown = crate::commands::default_shown();
@@ -720,6 +730,28 @@ mod tests {
         for panel in Panel::MENU {
             assert!(viewer.is_closeable(&panel));
         }
+    }
+
+    #[test]
+    fn leaving_icon_mode_restores_the_dock_width() {
+        let mut harness = super::super::tests::app_harness();
+        harness.state_mut().startup_error = None;
+        harness.run();
+        let before = harness.state().dock_width;
+        assert!((before - theme::DOCK_WIDTH).abs() < 1.0, "{before}");
+        command(&mut harness, Command::TogglePanelIcons);
+        harness.run();
+        assert!((harness.state().dock_width - before).abs() < 0.5);
+        command(&mut harness, Command::TogglePanelIcons);
+        harness.run();
+        let state = harness.state();
+        assert!(
+            (state.dock_width - before).abs() < 0.5,
+            "{}",
+            state.dock_width
+        );
+        // The panel's outer edge includes its margin, so compare with a margin's slack.
+        assert!((state.dock_rect.width() - before).abs() < 20.0);
     }
 
     #[test]

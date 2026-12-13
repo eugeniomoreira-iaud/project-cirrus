@@ -37,7 +37,7 @@ impl DevLog {
 
 /// Per-user data folder: `%LOCALAPPDATA%\Cirrus`,
 /// `~/Library/Application Support/Cirrus` or `~/.local/share/Cirrus`.
-fn data_dir() -> io::Result<PathBuf> {
+pub(crate) fn data_dir() -> io::Result<PathBuf> {
     let var = |name| std::env::var_os(name).map(PathBuf::from);
     let base = if cfg!(windows) {
         var("LOCALAPPDATA")

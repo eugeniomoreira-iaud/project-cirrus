@@ -32,7 +32,7 @@ use crate::scene_file::{
 mod charts_window;
 mod class_tree;
 mod dialogs;
-mod dock;
+pub(crate) mod dock;
 mod export_dialog;
 mod filter_dialog;
 mod history_panel;
@@ -230,8 +230,19 @@ pub struct CirrusApp {
     panel_focus: Option<Panel>,
     /// The dock column is an icon strip.
     dock_icons: bool,
-    /// Reset layout set the dock column back to its default width for one frame.
+    /// The dock column takes `dock_width` exactly for one frame: after Reset
+    /// layout, and on leaving icon mode, where egui remembers the strip's.
     reset_width: bool,
+    /// The dock column's last width outside icon mode.
+    dock_width: f32,
+    /// `layout.json`; none under `--screenshot` and in tests.
+    layout_path: Option<PathBuf>,
+    /// The text last written to `layout_path`.
+    layout_written: Option<String>,
+    /// A layout command ran; check the file even without a pointer release.
+    layout_dirty: bool,
+    /// Clamp the loaded floating windows into view on the first frame.
+    clamp_windows: bool,
     /// Where each contextual panel was when it last left the dock.
     last_place: HashMap<Panel, dock::Place>,
     /// The member each rail group's button shows and runs.
@@ -455,6 +466,11 @@ impl CirrusApp {
             panel_focus: None,
             dock_icons: false,
             reset_width: false,
+            dock_width: crate::theme::DOCK_WIDTH,
+            layout_path: None,
+            layout_written: None,
+            layout_dirty: false,
+            clamp_windows: false,
             last_place: HashMap::new(),
             rail_shown: crate::commands::default_shown(),
             edl: EdlSettings {
@@ -522,6 +538,9 @@ impl CirrusApp {
             app.set_debug_mode(true);
         }
         app.log_startup();
+        if app.screenshot.is_none() {
+            app.load_layout();
+        }
         // The acceptance bar is defined for the High tier only.
         let forced = options
             .tier
@@ -556,6 +575,63 @@ impl CirrusApp {
             });
         }
         app
+    }
+
+    /// Reads the layout file; a missing one is the default layout.
+    fn load_layout(&mut self) {
+        let Ok(path) = crate::layout::path() else {
+            return;
+        };
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let (layout, reason) = crate::layout::parse(&text);
+            self.dock = layout.dock;
+            self.dock_icons = layout.icons;
+            self.dock_width = layout.dock_width;
+            self.rail_shown.extend(layout.shown);
+            self.clamp_windows = true;
+            if let Some(reason) = reason {
+                self.edit_tool.message = Some(format!("Layout reset: {reason}"));
+            }
+        }
+        self.layout_path = Some(path);
+    }
+
+    /// Writes the layout file when it changed, on a pointer release or after
+    /// a layout command.
+    fn save_layout(&mut self, ctx: &egui::Context) {
+        let released = ctx.input(|input| input.pointer.any_released());
+        let Some(path) = self.layout_path.clone() else {
+            return;
+        };
+        if !std::mem::take(&mut self.layout_dirty) && !released {
+            return;
+        }
+        let defaults = crate::commands::default_shown();
+        let layout = crate::layout::Layout {
+            dock: crate::layout::with_window_rects(&self.dock, |surface| {
+                dock::window_rect(ctx, surface)
+            }),
+            icons: self.dock_icons,
+            dock_width: self.dock_width,
+            shown: self
+                .rail_shown
+                .iter()
+                .filter(|(group, command)| defaults[group] != **command)
+                .map(|(group, command)| (*group, *command))
+                .collect(),
+        };
+        let json = crate::layout::to_json(&layout);
+        if self.layout_written.as_ref() == Some(&json) {
+            return;
+        }
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, &json));
+        match written {
+            Ok(()) => self.layout_written = Some(json),
+            Err(error) => self.edit_tool.message = Some(format!("Layout not saved: {error}")),
+        }
     }
 
     /// Drives `--screenshot`: keeps frames coming until the capture time,
@@ -1657,9 +1733,19 @@ impl CirrusApp {
                     self.transient_error = Some(format!("Open log folder failed: {error}"));
                 }
             }
-            Command::TogglePanel(panel) => self.toggle_panel(panel),
-            Command::TogglePanelIcons => self.dock_icons = !self.dock_icons,
-            Command::ResetLayout => self.reset_layout(),
+            Command::TogglePanel(panel) => {
+                self.toggle_panel(panel);
+                self.layout_dirty = true;
+            }
+            Command::TogglePanelIcons => {
+                self.dock_icons = !self.dock_icons;
+                self.reset_width = !self.dock_icons;
+                self.layout_dirty = true;
+            }
+            Command::ResetLayout => {
+                self.reset_layout();
+                self.layout_dirty = true;
+            }
         }
         if let Err(error) = edit {
             self.transient_error = Some(error);
@@ -2320,17 +2406,26 @@ impl eframe::App for CirrusApp {
             .exact_width(crate::theme::RAIL_WIDTH)
             .show(ctx, |ui| self.tool_rail(ctx, ui));
         let mut dock_side = egui::SidePanel::right("dock")
-            .default_width(crate::theme::DOCK_WIDTH)
+            .default_width(self.dock_width)
             .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX);
         if self.dock_icons {
             dock_side = dock_side
                 .resizable(false)
                 .exact_width(crate::theme::DOCK_STRIP_WIDTH);
-        } else if std::mem::take(&mut self.reset_width) {
-            dock_side = dock_side.exact_width(crate::theme::DOCK_WIDTH);
         }
-        dock_side.show(ctx, |ui| self.dock_panel(ui, bounds));
+        let exact = !self.dock_icons && std::mem::take(&mut self.reset_width);
+        if exact {
+            dock_side = dock_side.exact_width(self.dock_width);
+        }
+        let side = dock_side.show(ctx, |ui| self.dock_panel(ui, bounds));
+        if !self.dock_icons && !exact {
+            self.dock_width = side.response.rect.width();
+        }
+        if std::mem::take(&mut self.clamp_windows) {
+            crate::layout::clamp_windows(&mut self.dock, bounds);
+        }
         self.sync_panels(ctx);
+        self.save_layout(ctx);
         self.unsaved_dialog(ctx);
         self.class_dialog(ctx);
         self.open_dialog_ui(ctx);

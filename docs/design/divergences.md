@@ -141,7 +141,7 @@ Column values:
 | D-121 | 06 | 10 Toolbars, grouped rail | One button per group with triangle, flyout and Shift cycling. | One button per tool, no groups. | missing feature | fix app | |
 | D-122 | 06 | 10 Toolbars, dock | Panels dock, float, collapse and close; right column only. | Fixed left and right side panels. | missing feature | fix app | |
 | D-123 | 06 | 10 Toolbars, icon strip | Dock collapses to a 40 px icon strip with popovers. | No icon strip. | missing feature | fix app | |
-| D-124 | 06 | 10 Toolbars, layout file | Layout and shown tools remembered per user; Reset layout. | Not built. | missing feature | | |
+| D-124 | 06 | 10 Toolbars, layout file | Layout and shown tools remembered per user; Reset layout. | Not built. | missing feature | fix app | |
 | D-125 | 06 | 04 Icons, button states (DS §4) | A disabled button keeps its name and key in the tooltip and adds the reason. | The rail's tooltip shows only the reason. | behaviour | fix app | |
 | D-126 | 06 | 01 Workspace, view bar | View bar has Fit selected. | View bar starts at Fit all. | missing feature | fix app | |
 

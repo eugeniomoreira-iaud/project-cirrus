@@ -74,5 +74,5 @@ File: [02-dock-and-grouped-tools.md](02-dock-and-grouped-tools.md)
 | 2 | The dock | done | |
 | 3 | Floating and contextual panels, Window menu, icon strip | done | |
 | 4 | Grouped rail, Shift cycling and icon swaps | done | |
-| 5 | Layout file | todo | |
+| 5 | Layout file | done | |
 | 6 | Icon font, design system and guide | todo | |
