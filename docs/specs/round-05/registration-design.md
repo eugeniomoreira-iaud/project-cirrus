@@ -2,6 +2,8 @@
 
 Status: draft for owner review (2026-12-12). Decisions marked "owner" were made with the owner; everything else is the author's call and is listed in section 14. The operations roadmap ([operations-roadmap.md](operations-roadmap.md)) summarises this design; where the two disagree, this file wins.
 
+Superseded in part (2026-12-13) by [registration-split.md](registration-split.md): two tools, the pairs dialog, Fine align from the current transform, and the transform history. Where the two disagree, the addendum wins.
+
 ## 1. Intent
 
 A heritage survey usually arrives as 3 to 5 terrestrial laser scans (TLS), some partial SLAM clouds and one drone cloud, often photogrammetric, whose scale can be off. Today the owner aligns them in CloudCompare: pick point pairs, then run ICP. The ICP result is often worse than the picks, because the clouds see different things (the drone sees roofs and terrain, the scanner sees façades and interiors), their densities differ by an order of magnitude, and ICP pulls on every point.

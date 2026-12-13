@@ -3,7 +3,8 @@
 Spec: [registration-design.md](../../specs/round-05/registration-design.md).
 Plans are written one at a time: 01 transform scale, 02 registration engine
 in `cirrus-core`, 03 operation report and charts, 04 the Register tool UI,
-05 charts window, residual map and the design-system pass.
+05 charts window, residual map and the design-system pass, 06 the register
+split and transform history ([registration-split.md](../../specs/round-05/registration-split.md)).
 
 Update the row's status and short SHA in the same commit as the task.
 
@@ -259,3 +260,16 @@ Parked (owner to review; none blocks the release):
 - Compare the Register snapshots with board 07.
 - Decide the plan 05 divergence rows; then update board 07 to match.
 - Tag and push `v0.2.0`.
+
+## Plan 06 — Register split and transform history
+
+File: [06-register-split.md](06-register-split.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Transform steps and the matrix text format | todo | |
+| 2 | History in the scene, undo and the scene file | todo | |
+| 3 | History section, matrix dialog and CSV export | todo | |
+| 4 | Two tools and the floating pairs dialog | todo | |
+| 5 | Fine align from the current transform | todo | |
+| 6 | Design system, divergences and the viewer guide | todo | |
