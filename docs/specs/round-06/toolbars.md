@@ -152,6 +152,7 @@ Status values: **exists** (command in `main`; "icon new" when it needs an icon),
 
 Notes:
 
+- Icon revision 2 ([tool-icons.md](../../design/tool-icons.md)) replaces 16 icons in this table; that file wins where they differ.
 - Registration icons follow the split plan (Align by pairs `CROSSHAIR`, Fine align `INTERSECT`); revision 1's `MAGNET` for Fine align is withdrawn and `MAGNET` now marks the Fine align panel.
 - Height above ground moves from `ARROW_LINE_UP` to `ARROWS_DOWN_UP`, because the Height measure takes `ARROW_LINE_UP`.
 - Transform history and Georeference were command-bar buttons in revision 1. History is now a panel (section 4); Georeference joins the Register group.
