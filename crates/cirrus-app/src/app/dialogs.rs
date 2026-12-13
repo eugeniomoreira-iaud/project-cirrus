@@ -267,6 +267,14 @@ impl CirrusApp {
                                 edited |= enter && threads.lost_focus();
                             });
                         });
+                    if ui
+                        .small_button("Suggest from free memory and cores")
+                        .clicked()
+                    {
+                        manager.conversion_memory_budget =
+                            crate::open_jobs::default_conversion_memory_budget();
+                        manager.conversion_threads = crate::open_jobs::default_conversion_threads();
+                    }
                     // Enter that commits a typed value must not also open the clouds.
                     if edited {
                         ui.input_mut(|input| {
@@ -684,6 +692,9 @@ mod tests {
             Path::new("C:/scans/yard.e57"),
         ]);
         harness.state_mut().startup_error = None;
+        // Pin the machine-derived defaults so the snapshot is stable.
+        harness.state_mut().open_manager.conversion_memory_budget = 8 << 30;
+        harness.state_mut().open_manager.conversion_threads = 4;
         harness.get_by_label("Advanced").click();
         harness.run();
         harness.snapshot_options(

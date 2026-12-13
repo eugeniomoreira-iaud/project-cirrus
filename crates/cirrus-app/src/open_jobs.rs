@@ -15,8 +15,24 @@ use crate::scene::SourceIdentity;
 const REQUEST_QUEUE_CAPACITY: usize = 32;
 const TERMINAL_QUEUE_CAPACITY: usize = 1;
 const MAX_EVENTS_PER_POLL: usize = 16;
-pub const DEFAULT_CONVERSION_MEMORY_BUDGET: u64 = 8 * 1024 * 1024 * 1024;
-pub const DEFAULT_CONVERSION_THREADS: usize = 4;
+/// Conversion memory budget suggested for this machine right now: 80 % of
+/// the free RAM, capped at 60 % of the total, at least 1 GiB.
+pub fn default_conversion_memory_budget() -> u64 {
+    let system = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::nothing().with_memory(sysinfo::MemoryRefreshKind::everything()),
+    );
+    let total = system.total_memory() as f64 * 0.6;
+    let free = system.available_memory() as f64 * 0.8;
+    (total.min(free) as u64).max(1 << 30)
+}
+
+/// Conversion threads suggested for this machine: every logical core but
+/// one, so the window stays responsive, at least 1.
+pub fn default_conversion_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, |cores| cores.get().saturating_sub(1))
+        .max(1)
+}
 
 #[derive(Clone, Debug)]
 pub enum OpenRequest {
@@ -436,8 +452,8 @@ impl OpenManager {
             next_cloud: 0,
             worker_error,
             worker,
-            conversion_memory_budget: DEFAULT_CONVERSION_MEMORY_BUDGET,
-            conversion_threads: DEFAULT_CONVERSION_THREADS,
+            conversion_memory_budget: default_conversion_memory_budget(),
+            conversion_threads: default_conversion_threads(),
         }
     }
 
@@ -2501,5 +2517,16 @@ mod tests {
 
         shutdown_until(&mut manager, ShutdownReport::complete);
         assert!(!manager.has_pending_jobs());
+    }
+}
+
+#[cfg(test)]
+mod machine_default_tests {
+    #[test]
+    fn conversion_defaults_follow_the_machine() {
+        assert!(super::default_conversion_memory_budget() >= 1 << 30);
+        let threads = super::default_conversion_threads();
+        let cores = std::thread::available_parallelism().map_or(1, |c| c.get());
+        assert!(threads >= 1 && threads <= cores.max(1));
     }
 }
