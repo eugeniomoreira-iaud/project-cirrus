@@ -422,16 +422,20 @@ fn matrix_block<const N: usize>(rows: [[f64; N]; N]) -> String {
     format!("```text\n{}\n```", lines.join("\n"))
 }
 
-fn guard_text(r: &Refinement) -> String {
+fn guard_text(r: &Refinement, anchored: bool) -> String {
     let (p, q) = (&r.quality_pairs, &r.quality_refined);
-    let numbers = format!(
-        "score {} mm to {} mm, pair RMSE {} mm to {} mm (allowed {} mm).",
-        mm(p.score),
-        mm(q.score),
-        mm(p.pair_rmse),
-        mm(q.pair_rmse),
-        mm(p.pair_rmse.max(r.pair_slack))
-    );
+    let numbers = if anchored {
+        format!(
+            "score {} mm to {} mm, pair RMSE {} mm to {} mm (allowed {} mm).",
+            mm(p.score),
+            mm(q.score),
+            mm(p.pair_rmse),
+            mm(q.pair_rmse),
+            mm(p.pair_rmse.max(r.pair_slack))
+        )
+    } else {
+        format!("score {} mm to {} mm.", mm(p.score), mm(q.score))
+    };
     match r.offered {
         Which::Refined => format!("Refine passed the never-worse check: {numbers}"),
         Which::Pairs => {
@@ -447,13 +451,15 @@ fn result_text(record: &RegistrationRecord) -> String {
     let t = Transform::from(&record.result);
     let offset = DVec3::from_array(record.moving.offset);
     let world = t.local_to_world_matrix(offset) * DMat4::from_translation(-offset);
-    let applied = match record.applied {
-        Which::Refined => "refined",
-        Which::Pairs => "pair",
+    let anchored = !record.setup.pairs.is_empty();
+    let applied = match (record.applied, anchored) {
+        (Which::Refined, _) => "refined",
+        (Which::Pairs, true) => "pair",
+        (Which::Pairs, false) => "start",
     };
     let guard = record.refinement.as_ref().map_or_else(
         || "Refine was skipped; the pair result was applied.".to_owned(),
-        guard_text,
+        |r| guard_text(r, anchored),
     );
     format!(
         "## Result\n\nApplied: {applied} result.\n\n{guard}\n\nTransform of {name}: {}\n\nRotation matrix, without scale:\n\n{}\n\nWorld matrix, source coordinates of {name} to world:\n\n{}",
@@ -552,10 +558,16 @@ fn method_text(record: &RegistrationRecord) -> String {
     };
     let mut paragraphs = vec!["## Method".to_owned(), start];
     if record.refinement.is_some() {
+        let anchored = !setup.pairs.is_empty();
         paragraphs.extend([
             "Sampling. Both clouds are read down to the finest octree level whose nodes in the overlap hold at most the sample budget, keeping visible points inside the region. Each level thins both clouds to one point per cell of a common spacing h, set by the sparser cloud and doubled per coarser level.".to_owned(),
-            "Fine alignment. At each level every moving sample is matched to the nearest planar target sample within a threshold, if their normals agree, and point-to-plane distances are minimised (Chen and Medioni 1991) with Tukey biweights (Beaton and Tukey 1974), dropping matches beyond the threshold as trimmed ICP does (Chetverikov et al. 2002). The picked pairs stay in the solve as weighted anchors. The threshold shrinks with the spread of the residuals, from the coarsest level to the finest.".to_owned(),
-            "Scores and guard. Both results are scored on the same evaluation set, the moving samples of the finest level. The refined result is offered only if its score is not worse than the pair result's and it keeps the pairs within their pick precision.".to_owned(),
+            format!("Fine alignment. At each level every moving sample is matched to the nearest planar target sample within a threshold, if their normals agree, and point-to-plane distances are minimised (Chen and Medioni 1991) with Tukey biweights (Beaton and Tukey 1974), dropping matches beyond the threshold as trimmed ICP does (Chetverikov et al. 2002). {}The threshold shrinks with the spread of the residuals, from the coarsest level to the finest.",
+                if anchored { "The picked pairs stay in the solve as weighted anchors. " } else { "" }),
+            if anchored {
+                "Scores and guard. Both results are scored on the same evaluation set, the moving samples of the finest level. The refined result is offered only if its score is not worse than the pair result's and it keeps the pairs within their pick precision.".to_owned()
+            } else {
+                "Scores and guard. Both results are scored on the same evaluation set, the moving samples of the finest level. The refined result is offered only if its score is not worse than the start's.".to_owned()
+            },
             format!(
                 "Uncertainty. Standard deviations come from a spatial block bootstrap: the normal equations of the last iteration are summed per cell of a grid over the region ({} cells per diagonal) and {} resamples of the cells are solved again.",
                 p.bootstrap_cells, p.bootstrap_draws
@@ -563,8 +575,9 @@ fn method_text(record: &RegistrationRecord) -> String {
         ]);
         if p.estimate_scale {
             paragraphs.push(format!(
-                "Scale. Scale is estimated at the finest level only, bounded to ±{} % of the pair scale, and kept only if it differs from the pair scale by more than twice its standard deviation without a worse score.",
-                (p.scale_bound * 1e4).round() / 100.0
+                "Scale. Scale is estimated at the finest level only, bounded to ±{} % of the {word} scale, and kept only if it differs from the {word} scale by more than twice its standard deviation without a worse score.",
+                (p.scale_bound * 1e4).round() / 100.0,
+                word = if anchored { "pair" } else { "start" }
             ));
         }
     }
@@ -706,7 +719,8 @@ fn summary_table(record: &RegistrationRecord) -> Table {
             ),
         );
     }
-    add(
+    if !setup.pairs.is_empty() {
+        add(
         "pair_rmse",
         "mm",
         Some(setup.start.rmse * MM),
@@ -717,6 +731,7 @@ fn summary_table(record: &RegistrationRecord) -> Table {
             |r| format!("RMS distance from each moving pick, mapped by the result, to its target pick; refining may raise it to at most the larger of the pair result's value and pair_slack = {} mm.", mm(r.pair_slack)),
         ),
     );
+    }
     if let Some(r) = r {
         let (p, q) = (&r.quality_pairs.histogram, &r.quality_refined.histogram);
         add(
@@ -793,14 +808,25 @@ fn summary_table(record: &RegistrationRecord) -> Table {
                 None,
                 Some(s.score_fixed * MM),
                 None,
-                format!("Score of the finest-level run with scale held at the pair scale (d_eval = {d_eval} mm)."),
+                format!("Score of the finest-level run with scale held at the {} scale (d_eval = {d_eval} mm).", if setup.pairs.is_empty() { "start" } else { "pair" }),
             );
         }
     }
     Table {
         title: "Summary".to_owned(),
         name: "summary".to_owned(),
-        columns: columns(&["metric", "unit", "pairs", "refined", "sigma", "definition"]),
+        columns: columns(&[
+            "metric",
+            "unit",
+            if setup.pairs.is_empty() {
+                "start"
+            } else {
+                "pairs"
+            },
+            "refined",
+            "sigma",
+            "definition",
+        ]),
         rows,
     }
 }
@@ -1238,6 +1264,12 @@ mod tests {
         let none = method_text(&record);
         assert!(none.contains("at the time, with no anchors."));
         assert!(!none.contains("Point pairs. The transform"));
+        assert!(!none.contains("pair"), "{none}");
+        let files = report(&record).files();
+        let md = file(&files, "report.md");
+        assert!(md.contains("Applied: refined result.") || md.contains("Applied: start result."));
+        let summary = file(&files, "summary.csv");
+        assert!(!summary.contains("pair"), "{summary}");
     }
 
     #[test]

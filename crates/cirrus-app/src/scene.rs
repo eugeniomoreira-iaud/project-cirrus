@@ -1943,11 +1943,16 @@ pub(crate) mod tests {
 
     fn assert_history_matches(scene: &Scene) {
         let cloud = &scene.clouds[1];
-        let Some(last) = scene.steps(2).last().copied() else {
-            return;
-        };
         let offset = cloud.metadata.offset;
         let want = cloud_matrix(&cloud.view.transform, offset);
+        let Some(last) = scene.steps(2).last().copied() else {
+            // No steps: the cloud never moved.
+            assert!(
+                want.abs_diff_eq(glam::DMat4::IDENTITY, 1e-9),
+                "no steps but moved"
+            );
+            return;
+        };
         let got = cloud_matrix(&Transform::from(&last.transform), offset);
         assert!(
             want.abs_diff_eq(got, 1e-9),

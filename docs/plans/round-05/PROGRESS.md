@@ -303,13 +303,9 @@ Rulings (controller, during execution):
 Parked (owner to review; none blocks the release):
 
 - Closed clouds keep their history steps in memory for the session (not saved; `scene.rs` `remove_cloud` could filter them).
-- No-anchor Fine records keep pair wording in the Method paragraphs (Fine alignment, Scores), the `Applied: pair result` and `Error, pair result` chart series, `pair_rmse` 0 in `summary.csv`, and "Refine was skipped; the pair result was applied."
-- Show control covers the pairs dialog's header row at the default 1600 px window, wider with survey coordinates; the dialog could start below the control or cap its width. Not verified in the real app.
-- The matrix dialog reads every paste in the frame, so pasting 16 numbers into another text field with the dialog open overwrites the grid.
-- Apply inverse on the Start row of a cloud still at identity does nothing and says nothing; an "Inverse of n" label can name a step number that later belongs to another step.
-- `assert_history_matches` returns early with no steps, and the opened scene's matrix is not checked against its last step.
+- An "Inverse of n" label can name a step number that later belongs to another step.
 - Task 1: extra NaN and empty-RMS asserts missing; `change` panics on an out-of-range index (callers pass validated ones); `steps_csv` was public before use.
 - Task 2: history can outlive the 128-step undo stack (by spec).
 - Task 3: the cloud lookup is repeated three times; history rows are rebuilt while the section is collapsed; the silent `Ok(false)` and missing-cloud Matrix paths; Invert, Copy, Esc and Cancel are untested; hardcoded offsets.
-- Task 4: `undo_pops_selection` under Align by pairs; a reference swap in the inactive session reselects; no `poll_register` Align test; the pairs dialog has no scroll or height cap; Apply and Discard recreate the session by hand; the row checkbox has no accessible label.
-- Task 5: the pair-gap tolerance in the panel tests is 0.005 (was 0.002); Charts… opens then closes for a no-anchor Fine without a refinement (disable the button); no anchors test with picks different from pairs; one doc line is about 118 characters; the no-anchor recovery tolerance is loose.
+- Task 4: `undo_pops_selection` under Align by pairs; a reference swap in the inactive session reselects; no `poll_register` Align test; Apply and Discard recreate the session by hand.
+- Task 5: the pair-gap tolerance in the panel tests is 0.005 (was 0.002); no anchors test with picks different from pairs; one doc line is about 118 characters; the no-anchor recovery tolerance is loose.

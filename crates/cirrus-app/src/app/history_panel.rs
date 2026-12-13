@@ -129,8 +129,10 @@ impl CirrusApp {
                         if revert.clicked() {
                             act = Some(Act::Revert(index));
                         }
+                        let unmoved = change(&steps, index, offset).abs_diff_eq(DMat4::IDENTITY, 1e-12);
                         if ui
-                            .button("Apply inverse")
+                            .add_enabled(!unmoved, egui::Button::new("Apply inverse"))
+                            .on_disabled_hover_text("This step changed nothing, so it has no inverse to apply.")
                             .on_hover_text("Applies the inverse of this step's change on top of the current matrix, as a new step.")
                             .clicked()
                         {
@@ -297,12 +299,14 @@ impl CirrusApp {
                     .color(theme::INK_3),
                 );
                 ui.label("Type values or paste a 4×4 matrix into any cell.");
-                let mut edited = false;
+                let (mut edited, mut focused) = (false, false);
                 egui::Grid::new("matrix_cells").show(ui, |ui| {
                     for (i, cell) in dialog.cells.iter_mut().enumerate() {
                         let edit = egui::TextEdit::singleline(cell)
                             .font(egui::FontId::monospace(theme::CHROME_TEXT));
-                        edited |= ui.add_sized([96.0, 22.0], edit).changed();
+                        let response = ui.add_sized([96.0, 22.0], edit);
+                        edited |= response.changed();
+                        focused |= response.has_focus();
                         if i % 4 == 3 {
                             ui.end_row();
                         }
@@ -312,14 +316,14 @@ impl CirrusApp {
                     dialog.error = None;
                 }
                 // A whole matrix pasted into a cell fills the grid, whatever
-                // the cell held before.
+                // the cell held before; a paste elsewhere is not ours.
                 let pasted = ui.input(|input| {
                     input.events.iter().find_map(|event| match event {
                         egui::Event::Paste(text) => parse_matrix(text).ok(),
                         _ => None,
                     })
                 });
-                if let Some(matrix) = pasted {
+                if let Some(matrix) = pasted.filter(|_| focused) {
                     dialog.cells = cells(matrix);
                 }
                 ui.checkbox(&mut dialog.on_top, "Apply on top of the current matrix")
@@ -505,7 +509,17 @@ mod tests {
         };
         assert_eq!(cell(&harness, 0), "1");
         assert!(harness.state().scene.steps(2).is_empty());
-        harness.get_all_by_value("1").next().unwrap().click();
+        // A paste with no cell focused is ignored.
+        harness.event(egui::Event::Paste(
+            "1 0 0 5\n0 1 0 5\n0 0 1 5\n0 0 0 1\n".into(),
+        ));
+        harness.run();
+        assert_eq!(cell(&harness, 3), "0");
+        harness
+            .get_all_by_role(egui::accesskit::Role::TextInput)
+            .next()
+            .unwrap()
+            .click();
         harness.run();
         harness.event(egui::Event::Paste(
             "1 0 0 10\n0 1 0 20\n0 0 1 30\n0 0 0 1\n".into(),

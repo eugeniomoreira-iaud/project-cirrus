@@ -25,6 +25,8 @@ const LEGEND_BAR: egui::Vec2 = egui::vec2(160.0, 10.0);
 const LEGEND_SLICES: usize = 32;
 /// Content width of the pairs dialog: survey coordinates fit both columns.
 const PAIRS_DIALOG_WIDTH: f32 = 640.0;
+/// The rows list scrolls past this height.
+const PAIRS_LIST_HEIGHT: f32 = 260.0;
 
 impl CirrusApp {
     /// Starts a Fine align session unless one is kept.
@@ -335,7 +337,14 @@ impl CirrusApp {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 export = ui.button("Export report…").clicked();
-                charts = ui.button("Charts…").clicked();
+                let any = refined.is_some()
+                    || session
+                        .setup(scene)
+                        .is_ok_and(|setup| !setup.pairs.is_empty());
+                charts = ui
+                    .add_enabled(any, egui::Button::new("Charts…"))
+                    .on_disabled_hover_text("No chart without anchors or a current refinement")
+                    .clicked();
             });
         });
         ui.horizontal(|ui| {
@@ -414,7 +423,7 @@ impl CirrusApp {
         let inset = egui::vec2(theme::VIEWPORT_INSET, theme::VIEWPORT_INSET);
         egui::Area::new(egui::Id::new("pairs_dialog"))
             .pivot(egui::Align2::LEFT_TOP)
-            .fixed_pos(viewport.left_top() + inset)
+            .fixed_pos(viewport.left_top() + inset + egui::vec2(0.0, theme::SELECTION_BAR_LIFT))
             .movable(false)
             .show(ctx, |ui| {
                 theme::dialog_frame().show(ui, |ui| {
@@ -445,66 +454,79 @@ impl CirrusApp {
         let (mut toggled, mut clicked, mut repick, mut remove) = (None, None, None, None);
         // Twice the item gap, so the coordinate columns read apart.
         let spacing = ui.spacing().item_spacing * egui::vec2(2.0, 1.0);
-        egui::Grid::new("pairs_rows")
-            .num_columns(7)
-            .spacing(spacing)
+        egui::ScrollArea::vertical()
+            .max_height(PAIRS_LIST_HEIGHT)
             .show(ui, |ui| {
-                ui.label("");
-                for head in ["#", "Reference x y z", "Moving x y z", "Residual"] {
-                    ui.label(egui::RichText::new(head).color(theme::INK_3));
-                }
-                ui.end_row();
-                // The enabled, complete pairs are the solve's, in order.
-                let mut solved = 0;
-                for (index, pair) in session.pairs.iter().enumerate() {
-                    let mut enabled = !pair.disabled;
-                    if ui.add(egui::Checkbox::without_text(&mut enabled)).changed() {
-                        toggled = Some(index);
-                    }
-                    let number = mono((index + 1).to_string());
-                    if ui
-                        .selectable_label(session.selected == Some(index), number)
-                        .clicked()
-                    {
-                        clicked = Some(index);
-                    }
-                    for (pick, c) in [(&pair.target, target), (&pair.moving, moving)] {
-                        let text = pick.as_ref().map_or("pick…".to_owned(), |pick| {
-                            let [x, y, z] = world(c, pick);
-                            format!("{x:.3} {y:.3} {z:.3}")
-                        });
-                        ui.label(mono(text));
-                    }
-                    if pair.disabled {
-                        ui.label(mono("off".to_owned()));
-                    } else if pair.target.is_none() || pair.moving.is_none() {
+                egui::Grid::new("pairs_rows")
+                    .num_columns(7)
+                    .spacing(spacing)
+                    .show(ui, |ui| {
                         ui.label("");
-                    } else {
-                        let j = solved;
-                        solved += 1;
-                        match &solve {
-                            Ok(s) if s.flagged[j] => {
-                                let text =
-                                    mono(format!("{} mm", mm(s.errors[j]))).color(theme::ERROR);
-                                ui.label(text).on_hover_text("Check this pair");
-                            }
-                            Ok(s) => {
-                                ui.label(mono(format!("{} mm", mm(s.errors[j]))));
-                            }
-                            Err(_) => {
-                                ui.label("");
-                            }
+                        for head in ["#", "Reference x y z", "Moving x y z", "Residual"] {
+                            ui.label(egui::RichText::new(head).color(theme::INK_3));
                         }
-                    }
-                    let hint = "Re-pick: click the new point on either cloud";
-                    if icon_button(ui, true, icons::CROSSHAIR_SIMPLE, hint).clicked() {
-                        repick = Some(index);
-                    }
-                    if icon_button(ui, true, icons::TRASH, "Remove pair (Del)").clicked() {
-                        remove = Some(index);
-                    }
-                    ui.end_row();
-                }
+                        ui.end_row();
+                        // The enabled, complete pairs are the solve's, in order.
+                        let mut solved = 0;
+                        for (index, pair) in session.pairs.iter().enumerate() {
+                            let mut enabled = !pair.disabled;
+                            let check = ui.add(egui::Checkbox::without_text(&mut enabled));
+                            check.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::Checkbox,
+                                    true,
+                                    enabled,
+                                    format!("Use pair {}", index + 1),
+                                )
+                            });
+                            if check.changed() {
+                                toggled = Some(index);
+                            }
+                            let number = mono((index + 1).to_string());
+                            if ui
+                                .selectable_label(session.selected == Some(index), number)
+                                .clicked()
+                            {
+                                clicked = Some(index);
+                            }
+                            for (pick, c) in [(&pair.target, target), (&pair.moving, moving)] {
+                                let text = pick.as_ref().map_or("pick…".to_owned(), |pick| {
+                                    let [x, y, z] = world(c, pick);
+                                    format!("{x:.3} {y:.3} {z:.3}")
+                                });
+                                ui.label(mono(text));
+                            }
+                            if pair.disabled {
+                                ui.label(mono("off".to_owned()));
+                            } else if pair.target.is_none() || pair.moving.is_none() {
+                                ui.label("");
+                            } else {
+                                let j = solved;
+                                solved += 1;
+                                match &solve {
+                                    Ok(s) if s.flagged[j] => {
+                                        let text = mono(format!("{} mm", mm(s.errors[j])))
+                                            .color(theme::ERROR);
+                                        ui.label(text).on_hover_text("Check this pair");
+                                    }
+                                    Ok(s) => {
+                                        ui.label(mono(format!("{} mm", mm(s.errors[j]))));
+                                    }
+                                    Err(_) => {
+                                        ui.label("");
+                                    }
+                                }
+                            }
+                            let hint = "Re-pick: click the new point on either cloud";
+                            if icon_button(ui, true, icons::CROSSHAIR_SIMPLE, hint).clicked() {
+                                repick = Some(index);
+                            }
+                            if icon_button(ui, true, icons::TRASH, "Remove pair (Del)").clicked() {
+                                remove = Some(index);
+                            }
+                            ui.end_row();
+                        }
+                    });
             });
 
         let (mut keep_vertical, mut estimate_scale) =
@@ -1251,7 +1273,12 @@ mod tests {
     fn row_boxes<'h>(harness: &'h Harness<'static, CirrusApp>) -> Vec<egui_kittest::Node<'h>> {
         harness
             .get_all_by_role(Role::CheckBox)
-            .filter(|node| node.accesskit_node().label().unwrap_or_default().is_empty())
+            .filter(|node| {
+                node.accesskit_node()
+                    .label()
+                    .unwrap_or_default()
+                    .starts_with("Use pair")
+            })
             .collect()
     }
 
