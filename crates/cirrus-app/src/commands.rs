@@ -6,7 +6,7 @@ use cirrus_render::ColorMode;
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use egui_phosphor::regular as icons;
 
-use crate::app::Tool;
+use crate::app::{Panel, Tool};
 use crate::handles::TransformMode;
 
 /// Menu index into `FILTERS`.
@@ -55,6 +55,10 @@ pub enum Command {
     TransformMode(TransformMode),
     ToggleDebugMode,
     OpenLogFolder,
+    /// Closes an open panel, else opens it.
+    TogglePanel(Panel),
+    TogglePanelIcons,
+    ResetLayout,
 }
 
 impl Command {
@@ -118,6 +122,10 @@ impl Command {
             Self::TransformMode(TransformMode::Rotate) => "Rotate".into(),
             Self::ToggleDebugMode => "Debug mode".into(),
             Self::OpenLogFolder => "Open log folder".into(),
+            // The palette says Show or Hide.
+            Self::TogglePanel(panel) => panel.name().into(),
+            Self::TogglePanelIcons => "Collapse panels to icons".into(),
+            Self::ResetLayout => "Reset layout".into(),
         }
     }
 
@@ -219,6 +227,8 @@ impl Command {
             Self::Tool(Tool::Plane) => icons::POLYGON,
             Self::Tool(Tool::AlignPairs) => icons::CROSSHAIR,
             Self::Tool(Tool::Register) => icons::INTERSECT,
+            Self::TogglePanel(panel) => panel.icon(),
+            Self::TogglePanelIcons => icons::CARET_DOUBLE_RIGHT,
             _ => return None,
         })
     }
@@ -266,6 +276,8 @@ pub enum MenuItem {
     Filters,
     /// `ToggleDebugMode` and `OpenLogFolder`.
     Diagnostics,
+    /// One `TogglePanel` check row per closable panel.
+    Panels,
     Separator,
 }
 
@@ -362,6 +374,16 @@ pub const MENUS: &[Menu] = &[
             I(C::Tool(Tool::Inspect)),
             I(C::Tool(Tool::AlignPairs)),
             I(C::Tool(Tool::Register)),
+        ],
+    },
+    Menu {
+        title: "Window",
+        items: &[
+            MenuItem::Panels,
+            S,
+            I(C::TogglePanelIcons),
+            S,
+            I(C::ResetLayout),
         ],
     },
     Menu {
@@ -471,6 +493,9 @@ mod tests {
             C::ExportLas => 34,
             C::ExportReport => 35,
             C::TransformMode(_) => 36,
+            C::TogglePanel(_) => 37,
+            C::TogglePanelIcons => 38,
+            C::ResetLayout => 39,
         }
     }
 
@@ -514,6 +539,9 @@ mod tests {
             C::OpenLogFolder,
             C::TransformMode(TransformMode::Move),
             C::TransformMode(TransformMode::Rotate),
+            C::TogglePanel(Panel::History),
+            C::TogglePanelIcons,
+            C::ResetLayout,
         ];
         let tools = [
             Tool::Navigate,
@@ -533,13 +561,13 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 37);
+        assert_eq!(seen.len(), 40);
     }
 
     #[test]
     fn every_command_in_one_menu() {
-        // AssignClass, ColorBy and Filter come from the dynamic entries, and
-        // ToggleDebugMode and OpenLogFolder from Diagnostics.
+        // AssignClass, ColorBy, Filter and TogglePanel come from the dynamic
+        // entries, and ToggleDebugMode and OpenLogFolder from Diagnostics.
         let all = [
             C::OpenCloud,
             C::OpenOctree,
@@ -582,6 +610,8 @@ mod tests {
             C::Tool(Tool::Plane),
             C::Tool(Tool::AlignPairs),
             C::Tool(Tool::Register),
+            C::TogglePanelIcons,
+            C::ResetLayout,
         ];
         let mut listed: Vec<Command> = MENUS
             .iter()

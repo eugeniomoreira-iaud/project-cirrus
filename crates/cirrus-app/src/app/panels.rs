@@ -178,6 +178,7 @@ impl CirrusApp {
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let bar = ui.max_rect();
+        let mut menus_end = bar.left();
         ui.horizontal_centered(|ui| {
             ui.add_space(theme::MENU_BAR_PADDING);
             let widgets = &mut ui.style_mut().visuals.widgets;
@@ -193,6 +194,7 @@ impl CirrusApp {
                     }
                 });
             }
+            menus_end = ui.cursor().left();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(theme::MENU_BAR_PADDING);
                 theme::kbd(
@@ -229,6 +231,8 @@ impl CirrusApp {
         let name_width = width(&name).min(MAX_TITLE_WIDTH - suffix_width - gap);
         let total = name_width + gap + suffix_width;
         let rect = egui::Rect::from_center_size(bar.center(), egui::vec2(total, bar.height()));
+        // Centred, unless that would run into the menus.
+        let rect = rect.translate(egui::vec2((menus_end + gap - rect.left()).max(0.0), 0.0));
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(rect)
@@ -252,7 +256,25 @@ impl CirrusApp {
 
     fn menu_item(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, item: &MenuItem) {
         match item {
-            MenuItem::Command(command) => self.menu_command(ui, ctx, *command, false),
+            MenuItem::Command(command) => {
+                let on = *command == Command::TogglePanelIcons && self.dock_icons;
+                self.menu_command(ui, ctx, *command, on);
+            }
+            MenuItem::Panels => {
+                for panel in super::Panel::MENU {
+                    let command = Command::TogglePanel(panel);
+                    let state = self.command_state(command);
+                    let mut on = self.dock.find_tab(&panel).is_some();
+                    let row =
+                        egui::Checkbox::new(&mut on, theme::icon_label(panel.icon(), panel.name()));
+                    let response = ui
+                        .add_enabled(state.is_ok(), row)
+                        .on_disabled_hover_text(state.err().unwrap_or_default());
+                    if response.changed() {
+                        self.run_command(ctx, command);
+                    }
+                }
+            }
             MenuItem::Separator => {
                 ui.separator();
             }

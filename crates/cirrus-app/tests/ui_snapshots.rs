@@ -54,6 +54,41 @@ fn menu_file_open() {
 
 #[test]
 #[ignore]
+fn menu_window() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Window").click();
+    h.run();
+    snap(&mut h, "menu_window");
+}
+
+/// The dock as an icon strip, from the dock's own button.
+fn strip_harness() -> egui_kittest::Harness<'static, CirrusApp> {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Collapse panels to icons").click();
+    h.run();
+    h
+}
+
+#[test]
+#[ignore]
+fn dock_icon_strip() {
+    snap(&mut strip_harness(), "dock_icon_strip");
+}
+
+#[test]
+#[ignore]
+fn dock_strip_popover() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = strip_harness();
+    h.get_by_label("Inspector").click();
+    h.run();
+    snap(&mut h, "dock_strip_popover");
+}
+
+#[test]
+#[ignore]
 fn lasso_tool() {
     use eframe::egui::Key;
     let mut h = harness(1.0);

@@ -23,8 +23,8 @@ const STEP_DISC: f32 = 16.0;
 /// The residual legend's ramp bar and the colour slices it is drawn in.
 const LEGEND_BAR: egui::Vec2 = egui::vec2(160.0, 10.0);
 const LEGEND_SLICES: usize = 32;
-/// Content width of the pairs dialog: survey coordinates fit both columns.
-const PAIRS_DIALOG_WIDTH: f32 = 640.0;
+/// Width of the Pairs window: survey coordinates fit both columns.
+pub(super) const PAIRS_DIALOG_WIDTH: f32 = 640.0;
 /// The rows list scrolls past this height.
 const PAIRS_LIST_HEIGHT: f32 = 260.0;
 
@@ -108,7 +108,7 @@ impl CirrusApp {
         }
     }
 
-    /// Replaces the Inspector while Fine align is active.
+    /// The Fine align panel: the current step.
     pub(super) fn register_panel(&mut self, ui: &mut egui::Ui) {
         let Some(session) = &self.register else {
             ui.label(egui::RichText::new("Open two clouds first").color(theme::INK_3));
@@ -192,7 +192,7 @@ impl CirrusApp {
         if run {
             let ctx = ui.ctx().clone();
             match session.run(&self.scene, &self.octrees, move || ctx.request_repaint()) {
-                // An open charts window starts again, with fresh plot bounds.
+                // An open Charts panel starts again, with fresh plot bounds.
                 Ok(()) => {
                     if let Some(tab) = &mut self.charts {
                         tab.clear();
@@ -413,27 +413,9 @@ impl CirrusApp {
         self.edit_tool.message = Some(message);
     }
 
-    /// Align by pairs' dialog at the viewport's top left.
-    pub(super) fn pairs_dialog(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
-        if self.tool != Tool::AlignPairs || self.align.is_none() {
-            return;
-        }
-        let inset = egui::vec2(theme::VIEWPORT_INSET, theme::VIEWPORT_INSET);
-        egui::Area::new(egui::Id::new("pairs_dialog"))
-            .pivot(egui::Align2::LEFT_TOP)
-            .fixed_pos(viewport.left_top() + inset + egui::vec2(0.0, theme::SELECTION_BAR_LIFT))
-            .movable(false)
-            .show(ctx, |ui| {
-                theme::dialog_frame().show(ui, |ui| {
-                    ui.set_width(PAIRS_DIALOG_WIDTH);
-                    self.pairs_dialog_ui(ui);
-                });
-            });
-    }
-
     /// The clouds, one row per pair, the solve's options and quality, and
     /// Apply; a number click selects (or deselects) its pair.
-    fn pairs_dialog_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn pairs_dialog_ui(&mut self, ui: &mut egui::Ui) {
         caps_header(ui, "Point pairs", "3 needed, 4+ better");
         self.cloud_choice(ui);
         let Some(session) = &self.align else {
@@ -1161,14 +1143,17 @@ mod tests {
     use cirrus_core::register::{Refinement, Which};
     use cirrus_render::{PickHit, PointRef};
     use eframe::egui::{
+        self,
         accesskit::{Role, Toggled},
         Key, Modifiers,
     };
+    use egui_dock::{DockState, SurfaceIndex};
     use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
     use glam::DVec3;
 
-    use crate::app::{CirrusApp, Tool, REGISTER_JOB};
+    use crate::app::dock::default_dock;
+    use crate::app::{CirrusApp, Panel, Tool, REGISTER_JOB};
     use crate::commands::Command;
     use crate::register_tool::tests::lattice_scene;
     use crate::register_tool::{Show, Step};
@@ -2079,7 +2064,7 @@ mod tests {
         assert_eq!(residual_shown(&harness), None);
     }
 
-    /// The chart tabs of the open Registration charts window, left to right.
+    /// The chart tabs of the open Charts panel, left to right.
     fn tabs(harness: &Harness<'static, CirrusApp>) -> Vec<&'static str> {
         ["Convergence", "Overlap", "Residuals", "Pairs", "Scale"]
             .into_iter()
@@ -2132,6 +2117,11 @@ mod tests {
         assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(), 0);
     }
 
+    fn charts_tab(harness: &Harness<'static, CirrusApp>) -> Option<SurfaceIndex> {
+        let found = harness.state().dock.find_tab(&Panel::Charts);
+        found.map(|(surface, ..)| surface)
+    }
+
     #[test]
     fn charts_window_follows_the_session() {
         let mut harness = fine_harness(&TRIANGLE);
@@ -2145,7 +2135,7 @@ mod tests {
         assert!(tabs(&harness).is_empty());
         harness.get_by_label("Charts…").click();
         harness.run();
-        harness.get_by_role_and_label(Role::Window, "Registration charts");
+        assert!(charts_tab(&harness).is_some_and(|surface| !surface.is_main()));
         assert_eq!(tabs(&harness), ["Pairs"]);
 
         finish(&mut harness, registration_record(true).refinement.unwrap());
@@ -2165,23 +2155,90 @@ mod tests {
         harness.run();
         assert_eq!(tabs(&harness), ["Pairs"]);
 
+        // Closing the tab clears the charts.
+        harness.get_by_label("Charts").click_secondary();
+        harness.run();
         harness.get_by_label("Close").click();
         harness.run();
         assert!(harness.state().charts.is_none());
+        assert_eq!(charts_tab(&harness), None);
 
-        // Esc closes the window before it leaves the tool.
+        // Esc leaves the tool and the panel open.
         harness.get_by_label("Charts…").click();
         harness.run();
         press(&mut harness, Key::Escape);
-        assert!(harness.state().charts.is_none());
-        assert_eq!(harness.state().tool, Tool::Register);
-
-        harness.get_by_label("Charts…").click();
-        harness.run();
         assert!(harness.state().charts.is_some());
+        assert!(charts_tab(&harness).is_some());
+        assert_eq!(harness.state().tool, Tool::Navigate);
+
         refuse_region(harness.state_mut());
         harness.run();
         assert!(harness.state().charts.is_none());
+        assert_eq!(charts_tab(&harness), None);
+    }
+
+    #[test]
+    fn reset_layout_after_closing_everything() {
+        let mut harness = review_harness(|_| {});
+        harness.get_by_label("Charts…").click();
+        harness.run();
+        press(&mut harness, Key::Escape);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        for panel in &Panel::MENU[..5] {
+            app.run_command(&ctx, Command::TogglePanel(*panel));
+        }
+        app.run_command(&ctx, Command::TogglePanelIcons);
+        harness.run();
+        let dock = &harness.state().dock;
+        assert_eq!(dock.main_surface().num_tabs(), 0);
+        assert!(charts_tab(&harness).is_some_and(|surface| !surface.is_main()));
+
+        harness.state_mut().run_command(&ctx, Command::ResetLayout);
+        harness.run();
+        let tabs = |dock: &DockState<Panel>| {
+            dock.iter_all_tabs()
+                .map(|(at, tab)| (at, *tab))
+                .collect::<Vec<_>>()
+        };
+        let app = harness.state();
+        assert_eq!(tabs(&app.dock), tabs(&default_dock()));
+        assert_eq!(app.dock.surfaces_count(), 1);
+        assert!(!app.dock_icons);
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_dock_floating_collapsed() {
+        let mut harness = review_harness(|_| {});
+        harness.get_by_label("Charts…").click();
+        harness.run();
+        // The collapse button sits at the left of each leaf's tab bar.
+        let collapse = |harness: &mut Harness<'static, CirrusApp>, rect: egui::Rect| {
+            let at = rect.left_top() + egui::vec2(12.0, 14.0);
+            harness.event(egui::Event::PointerMoved(at));
+            for pressed in [true, false] {
+                harness.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            harness.run();
+        };
+        let leaf = |harness: &Harness<'static, CirrusApp>, panel| {
+            let (surface, node, _) = harness.state().dock.find_tab(&panel).unwrap();
+            harness.state().dock[surface][node].rect().unwrap()
+        };
+        let charts = leaf(&harness, Panel::Charts);
+        collapse(&mut harness, charts);
+        let classes = leaf(&harness, Panel::Classes);
+        collapse(&mut harness, classes);
+        harness.snapshot_options(
+            "dock_floating_collapsed",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 
     #[test]

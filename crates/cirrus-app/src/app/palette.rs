@@ -120,6 +120,18 @@ impl CirrusApp {
                             add(command, command.label());
                         }
                     }
+                    MenuItem::Panels => {
+                        for panel in super::Panel::MENU {
+                            let verb = match self.dock.find_tab(&panel) {
+                                Some(_) => "Hide",
+                                None => "Show",
+                            };
+                            add(
+                                Command::TogglePanel(panel),
+                                format!("{verb} {} panel", panel.name()),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -421,6 +433,23 @@ mod tests {
         assert_eq!(rgb.place, "View");
         let undo = entries.iter().find(|e| e.label == "Undo").unwrap();
         assert_eq!(undo.place, "Ctrl Z");
+    }
+
+    #[test]
+    fn palette_shows_and_hides_panels() {
+        let mut harness = app_harness();
+        let has = |app: &CirrusApp, label: &str| {
+            app.palette_entries()
+                .iter()
+                .any(|entry| entry.label == label && entry.place == "Window")
+        };
+        assert!(has(harness.state(), "Hide History panel"));
+        assert!(!has(harness.state(), "Show History panel"));
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.run_command(&ctx, Command::TogglePanel(super::super::Panel::History));
+        assert!(has(app, "Show History panel"));
+        assert!(!has(app, "Hide History panel"));
     }
 
     #[test]

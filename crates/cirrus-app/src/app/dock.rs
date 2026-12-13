@@ -1,12 +1,17 @@
-//! The right-hand dock: panels as `egui_dock` tabs.
+//! The right-hand dock: panels as `egui_dock` tabs, floating windows, the
+//! contextual panels that follow the tool, and the icon strip.
 
 use eframe::egui;
-use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+use egui_dock::{
+    tab_viewer::OnCloseResponse, DockArea, DockState, Node, NodeIndex, SurfaceIndex, TabIndex,
+    TabViewer, Tree,
+};
 use egui_phosphor::regular as icons;
 use serde::{Deserialize, Serialize};
 
 use super::panels::icon_button;
-use super::{CirrusApp, Tool};
+use super::register_panel::PAIRS_DIALOG_WIDTH;
+use super::{charts_window, CirrusApp, Tool};
 use crate::commands::Command;
 use crate::theme;
 
@@ -19,9 +24,22 @@ pub enum Panel {
     Measures,
     Inspector,
     History,
+    Charts,
+    Pairs,
+    FineAlign,
 }
 
 impl Panel {
+    /// The Window menu's rows: every closable panel.
+    pub const MENU: [Panel; 6] = [
+        Panel::Scene,
+        Panel::Classes,
+        Panel::Measures,
+        Panel::Inspector,
+        Panel::History,
+        Panel::Charts,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Panel::Scene => "Scene",
@@ -29,6 +47,9 @@ impl Panel {
             Panel::Measures => "Measures",
             Panel::Inspector => "Inspector",
             Panel::History => "History",
+            Panel::Charts => "Charts",
+            Panel::Pairs => "Pairs",
+            Panel::FineAlign => "Fine align",
         }
     }
 
@@ -39,13 +60,27 @@ impl Panel {
             Panel::Measures => icons::CLIPBOARD_TEXT,
             Panel::Inspector => icons::SLIDERS_HORIZONTAL,
             Panel::History => icons::CLOCK_COUNTER_CLOCKWISE,
+            Panel::Charts => icons::CHART_LINE,
+            Panel::Pairs => icons::LIST_NUMBERS,
+            Panel::FineAlign => icons::MAGNET,
         }
     }
 
+    /// Contextual panels follow their tool; the user cannot close them.
     pub fn closable(self) -> bool {
-        true
+        !matches!(self, Panel::Pairs | Panel::FineAlign)
     }
 }
+
+/// Where a panel was when it left the dock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Place {
+    Leaf(NodeIndex),
+    Floating(egui::Rect),
+}
+
+/// The Pairs window's default height.
+const PAIRS_HEIGHT: f32 = 480.0;
 
 /// Scene on top, Classes | Measures in the middle, Inspector | History below.
 pub(crate) fn default_dock() -> DockState<Panel> {
@@ -96,6 +131,13 @@ impl TabViewer for PanelViewer<'_> {
         tab.closable()
     }
 
+    fn on_close(&mut self, tab: &mut Panel) -> OnCloseResponse {
+        if *tab == Panel::Charts {
+            self.app.charts = None;
+        }
+        OnCloseResponse::Close
+    }
+
     fn on_tab_button(&mut self, tab: &mut Panel, response: &egui::Response) {
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tab.name()));
@@ -112,6 +154,48 @@ impl TabViewer for PanelViewer<'_> {
     fn scroll_bars(&self, _tab: &Panel) -> [bool; 2] {
         [false, true]
     }
+}
+
+/// A square icon button named `name` for accessibility and its tooltip.
+/// With `popup`, it is drawn selected while its popup is open.
+fn strip_button(
+    ui: &mut egui::Ui,
+    size: f32,
+    icon: &str,
+    name: &str,
+    popup: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
+    let open =
+        popup && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    let fill = if open {
+        theme::SELECTED
+    } else if response.hovered() {
+        theme::HOVER
+    } else {
+        theme::NO_FILL
+    };
+    ui.painter().rect_filled(rect, theme::BUTTON_RADIUS, fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(theme::ICON_CHROME),
+        if open {
+            theme::ACCENT_TEXT
+        } else {
+            theme::INK_2
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    response.on_hover_text(name)
+}
+
+/// A floating window's screen rect. `WindowState::rect` is never set in
+/// egui_dock 0.18, so this reads the egui area of the window, whose id
+/// `show_window_surface` makes from the surface index.
+fn window_rect(ctx: &egui::Context, surface: SurfaceIndex) -> Option<egui::Rect> {
+    ctx.memory(|mem| mem.area_rect(egui::Id::new(format!("window {surface:?}"))))
 }
 
 impl CirrusApp {
@@ -134,8 +218,6 @@ impl CirrusApp {
             }
             Panel::Classes => self.class_tree(ui),
             Panel::Measures => self.measurements_section(ui),
-            // ponytail: Fine align replaces the Inspector until Task 3 gives it a tab.
-            Panel::Inspector if self.tool == Tool::Register => self.register_panel(ui),
             Panel::Inspector => self.inspector(ui),
             Panel::History => match self.scene.selected().map(|cloud| cloud.key) {
                 Some(key) => self.history_section(ui, key),
@@ -146,12 +228,23 @@ impl CirrusApp {
                     );
                 }
             },
+            Panel::Charts => self.charts_panel(ui),
+            Panel::Pairs => self.pairs_dialog_ui(ui),
+            Panel::FineAlign => self.register_panel(ui),
         }
     }
 
     /// Shows the dock inside `ui`; floating windows stay within `bounds`.
+    /// In icon mode the main surface is lent out while the dock draws, so only
+    /// its windows show, and the strip stands in for it.
     pub(super) fn dock_panel(&mut self, ui: &mut egui::Ui, bounds: egui::Rect) {
         let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
+        let main = self
+            .dock_icons
+            .then(|| std::mem::replace(dock.main_surface_mut(), Tree::new(Vec::new())));
+        if let Some(main) = &main {
+            self.icon_strip(ui, main);
+        }
         let active = dock
             .iter_leaves()
             .filter_map(|(_, leaf)| leaf.tabs.get(leaf.active.0).copied())
@@ -164,17 +257,216 @@ impl CirrusApp {
             .tab_context_menus(true)
             .window_bounds(bounds)
             .show_inside(ui, &mut PanelViewer { app: self, active });
+        if let Some(main) = main {
+            *dock.main_surface_mut() = main;
+        }
         self.dock = dock;
         self.dock_rect = ui.min_rect();
+        if !self.dock_icons {
+            // ponytail: put over the top tab bar's right end, which egui_dock
+            // leaves empty; a leaf without room there hides it under its tabs.
+            let size = theme::DOCK_TAB_HEIGHT;
+            let rect = egui::Rect::from_min_size(
+                self.dock_rect.right_top() - egui::vec2(size, 0.0),
+                egui::Vec2::splat(size),
+            );
+            let collapse = ui.put(rect, |ui: &mut egui::Ui| {
+                let name = Command::TogglePanelIcons.label();
+                strip_button(ui, size, icons::CARET_DOUBLE_RIGHT, &name, false)
+            });
+            if collapse.clicked() {
+                self.run_command(&ui.ctx().clone(), Command::TogglePanelIcons);
+            }
+        }
     }
 
-    /// Applies panel changes requested while the dock was drawn.
-    pub(super) fn sync_panels(&mut self) {
+    /// Expand panels, then one button per docked panel in leaf order, a rule
+    /// between leaves; each opens its panel as a popover.
+    fn icon_strip(&mut self, ui: &mut egui::Ui, main: &Tree<Panel>) {
+        let ctx = ui.ctx().clone();
+        let max_height = 0.7 * ctx.content_rect().height();
+        ui.vertical_centered(|ui| {
+            let expand = strip_button(
+                ui,
+                theme::TOOL_BUTTON,
+                icons::CARET_DOUBLE_LEFT,
+                "Expand panels",
+                false,
+            );
+            if expand.clicked() {
+                self.run_command(&ctx, Command::TogglePanelIcons);
+            }
+            for (index, leaf) in main.iter().filter_map(Node::get_leaf).enumerate() {
+                if index > 0 {
+                    let y = ui.cursor().top() + theme::RAIL_DIVIDER_GAP;
+                    ui.painter().hline(
+                        ui.max_rect().x_range().shrink(theme::RAIL_DIVIDER_GAP),
+                        y,
+                        egui::Stroke::new(1.0_f32, theme::DIVIDER),
+                    );
+                    ui.add_space(2.0 * theme::RAIL_DIVIDER_GAP + 1.0);
+                }
+                for &panel in leaf.tabs() {
+                    let response =
+                        strip_button(ui, theme::TOOL_BUTTON, panel.icon(), panel.name(), true);
+                    egui::Popup::from_toggle_button_response(&response)
+                        .align(egui::RectAlign::LEFT_START)
+                        .width(300.0)
+                        .frame(theme::popover_frame())
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.label(theme::label_caps(panel.name()));
+                            egui::ScrollArea::vertical()
+                                .id_salt(panel)
+                                .max_height(max_height)
+                                .show(ui, |ui| self.panel_ui(ui, panel));
+                        });
+                }
+            }
+        });
+    }
+
+    /// Applies panel changes requested while the dock was drawn, and keeps the
+    /// contextual panels in step with the app: Pairs while Align by pairs has a
+    /// session, Fine align while it is the tool, Charts while `charts` is set.
+    pub(super) fn sync_panels(&mut self, ctx: &egui::Context) {
+        if self.charts.is_some() && self.session_charts().is_none() {
+            self.charts = None;
+        }
+        let wanted = [
+            (
+                Panel::Pairs,
+                self.tool == Tool::AlignPairs && self.align.is_some(),
+            ),
+            (Panel::FineAlign, self.tool == Tool::Register),
+            (Panel::Charts, self.charts.is_some()),
+        ];
+        // The viewport, once the side panels are placed.
+        let viewport = ctx.available_rect();
+        let mut changed = false;
+        for (panel, want) in wanted {
+            match self.dock.find_tab(&panel) {
+                Some(found) if !want => {
+                    let (surface, node, _) = found;
+                    let place = if surface.is_main() {
+                        Place::Leaf(node)
+                    } else {
+                        Place::Floating(window_rect(ctx, surface).unwrap_or(egui::Rect::NOTHING))
+                    };
+                    self.last_place.insert(panel, place);
+                    self.remove_panel(found);
+                    changed = true;
+                }
+                None if want => {
+                    self.insert_panel(panel, viewport);
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
         if let Some(panel) = self.panel_focus.take() {
             if let Some(found) = self.dock.find_tab(&panel) {
                 self.dock.set_active_tab(found);
+                changed = true;
             }
         }
+        if changed {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Puts a contextual panel back at its last place, else at its default,
+    /// as the active tab of its leaf.
+    fn insert_panel(&mut self, panel: Panel, viewport: egui::Rect) {
+        match self.last_place.get(&panel).copied() {
+            Some(Place::Leaf(node))
+                if self
+                    .dock
+                    .main_surface()
+                    .iter()
+                    .nth(node.0)
+                    .is_some_and(Node::is_leaf) =>
+            {
+                return self.dock.main_surface_mut()[node].append_tab(panel);
+            }
+            Some(Place::Floating(rect)) if rect.is_positive() => {
+                return self.float_panel(panel, rect);
+            }
+            _ => {}
+        }
+        let inset = theme::VIEWPORT_INSET;
+        match panel {
+            Panel::Pairs => self.float_panel(
+                panel,
+                egui::Rect::from_min_size(
+                    viewport.left_top() + egui::vec2(inset, inset + theme::SELECTION_BAR_LIFT),
+                    egui::vec2(PAIRS_DIALOG_WIDTH, PAIRS_HEIGHT),
+                ),
+            ),
+            Panel::Charts => self.float_panel(
+                panel,
+                egui::Rect::from_min_size(
+                    viewport.right_top() + egui::vec2(-inset - charts_window::SIZE.x, inset),
+                    charts_window::SIZE,
+                ),
+            ),
+            _ => match self.dock.find_tab(&Panel::Inspector) {
+                // Right after the Inspector, so leaving shows the Inspector again.
+                Some((surface, node, tab)) => {
+                    self.dock[surface][node].insert_tab(TabIndex(tab.0 + 1), panel)
+                }
+                None => self.dock.push_to_first_leaf(panel),
+            },
+        }
+    }
+
+    /// Opens `panel` alone in a floating window at `rect`.
+    fn float_panel(&mut self, panel: Panel, rect: egui::Rect) {
+        let surface = self.dock.add_window(vec![panel]);
+        if let Some(window) = self.dock.get_window_state_mut(surface) {
+            window.set_position(rect.min).set_size(rect.size());
+        }
+    }
+
+    /// Removes a tab, and any window surfaces left empty at the end.
+    fn remove_panel(&mut self, found: (SurfaceIndex, NodeIndex, TabIndex)) {
+        self.dock.remove_tab(found);
+        while let Some(last) = self.dock.surfaces_count().checked_sub(1) {
+            if last == 0 || self.dock.is_surface_valid(SurfaceIndex(last)) {
+                break;
+            }
+            self.dock.remove_surface(SurfaceIndex(last));
+        }
+    }
+
+    /// `TogglePanel`: closes an open panel, else opens it floating left of the dock.
+    pub(super) fn toggle_panel(&mut self, panel: Panel) {
+        if panel == Panel::Charts {
+            if self.charts.take().is_none() {
+                self.charts = Some(String::new());
+            }
+            return;
+        }
+        match self.dock.find_tab(&panel) {
+            Some(found) => self.remove_panel(found),
+            None => {
+                let at = self.dock_rect.left_top() + egui::vec2(-theme::DOCK_WIDTH - 8.0, 40.0);
+                self.float_panel(
+                    panel,
+                    egui::Rect::from_min_size(at, egui::vec2(theme::DOCK_WIDTH, 400.0)),
+                );
+            }
+        }
+    }
+
+    /// Reset layout: the default dock as a full-width column. Contextual
+    /// panels come back with their tool at their default place.
+    pub(crate) fn reset_layout(&mut self) {
+        self.dock = default_dock();
+        self.dock_icons = false;
+        self.reset_width = true;
+        self.charts = None;
+        self.last_place.clear();
     }
 }
 
@@ -182,8 +474,7 @@ impl CirrusApp {
 mod tests {
     use super::*;
     use crate::scene::tests::two_cloud_scene;
-    use egui_dock::Node;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     fn fraction(node: &Node<Panel>) -> f32 {
         match node {
@@ -267,5 +558,213 @@ mod tests {
         harness.get_by_label("Inspector").click();
         harness.run();
         assert!(harness.query_by_label("Matrix…").is_none());
+    }
+
+    type AppHarness = egui_kittest::Harness<'static, CirrusApp>;
+
+    /// The app with two clouds open and no startup error.
+    fn clouds_harness() -> AppHarness {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        harness.run();
+        harness
+    }
+
+    fn command(harness: &mut AppHarness, command: Command) {
+        let ctx = harness.ctx.clone();
+        harness.state_mut().run_command(&ctx, command);
+        harness.run();
+    }
+
+    fn found(harness: &AppHarness, panel: Panel) -> Option<(SurfaceIndex, NodeIndex, TabIndex)> {
+        harness.state().dock.find_tab(&panel)
+    }
+
+    #[test]
+    fn align_pairs_adds_and_removes_pairs() {
+        let mut harness = clouds_harness();
+        harness.key_press(egui::Key::R);
+        harness.run();
+        let (surface, _, _) = found(&harness, Panel::Pairs).expect("a Pairs tab");
+        assert!(!surface.is_main());
+        let rect = super::window_rect(&harness.ctx, surface).expect("a window");
+        // The viewport starts right of the rail and below the two top bars.
+        let viewport = egui::pos2(
+            theme::RAIL_WIDTH,
+            theme::MENU_BAR_HEIGHT + theme::OPTIONS_BAR_HEIGHT,
+        );
+        let inset = theme::VIEWPORT_INSET;
+        let want = viewport + egui::vec2(inset, inset + theme::SELECTION_BAR_LIFT);
+        assert!((rect.min - want).length() < 3.0, "{rect:?} not at {want:?}");
+        harness.get_by_label("POINT PAIRS");
+
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Navigate);
+        assert!(found(&harness, Panel::Pairs).is_none());
+    }
+
+    #[test]
+    fn leaving_align_removes_a_floating_pairs_window() {
+        let mut harness = clouds_harness();
+        harness.key_press(egui::Key::R);
+        harness.run();
+        let (surface, _, _) = found(&harness, Panel::Pairs).expect("a Pairs tab");
+        assert_eq!(harness.state().dock[surface].num_tabs(), 1);
+        assert_eq!(harness.state().dock.surfaces_count(), 2);
+
+        command(&mut harness, Command::Tool(Tool::Navigate));
+        assert_eq!(harness.state().dock.surfaces_count(), 1);
+    }
+
+    #[test]
+    fn fine_align_sits_beside_the_inspector() {
+        let mut harness = clouds_harness();
+        let fine = |harness: &mut AppHarness| {
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::R);
+            harness.run();
+        };
+        let leave = |harness: &mut AppHarness| {
+            harness.key_press(egui::Key::Escape);
+            harness.run();
+        };
+        fine(&mut harness);
+        let (surface, node, tab) = found(&harness, Panel::FineAlign).expect("a Fine align tab");
+        let inspector = found(&harness, Panel::Inspector).expect("the Inspector");
+        assert_eq!((surface, node), (inspector.0, inspector.1));
+        let leaf = harness.state().dock[surface][node].get_leaf().unwrap();
+        assert_eq!(leaf.active, tab);
+        harness.get_by_label("CLOUDS");
+
+        leave(&mut harness);
+        assert!(found(&harness, Panel::FineAlign).is_none());
+        assert!(found(&harness, Panel::Inspector).is_some());
+
+        // Moved to the Classes leaf, it comes back there.
+        fine(&mut harness);
+        let dock = &mut harness.state_mut().dock;
+        let tab = dock.find_tab(&Panel::FineAlign).unwrap();
+        dock.remove_tab(tab);
+        let (classes, _) = dock.find_main_surface_tab(&Panel::Classes).unwrap();
+        dock.main_surface_mut()[classes].append_tab(Panel::FineAlign);
+        harness.run();
+        leave(&mut harness);
+        fine(&mut harness);
+        let (surface, node, _) = found(&harness, Panel::FineAlign).unwrap();
+        assert_eq!((surface, node), (SurfaceIndex::main(), classes));
+    }
+
+    /// The open Window menu's check row of `panel`.
+    fn menu_row(harness: &AppHarness, panel: Panel) -> egui_kittest::Node<'_> {
+        harness
+            .get_all_by_role(egui::accesskit::Role::CheckBox)
+            .find(|node| {
+                node.accesskit_node()
+                    .label()
+                    .is_some_and(|label| label.ends_with(panel.name()))
+            })
+            .expect("a Window menu row")
+    }
+
+    fn ticked(harness: &AppHarness, panel: Panel) -> bool {
+        let toggled = menu_row(harness, panel).accesskit_node().toggled();
+        toggled == Some(egui::accesskit::Toggled::True)
+    }
+
+    #[test]
+    fn toggle_panel_closes_and_reopens_history() {
+        let mut harness = super::super::tests::app_harness();
+        // A row click closes the menu, so each step opens it again.
+        let open_menu = |harness: &mut AppHarness| {
+            harness.get_by_label("Window").click();
+            harness.run();
+        };
+        open_menu(&mut harness);
+        assert!(ticked(&harness, Panel::History));
+
+        menu_row(&harness, Panel::History).click();
+        harness.run();
+        assert!(found(&harness, Panel::History).is_none());
+        open_menu(&mut harness);
+        assert!(!ticked(&harness, Panel::History));
+
+        menu_row(&harness, Panel::History).click();
+        harness.run();
+        let (surface, _, _) = found(&harness, Panel::History).expect("History again");
+        assert!(!surface.is_main());
+        let dock = harness.state().dock_rect;
+        let rect = super::window_rect(&harness.ctx, surface).expect("a window");
+        let want = dock.left_top() + egui::vec2(-theme::DOCK_WIDTH - 8.0, 40.0);
+        assert!((rect.min - want).length() < 1.0, "{rect:?} not at {want:?}");
+        open_menu(&mut harness);
+        assert!(ticked(&harness, Panel::History));
+    }
+
+    #[test]
+    fn contextual_panels_cannot_close() {
+        let mut harness = super::super::tests::app_harness();
+        let viewer = PanelViewer {
+            app: harness.state_mut(),
+            active: Vec::new(),
+        };
+        for panel in [Panel::Pairs, Panel::FineAlign] {
+            assert!(!viewer.is_closeable(&panel));
+            assert!(!Panel::MENU.contains(&panel));
+        }
+        for panel in Panel::MENU {
+            assert!(viewer.is_closeable(&panel));
+        }
+    }
+
+    #[test]
+    fn icon_strip_lists_docked_panels() {
+        let mut harness = super::super::tests::app_harness();
+        harness.state_mut().startup_error = None;
+        command(&mut harness, Command::TogglePanelIcons);
+        let strip = harness.state().dock_rect;
+        assert!(strip.width() <= theme::DOCK_STRIP_WIDTH + 1.0);
+        let in_strip = |harness: &AppHarness, name: &str| {
+            harness
+                .get_all_by_label(name)
+                .any(|node| strip.contains(node.rect().center()))
+        };
+        for panel in Panel::MENU.into_iter().take(5) {
+            assert!(
+                in_strip(&harness, panel.name()),
+                "no {} button",
+                panel.name()
+            );
+        }
+        harness.get_by_label("Expand panels");
+
+        // A floating History window leaves the strip and stays on screen.
+        command(&mut harness, Command::TogglePanel(Panel::History));
+        command(&mut harness, Command::TogglePanel(Panel::History));
+        assert!(!in_strip(&harness, "History"));
+        let floating = |harness: &AppHarness| {
+            harness
+                .get_all_by_label("History")
+                .any(|node| node.rect().right() < strip.left())
+        };
+        assert!(floating(&harness));
+
+        let content = "Open a cloud to view its properties";
+        assert!(harness.query_by_label(content).is_none());
+        harness
+            .get_all_by_label("Inspector")
+            .find(|node| strip.contains(node.rect().center()))
+            .unwrap()
+            .click();
+        harness.run();
+        harness.get_by_label(content);
+        harness.get_by_label("INSPECTOR");
+        assert!(floating(&harness));
+
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(harness.query_by_label(content).is_none());
+        assert!(floating(&harness));
     }
 }

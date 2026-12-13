@@ -149,6 +149,7 @@ pub const FOCUS_RING: f32 = 2.0;
 /// Space before the first item on the options bar.
 pub const OPTIONS_BAR_LEAD: f32 = 4.0;
 pub const DOCK_WIDTH: f32 = 320.0;
+pub const DOCK_STRIP_WIDTH: f32 = 40.0;
 pub const DOCK_TAB_HEIGHT: f32 = 28.0;
 pub const INSPECTOR_WIDTH: f32 = 280.0;
 pub const PANEL_MAX: f32 = 480.0;

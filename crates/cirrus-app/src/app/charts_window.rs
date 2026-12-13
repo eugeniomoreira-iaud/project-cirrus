@@ -1,85 +1,66 @@
-//! The Registration charts window and the plots it draws: a report `Chart`
+//! The Registration Charts panel and the plots it draws: a report `Chart`
 //! with `egui_plot`.
 
 use eframe::egui;
-use egui_phosphor::regular as icons;
 use egui_plot::{Corner, Legend, Line, LineStyle, Plot, Points, Polygon, VLine};
 
-use super::dialogs::dialog_title;
 use super::CirrusApp;
 use crate::registration;
 use crate::report::{Chart, Kind, MARKER_COLOUR, SERIES_COLOURS};
 use crate::theme;
 
-/// The window's inner width and its plot's height, points.
-const WIDTH: f32 = 560.0;
+/// The floating panel's default size, and its plot's height, points.
+pub(super) const SIZE: egui::Vec2 = egui::vec2(560.0, 420.0);
 const HEIGHT: f32 = 300.0;
 
 impl CirrusApp {
-    /// One tab per chart of the session's current setup and refinement.
-    /// Closes with the session, or when its pairs stop solving.
-    pub(super) fn charts_window(&mut self, ctx: &egui::Context) {
+    /// The charts of the Fine align session's current setup and refinement;
+    /// `None` when there is nothing to chart.
+    pub(super) fn session_charts(&self) -> Option<Vec<Chart>> {
+        let session = self.register.as_ref()?;
+        let setup = session.setup(&self.scene).ok()?;
+        let charts = registration::charts(&setup, session.refined(&self.scene));
+        (!charts.is_empty()).then_some(charts)
+    }
+
+    /// One tab per chart; `sync_panels` closes the panel when nothing is left to chart.
+    pub(super) fn charts_panel(&mut self, ui: &mut egui::Ui) {
         let Some(selected) = self.charts.clone() else {
             return;
         };
-        let session = self.register.as_ref();
-        let Some(setup) = session.and_then(|s| s.setup(&self.scene).ok()) else {
-            self.charts = None;
+        let Some(charts) = self.session_charts() else {
+            ui.label(
+                egui::RichText::new(
+                    "Charts appear here while Align by pairs or Fine align has a result.",
+                )
+                .color(theme::INK_3),
+            );
             return;
         };
-        let charts = registration::charts(&setup, session.and_then(|s| s.refined(&self.scene)));
-        // Fine align without anchors or a current refinement has no chart.
-        let Some(shown) = charts
+        let shown = charts
             .iter()
             .find(|chart| chart.title == selected)
-            .or(charts.first())
-        else {
-            self.charts = None;
-            return;
-        };
-        // Esc closes the window unless it only ends a text edit or a popup.
-        let mut close = !self.modal_open()
-            && !ctx.wants_keyboard_input()
-            && !egui::Popup::is_any_open(ctx)
-            && ctx.input(|input| input.key_pressed(egui::Key::Escape));
+            .unwrap_or(&charts[0]);
         // Opening, or a new run, leaves the tab empty: the plots start afresh.
         let fresh = selected.is_empty();
         let mut picked = None;
-        egui::Window::new("Registration charts")
-            .id(egui::Id::new("charts_window"))
-            .frame(theme::dialog_frame())
-            .title_bar(false)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_width(WIDTH);
-                dialog_title(ui, icons::CHART_LINE, "Registration charts");
-                ui.horizontal(|ui| {
-                    for chart in &charts {
-                        let on = chart.title == shown.title;
-                        if ui.selectable_label(on, &chart.title).clicked() {
-                            picked = Some(chart.title.clone());
-                        }
-                    }
-                });
-                plot_chart(
-                    ui,
-                    &format!("chart_{}", shown.title),
-                    shown,
-                    HEIGHT,
-                    true,
-                    fresh,
-                );
-                ui.add_space(theme::DIALOG_PADDING.into());
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close |= ui.button("Close").clicked();
-                    });
-                });
-            });
-        if close {
-            self.charts = None;
-        } else if picked.is_some() {
+        ui.horizontal(|ui| {
+            for chart in &charts {
+                let on = chart.title == shown.title;
+                if ui.selectable_label(on, &chart.title).clicked() {
+                    picked = Some(chart.title.clone());
+                }
+            }
+        });
+        plot_chart(
+            ui,
+            &format!("chart_{}", shown.title),
+            shown,
+            HEIGHT,
+            true,
+            fresh,
+        );
+        if picked.is_some() {
             self.charts = picked;
         } else if fresh {
             self.charts = Some(shown.title.clone());

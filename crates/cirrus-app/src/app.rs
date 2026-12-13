@@ -228,6 +228,12 @@ pub struct CirrusApp {
     dock_rect: egui::Rect,
     /// A panel to bring to front once the dock is drawn.
     panel_focus: Option<Panel>,
+    /// The dock column is an icon strip.
+    dock_icons: bool,
+    /// Reset layout set the dock column back to its default width for one frame.
+    reset_width: bool,
+    /// Where each contextual panel was when it last left the dock.
+    last_place: HashMap<Panel, dock::Place>,
     edl: EdlSettings,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
@@ -275,7 +281,7 @@ pub struct CirrusApp {
     align: Option<crate::register_tool::Session>,
     /// The Fine align session; kept while another tool is active.
     register: Option<crate::register_tool::Session>,
-    /// The open Registration charts window's selected tab title.
+    /// The Charts panel's selected chart title; `Some` while the panel is open.
     charts: Option<String>,
     /// The cloud and result the residual overlay is installed for.
     residual_shown: Option<(CloudKey, cirrus_core::register::Similarity)>,
@@ -445,6 +451,9 @@ impl CirrusApp {
             dock: dock::default_dock(),
             dock_rect: egui::Rect::NOTHING,
             panel_focus: None,
+            dock_icons: false,
+            reset_width: false,
+            last_place: HashMap::new(),
             edl: EdlSettings {
                 enabled: performance.tier().edl_default(),
                 ..Default::default()
@@ -1525,6 +1534,11 @@ impl CirrusApp {
             Command::RestoreAllDeleted if self.scene.edits.deletions().is_empty() => {
                 Err("Nothing deleted")
             }
+            Command::TogglePanel(Panel::Charts)
+                if self.charts.is_none() && self.session_charts().is_none() =>
+            {
+                Err("Charts open from Align by pairs or Fine align")
+            }
             _ => Ok(()),
         }
     }
@@ -1640,6 +1654,9 @@ impl CirrusApp {
                     self.transient_error = Some(format!("Open log folder failed: {error}"));
                 }
             }
+            Command::TogglePanel(panel) => self.toggle_panel(panel),
+            Command::TogglePanelIcons => self.dock_icons = !self.dock_icons,
+            Command::ResetLayout => self.reset_layout(),
         }
         if let Err(error) = edit {
             self.transient_error = Some(error);
@@ -2275,7 +2292,6 @@ impl eframe::App for CirrusApp {
         let escape_idle = !egui::Popup::is_any_open(ctx)
             && self.scene.preview.is_none()
             && self.filter_dialog.kind.is_none()
-            && self.charts.is_none()
             && self.matrix.is_none()
             && self.handles.drag.is_none();
         if !modal && self.handles.drag.is_none() {
@@ -2300,18 +2316,24 @@ impl eframe::App for CirrusApp {
             .resizable(false)
             .exact_width(crate::theme::RAIL_WIDTH)
             .show(ctx, |ui| self.tool_rail(ctx, ui));
-        egui::SidePanel::right("dock")
+        let mut dock_side = egui::SidePanel::right("dock")
             .default_width(crate::theme::DOCK_WIDTH)
-            .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX)
-            .show(ctx, |ui| self.dock_panel(ui, bounds));
-        self.sync_panels();
+            .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX);
+        if self.dock_icons {
+            dock_side = dock_side
+                .resizable(false)
+                .exact_width(crate::theme::DOCK_STRIP_WIDTH);
+        } else if std::mem::take(&mut self.reset_width) {
+            dock_side = dock_side.exact_width(crate::theme::DOCK_WIDTH);
+        }
+        dock_side.show(ctx, |ui| self.dock_panel(ui, bounds));
+        self.sync_panels(ctx);
         self.unsaved_dialog(ctx);
         self.class_dialog(ctx);
         self.open_dialog_ui(ctx);
         self.palette_ui(ctx);
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
-        self.charts_window(ctx);
         self.matrix_dialog(ctx);
         self.export_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
@@ -2550,9 +2572,6 @@ impl eframe::App for CirrusApp {
                 response.context_menu(|ui| self.viewport_menu(ui, ctx));
             }
         }
-        // By the area, which also exists headless; before the Show control,
-        // which stays on top where they meet.
-        self.pairs_dialog(ctx, viewport_frame.area);
         if viewport_frame.rect.is_positive() {
             self.view_bar(ctx, viewport_frame.rect);
             self.show_control(ctx, viewport_frame.rect);
