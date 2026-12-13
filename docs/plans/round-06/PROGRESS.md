@@ -75,4 +75,43 @@ File: [02-dock-and-grouped-tools.md](02-dock-and-grouped-tools.md)
 | 3 | Floating and contextual panels, Window menu, icon strip | done | 38175f7 |
 | 4 | Grouped rail, Shift cycling and icon swaps | done | d37f250 |
 | 5 | Layout file | done | 27ad727, 2a9149a |
-| 6 | Icon font, design system and guide | done | |
+| 6 | Icon font, design system and guide | done | 81a3c10, 4573aa8 |
+
+### Plan 02 rulings and parked items (owner to review)
+
+Rulings (what — why — cost if wrong):
+
+- R1: Real-app `--screenshot` and restart hand checks were not attempted and are parked — capture does not work on this machine — the dock, floating windows, hover-only close glyph, the strip's Expand path and layout restore are unverified in the real window until the owner runs the app.
+- R2: The `icons_are_unique` test covers `TogglePanel` icons only for panels in the Window menu (Scene to Charts); the contextual Fine align panel shares `MAGNET` with the Fine align tool — same concept, and contextual panels have no Window row — one icon swap if distinct icons are wanted.
+- R3: The board check (boards 00, 04, 10) compared spec and tool-icons.md text only; the image-level comparison is parked for the owner — the boards artifact was not reachable — a missed visual difference.
+- R4: PROGRESS rows were set to `done` in each task commit with the Commit column filled in the final docs commit — a commit cannot contain its own SHA — none.
+- R5: The spike's float test drops the tab on a dock leaf body, not over the viewport; no fallback was applied — egui_dock 0.18 resolves drops only over its own leaves, and the tab menu's Float also floats — users must drop on the dock or use Float; add a divergence row if drop-over-viewport is wanted.
+- R6: The tab close glyph is transparent at rest and `INK` on hover, instead of `INK_3` / `INK` shown on hover only — egui_dock 0.18 has no hover-only close — one style tweak.
+- R7: The active tab's `ACCENT` underline is painted by the app in `on_tab_button` — egui_dock has no underline style — small paint duplication.
+- R8: Float and Close tab-menu labels are applied by a shared `translate()` in `default_dock` and in `layout::parse` — a parsed dock would otherwise lose them — none.
+- R9: Floating window rects are read from egui memory by window id — egui_dock 0.18 never sets `WindowState::rect` — an egui_dock id change would break it; `align_pairs_adds_and_removes_pairs` would catch it.
+- R10: The menu-bar scene title shifts right when it would run into the menus (`long_names` refreshed) — the Window menu made it overlap Help — an unrequested layout tweak.
+- R11: Shift cycling with no enabled member shows the next member's disabled reason — the spec is silent — wording only.
+- R12: Test helpers that pressed Shift R for Fine align now run the command directly — Shift R now cycles the Register group — none.
+- R13: `Rect::NOTHING` is saved as a finite zero rect — egui_dock serialises it as null and cannot read it back — none visible.
+- R14: Real window rects are patched into the JSON through serde before saving and applied on load by `clamp_windows` — egui_dock has no `screen_rect` setter — couples the layout file to egui_dock's JSON shape.
+- R15: `reset_width` means one frame of exact `dock_width` (on Reset layout and on leaving icon mode); the width readback skips those frames and icon mode (completed in 4573aa8 for the strip's Expand button) — egui keeps panel widths in its own memory — none.
+- R16: A Charts window loaded from the layout file is moved into the session's last place and reopens there on the next "Charts…" — Charts is tied to a live session, so it cannot be open at startup — a minimised Charts reopens expanded, and its place is dropped from the file if the layout is saved before Charts is reopened.
+- R17: Only a missing layout file is silent; any other read error keeps the default layout, shows `Layout reset: {error}` and never overwrites the file that session — prevents data loss — none.
+- R18: The final fix wave overrides `WidgetInfo` only on icon menu rows — egui 0.33.3 `Button` reports no selected state, so check rows expose none, as on main — screen readers do not announce check rows as toggled.
+- D-127 (no Results panel) was added as `defer` by Task 6 — the feature has not shipped — owner may decide otherwise.
+
+Parked items:
+
+- Spike test name `a_tab_dragged_out_of_a_side_dock_floats` overstates it (the drop is on a leaf body); no negative test pins "drop over the viewport stays docked"; magic offset (12, -48); `egui_dock` sits after `egui_plot` in Cargo.toml.
+- Dock tests hard-code `NodeIndex(2)` and `NodeIndex(5)`; the hovered tab text keeps the default colour, not `INK`.
+- Panels opened from the Window menu overlap the dock by about 18 px (Charts about 5 px), because `set_size` is the inner size.
+- `session_charts` runs twice per frame while Charts is open.
+- Icon-mode popovers see the empty stand-in dock (nothing reads it today).
+- No test removes a non-last floating surface; Task 3 tests were written after the code.
+- Task 3 left 20 snapshots stale; Task 4 refreshed them (marked in d37f250's body).
+- No test that Reset layout resets the rail's shown members; flyouts have no keyboard open path (members are reachable from menus and the palette); Fit selected appears in no snapshot (the view bar is not drawn in the harness).
+- A non-bool `icons` or bad `dock_width` in the layout file falls back silently; `clamp_windows` runs after the first draw (one-frame flash); no test for a non-NotFound read error.
+- No tests for the final fix wave's widget-info, strip-drop and `layout_dirty` changes.
+- Commit 2a9149a's trailer names Sonnet 5.5.
+- design-system.md: §5 `section` row lists key S for a planned tool; §16 layout path names Windows only; ~721 still says "charts window style"; the View menu row lists "Display options" and "Full screen (F11)", which the app does not have.
