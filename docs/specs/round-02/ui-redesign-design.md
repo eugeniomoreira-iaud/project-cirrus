@@ -1,6 +1,6 @@
 # Round 02 amendment: viewer UI redesign and eye-dome lighting
 
-Status: approved by delegation (2026-12-09): user chose layout A and asked to proceed autonomously; section 7 lists Claude's calls for later review. Amends
+Status: implemented in round 02 (updated 2026-12-13; theme and layout later superseded by round 04 `design-system-adoption-design.md`). Approved by delegation (2026-12-09): user chose layout A and asked to proceed autonomously; section 7 lists Claude's calls for later review. Amends
 [desktop-viewer-design.md](desktop-viewer-design.md), which deferred eye-dome
 lighting (section 4) and left the screen layout open.
 

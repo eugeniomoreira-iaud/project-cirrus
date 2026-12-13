@@ -1,6 +1,6 @@
 # Round 03 — Non-destructive cleaning, classes and LAS export
 
-**Status:** approved by the user (2026-12-10).
+**Status:** implemented by round 03 plans 01, 02, 04 and 05; plan 03 amended it (updated 2026-12-13). Approved by the user (2026-12-10).
 
 ## 1. Intent
 

@@ -1,6 +1,6 @@
 # Round 02 amendment: uniform on-screen point density
 
-Status: approved for implementation (2026-12-10); plan
+Status: implemented by plan 06 (updated 2026-12-13); plan
 [06-uniform-density.md](../../plans/round-02/06-uniform-density.md). Amends
 [desktop-viewer-design.md](desktop-viewer-design.md) (LOD selection) and
 [performance-tiers-design.md](performance-tiers-design.md) (tier detection).

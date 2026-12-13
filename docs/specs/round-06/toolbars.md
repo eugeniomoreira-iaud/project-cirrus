@@ -1,6 +1,6 @@
 # Tools and panels
 
-Status: design, revision 2, 2026-12-13. No code yet. Board: "10 · Toolbars" in the design boards artifact (https://claude.ai/artifact/YcAAGhkZRjwrCC4nM4YdS2#artboard-Toolbars), with the new layout also drawn into board 00's window anatomy (artifact version 1797174260-9a0e). The board is the visual source; this file holds the rules.
+Status: design, revision 2, 2026-12-13. Implemented by round 06 plan 02 (updated 2026-12-13). Board: "10 · Toolbars" in the design boards artifact (https://claude.ai/artifact/YcAAGhkZRjwrCC4nM4YdS2#artboard-Toolbars), with the new layout also drawn into board 00's window anatomy (artifact version 1797174260-9a0e). The board is the visual source; this file holds the rules.
 
 **What changed in revision 2.** Revision 1 (commit 97896dd) added a CloudCompare-style command bar under the menu bar and kept the rail and the left and right side panels fixed. After owner review the model is now Photoshop and Rhino, not CloudCompare:
 

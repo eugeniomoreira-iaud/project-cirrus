@@ -1,7 +1,7 @@
 # cirrus-core Design: Out-of-Core Point Cloud Storage and Conversion
 
 **Date:** 2026-09-03
-**Status:** Approved design, pending implementation plan
+**Status:** Implemented in round 01 (no plan file; code in `crates/cirrus-core`). Updated 2026-12-13.
 **Sub-project:** 1 of 4 (cirrus-core → cirrus-render → cirrus-app → cirrus-ops/cirrus-py)
 
 ## 1. Context

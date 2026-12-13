@@ -1,6 +1,6 @@
 # Adaptive render memory
 
-Status: approved by owner 2026-12-11. Amends the performance tiers of round 02
+Status: implemented by plan 03b (updated 2026-12-13). Approved by owner 2026-12-11. Amends the performance tiers of round 02
 (`docs/plans/round-02/05-performance.md`).
 
 ## 1. Intent

@@ -1,6 +1,6 @@
 # Round 05: registration
 
-Status: draft for owner review (2026-12-12). Decisions marked "owner" were made with the owner; everything else is the author's call and is listed in section 14. The operations roadmap ([operations-roadmap.md](operations-roadmap.md)) summarises this design; where the two disagree, this file wins.
+Status: implemented by round 05 plans 01 to 06 (updated 2026-12-13); superseded in part by [registration-split.md](registration-split.md). Written as draft for owner review (2026-12-12). Decisions marked "owner" were made with the owner; everything else is the author's call and is listed in section 14. The operations roadmap ([operations-roadmap.md](operations-roadmap.md)) summarises this design; where the two disagree, this file wins.
 
 Superseded in part (2026-12-13) by [registration-split.md](registration-split.md): two tools, the pairs dialog, Fine align from the current transform, and the transform history. Where the two disagree, the addendum wins.
 

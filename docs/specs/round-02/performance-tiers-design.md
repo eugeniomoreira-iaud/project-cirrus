@@ -1,6 +1,6 @@
 # Round 02 amendment: performance tiers for machines with and without a GPU
 
-Status: approved for implementation (2026-12-10); plan
+Status: implemented by plan 05 (updated 2026-12-13; fixed limits later replaced by round 03 `adaptive-memory-design.md`); plan
 [05-performance.md](../../plans/round-02/05-performance.md). Amends
 [desktop-viewer-design.md](desktop-viewer-design.md) and the acceptance bar in
 [../../round-02-acceptance.md](../../round-02-acceptance.md). Section 10 lists

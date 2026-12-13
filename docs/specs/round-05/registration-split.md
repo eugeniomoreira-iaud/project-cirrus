@@ -1,6 +1,6 @@
 # Round 05 addendum: register split and transform history
 
-Status: draft for owner review (2026-12-13). Supersedes the parts of [registration-design.md](registration-design.md) named in section 1; everything else there still holds. Plan: [06-register-split.md](../../plans/round-05/06-register-split.md).
+Status: implemented by plan 06 (updated 2026-12-13). Supersedes the parts of [registration-design.md](registration-design.md) named in section 1; everything else there still holds. Plan: [06-register-split.md](../../plans/round-05/06-register-split.md).
 
 The owner asked for the CloudCompare flow: point picking as its own tool, with the pairs in a floating corner dialog, then ICP as a separate tool from wherever the cloud is now, and full control of each cloud's transformation matrix as a history that can be reverted. Owner decisions are marked "owner"; the rest are the author's calls, listed in section 9.
 

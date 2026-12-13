@@ -2,7 +2,8 @@
 
 **Status:** Approved by the user. Point deletion and edited-cloud export belong
 to Round 03. Implementation plans are in `docs/plans/round-02/`;
-application implementation has not started.
+implemented by plans 01 to 04 (status updated 2026-12-13; real-GPU
+acceptance evidence still pending, see `docs/round-02-acceptance.md`).
 
 ## 1. Outcome
 
