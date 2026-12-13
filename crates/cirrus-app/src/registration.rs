@@ -4,7 +4,7 @@
 use cirrus_core::edits::Citation;
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::register::{
-    Histogram, IterationRow, Pair, Params, Refinement, Role, Setup, Which, PRNG,
+    Histogram, IterationRow, Pair, Params, Refinement, Role, Setup, Similarity, Which, PRNG,
 };
 use cirrus_render::Transform;
 use glam::{DMat3, DMat4, DVec3};
@@ -299,7 +299,8 @@ pub fn convergence(log: &[IterationRow]) -> Chart {
     convergence
 }
 
-/// The report's charts, in order; without a refinement only the Pairs chart.
+/// The report's charts, in order; without a refinement only the Pairs chart,
+/// and none without pairs.
 /// Log charts plot the row number from 1 over the whole log.
 pub fn charts(setup: &Setup, refinement: Option<&Refinement>) -> Vec<Chart> {
     let mut out = Vec::new();
@@ -321,7 +322,7 @@ pub fn charts(setup: &Setup, refinement: Option<&Refinement>) -> Vec<Chart> {
             "Signed point-to-plane residual (mm)",
             "Points",
             vec![
-                series("Pair result", Kind::Step, steps(&r.quality_pairs.histogram)),
+                series("Before", Kind::Step, steps(&r.quality_pairs.histogram)),
                 series(
                     "Refined result",
                     Kind::Step,
@@ -333,22 +334,24 @@ pub fn charts(setup: &Setup, refinement: Option<&Refinement>) -> Vec<Chart> {
         out.extend([convergence(&r.log), overlap, residuals]);
     }
 
-    let errors = |name: &str, errors: &[f64]| {
-        series(name, Kind::Points, numbered(errors.iter().map(|e| e * MM)))
-    };
-    let mut pairs = vec![errors("Error, pair result", &setup.start.errors)];
-    if let Some(r) = refinement {
-        pairs.push(errors(
-            "Error, refined result",
-            &r.quality_refined.pair_errors,
+    if !setup.pairs.is_empty() {
+        let errors = |name: &str, errors: &[f64]| {
+            series(name, Kind::Points, numbered(errors.iter().map(|e| e * MM)))
+        };
+        let mut pairs = vec![errors("Error, pair result", &setup.start.errors)];
+        if let Some(r) = refinement {
+            pairs.push(errors(
+                "Error, refined result",
+                &r.quality_refined.pair_errors,
+            ));
+        }
+        pairs.push(series(
+            "Pick precision",
+            Kind::Points,
+            numbered(setup.pairs.iter().map(|p| precision(p) * MM)),
         ));
+        out.push(chart("Pairs", "Pair", "Distance (mm)", pairs));
     }
-    pairs.push(series(
-        "Pick precision",
-        Kind::Points,
-        numbered(setup.pairs.iter().map(|p| precision(p) * MM)),
-    ));
-    out.push(chart("Pairs", "Pair", "Distance (mm)", pairs));
 
     if let Some((r, s)) = refinement.and_then(|r| Some((r, r.scale.as_ref()?))) {
         let rows: Vec<_> = r
@@ -433,7 +436,7 @@ fn guard_text(r: &Refinement) -> String {
         Which::Refined => format!("Refine passed the never-worse check: {numbers}"),
         Which::Pairs => {
             format!(
-                "Refine did not pass the never-worse check: {numbers} The pair result was kept."
+                "Refine did not pass the never-worse check: {numbers} The alignment it started from was kept."
             )
         }
     }
@@ -531,11 +534,23 @@ fn pairs_table(record: &RegistrationRecord) -> Table {
 }
 
 fn method_text(record: &RegistrationRecord) -> String {
-    let p = &record.setup.params;
-    let mut paragraphs = vec![
-        "## Method".to_owned(),
-        "Point pairs. The transform that best maps the moving picks onto the target picks in the least-squares sense is solved in closed form with unit quaternions (Horn 1987), with the uniform scale of Umeyama (1991) when scale is estimated. With Keep vertical axis, only the rotation about the world Z axis is solved. A pick's precision is half the drawn point spacing where it was picked.".to_owned(),
-    ];
+    let setup = &record.setup;
+    let p = &setup.params;
+    let start = if setup.start.transform == Similarity::IDENTITY {
+        let anchors = match setup.pairs.len() {
+            0 => "with no anchors".to_owned(),
+            n => format!(
+                "holding {n} picked pairs from its point-pair alignment as weighted anchors"
+            ),
+        };
+        format!(
+            "Start. The fine alignment started from {}'s transform at the time, {anchors}.",
+            record.moving.name
+        )
+    } else {
+        "Point pairs. The transform that best maps the moving picks onto the target picks in the least-squares sense is solved in closed form with unit quaternions (Horn 1987), with the uniform scale of Umeyama (1991) when scale is estimated. With Keep vertical axis, only the rotation about the world Z axis is solved. A pick's precision is half the drawn point spacing where it was picked.".to_owned()
+    };
+    let mut paragraphs = vec!["## Method".to_owned(), start];
     if record.refinement.is_some() {
         paragraphs.extend([
             "Sampling. Both clouds are read down to the finest octree level whose nodes in the overlap hold at most the sample budget, keeping visible points inside the region. Each level thins both clouds to one point per cell of a common spacing h, set by the sparser cloud and doubled per coarser level.".to_owned(),
@@ -1193,6 +1208,39 @@ mod tests {
     }
 
     #[test]
+    fn charts_skip_pairs_without_anchors() {
+        let mut record = registration_record(true);
+        record.setup.pairs.clear();
+        record.setup.start.errors.clear();
+        let refinement = record.refinement.as_ref();
+        let all = charts(&record.setup, refinement);
+        let titles: Vec<_> = all.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Convergence", "Overlap", "Residuals", "Scale"]);
+        assert_eq!(all[2].series[0].name, "Before");
+        assert!(charts(&record.setup, None).is_empty());
+    }
+
+    #[test]
+    fn method_names_the_start() {
+        let pairs = method_text(&registration_record(true));
+        assert!(pairs.contains("Point pairs. The transform"));
+        assert!(!pairs.contains("Start. The fine alignment"));
+
+        let mut record = registration_record(true);
+        record.setup.start.transform = Similarity::IDENTITY;
+        let held = method_text(&record);
+        assert!(held.contains(
+            "Start. The fine alignment started from cloud 2's transform at the time, holding 4 picked pairs from its point-pair alignment as weighted anchors."
+        ));
+        assert!(!held.contains("Point pairs. The transform"));
+
+        record.setup.pairs.clear();
+        let none = method_text(&record);
+        assert!(none.contains("at the time, with no anchors."));
+        assert!(!none.contains("Point pairs. The transform"));
+    }
+
+    #[test]
     fn convergence_is_the_first_report_chart() {
         let record = registration_record(true);
         let refinement = record.refinement.as_ref().unwrap();
@@ -1274,7 +1322,7 @@ mod tests {
         assert!(md.contains("Applied: pair result."));
         assert!(md.lines().any(|line| line
             .starts_with("Refine did not pass the never-worse check: score ")
-            && line.ends_with(" mm). The pair result was kept.")));
+            && line.ends_with(" mm). The alignment it started from was kept.")));
         assert!(!md.contains("Refine passed"));
     }
 

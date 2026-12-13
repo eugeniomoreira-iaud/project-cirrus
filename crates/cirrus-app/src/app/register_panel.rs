@@ -103,7 +103,7 @@ impl CirrusApp {
                 "Left drag draws a lasso on the target · Shift adds · Alt subtracts".to_owned()
             }
             Step::Refine if session.running() => "Refining · Cancel stops it".to_owned(),
-            Step::Refine => "Run refines the pair result on the shared part".to_owned(),
+            Step::Refine => "Run refines the current alignment on the shared part".to_owned(),
             Step::Review => "Apply moves the cloud as one undo step".to_owned(),
         }
     }
@@ -124,23 +124,39 @@ impl CirrusApp {
         }
     }
 
-    /// The refine options, Run and Skip refine, while running the progress
-    /// line and Cancel, and the convergence of the rows so far.
+    /// The refine options and Run, while running the progress line and Cancel, and the convergence of the rows so far.
     fn refine_step(&mut self, ui: &mut egui::Ui) {
         let Some(session) = &mut self.register else {
             return;
         };
         let running = session.running();
         ui.label(theme::label_caps("Refine"));
-        ui.add_enabled_ui(!running, |ui| refine_inputs(ui, &mut session.params));
-        let (mut skip, mut run, mut cancel) = (false, false, false);
+        let anchors = session.anchor_record(&self.scene).map(|r| r.picks.len());
+        let names = [session.moving, session.target]
+            .map(|id| register_tool::cloud(&self.scene, id).map_or("", |c| c.name.as_str()));
+        ui.add_enabled_ui(!running, |ui| {
+            match anchors {
+                Some(n) => ui.checkbox(
+                    &mut session.anchors,
+                    format!("Hold {n} point pairs as anchors"),
+                ),
+                None => ui
+                    .add_enabled(
+                        false,
+                        egui::Checkbox::new(&mut false, "Hold point pairs as anchors"),
+                    )
+                    .on_disabled_hover_text(format!(
+                        "No point-pair alignment of {} to {}",
+                        names[0], names[1]
+                    )),
+            };
+            refine_inputs(ui, &mut session.params)
+        });
+        let (mut run, mut cancel) = (false, false);
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 run = ui
                     .add_enabled(!running, theme::primary_button("Run"))
-                    .clicked();
-                skip = ui
-                    .add_enabled(!running, egui::Button::new("Skip refine"))
                     .clicked();
             });
         });
@@ -185,9 +201,6 @@ impl CirrusApp {
                 Err(error) => self.edit_tool.message = Some(error),
             }
         }
-        if skip {
-            session.go(Step::Review);
-        }
         if cancel {
             self.cancel_job(REGISTER_JOB);
         }
@@ -203,7 +216,7 @@ impl CirrusApp {
         let Some(moving) = register_tool::cloud(scene, session.moving) else {
             return;
         };
-        let solve = match session.solve(scene) {
+        let solve = match session.start(scene) {
             Ok(solve) => solve,
             Err(reason) => {
                 ui.label(egui::RichText::new(reason).color(theme::WARNING));
@@ -240,12 +253,14 @@ impl CirrusApp {
                 Some(percent(q.overlap)),
             ));
         }
-        rows.push((
-            "Pair RMSE".to_owned(),
-            PAIR_RMSE_HOVER.to_owned(),
-            millimetres(refined.map_or(solve.rmse, |r| r.quality_pairs.pair_rmse)),
-            refined.map(|r| millimetres(r.quality_refined.pair_rmse)),
-        ));
+        if !session.pairs(scene).is_empty() {
+            rows.push((
+                "Pair RMSE".to_owned(),
+                PAIR_RMSE_HOVER.to_owned(),
+                millimetres(refined.map_or(solve.rmse, |r| r.quality_pairs.pair_rmse)),
+                refined.map(|r| millimetres(r.quality_refined.pair_rmse)),
+            ));
+        }
         rows.push((
             "Scale".to_owned(),
             format!(
@@ -263,7 +278,7 @@ impl CirrusApp {
         ));
         // Labels take the panel's width; the values sit in two columns below.
         ui.columns(2, |columns| {
-            columns[0].label(egui::RichText::new("Pairs").color(theme::INK_2));
+            columns[0].label(egui::RichText::new("Before").color(theme::INK_2));
             if refined.is_some() {
                 let head = if rejected { theme::INK_3 } else { theme::INK_2 };
                 columns[1].label(egui::RichText::new("Refined").color(head));
@@ -289,7 +304,7 @@ impl CirrusApp {
         if session.refinement.is_some() && refined.is_none() {
             note(
                 ui,
-                "Refine is out of date: the pairs, region, options or visible points changed since it ran."
+                "Refine is out of date: the clouds, region, options or visible points changed since it ran."
                     .to_owned(),
             );
         }
@@ -305,7 +320,7 @@ impl CirrusApp {
         if refined.is_some() {
             ui.horizontal(|ui| {
                 ui.label("Show");
-                ui.radio_value(&mut which, Which::Pairs, "Pairs result");
+                ui.radio_value(&mut which, Which::Pairs, "Before");
                 ui.add_enabled_ui(!rejected, |ui| {
                     ui.radio_value(&mut which, Which::Refined, "Refined result");
                 });
@@ -326,7 +341,11 @@ impl CirrusApp {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 apply = ui
-                    .add(theme::primary_button(&format!("Apply to {name}")))
+                    .add_enabled(
+                        session.which(scene) == Which::Refined,
+                        theme::primary_button(&format!("Apply to {name}")),
+                    )
+                    .on_disabled_hover_text("Apply needs a current refined result")
                     .clicked();
                 discard = ui.button("Discard").clicked();
             });
@@ -1137,7 +1156,8 @@ mod tests {
     use crate::scene::tests::{cloud, two_cloud_scene};
     use crate::scene::{plane_in_cloud, Scene};
     use crate::scene_file::{snapshot, TransformDto};
-    use crate::test_support::{lattice_offset, registration_record};
+    use crate::test_support::registration_record;
+    use crate::transform_steps::StepSource;
     use egui_phosphor::regular as icons;
 
     fn harness(scene: Scene) -> Harness<'static, CirrusApp> {
@@ -1476,19 +1496,12 @@ mod tests {
         harness
     }
 
-    /// Fine align on `two_cloud_scene` with `targets` picked into its session.
+    /// Fine align on `two_cloud_scene` after Align by pairs applied `targets`.
     fn fine_harness(targets: &[[f64; 3]]) -> Harness<'static, CirrusApp> {
-        let mut harness = harness(two_cloud_scene());
-        fine(&mut harness);
-        let app = harness.state_mut();
-        let session = app.register.as_mut().unwrap();
-        for t in targets {
-            for (index, at) in [(0, *t), (1, [t[0] + 0.5, t[1], t[2]])] {
-                let point = hit(&app.scene, index, at).unwrap().point;
-                session.pick(&app.scene, &point).unwrap();
-            }
-        }
+        let mut harness = pairs_harness(targets);
+        harness.get_by_label("Apply to cloud 2").click();
         harness.run();
+        fine(&mut harness);
         harness
     }
 
@@ -1596,22 +1609,22 @@ mod tests {
         assert!(region(&harness).ops.is_empty());
     }
 
-    /// The Refine step on the lattice clouds, with the four corner pairs
-    /// picked exactly.
+    /// The Refine step on the lattice clouds, aligned by the record's four
+    /// corner pairs, two of them a few mm off.
     fn refine_harness(dir: &Path) -> Harness<'static, CirrusApp> {
         let (scene, octrees) = lattice_scene(dir);
         let mut harness = harness(scene);
         harness.state_mut().octrees = octrees;
-        fine(&mut harness);
+        press(&mut harness, Key::R);
         for pair in registration_record(false).setup.pairs {
             let app = harness.state_mut();
-            let session = app.register.as_mut().unwrap();
-            for (index, at) in [(0, pair.target), (1, lattice_offset().apply(pair.target))] {
-                let point = hit(&app.scene, index, at).unwrap().point;
-                session.pick(&app.scene, &point).unwrap();
-            }
+            app.register_pick(hit(&app.scene, 0, pair.target));
+            app.register_pick(hit(&app.scene, 1, pair.moving));
         }
         harness.run();
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        fine(&mut harness);
         harness.get_by_role_and_label(Role::Button, "Next").click();
         harness.run();
         harness.get_by_label("Skip").click();
@@ -1657,7 +1670,7 @@ mod tests {
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();
         let app = harness.state();
-        assert_eq!(app.scene.history.undo_len(), 1);
+        assert_eq!(app.scene.history.undo_len(), 2);
         assert_eq!(app.scene.registrations.len(), 1);
         let record = app.scene.registrations[0].clone();
         let (target, moving) = (&app.scene.clouds[0], &app.scene.clouds[1]);
@@ -1670,7 +1683,7 @@ mod tests {
         };
         for [m, t] in &record.picks {
             let gap = world(moving, m.local).distance(world(target, t.local));
-            assert!(gap < 0.002, "{gap}");
+            assert!(gap < 0.005, "{gap}");
         }
         assert_eq!(
             app.edit_tool.message.as_deref(),
@@ -1708,6 +1721,14 @@ mod tests {
         assert_eq!(app.scene.clouds[1].view.transform, base);
         assert!(selection.is_some());
         assert_eq!(app.scene.selection, selection);
+    }
+
+    /// A filter selection pending on cloud 1, which a region refuses.
+    fn refuse_region(app: &mut CirrusApp) {
+        let key = app.scene.clouds[0].key;
+        let filter = cirrus_core::edits::FilterSpec::StatisticalOutlier { k: 8, n: 2.0 };
+        let op = SelectOp::Add(LayerKind::Filter(filter));
+        app.scene.select(key, op, false).unwrap();
     }
 
     /// A plane selection pending on cloud 1.
@@ -1798,7 +1819,7 @@ mod tests {
         harness.step();
         let app = harness.state();
         assert!(app.register.as_ref().unwrap().running());
-        assert_eq!(app.register.as_ref().unwrap().pairs.len(), 4);
+        assert_eq!(app.register.as_ref().unwrap().pairs(&app.scene).len(), 4);
         assert_eq!(
             app.edit_tool.message.as_deref(),
             Some("The selection is the registration region")
@@ -1862,7 +1883,7 @@ mod tests {
         r.offered = Which::Pairs;
         r.quality_refined.score = r.quality_pairs.score + 0.0005;
         let refusal = format!(
-            "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
+            "Refine made the fit worse (score {} mm to {} mm). Keeping the current alignment.",
             mm(r.quality_pairs.score),
             mm(r.quality_refined.score)
         );
@@ -1870,9 +1891,16 @@ mod tests {
         r.refusal = Some(refusal);
     }
 
+    fn apply(harness: &Harness<'static, CirrusApp>) -> bool {
+        !harness
+            .get_by_role_and_label(Role::Button, "Apply to cloud 2")
+            .accesskit_node()
+            .is_disabled()
+    }
+
     #[test]
-    fn review_shows_a_rejected_refine_and_applies_pairs() {
-        let mut harness = review_harness(|r| {
+    fn review_shows_a_rejected_refine() {
+        let harness = review_harness(|r| {
             r.offered = Which::Pairs;
             r.refusal = Some("Refusal worded anyhow.".to_owned());
             r.warnings = vec![
@@ -1883,18 +1911,30 @@ mod tests {
         harness.get_by_label("Refusal worded anyhow.");
         harness.get_by_label("! Weak along X.");
         assert!(harness.query_by_label("! Refusal worded anyhow.").is_none());
+        assert_eq!(harness.get_all_by_label("Before").count(), 2);
         assert!(harness
             .get_by_label("Refined result")
             .accesskit_node()
             .is_disabled());
-
-        harness.get_by_label("Apply to cloud 2").click();
-        harness.run();
-        assert_eq!(harness.state().scene.registrations[0].applied, Which::Pairs);
+        assert!(!apply(&harness));
     }
 
     #[test]
-    fn stale_refine_applies_the_pair_result() {
+    fn review_applies_only_a_refined_result() {
+        let harness = review_harness(worse);
+        assert!(!apply(&harness));
+
+        let mut harness = review_harness(|r| r.offered = Which::Refined);
+        assert!(apply(&harness));
+        harness.get_by_label("Apply to cloud 2").click();
+        harness.run();
+        let scene = &harness.state().scene;
+        assert_eq!(scene.registrations[0].applied, Which::Refined);
+        assert_eq!(scene.steps(2).last().unwrap().source, StepSource::Fine);
+    }
+
+    #[test]
+    fn stale_refine_disables_apply() {
         let mut harness = review_harness(|r| r.offered = Which::Refined);
         let go = |harness: &mut Harness<'static, CirrusApp>, to| {
             harness.state_mut().register.as_mut().unwrap().go(to);
@@ -1905,14 +1945,40 @@ mod tests {
         harness.run();
         go(&mut harness, Step::Review);
         harness.get_by_label(
-            "Refine is out of date: the pairs, region, options or visible points changed since it ran.",
+            "Refine is out of date: the clouds, region, options or visible points changed since it ran.",
         );
+        assert!(!apply(&harness));
+        assert_eq!(harness.state().scene.registrations.len(), 1);
+    }
 
-        harness.get_by_label("Apply to cloud 2").click();
+    #[test]
+    fn refine_step_offers_anchors() {
+        let mut harness = fine_harness(&TRIANGLE);
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Refine);
         harness.run();
-        let record = &harness.state().scene.registrations[0];
-        assert_eq!(record.applied, Which::Pairs);
-        assert!(record.refinement.is_none());
+        assert!(harness.query_by_label_contains("Skip refine").is_none());
+        let held = harness.get_by_role_and_label(Role::CheckBox, "Hold 3 point pairs as anchors");
+        assert_eq!(held.accesskit_node().toggled(), Some(Toggled::True));
+        held.click();
+        harness.run();
+        assert!(!harness.state().register.as_ref().unwrap().anchors);
+
+        let mut harness = self::harness(two_cloud_scene());
+        fine(&mut harness);
+        harness
+            .state_mut()
+            .register
+            .as_mut()
+            .unwrap()
+            .go(Step::Refine);
+        harness.run();
+        let off = harness.get_by_role_and_label(Role::CheckBox, "Hold point pairs as anchors");
+        assert!(off.accesskit_node().is_disabled());
     }
 
     #[test]
@@ -1952,7 +2018,7 @@ mod tests {
         // Each flip of the shown result recomputes the map.
         let solve = {
             let app = harness.state();
-            app.register.as_ref().unwrap().solve(&app.scene).unwrap()
+            app.register.as_ref().unwrap().start(&app.scene).unwrap()
         };
         harness.state_mut().register.as_mut().unwrap().which = Which::Pairs;
         harness.run();
@@ -1971,6 +2037,9 @@ mod tests {
         fine(&mut harness);
         assert!(residual_shown(&harness).is_some());
 
+        // Apply takes the refined result only.
+        harness.state_mut().register.as_mut().unwrap().which = Which::Refined;
+        harness.run();
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();
         assert_eq!(residual_shown(&harness), None);
@@ -2007,8 +2076,8 @@ mod tests {
         assert!(text.contains("not applied yet"), "{text}");
         assert!(text.contains("cloud 2"), "{text}");
 
-        // Pairs that no longer solve leave no report.
-        harness.state_mut().register.as_mut().unwrap().pairs.clear();
+        // A region that is refused leaves no report.
+        refuse_region(harness.state_mut());
         let unsolved = tempfile::tempdir().unwrap();
         harness
             .state_mut()
@@ -2076,7 +2145,7 @@ mod tests {
         harness.get_by_label("Charts…").click();
         harness.run();
         assert!(harness.state().charts.is_some());
-        harness.state_mut().register = None;
+        refuse_region(harness.state_mut());
         harness.run();
         assert!(harness.state().charts.is_none());
     }

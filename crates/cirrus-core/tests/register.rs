@@ -409,6 +409,34 @@ fn keep_vertical_only_turns_about_z() {
 }
 
 #[test]
+fn refine_without_pairs_starts_at_max_start() {
+    let scene = scene();
+    let setup = Setup {
+        region: Default::default(),
+        pairs: vec![],
+        start: PairSolve {
+            transform: scene.truth.then(&shift([0.03, -0.02, 0.01])),
+            errors: vec![],
+            rmse: 0.0,
+            flagged: vec![],
+            implied_tilt_deg: 0.0,
+            implied_scale: 1.0,
+        },
+        // Above 4 h_0, so the threshold shows where it comes from.
+        params: Params {
+            max_start: 10.0,
+            ..params()
+        },
+    };
+    let (refinement, _) = run_scene(scene, &setup);
+    assert_eq!(refinement.log[0].threshold, 10.0);
+    // Without anchors the building overlap fixes the pose to a few mm.
+    let (corners, angle) = scene.error(&refinement.refined, OFFSET);
+    assert!(corners < 5e-3 && angle < 0.02, "{corners} m {angle} deg");
+    assert_eq!(refinement.quality_pairs.pair_rmse, 0.0);
+}
+
+#[test]
 fn no_overlap_stops_with_pair_result() {
     let scene = scene();
     let (mut moving, target) = scene.clouds();
@@ -729,7 +757,8 @@ fn guard_rejects_a_drifting_corridor() {
         "{warning}"
     );
     assert!(
-        warning.ends_with(" mm). Keeping the pair result.") && warning.contains(" mm, allowed "),
+        warning.ends_with(" mm). Keeping the current alignment.")
+            && warning.contains(" mm, allowed "),
         "{warning}"
     );
 }
@@ -859,7 +888,7 @@ fn never_worse_over_200_cases() {
         if refinement.offered == Which::Pairs {
             let warning = refinement.warnings.last().unwrap();
             assert!(
-                warning.ends_with(" mm). Keeping the pair result."),
+                warning.ends_with(" mm). Keeping the current alignment."),
                 "{warning}"
             );
         }

@@ -28,10 +28,15 @@ impl CirrusApp {
             return;
         };
         let charts = registration::charts(&setup, session.and_then(|s| s.refined(&self.scene)));
-        let shown = charts
+        // Fine align without anchors or a current refinement has no chart.
+        let Some(shown) = charts
             .iter()
             .find(|chart| chart.title == selected)
-            .unwrap_or(&charts[0]);
+            .or(charts.first())
+        else {
+            self.charts = None;
+            return;
+        };
         // Esc closes the window unless it only ends a text edit or a popup.
         let mut close = !self.modal_open()
             && !ctx.wants_keyboard_input()

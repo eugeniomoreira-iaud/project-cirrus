@@ -128,6 +128,8 @@ pub struct Session {
     pub params: Params,
     pub use_selection: bool,
     pub use_clip: bool,
+    /// Fine align holds the cloud's point-pair alignment as anchors.
+    pub anchors: bool,
     pub preview: bool,
     /// The last refinement with the setup and eligibility it ran on.
     pub refinement: Option<(Setup, Eligibility, Refinement)>,
@@ -185,6 +187,8 @@ pub struct Eligibility {
     visible: Vec<ClassIndex>,
     clips: [Option<Clip>; 2],
     layers: [Vec<(u64, bool)>; 2],
+    /// Moving and target as they are now: Fine align starts from them.
+    transforms: [Option<Transform>; 2],
 }
 
 /// One cloud for the refine thread: what `CloudInput` needs, owned.
@@ -377,6 +381,7 @@ impl Session {
             params: Params::default(),
             use_selection: true,
             use_clip: false,
+            anchors: true,
             preview: false,
             refinement: None,
             which: Which::Pairs,
@@ -503,23 +508,61 @@ impl Session {
             .map(|_| self.pairs.len())
     }
 
-    /// The moving and target picks of the enabled, complete pairs: what the
-    /// solve and the record use.
-    fn picks(&self) -> impl Iterator<Item = (&Pick, &Pick)> {
-        self.pairs
-            .iter()
-            .filter(|p| !p.disabled)
-            .filter_map(|p| Some((p.moving.as_ref()?, p.target.as_ref()?)))
+    /// The record of the moving cloud's point-pair alignment to the target
+    /// that Fine align can hold as anchors.
+    pub fn anchor_record<'a>(&self, scene: &'a Scene) -> Option<&'a RegistrationRecord> {
+        scene.registrations.iter().find(|r| {
+            r.moving.id == self.moving
+                && r.target.id == self.target
+                && !r.picks.is_empty()
+                && r.picks.len() == r.setup.pairs.len()
+        })
     }
 
-    /// The enabled, complete pairs in world coordinates under the scene's
-    /// transforms.
+    /// The moving and target picks the solve and the record use: Align by
+    /// pairs' enabled, complete pairs; Fine align's anchors, from the record
+    /// of the cloud's point-pair alignment.
+    fn picks(&self, scene: &Scene) -> Vec<(Pick, Pick)> {
+        match self.kind {
+            Kind::Pairs => self
+                .pairs
+                .iter()
+                .filter(|p| !p.disabled)
+                .filter_map(|p| Some((p.moving.clone()?, p.target.clone()?)))
+                .collect(),
+            Kind::Fine => self
+                .anchor_record(scene)
+                .filter(|_| self.anchors)
+                .map(|r| {
+                    r.picks
+                        .iter()
+                        .zip(&r.setup.pairs)
+                        .map(|([m, t], pair)| {
+                            (
+                                Pick {
+                                    at: m.clone(),
+                                    sigma: pair.sigma_moving,
+                                },
+                                Pick {
+                                    at: t.clone(),
+                                    sigma: pair.sigma_target,
+                                },
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The picks in world coordinates under the scene's transforms.
     pub fn pairs(&self, scene: &Scene) -> Vec<Pair> {
         let (Some(moving), Some(target)) = (cloud(scene, self.moving), cloud(scene, self.target))
         else {
             return Vec::new();
         };
-        self.picks()
+        self.picks(scene)
+            .iter()
             .map(|(m, t)| Pair {
                 moving: world(moving, m),
                 target: world(target, t),
@@ -535,6 +578,31 @@ impl Session {
             estimate_scale: self.params.estimate_scale,
         };
         solve_pairs(&self.pairs(scene), options).map_err(|e| e.to_string())
+    }
+
+    /// What the refine starts from: Align by pairs' solve; for Fine align the
+    /// moving cloud as it is, with how far its anchors sit from their targets.
+    pub fn start(&self, scene: &Scene) -> Result<PairSolve, String> {
+        if self.kind == Kind::Pairs {
+            return self.solve(scene);
+        }
+        if cloud(scene, self.moving).is_none() || cloud(scene, self.target).is_none() {
+            return Err("That cloud is no longer open.".to_owned());
+        }
+        let errors: Vec<f64> = self
+            .pairs(scene)
+            .iter()
+            .map(|p| DVec3::from_array(p.moving).distance(DVec3::from_array(p.target)))
+            .collect();
+        let rmse = (errors.iter().map(|e| e * e).sum::<f64>() / errors.len().max(1) as f64).sqrt();
+        Ok(PairSolve {
+            transform: Similarity::IDENTITY,
+            flagged: vec![false; errors.len()],
+            errors,
+            rmse,
+            implied_tilt_deg: 0.0,
+            implied_scale: 1.0,
+        })
     }
 
     /// The target's pending selection and clip box, as chosen; none for
@@ -572,7 +640,7 @@ impl Session {
         Ok(Setup {
             region: self.region(scene)?,
             pairs: self.pairs(scene),
-            start: self.solve(scene)?,
+            start: self.start(scene)?,
             params: self.params.clone(),
         })
     }
@@ -583,6 +651,7 @@ impl Session {
             visible: scene.visible_classes(),
             clips: clouds.map(|id| cloud(scene, id).and_then(clip_of)),
             layers: clouds.map(|id| scene.edits.active(id)),
+            transforms: clouds.map(|id| cloud(scene, id).map(|c| c.view.transform)),
         }
     }
 
@@ -733,7 +802,7 @@ impl Session {
     pub fn done(&self, step: Step, scene: &Scene) -> bool {
         match step {
             Step::Clouds => true,
-            Step::Pairs => self.solve(scene).is_ok(),
+            Step::Pairs => self.start(scene).is_ok(),
             Step::Region => self.furthest > Step::Region,
             Step::Refine => self.refined(scene).is_some(),
             Step::Review => false,
@@ -741,7 +810,7 @@ impl Session {
     }
 
     pub fn can_enter(&self, step: Step, scene: &Scene) -> bool {
-        step <= self.furthest && (step <= Step::Pairs || self.solve(scene).is_ok())
+        step <= self.furthest && (step == Step::Clouds || self.start(scene).is_ok())
     }
 
     pub fn go(&mut self, step: Step) {
@@ -763,7 +832,7 @@ impl Session {
         if self.running() {
             return self
                 .live
-                .or_else(|| self.solve(scene).ok().map(|s| s.transform));
+                .or_else(|| self.start(scene).ok().map(|s| s.transform));
         }
         let review = self.step == Step::Review;
         if !review && !self.preview {
@@ -771,7 +840,7 @@ impl Session {
         }
         match self.refined(scene) {
             Some(r) if review && self.which(scene) == Which::Refined => Some(r.refined),
-            _ => self.solve(scene).ok().map(|s| s.transform),
+            _ => self.start(scene).ok().map(|s| s.transform),
         }
     }
 
@@ -953,8 +1022,9 @@ impl Session {
             &delta,
         ));
         let picks = self
-            .picks()
-            .map(|(m, t)| [m.at.clone(), t.at.clone()])
+            .picks(scene)
+            .into_iter()
+            .map(|(m, t)| [m.at, t.at])
             .collect();
         let created = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -988,7 +1058,10 @@ impl Session {
                 StepSource::Pairs,
                 Some(record.setup.start.rmse),
             )?,
-            Kind::Fine => scene.set_transform(key, transform)?,
+            Kind::Fine => {
+                let rms = record.refinement.as_ref().map(|r| r.quality_refined.rmse);
+                scene.set_transform_as(key, transform, StepSource::Fine, rms)?
+            }
         }
         // What the scene holds, as it saves it.
         record.result = cloud(scene, self.moving)
@@ -1476,6 +1549,102 @@ pub(crate) mod tests {
         assert_eq!(draft.applied, Which::Pairs);
     }
 
+    /// `two_cloud_scene` with the triangle pairs applied to cloud 2.
+    fn aligned_scene() -> Scene {
+        let mut scene = two_cloud_scene();
+        picked(&scene, &TRIANGLE).apply(&mut scene).unwrap();
+        scene
+    }
+
+    #[test]
+    fn fine_starts_from_the_current_transform() {
+        let scene = aligned_scene();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
+        let start = session.start(&scene).unwrap();
+        assert_eq!(start.transform, Similarity::IDENTITY);
+        assert_eq!(start.errors.len(), 3);
+        assert!(start.errors.iter().all(|e| *e < 1e-9), "{:?}", start.errors);
+        let record = &scene.registrations[0];
+        for (pair, held) in session.pairs(&scene).iter().zip(&record.setup.pairs) {
+            assert_eq!(pair.sigma_moving, held.sigma_moving);
+            assert_eq!(pair.sigma_target, held.sigma_target);
+        }
+        assert_eq!(session.record(&scene).unwrap().picks, record.picks);
+
+        session.anchors = false;
+        assert!(session.pairs(&scene).is_empty());
+        assert!(session.start(&scene).unwrap().errors.is_empty());
+        assert!(session.record(&scene).unwrap().picks.is_empty());
+    }
+
+    #[test]
+    fn anchors_follow_the_record_and_target() {
+        let mut scene = aligned_scene();
+        scene
+            .clouds
+            .push(crate::scene::tests::cloud(3, 1.0, 3.0, Vec::new()));
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
+        session.set_clouds(2, 1);
+        assert!(session.anchor_record(&scene).is_some());
+        session.set_clouds(2, 3);
+        assert!(session.anchor_record(&scene).is_none());
+        session.set_clouds(2, 1);
+        scene.registrations[0].picks.clear();
+        assert!(session.anchor_record(&scene).is_none());
+    }
+
+    #[test]
+    fn refinement_goes_stale_when_a_cloud_moves() {
+        for anchors in [true, false] {
+            let mut scene = aligned_scene();
+            let (target, moving) = (scene.clouds[0].key, scene.clouds[1].key);
+            // A second step on cloud 2, so reverting to step 0 moves it.
+            let mut nudged = scene.clouds[1].view.transform;
+            nudged.translation.y += 0.001;
+            scene.set_transform(moving, nudged).unwrap();
+            let mut session = Session::new(&scene, Kind::Fine).unwrap();
+            session.anchors = anchors;
+            let refinement = registration_record(true).refinement.unwrap();
+            let setup = session.setup(&scene).unwrap();
+            session.finished(setup, session.eligibility(&scene), refinement);
+            assert!(session.refined(&scene).is_some());
+            assert_eq!(session.which(&scene), Which::Refined);
+
+            let mut shifted = scene.clouds[0].view.transform;
+            shifted.translation.x += 0.001;
+            scene.set_transform(target, shifted).unwrap();
+            assert!(session.refined(&scene).is_none(), "anchors {anchors}");
+            assert_eq!(session.which(&scene), Which::Pairs);
+            assert!(scene.undo());
+            assert!(session.refined(&scene).is_some());
+
+            assert!(scene.revert_transform(moving, 0).unwrap());
+            assert!(session.refined(&scene).is_none(), "anchors {anchors}");
+        }
+    }
+
+    #[test]
+    fn fine_apply_records_an_icp_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut scene, octrees, mut session) = aligned_lattices(dir.path());
+        session.run(&scene, &octrees, || {}).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while session.running() {
+            assert!(Instant::now() < deadline, "the job did not end");
+            session.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(session.step, Step::Review);
+        let rmse = session.refined(&scene).unwrap().quality_refined.rmse;
+        session.apply(&mut scene).unwrap();
+        let last = *scene.steps(2).last().unwrap();
+        assert_eq!(last.source, StepSource::Fine);
+        assert_eq!(last.rms, Some(rmse));
+
+        assert!(scene.undo());
+        assert_eq!(scene.steps(2).last().unwrap().source, StepSource::Pairs);
+    }
+
     /// Target = the corner lattice, moving = the lattice through `lattice_offset`.
     pub(crate) fn lattice_scene(dir: &Path) -> (Scene, HashMap<CloudKey, Arc<Octree>>) {
         let lattice = corner_lattice();
@@ -1487,6 +1656,27 @@ pub(crate) mod tests {
         let mut scene = two_cloud_scene();
         scene.clouds = vec![target, moving];
         (scene, octrees)
+    }
+
+    /// The lattice clouds with the moving one aligned by the record's pairs,
+    /// and a Fine session at Refine with the record's parameters.
+    pub(crate) fn aligned_lattices(dir: &Path) -> (Scene, HashMap<CloudKey, Arc<Octree>>, Session) {
+        let (mut scene, octrees) = lattice_scene(dir);
+        let record = registration_record(false);
+        let mut pairs = Session::new(&scene, Kind::Pairs).unwrap();
+        for pair in &record.setup.pairs {
+            pairs
+                .pick(&scene, &point(&scene, 0, "r", pair.target))
+                .unwrap();
+            pairs
+                .pick(&scene, &point(&scene, 1, "r", pair.moving))
+                .unwrap();
+        }
+        pairs.apply(&mut scene).unwrap();
+        let mut session = Session::new(&scene, Kind::Fine).unwrap();
+        session.params = record.setup.params.clone();
+        session.go(Step::Refine);
+        (scene, octrees, session)
     }
 
     fn refine_input(
@@ -1573,18 +1763,7 @@ pub(crate) mod tests {
     #[test]
     fn session_poll_throttles_the_preview_and_lands_in_review() {
         let dir = tempfile::tempdir().unwrap();
-        let (scene, octrees) = lattice_scene(dir.path());
-        let mut session = Session::new(&scene, Kind::Fine).unwrap();
-        let record = registration_record(false);
-        session.params = record.setup.params.clone();
-        for pair in &record.setup.pairs {
-            session
-                .pick(&scene, &point(&scene, 0, "r", pair.target))
-                .unwrap();
-            session
-                .pick(&scene, &point(&scene, 1, "r", pair.moving))
-                .unwrap();
-        }
+        let (scene, octrees, mut session) = aligned_lattices(dir.path());
         session
             .log
             .push(registration_record(true).refinement.unwrap().log[0]);
@@ -1621,18 +1800,7 @@ pub(crate) mod tests {
     #[test]
     fn residual_map_follows_the_shown_result() {
         let dir = tempfile::tempdir().unwrap();
-        let (scene, octrees) = lattice_scene(dir.path());
-        let mut session = Session::new(&scene, Kind::Fine).unwrap();
-        let record = registration_record(false);
-        session.params = record.setup.params.clone();
-        for pair in &record.setup.pairs {
-            session
-                .pick(&scene, &point(&scene, 0, "r", pair.target))
-                .unwrap();
-            session
-                .pick(&scene, &point(&scene, 1, "r", pair.moving))
-                .unwrap();
-        }
+        let (scene, octrees, mut session) = aligned_lattices(dir.path());
         session.run(&scene, &octrees, || {}).unwrap();
         // Not while the refine runs.
         assert!(!session.can_colour_by_residual(&scene));
@@ -1662,7 +1830,8 @@ pub(crate) mod tests {
         );
 
         session.which = Which::Pairs;
-        let pairs = session.solve(&scene).unwrap().transform;
+        let pairs = session.start(&scene).unwrap().transform;
+        assert_eq!(pairs, Similarity::IDENTITY);
         assert_ne!(map.shown, pairs);
         assert_eq!(session.residual_map_view(&scene).unwrap().shown, pairs);
 

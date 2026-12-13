@@ -203,7 +203,7 @@ pub struct Refinement {
     pub pair_result: Similarity,
     pub refined: Similarity,
     pub offered: Which,
-    /// Why the guard kept the pair result: the sentence also ending `warnings`.
+    /// Why the guard kept the starting alignment: the sentence also ending `warnings`.
     /// `None` when `offered` is `Refined`.
     #[serde(default)]
     pub refusal: Option<String>,
@@ -970,7 +970,11 @@ pub fn refine_points(
     let levels = params.levels;
     let h_final = moving.spacing.max(target.spacing);
     let spacing = |k: u32| h_final * f64::from(1u32 << (levels - 1 - k));
-    let d_eval = start_threshold(params.max_start, start.rmse, spacing(0));
+    let d_eval = if pairs.is_empty() {
+        params.max_start
+    } else {
+        start_threshold(params.max_start, start.rmse, spacing(0))
+    };
     let env = Env {
         params,
         cos: params.normal_angle_deg.to_radians().cos(),
@@ -1160,13 +1164,13 @@ pub fn refine_points(
     let pair_slack = 2.0 * (mean_square / pairs.len().max(1) as f64).sqrt();
     let refused = if quality_refined.score > quality_pairs.score {
         Some(format!(
-            "Refine made the fit worse (score {} mm to {} mm). Keeping the pair result.",
+            "Refine made the fit worse (score {} mm to {} mm). Keeping the current alignment.",
             mm(quality_pairs.score),
             mm(quality_refined.score)
         ))
     } else if quality_refined.pair_rmse > quality_pairs.pair_rmse.max(pair_slack) {
         Some(format!(
-            "Refine moved the pairs more than their pick precision (pair RMSE {} mm to {} mm, allowed {} mm). Keeping the pair result.",
+            "Refine moved the pairs more than their pick precision (pair RMSE {} mm to {} mm, allowed {} mm). Keeping the current alignment.",
             mm(quality_pairs.pair_rmse),
             mm(quality_refined.pair_rmse),
             mm(quality_pairs.pair_rmse.max(pair_slack))

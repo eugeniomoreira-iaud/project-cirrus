@@ -271,5 +271,5 @@ File: [06-register-split.md](06-register-split.md)
 | 2 | History in the scene, undo and the scene file | done | |
 | 3 | History section, matrix dialog and CSV export | done | |
 | 4 | Two tools and the floating pairs dialog | done | |
-| 5 | Fine align from the current transform | todo | |
+| 5 | Fine align from the current transform | done | |
 | 6 | Design system, divergences and the viewer guide | todo | |
