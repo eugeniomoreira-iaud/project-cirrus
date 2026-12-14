@@ -15,7 +15,7 @@ File: [01-render-core.md](01-render-core.md)
 | 1 | Selection status and detail factor | done | 813dcec |
 | 2 | Look, sample offsets and the sample camera | done | 2e55f1a |
 | 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | done | 3faf8f7 |
-| 4 | See-through mode, edge lines and depth of field | done | |
+| 4 | See-through mode, edge lines and depth of field | done | 6e12c3b |
 | 5 | Still job | todo | |
 | 6 | `--render` launch hook and the app job driver | todo | |
 | 7 | Render still dialog and progress | todo | |
@@ -49,6 +49,11 @@ Rulings (what — why — cost if wrong):
 - R23: Tasks 6 and 7 do not rebase on `main` — another controller is working on `main`; the owner merges round-07 — merge conflicts surface at merge time instead.
 - R24: Two ignored GPU tests (`real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`) fail on this machine's adapter on clean `main` too — pre-existing, out of scope — none for round 07.
 - R25: Each row's commit cell is filled by the next commit — a commit cannot hold its own SHA — none.
+- R26: An edge line is drawn where any of the 8 neighbours is background, not 5 of 8 — a straight silhouette has only 3 background neighbours, and with R20 it would get no line — lines sit 1 px outside the points.
+- R27: The edge line falls on the background pixel just outside the points and raises its alpha — finish un-premultiplies it correctly — none.
+- R28: Edge sensitivity sets the depth step as `0.1 − 0.095 · s` (log2 units) — simple linear map — high sensitivity may line oblique terrain; retune in plan 02.
+- R29: See-through mode has no fog; opacity is the blend constant — the see-through formula has no fog term — fog in X-ray needs a later pass.
+- R30: Edge neighbour offsets use at least 1 px, so the 0.5 px minimum thickness still draws a line — WGSL `round` takes 0.5 to 0 — none.
 
 ### Plan 01 parked items
 

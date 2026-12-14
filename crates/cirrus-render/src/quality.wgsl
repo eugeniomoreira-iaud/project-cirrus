@@ -153,7 +153,7 @@ fn fragment_shade(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
         var line = false;
         for (var i = 0; i < 8; i++) {
             let angle = f32(i) * 0.7853982;
-            let offset = vec2<i32>(round(vec2<f32>(cos(angle), sin(angle)) * quality.edge_shape.x));
+            let offset = vec2<i32>(round(vec2<f32>(cos(angle), sin(angle)) * max(quality.edge_shape.x, 1.0)));
             let neighbour = closed_depth(pixel + offset);
             // Background is farther than any step, so silhouettes get a line.
             if neighbour >= 1.0 || log2(view_depth(neighbour)) - near > quality.edge_shape.y {
