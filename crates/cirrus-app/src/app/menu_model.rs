@@ -49,21 +49,28 @@ impl CirrusApp {
             .iter()
             .map(|menu| MenuModel {
                 title: menu.title,
-                rows: menu
-                    .items
-                    .iter()
-                    .flat_map(|item| self.menu_rows(item))
-                    // Quit moves to the macOS app menu.
-                    .filter(|row| {
-                        !matches!(
-                            row,
-                            MenuRow::Item {
-                                command: Command::Quit,
-                                ..
-                            }
-                        )
-                    })
-                    .collect(),
+                rows: {
+                    let mut rows: Vec<_> = menu
+                        .items
+                        .iter()
+                        .flat_map(|item| self.menu_rows(item))
+                        // Quit moves to the macOS app menu.
+                        .filter(|row| {
+                            !matches!(
+                                row,
+                                MenuRow::Item {
+                                    command: Command::Quit,
+                                    ..
+                                }
+                            )
+                        })
+                        .collect();
+                    // Never end a menu on a separator (Quit's old neighbour).
+                    if matches!(rows.last(), Some(MenuRow::Separator)) {
+                        rows.pop();
+                    }
+                    rows
+                },
             })
             .collect()
     }
@@ -245,6 +252,7 @@ mod tests {
             .collect();
         assert_eq!(labels, want);
         assert!(!labels.contains(&"Quit".to_string()));
+        assert!(!matches!(model[0].rows.last(), Some(MenuRow::Separator)));
     }
 
     #[test]

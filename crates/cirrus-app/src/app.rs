@@ -1867,24 +1867,28 @@ impl CirrusApp {
         self.failed_destination = None;
     }
 
-    /// Mirrors the menu state into the macOS menu bar and runs its clicks.
+    /// Runs the macOS menu bar clicks. Draining before the end-of-frame sync means a
+    /// click resolves against the ids it was built from, before a rebuild reuses them.
     #[cfg(target_os = "macos")]
-    fn sync_native_menus(&mut self, ctx: &egui::Context) {
-        let Some(mut bar) = self.native_bar.take() else {
+    fn drain_native_menus(&mut self, ctx: &egui::Context) {
+        let Some(bar) = self.native_bar.as_mut() else {
             return;
         };
-        // Drain first: a click resolves against the ids it was built from, before a
-        // rebuild reuses them.
         let commands = bar.drain();
-        bar.sync(&self.menu_model());
-        self.native_bar = Some(bar);
-        // The next frame syncs the menus to what the commands changed.
-        if !commands.is_empty() {
-            ctx.request_repaint();
-        }
+        // The end-of-frame sync shows what the commands changed.
         for command in commands {
             self.native_menu_event(ctx, command);
         }
+    }
+
+    /// Mirrors the menu state into the macOS menu bar after the frame's changes.
+    #[cfg(target_os = "macos")]
+    fn sync_native_menus(&mut self) {
+        let Some(mut bar) = self.native_bar.take() else {
+            return;
+        };
+        bar.sync(&self.menu_model());
+        self.native_bar = Some(bar);
     }
 
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
@@ -2469,7 +2473,7 @@ impl eframe::App for CirrusApp {
         let frame_begin = Instant::now();
         self.poll_screenshot(ctx);
         #[cfg(target_os = "macos")]
-        self.sync_native_menus(ctx);
+        self.drain_native_menus(ctx);
         if let Some(acceptance) = &mut self.acceptance {
             acceptance.begin_frame(Instant::now(), &mut self.scene.camera);
         }
@@ -2924,6 +2928,8 @@ impl eframe::App for CirrusApp {
                 self.dev_log_failed(error);
             }
         }
+        #[cfg(target_os = "macos")]
+        self.sync_native_menus();
     }
 }
 
