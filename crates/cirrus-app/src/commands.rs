@@ -21,6 +21,7 @@ pub enum Command {
     SaveSceneAs,
     ExportLas,
     ExportReport,
+    RenderStill,
     Quit,
     Undo,
     Redo,
@@ -71,6 +72,7 @@ impl Command {
             Self::SaveSceneAs => "Save scene as…".into(),
             Self::ExportLas => "Export LAS/LAZ…".into(),
             Self::ExportReport => "Export processing report…".into(),
+            Self::RenderStill => "Render still…".into(),
             Self::Quit => "Quit".into(),
             Self::Undo => "Undo".into(),
             Self::Redo => "Redo".into(),
@@ -209,6 +211,7 @@ impl Command {
             Self::SaveSceneAs => icons::FLOPPY_DISK_BACK,
             Self::ExportLas => icons::EXPORT,
             Self::ExportReport => icons::FILE_TEXT,
+            Self::RenderStill => icons::CAMERA,
             Self::Undo => icons::ARROW_U_UP_LEFT,
             Self::Redo => icons::ARROW_U_UP_RIGHT,
             Self::OpenLogFolder => icons::FOLDER_OPEN,
@@ -313,6 +316,8 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::ExportLas),
             I(C::ExportReport),
+            S,
+            I(C::RenderStill),
             S,
             I(C::Quit),
         ],
@@ -543,6 +548,7 @@ pub fn member_id(command: Command) -> Option<&'static str> {
         C::RestoreAllDeleted => "restore_all_deleted",
         C::ExportLas => "export_las",
         C::ExportReport => "export_report",
+        C::RenderStill => "render_still",
         _ => return None,
     })
 }
@@ -657,6 +663,7 @@ mod tests {
             C::KeyboardShortcuts => 33,
             C::ExportLas => 34,
             C::ExportReport => 35,
+            C::RenderStill => 40,
             C::TransformMode(_) => 36,
             C::TogglePanel(_) => 37,
             C::TogglePanelIcons => 38,
@@ -700,6 +707,7 @@ mod tests {
             C::KeyboardShortcuts,
             C::ExportLas,
             C::ExportReport,
+            C::RenderStill,
             C::ToggleDebugMode,
             C::OpenLogFolder,
             C::TransformMode(TransformMode::Move),
@@ -726,7 +734,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 40);
+        assert_eq!(seen.len(), 41);
     }
 
     #[test]
@@ -764,6 +772,7 @@ mod tests {
             C::KeyboardShortcuts,
             C::ExportLas,
             C::ExportReport,
+            C::RenderStill,
             C::Tool(Tool::Navigate),
             C::Tool(Tool::Transform),
             C::TransformMode(TransformMode::Move),
@@ -823,7 +832,21 @@ mod tests {
         let at = |command| file.iter().position(|c| *c == command).unwrap();
         assert!(at(C::SaveSceneAs) < at(C::ExportLas));
         assert_eq!(at(C::ExportLas) + 1, at(C::ExportReport));
-        assert_eq!(at(C::ExportReport) + 1, at(C::Quit));
+        assert_eq!(at(C::ExportReport) + 1, at(C::RenderStill));
+        assert_eq!(at(C::RenderStill) + 1, at(C::Quit));
+    }
+
+    #[test]
+    fn render_still_is_in_the_file_menu() {
+        assert_eq!(Command::RenderStill.label(), "Render still…");
+        let file = MENUS[0].items;
+        let at = |command| {
+            file.iter()
+                .position(|item| matches!(item, MenuItem::Command(c) if *c == command))
+                .unwrap()
+        };
+        assert!(at(C::ExportReport) < at(C::RenderStill));
+        assert_eq!(member_id(C::RenderStill), Some("render_still"));
     }
 
     #[test]

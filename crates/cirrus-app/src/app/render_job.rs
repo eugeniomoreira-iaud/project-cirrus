@@ -42,6 +42,10 @@ impl RenderRun {
             done => format!("Sample {done} of {}", self.total),
         }
     }
+
+    pub(super) fn fraction(&self) -> f32 {
+        self.job.samples() as f32 / self.total.max(1) as f32
+    }
 }
 
 impl CirrusApp {
@@ -152,8 +156,6 @@ impl CirrusApp {
         }
     }
 
-    // Called by the Render still dialog (Task 7).
-    #[allow(dead_code)]
     pub(super) fn cancel_render(&mut self) {
         if let (Some(run), Some(engine)) = (self.render_job.take(), self.engine.as_mut()) {
             run.job.cancel(engine);

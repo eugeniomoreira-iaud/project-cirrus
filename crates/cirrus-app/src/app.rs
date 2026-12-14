@@ -41,6 +41,7 @@ pub(crate) mod menu_model;
 mod palette;
 mod panels;
 mod register_panel;
+mod render_dialog;
 mod render_job;
 mod select_dialog;
 mod split;
@@ -302,6 +303,7 @@ pub struct CirrusApp {
     screenshot: Option<(PathBuf, Instant, Option<Instant>)>,
     /// The running still render.
     render_job: Option<render_job::RenderRun>,
+    render_dialog: render_dialog::RenderDialog,
     /// Set only by `--render`: output path and launch time.
     render_hook: Option<(PathBuf, Instant)>,
     /// Scene file `--open-scene` opens on the first frame.
@@ -368,6 +370,8 @@ enum DialogKind {
     ExportFolder,
     /// Where to write the processing report.
     SaveReport,
+    /// Where to write the rendered still.
+    RenderStill,
     /// Save a cloud's transform history as CSV.
     TransformHistory {
         cloud: u64,
@@ -540,6 +544,7 @@ impl CirrusApp {
             acceptance: None,
             screenshot: None,
             render_job: None,
+            render_dialog: Default::default(),
             render_hook: None,
             open_scene: None,
             render_message: None,
@@ -851,6 +856,10 @@ impl CirrusApp {
                         .add_filter("Markdown", &["md"])
                         .set_file_name(report_name)
                         .save_file(),
+                    DialogKind::RenderStill => rfd::FileDialog::new()
+                        .add_filter("PNG", &["png"])
+                        .set_file_name("render.png")
+                        .save_file(),
                     DialogKind::RegistrationReport { .. } => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
@@ -928,6 +937,7 @@ impl CirrusApp {
                 }
                 DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
+                DialogKind::RenderStill => self.render_picked(path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
                 DialogKind::TransformHistory { cloud } => {
                     self.save_transform_history(cloud, &path);
@@ -1725,6 +1735,16 @@ impl CirrusApp {
                 Err("Open a cloud first")
             }
             Command::ExportLas if self.export.is_some() => Err("An export is running"),
+            Command::RenderStill
+                if self.engine.is_none()
+                    || !self
+                        .scene
+                        .clouds
+                        .iter()
+                        .any(|cloud| self.scene.shown(cloud)) =>
+            {
+                Err("Show a cloud to render")
+            }
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
                 if color_supported(mode, a.rgb, a.intensity) {
@@ -1767,6 +1787,7 @@ impl CirrusApp {
                 self.export_dialog.open(&self.scene, folder);
             }
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
+            Command::RenderStill => self.render_dialog.open = true,
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
@@ -1934,6 +1955,8 @@ impl CirrusApp {
             || self.palette.is_some()
             || self.shortcut_sheet
             || self.export_dialog.open
+            || self.render_dialog.open
+            || self.render_job.is_some()
     }
 
     /// The scene file's name, for the menu bar and dialogs.
@@ -2614,6 +2637,7 @@ impl eframe::App for CirrusApp {
         self.select_dialog(ctx);
         self.clip_dialog(ctx);
         self.export_dialog_ui(ctx);
+        self.render_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
             // With nothing to clear, Escape leaves the tool.
