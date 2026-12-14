@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use cirrus_core::Octree;
 
-use crate::gpu::{FrameUploadBudget, FrameView, GpuState};
+use crate::gpu::{FrameUploadBudget, FrameView, GpuState, POINT_BYTES};
 use crate::picking::{PickId, PickSnapshot};
 use crate::streaming::{
     decrement_pending, next_revision, ClassOverlay, Control, DecodedNode, ScalarOverlay,
@@ -38,6 +38,13 @@ pub struct RenderStats {
     pub drawn_points: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionStatus {
+    Loading,
+    Complete,
+    BudgetLimited,
+}
+
 pub struct ViewerEngine {
     limits: RenderLimits,
     workers: WorkerSystem,
@@ -50,6 +57,8 @@ pub struct ViewerEngine {
     last_draws: Vec<DrawNode>,
     /// Most points drawn per frame; selection and residency ignore it.
     draw_cap: u64,
+    /// Selection sees the viewport times this (1..=4).
+    detail: u32,
     /// Size splats from node spacing instead of the fixed point size.
     adaptive_points: bool,
     /// Attached octrees, for node levels and parents in adaptive sizing.
@@ -95,6 +104,7 @@ impl ViewerEngine {
             last_view: None,
             last_draws: Vec::new(),
             draw_cap: u64::MAX,
+            detail: 1,
             adaptive_points: false,
             octrees: HashMap::new(),
             last_spacing: HashMap::new(),
@@ -204,6 +214,52 @@ impl ViewerEngine {
     /// never evicts or reloads nodes.
     pub fn set_draw_cap(&mut self, points: u64) {
         self.draw_cap = points;
+    }
+
+    /// Selects for `k` times the viewport on both sides (clamped to 1..=4);
+    /// GPU targets keep the real viewport size.
+    pub fn set_detail(&mut self, k: u32) {
+        let k = k.clamp(1, 4);
+        if self.detail != k {
+            self.detail = k;
+            let _ = self.publish_view();
+        }
+    }
+
+    /// Whether the published selection answers the current view and is fully
+    /// resident, or cannot be for lack of GPU memory.
+    pub fn selection_status(&self) -> SelectionStatus {
+        let output = self
+            .workers
+            .selection
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if output.revision != self.view_revision.load(Ordering::Acquire) {
+            return SelectionStatus::Loading;
+        }
+        let wanted = output.wanted.iter().filter(|node| {
+            self.current_generations.get(&node.key.cloud.id) == Some(&node.key.cloud.generation)
+        });
+        let mut bytes = 0_u64;
+        let mut complete = true;
+        for node in wanted {
+            bytes += u64::from(node.count) * POINT_BYTES;
+            complete &= match &self.gpu {
+                Some(gpu) => gpu
+                    .resident_count(node.key)
+                    .is_some_and(|c| c >= node.count),
+                None => self.resident_nodes.contains(&node.key),
+            };
+        }
+        if complete {
+            SelectionStatus::Complete
+        } else if bytes > self.limits.gpu_bytes
+            && self.workers.pending_loads.load(Ordering::Acquire) == 0
+        {
+            SelectionStatus::BudgetLimited
+        } else {
+            SelectionStatus::Loading
+        }
     }
 
     /// Sizes each splat to cover its node's point spacing on screen (at least
@@ -785,7 +841,7 @@ impl ViewerEngine {
         *latest = Some(ViewUpdate {
             revision,
             camera: camera.clone(),
-            viewport: *viewport,
+            viewport: viewport.map(|side| side.saturating_mul(self.detail)),
             clouds: clouds.clone(),
             point_budget: self.limits.point_budget,
         });
@@ -1041,6 +1097,60 @@ mod tests {
             },
             count,
         }
+    }
+
+    fn set_selection(engine: &ViewerEngine, revision: u64, wanted: Vec<DrawNode>) {
+        let mut output = engine
+            .workers
+            .selection
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        output.revision = revision;
+        output.wanted = wanted;
+    }
+
+    #[test]
+    fn selection_status_waits_for_the_current_revision() {
+        let node = draw(1, 0, 10);
+        let engine = engine_with_output(&[node.key], vec![node]);
+        engine.view_revision.store(2, Ordering::Release);
+        set_selection(&engine, 1, vec![node]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Loading);
+        set_selection(&engine, 2, vec![node]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Complete);
+    }
+
+    #[test]
+    fn selection_status_drops_back_when_a_wanted_node_leaves() {
+        let node = draw(1, 0, 10);
+        let mut engine = engine_with_output(&[node.key], vec![node]);
+        set_selection(&engine, 0, vec![node]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Complete);
+        engine.set_resident_nodes(vec![]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Loading);
+    }
+
+    #[test]
+    fn detail_scales_the_selection_viewport() {
+        let mut engine = ViewerEngine::streaming(RenderLimits::default());
+        let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0);
+        engine.set_view(camera, [800, 600], vec![common::view(1)]);
+        let viewport = |engine: &ViewerEngine| {
+            engine
+                .workers
+                .latest_view
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .viewport
+        };
+        engine.set_detail(3);
+        assert_eq!(viewport(&engine), [2400, 1800]);
+        engine.set_detail(9);
+        assert_eq!(viewport(&engine), [3200, 2400]);
+        engine.set_detail(1);
+        assert_eq!(viewport(&engine), [800, 600]);
     }
 
     #[test]

@@ -12,7 +12,7 @@ File: [01-render-core.md](01-render-core.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Selection status and detail factor | todo | |
+| 1 | Selection status and detail factor | done | 6e700b8 |
 | 2 | Look, sample offsets and the sample camera | todo | |
 | 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | todo | |
 | 4 | See-through mode, edge lines and depth of field | todo | |

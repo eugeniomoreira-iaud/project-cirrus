@@ -19,7 +19,7 @@ use crate::{
 
 /// 256 class styles packed as `0xVVBBGGRR` u32s.
 const PALETTE_BYTES: u64 = 256 * 4;
-const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
+pub(crate) const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
 const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const FRAME_UPLOAD_MILLIS: u128 = 2;
 /// Staging room kept free for an upload in flight: one full copy chunk.
@@ -1530,6 +1530,10 @@ impl GpuState {
         );
         self.retire_buffer(old_buffer, old_reservation, old_bytes);
         true
+    }
+
+    pub(crate) fn resident_count(&self, key: NodeKey) -> Option<u32> {
+        self.residents.get(&key).map(|node| node.count)
     }
 
     pub(crate) fn resident_keys(&self) -> Vec<NodeKey> {
