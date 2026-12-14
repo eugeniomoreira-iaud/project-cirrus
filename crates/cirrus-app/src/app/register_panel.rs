@@ -1588,7 +1588,13 @@ mod tests {
             views[1].transform.local_to_world(local, offset) - base.local_to_world(local, offset);
         assert!(shift.distance(DVec3::new(-0.5, 0.0, 0.0)) < 1e-9, "{shift}");
         assert_eq!(app.scene.clouds[1].view.transform, base);
-        let saved = snapshot(&app.scene, &[], app.edl);
+        let saved = snapshot(
+            &app.scene,
+            &[],
+            app.edl,
+            &Default::default(),
+            &Default::default(),
+        );
         assert_eq!(saved.clouds[1].transform, TransformDto::from(&base));
     }
 

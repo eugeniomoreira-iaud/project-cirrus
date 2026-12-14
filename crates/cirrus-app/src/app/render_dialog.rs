@@ -1,13 +1,12 @@
 //! The Render still dialog (design-system section 10) and its progress modal.
 
-use std::time::Duration;
-
-use cirrus_render::quality::{check_output_size, Look, LookMode, StillSettings};
+use cirrus_render::quality::{check_output_size, LookMode};
 use eframe::egui;
 
 use super::dialogs::{dialog_title, modal, DialogChoice, Footer};
 use super::{CirrusApp, DialogKind};
 use crate::commands::Command;
+use crate::looks::{LookDto, LookModeDto, RenderSettingsDto};
 use crate::theme;
 
 const PRESETS: [[u32; 2]; 2] = [[1920, 1080], [3840, 2160]];
@@ -40,24 +39,31 @@ impl Default for RenderDialog {
 }
 
 impl RenderDialog {
-    pub fn settings(&self, point_budget: u64) -> StillSettings {
-        StillSettings {
-            size: self.size,
-            samples: self.samples,
-            detail: self.detail,
-            point_budget,
-            load_timeout: Duration::from_secs(120),
-            transparent: self.transparent,
-        }
+    /// Starts from the scene's look and still settings.
+    pub fn load(&mut self, look: &LookDto, still: &RenderSettingsDto) {
+        self.size = still.size;
+        self.samples = still.samples;
+        self.detail = still.detail;
+        self.transparent = still.transparent;
+        self.custom = !PRESETS.contains(&still.size);
+        self.point_size = look.point_size;
+        self.mode = match look.mode {
+            LookModeDto::Solid => LookMode::Solid,
+            LookModeDto::SeeThrough => LookMode::SeeThrough,
+        };
     }
 
-    pub fn look(&self, background: [f32; 3]) -> Look {
-        Look {
-            point_size: self.point_size,
-            mode: self.mode,
-            background,
-            ..Look::default()
-        }
+    /// Writes the dialog's choices back into the scene's look and settings.
+    pub fn apply(&self, look: &mut LookDto, still: &mut RenderSettingsDto) {
+        still.size = self.size;
+        still.samples = self.samples;
+        still.detail = self.detail;
+        still.transparent = self.transparent;
+        look.point_size = self.point_size;
+        look.mode = match self.mode {
+            LookMode::Solid => LookModeDto::Solid,
+            LookMode::SeeThrough => LookModeDto::SeeThrough,
+        };
     }
 }
 
@@ -183,40 +189,11 @@ impl CirrusApp {
 
     /// The path the save picker returned: renders with the dialog's choices.
     pub(super) fn render_picked(&mut self, path: std::path::PathBuf) {
-        let [r, g, b] = theme::viewport_clear().map(|c| c as f32);
+        self.render_dialog
+            .apply(&mut self.look, &mut self.render_still);
         let budget = self.performance.tier().max_budget(self.performance.memory);
-        let (look, settings) = (
-            self.render_dialog.look([r, g, b]),
-            self.render_dialog.settings(budget),
-        );
+        let look = self.look.resolve(&self.auto_inputs());
+        let settings = self.render_still.still(budget);
         self.start_render(path, look, settings, false);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn render_dialog_builds_settings_and_look() {
-        let dialog = RenderDialog::default();
-        assert_eq!(
-            dialog.settings(5_000_000),
-            StillSettings {
-                size: [1920, 1080],
-                samples: 64,
-                detail: 2,
-                point_budget: 5_000_000,
-                load_timeout: Duration::from_secs(120),
-                transparent: false,
-            }
-        );
-        assert_eq!(
-            dialog.look([1.0; 3]),
-            Look {
-                background: [1.0; 3],
-                ..Look::default()
-            }
-        );
     }
 }

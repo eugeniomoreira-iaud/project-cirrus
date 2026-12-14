@@ -15,6 +15,7 @@ use cirrus_core::edits::{read_layer, write_layer, Layer};
 use crate::classes::{ClassEntry, ClassTable};
 use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode};
 use crate::edits::{EditLayer, EditStack, LayerState};
+use crate::looks::{AutoInputs, LookDto, RenderSettingsDto};
 use crate::measurements::{MeasureKind, Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
 use crate::scene::{
@@ -34,6 +35,12 @@ pub struct SceneFileV1 {
     pub camera: CameraDto,
     pub limits: LimitsDto,
     pub edl: EdlDto,
+    /// The scene's look; absent in older files, which open with the default.
+    #[serde(default)]
+    pub look: Option<LookDto>,
+    /// Still render settings; absent in older files.
+    #[serde(default)]
+    pub render_still: Option<RenderSettingsDto>,
     pub measurements: Vec<MeasurementDto>,
     /// Absent in version 1 files, which open with the standard table.
     #[serde(default)]
@@ -371,6 +378,21 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     edl_settings(&file.edl)
         .validate()
         .map_err(|error| format!("edl: {error}"))?;
+    if let Some(look) = &file.look {
+        let auto = AutoInputs {
+            target_distance: 1.0,
+            visible_points: 0,
+            viewport: [1920, 1080],
+        };
+        look.resolve(&auto)
+            .validate()
+            .map_err(|error| format!("look: {error}"))?;
+    }
+    if let Some(settings) = &file.render_still {
+        settings
+            .validate()
+            .map_err(|error| format!("render_still: {error}"))?;
+    }
     let mut ids = HashSet::new();
     for (index, cloud) in file.clouds.iter().enumerate() {
         let at = |field: &str| format!("clouds[{index}].{field}");
@@ -740,7 +762,13 @@ fn check_tree(
 }
 
 /// In-memory scene record; paths stay absolute until a file worker saves it.
-pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> SceneFileV1 {
+pub fn snapshot(
+    scene: &Scene,
+    unresolved: &[CloudDto],
+    edl: EdlSettings,
+    look: &LookDto,
+    render_still: &RenderSettingsDto,
+) -> SceneFileV1 {
     let camera = &scene.camera;
     let saved_layers = scene
         .edits
@@ -825,6 +853,8 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             strength: edl.strength,
             radius: edl.radius,
         },
+        look: Some(look.clone()),
+        render_still: Some(render_still.clone()),
         measurements: scene
             .measurements
             .iter()
@@ -1050,6 +1080,8 @@ pub(crate) mod tests {
                 strength: edl.strength,
                 radius: edl.radius,
             },
+            look: None,
+            render_still: None,
             measurements: Vec::new(),
             classes: {
                 let mut table = ClassTable::default();
@@ -1337,12 +1369,31 @@ pub(crate) mod tests {
         let key = |id| cirrus_render::CloudKey { id, generation: 0 };
         let edl = EdlSettings::default();
         let mut scene = two_cloud_scene();
-        assert_eq!(snapshot(&scene, &[], edl).reference, None);
+        assert_eq!(
+            snapshot(&scene, &[], edl, &Default::default(), &Default::default()).reference,
+            None
+        );
         scene.set_reference(2);
-        assert_eq!(snapshot(&scene, &[], edl).reference, Some(2));
+        assert_eq!(
+            snapshot(&scene, &[], edl, &Default::default(), &Default::default()).reference,
+            Some(2)
+        );
         scene.remove_cloud(key(2));
-        assert_eq!(snapshot(&scene, &[], edl).reference, None);
-        assert_eq!(snapshot(&scene, &[cloud(2)], edl).reference, Some(2));
+        assert_eq!(
+            snapshot(&scene, &[], edl, &Default::default(), &Default::default()).reference,
+            None
+        );
+        assert_eq!(
+            snapshot(
+                &scene,
+                &[cloud(2)],
+                edl,
+                &Default::default(),
+                &Default::default()
+            )
+            .reference,
+            Some(2)
+        );
     }
 
     #[test]
@@ -1352,7 +1403,14 @@ pub(crate) mod tests {
         let folder = scene.tree.folder_mut(id).unwrap();
         folder.open = false;
         folder.visible = false;
-        let json = serde_json::to_string(&snapshot(&scene, &[], EdlSettings::default())).unwrap();
+        let json = serde_json::to_string(&snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        ))
+        .unwrap();
         let read: SceneFileV1 = serde_json::from_str(&json).unwrap();
         assert_eq!(scene_from_file(&read).tree.roots, scene.tree.roots);
     }
@@ -1380,7 +1438,13 @@ pub(crate) mod tests {
             cloud: Some(1),
             clip,
         });
-        let file = snapshot(&scene, &[], EdlSettings::default());
+        let file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
         let json = serde_json::to_string(&file).unwrap();
         let read: SceneFileV1 = serde_json::from_str(&json).unwrap();
         let back = scene_from_file(&read);
@@ -1391,6 +1455,54 @@ pub(crate) mod tests {
             serde_json::from_str(r#"{"min":[0,0,0],"max":[1,1,1],"keep_inside":true}"#).unwrap();
         let old = ClipBox::from(&old);
         assert!(old.active && old.shown && old.yaw == 0.0);
+    }
+
+    #[test]
+    fn look_and_render_still_round_trip() {
+        let look = (crate::looks::BUILT_INS[2].look)([0.0; 3]);
+        assert_eq!(crate::looks::BUILT_INS[2].name, "Illustration");
+        let still = RenderSettingsDto {
+            size: [3840, 2160],
+            samples: 256,
+            ..Default::default()
+        };
+        let file = snapshot(
+            &two_cloud_scene(),
+            &[],
+            EdlSettings::default(),
+            &look,
+            &still,
+        );
+        let json = serde_json::to_string(&file).unwrap();
+        let back: SceneFileV1 = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.look, Some(look));
+        assert_eq!(back.render_still, Some(still));
+    }
+
+    #[test]
+    fn older_scene_opens_with_default_look() {
+        let mut json = serde_json::to_value(empty_scene_file()).unwrap();
+        json["version"] = 4.into();
+        json.as_object_mut().unwrap().remove("look");
+        json.as_object_mut().unwrap().remove("render_still");
+        let file: SceneFileV1 = serde_json::from_value(json).unwrap();
+        assert_eq!((file.look, file.render_still), (None, None));
+    }
+
+    #[test]
+    fn invalid_look_is_refused() {
+        let mut file = empty_scene_file();
+        file.look = Some(LookDto {
+            point_size: 99.0,
+            ..Default::default()
+        });
+        assert!(validate(&file).is_err());
+        file.look = None;
+        file.render_still = Some(RenderSettingsDto {
+            samples: 0,
+            ..Default::default()
+        });
+        assert!(validate(&file).is_err());
     }
 
     #[test]
@@ -1409,7 +1521,7 @@ pub(crate) mod tests {
             moved.translation.x = 1.0;
             scene.set_transform(key(id), moved).unwrap();
         }
-        let file = snapshot(&scene, &[], edl);
+        let file = snapshot(&scene, &[], edl, &Default::default(), &Default::default());
         assert_eq!(file.transform_steps.len(), 4);
         let json = serde_json::to_value(&file).unwrap();
         let back: SceneFileV1 = serde_json::from_value(json.clone()).unwrap();
@@ -1422,7 +1534,7 @@ pub(crate) mod tests {
         assert!(old.transform_steps.is_empty());
 
         scene.remove_cloud(key(2));
-        let file = snapshot(&scene, &[], edl);
+        let file = snapshot(&scene, &[], edl, &Default::default(), &Default::default());
         assert!(file.transform_steps.iter().all(|step| step.cloud == 1));
         assert_eq!(file.transform_steps.len(), 2);
 
@@ -1473,17 +1585,29 @@ pub(crate) mod tests {
 
         let mut target_closed = scene();
         target_closed.remove_cloud(key(1));
-        let file = snapshot(&target_closed, &[], edl);
+        let file = snapshot(
+            &target_closed,
+            &[],
+            edl,
+            &Default::default(),
+            &Default::default(),
+        );
         assert_eq!(file.registrations.len(), 1);
         assert_eq!(validate(&file), Ok(()));
 
         let mut missing = scene();
         missing.remove_cloud(key(2));
-        let file = snapshot(&missing, &[cloud(2)], edl);
+        let file = snapshot(
+            &missing,
+            &[cloud(2)],
+            edl,
+            &Default::default(),
+            &Default::default(),
+        );
         assert_eq!(file.registrations.len(), 1);
         assert_eq!(validate(&file), Ok(()));
 
-        let file = snapshot(&missing, &[], edl);
+        let file = snapshot(&missing, &[], edl, &Default::default(), &Default::default());
         assert!(file.registrations.is_empty());
         assert_eq!(validate(&file), Ok(()));
     }

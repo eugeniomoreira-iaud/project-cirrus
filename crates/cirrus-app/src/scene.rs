@@ -2497,7 +2497,13 @@ pub(crate) mod tests {
         assert!(scene.undo());
         assert_history_matches(&scene);
 
-        let file = crate::scene_file::snapshot(&scene, &[], EdlSettings::default());
+        let file = crate::scene_file::snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
         let json = serde_json::to_string(&file).unwrap();
         let file: crate::scene_file::SceneFileV1 = serde_json::from_str(&json).unwrap();
         let opened = crate::scene_file::scene_from_file(&file);

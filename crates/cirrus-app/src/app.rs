@@ -260,6 +260,12 @@ pub struct CirrusApp {
     /// The member each rail group's button shows and runs.
     rail_shown: HashMap<crate::commands::RailGroup, Command>,
     edl: EdlSettings,
+    /// The scene's look; `None` values are Auto.
+    pub(crate) look: crate::looks::LookDto,
+    /// The scene's still render settings.
+    pub(crate) render_still: crate::looks::RenderSettingsDto,
+    /// False when the scene had no look; `--render` then uses Draft.
+    pub(crate) look_from_file: bool,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
     scene_save: Option<SceneSave>,
@@ -520,6 +526,9 @@ impl CirrusApp {
                 enabled: performance.tier().edl_default(),
                 ..Default::default()
             },
+            look: Default::default(),
+            render_still: Default::default(),
+            look_from_file: false,
             scene_path: None,
             scene_save: None,
             scene_load: None,
@@ -1811,7 +1820,10 @@ impl CirrusApp {
                 self.export_dialog.open(&self.scene, folder);
             }
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
-            Command::RenderStill => self.render_dialog.open = true,
+            Command::RenderStill => {
+                self.render_dialog.load(&self.look, &self.render_still);
+                self.render_dialog.open = true;
+            }
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
@@ -1928,6 +1940,18 @@ impl CirrusApp {
         }
         if let Err(error) = edit {
             self.transient_error = Some(error);
+        }
+    }
+
+    /// What the look's Auto values are worked out from right now.
+    pub(crate) fn auto_inputs(&self) -> crate::looks::AutoInputs {
+        crate::looks::AutoInputs {
+            target_distance: self.scene.camera.distance as f32,
+            visible_points: self
+                .engine
+                .as_ref()
+                .map_or(0, |engine| engine.stats().visible_points),
+            viewport: self.viewport,
         }
     }
 
@@ -2055,7 +2079,13 @@ impl CirrusApp {
             return;
         }
         self.scene.commit_preview();
-        let file = snapshot(&self.scene, &self.unresolved_clouds, self.edl);
+        let file = snapshot(
+            &self.scene,
+            &self.unresolved_clouds,
+            self.edl,
+            &self.look,
+            &self.render_still,
+        );
         let revision = self.scene.revision;
         let target = path.clone();
         let repaint = ctx.clone();
@@ -2209,6 +2239,9 @@ impl CirrusApp {
             self.transient_error = Some(file.layer_errors.join(" "));
         }
         self.edl = edl_settings(&file.edl);
+        self.look_from_file = file.look.is_some();
+        self.look = file.look.clone().unwrap_or_default();
+        self.render_still = file.render_still.clone().unwrap_or_default();
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
         self.unresolved_clouds = file.clouds;
         self.scene_path = Some(path);

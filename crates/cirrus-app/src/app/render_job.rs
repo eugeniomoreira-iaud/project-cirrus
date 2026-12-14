@@ -7,6 +7,7 @@ use cirrus_render::quality::{JobReport, JobStep, Look, StillJob, StillSettings};
 use eframe::egui;
 
 use super::CirrusApp;
+use crate::looks::BUILT_INS;
 use crate::theme;
 
 /// How long the launch hook waits for the scene before giving up.
@@ -86,19 +87,20 @@ impl CirrusApp {
             if self.render_job.is_none() {
                 if self.hook_ready() {
                     let path = path.clone();
-                    let [r, g, b] = theme::viewport_clear().map(|c| c as f32);
-                    let look = Look {
-                        background: [r, g, b],
-                        ..Look::default()
+                    let budget = self.performance.tier().max_budget(self.performance.memory);
+                    let mut settings = self.render_still.clone();
+                    if !self.look_from_file {
+                        settings.samples = 16;
+                        settings.detail = 1;
+                    }
+                    let mut settings = settings.still(budget);
+                    settings.load_timeout = HOOK_WAIT;
+                    let look = if self.look_from_file {
+                        self.look.clone()
+                    } else {
+                        (BUILT_INS[0].look)(theme::viewport_clear().map(|c| c as f32))
                     };
-                    let settings = StillSettings {
-                        size: [1920, 1080],
-                        samples: 16,
-                        detail: 1,
-                        point_budget: self.performance.tier().max_budget(self.performance.memory),
-                        load_timeout: HOOK_WAIT,
-                        transparent: false,
-                    };
+                    let look = look.resolve(&self.auto_inputs());
                     self.render_hook = None;
                     self.start_render(path, look, settings, true);
                 } else if launched.elapsed() > HOOK_WAIT {
