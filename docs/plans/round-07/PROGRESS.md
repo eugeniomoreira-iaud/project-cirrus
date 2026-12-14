@@ -17,10 +17,10 @@ File: [01-render-core.md](01-render-core.md)
 | 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | done | 3faf8f7 |
 | 4 | See-through mode, edge lines and depth of field | done | 6e12c3b |
 | 5 | Still job | done | 672f65c |
-| 6 | `--render` launch hook and the app job driver | done | |
+| 6 | `--render` launch hook and the app job driver | done | 845659c |
 | 7 | Render still dialog and progress | todo | |
 
-Task 6 real-app check pending: no octree or scene file in the repo; run `cargo run -p cirrus-app --release -- --open <octree> --render .shots/r01.png` on a desktop session and record the time.
+Task 6 real-app check: `--open` of a 90 000-point synthetic octree (`.shots/wave.octree`) `--render .shots/r01.png` exited 0 in 5 s (launch to exit) and wrote a 1920 × 1080 PNG. `--open-scene` not run: no scene file at hand.
 
 ### Plan 01 rulings (owner to review)
 
@@ -57,6 +57,8 @@ Rulings (what — why — cost if wrong):
 - R29: See-through mode has no fog; opacity is the blend constant — the see-through formula has no fog term — fog in X-ray needs a later pass.
 - R30: Edge neighbour offsets use at least 1 px, so the 0.5 px minimum thickness still draws a line — WGSL `round` takes 0.5 to 0 — none.
 - R31: Quality release is proven with `ViewerEngine::quality_resident()`, not `stats().viewport_bytes` — the stat counts only the live viewport targets — none.
+- R32: The hook also waits for the engine and requests a repaint every second while waiting — an idle window would otherwise never reach the 120 s exit — none.
+- R33: After a job the app restores the budget with `set_point_budget(scene.limits.point_budget)`, not `sync_budget()`, and skips the per-frame draw cap, adaptive size and background writes while a job runs — `sync_budget()` does not see the job's change; the per-frame writes would overwrite the job — one frame of stale live settings after a job.
 
 ### Plan 01 parked items
 

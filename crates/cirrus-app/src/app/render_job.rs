@@ -100,6 +100,9 @@ impl CirrusApp {
                 } else if launched.elapsed() > HOOK_WAIT {
                     eprintln!("Render not started: the scene was not ready within 120 s.");
                     std::process::exit(2);
+                } else {
+                    // Keep frames coming so the 120 s limit is checked.
+                    ctx.request_repaint_after(std::time::Duration::from_secs(1));
                 }
             }
         }
@@ -168,7 +171,8 @@ impl CirrusApp {
 
     /// Nothing is loading and every visible cloud has its octree attached.
     fn hook_ready(&self) -> bool {
-        !self.scene_busy()
+        self.engine.is_some()
+            && !self.scene_busy()
             && self.scene_queue.is_empty()
             && self.open_manager.is_idle()
             && self
