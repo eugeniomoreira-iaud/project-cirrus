@@ -966,7 +966,7 @@ impl CirrusApp {
                             .scene
                             .measurements
                             .iter()
-                            .flat_map(|measurement| [&measurement.first, &measurement.second])
+                            .flat_map(|measurement| &measurement.points)
                             .any(|end| {
                                 end.persistent_cloud_id == cloud.persistent_cloud_id
                                     && !end
@@ -1696,7 +1696,9 @@ impl CirrusApp {
         {
             ui.small("Distances in source units. Measure tool (M): click two displayed points.");
             for (index, measurement) in self.scene.measurements.iter().enumerate() {
-                let ends = measurement.world_ends(&self.scene);
+                let ends = measurement
+                    .world_points(&self.scene)
+                    .and_then(|points| <[DVec3; 2]>::try_from(points).ok());
                 ui.horizontal(|ui| {
                     let label = match ends {
                         Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),

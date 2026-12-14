@@ -15,7 +15,7 @@ use cirrus_core::edits::{read_layer, write_layer, Layer};
 use crate::classes::{ClassEntry, ClassTable};
 use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode};
 use crate::edits::{EditLayer, EditStack, LayerState};
-use crate::measurements::{Measurement, MeasurementEndpoint};
+use crate::measurements::{MeasureKind, Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
 use crate::scene::{
     color_availability, color_supported, CloudState, SavedBox, Scene, SourceIdentity,
@@ -297,6 +297,11 @@ pub struct EndpointDto {
 pub struct MeasurementDto {
     pub first: EndpointDto,
     pub second: EndpointDto,
+    #[serde(default)]
+    pub kind: MeasureKind,
+    /// Vertices after the second.
+    #[serde(default)]
+    pub more: Vec<EndpointDto>,
 }
 
 /// Checks every record before it is written or after it is read, naming the
@@ -438,10 +443,31 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
         )?;
     }
     for (index, measurement) in file.measurements.iter().enumerate() {
-        for (end, endpoint) in [
-            ("first", &measurement.first),
-            ("second", &measurement.second),
-        ] {
+        let count = 2 + measurement.more.len();
+        let (fits, need) = match measurement.kind {
+            MeasureKind::Distance | MeasureKind::Height => (count == 2, "exactly 2 points"),
+            MeasureKind::Polyline => (true, ""),
+            MeasureKind::Area => (count >= 3, "at least 3 points"),
+        };
+        if !fits {
+            return Err(format!(
+                "measurements[{index}].more: {:?} needs {need}, not {count}",
+                measurement.kind
+            ));
+        }
+        let ends = [
+            ("first".to_owned(), &measurement.first),
+            ("second".to_owned(), &measurement.second),
+        ]
+        .into_iter()
+        .chain(
+            measurement
+                .more
+                .iter()
+                .enumerate()
+                .map(|(j, end)| (format!("more[{j}]"), end)),
+        );
+        for (end, endpoint) in ends {
             let at = |field: &str| format!("measurements[{index}].{end}.{field}");
             if !ids.contains(&endpoint.cloud) {
                 return Err(format!(
@@ -629,6 +655,9 @@ fn relocate(file: &mut SceneFileV1, map: impl Fn(&str) -> String) {
     for measurement in &mut file.measurements {
         identity(&mut measurement.first.source_identity);
         identity(&mut measurement.second.source_identity);
+        for end in &mut measurement.more {
+            identity(&mut end.source_identity);
+        }
     }
 }
 
@@ -800,8 +829,10 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             .measurements
             .iter()
             .map(|measurement| MeasurementDto {
-                first: endpoint(&measurement.first),
-                second: endpoint(&measurement.second),
+                first: endpoint(&measurement.points[0]),
+                second: endpoint(&measurement.points[1]),
+                kind: measurement.kind,
+                more: measurement.points[2..].iter().map(endpoint).collect(),
             })
             .collect(),
         classes: scene
@@ -887,8 +918,12 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
             .zip(1..)
             .map(|(measurement, id)| Measurement {
                 id,
-                first: endpoint(&measurement.first),
-                second: endpoint(&measurement.second),
+                kind: measurement.kind,
+                points: [&measurement.first, &measurement.second]
+                    .into_iter()
+                    .chain(&measurement.more)
+                    .map(endpoint)
+                    .collect(),
             })
             .collect(),
         last_cloud_id: file.clouds.iter().map(|cloud| cloud.id).max().unwrap_or(0),
@@ -1076,8 +1111,37 @@ pub(crate) mod tests {
         file.measurements = vec![MeasurementDto {
             first: endpoint(1),
             second: endpoint(2),
+            kind: MeasureKind::Distance,
+            more: Vec::new(),
         }];
         file
+    }
+
+    #[test]
+    fn old_measurements_load_as_distances() {
+        let mut json = serde_json::to_value(sample().measurements[0].clone()).unwrap();
+        let object = json.as_object_mut().unwrap();
+        object.remove("kind");
+        object.remove("more");
+        let dto: MeasurementDto = serde_json::from_value(json).unwrap();
+        assert_eq!(dto.kind, MeasureKind::Distance);
+        assert!(dto.more.is_empty());
+    }
+
+    #[test]
+    fn polyline_measurement_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        let mut file = sample();
+        file.measurements[0].kind = MeasureKind::Polyline;
+        file.measurements[0].more = vec![endpoint(1), endpoint(2)];
+        save_atomic(&path, &file).unwrap();
+        assert_eq!(load(&path).unwrap(), file);
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            json.contains(r#""first""#) && json.contains(r#""second""#),
+            "{json}"
+        );
     }
 
     #[test]
@@ -1128,7 +1192,7 @@ pub(crate) mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 22] = [
+        let cases: [(&str, Corrupt); 24] = [
             ("version", |file| file.version = 5),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
@@ -1156,6 +1220,15 @@ pub(crate) mod tests {
             }),
             ("measurements[0].first.cloud", |file| {
                 file.measurements[0].first.cloud = 9
+            }),
+            ("measurements[0].more[0].node_name", |file| {
+                let mut bad = endpoint(1);
+                bad.node_name = "r8".to_owned();
+                file.measurements[0].kind = MeasureKind::Polyline;
+                file.measurements[0].more = vec![bad];
+            }),
+            ("measurements[0].more", |file| {
+                file.measurements[0].kind = MeasureKind::Area
             }),
             ("classes[1].index", |file| {
                 file.classes[1].index = file.classes[0].index

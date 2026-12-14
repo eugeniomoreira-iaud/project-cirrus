@@ -2717,7 +2717,8 @@ impl eframe::App for CirrusApp {
             .iter()
             .enumerate()
             .filter_map(|(index, measurement)| {
-                let ends = measurement.world_ends(&self.scene)?;
+                let ends =
+                    <[glam::DVec3; 2]>::try_from(measurement.world_points(&self.scene)?).ok()?;
                 let selected = self.selected_measurement == Some(measurement.id);
                 Some(crate::viewport::MeasureMark {
                     ends,

@@ -442,8 +442,10 @@ impl Scene {
             .map(|cloud| cloud.persistent_cloud_id)
         {
             self.measurements.retain(|measurement| {
-                measurement.first.persistent_cloud_id != id
-                    && measurement.second.persistent_cloud_id != id
+                measurement
+                    .points
+                    .iter()
+                    .all(|end| end.persistent_cloud_id != id)
             });
             if self
                 .selection
@@ -2631,6 +2633,32 @@ pub(crate) mod tests {
         assert_eq!(scene.camera.distance, alone.camera.distance);
         let views = scene.cloud_views();
         assert!(views[0].visible && !views[1].visible);
+    }
+
+    #[test]
+    fn closing_a_cloud_drops_a_polyline_through_it() {
+        use crate::measurements::{endpoint, MeasureKind, Measurement};
+        let mut scene = two_cloud_scene();
+        let at = |scene: &Scene, i: usize| {
+            endpoint(
+                scene,
+                &cirrus_render::PointRef {
+                    cloud: scene.clouds[i].key,
+                    node_name: "r0".to_owned(),
+                    record_index: 0,
+                    local_position: DVec3::ZERO,
+                },
+            )
+            .unwrap()
+        };
+        let points = vec![at(&scene, 0), at(&scene, 1), at(&scene, 0)];
+        scene.add_measurement(Measurement {
+            id: 0,
+            kind: MeasureKind::Polyline,
+            points,
+        });
+        scene.remove_cloud(scene.clouds[1].key);
+        assert!(scene.measurements.is_empty());
     }
 
     #[test]

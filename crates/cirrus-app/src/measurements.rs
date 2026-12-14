@@ -15,12 +15,29 @@ pub struct MeasurementEndpoint {
     pub local_position: DVec3,
 }
 
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasureKind {
+    #[default]
+    Distance,
+    Polyline,
+    Area,
+    Height,
+}
+
+impl MeasureKind {
+    pub const ALL: [MeasureKind; 4] = [Self::Distance, Self::Polyline, Self::Area, Self::Height];
+}
+
 #[derive(Clone, Debug)]
 pub struct Measurement {
     /// Scene-unique; assigned by [`Scene::add_measurement`].
     pub id: u64,
-    pub first: MeasurementEndpoint,
-    pub second: MeasurementEndpoint,
+    pub kind: MeasureKind,
+    /// Two for Distance and Height, two or more for Polyline, three or more for Area.
+    pub points: Vec<MeasurementEndpoint>,
 }
 
 /// The measure tool owns only an incomplete first endpoint; finished
@@ -36,8 +53,8 @@ impl MeasurementTool {
         match self.pending.take() {
             Some(first) => Some(Measurement {
                 id: 0,
-                first,
-                second: endpoint,
+                kind: MeasureKind::Distance,
+                points: vec![first, endpoint],
             }),
             None => {
                 self.pending = Some(endpoint);
@@ -90,14 +107,16 @@ impl MeasurementEndpoint {
 }
 
 impl Measurement {
-    pub fn world_ends(&self, scene: &Scene) -> Option<[DVec3; 2]> {
-        Some([self.first.world(scene)?, self.second.world(scene)?])
+    /// `None` when any vertex no longer resolves.
+    pub fn world_points(&self, scene: &Scene) -> Option<Vec<DVec3>> {
+        self.points.iter().map(|end| end.world(scene)).collect()
     }
 
-    /// Distance in source units under the clouds' current transforms.
+    /// Distance in source units under the clouds' current transforms: first
+    /// to last vertex.
     pub fn world_distance(&self, scene: &Scene) -> Option<f64> {
-        let [a, b] = self.world_ends(scene)?;
-        Some(a.distance(b))
+        let points = self.world_points(scene)?;
+        Some(points.first()?.distance(*points.last()?))
     }
 }
 
@@ -122,7 +141,8 @@ mod tests {
     use glam::{DQuat, DVec3};
 
     use super::{
-        delta_text, endpoint, endpoint_distance, measure_label, Measurement, MeasurementTool,
+        delta_text, endpoint, endpoint_distance, measure_label, MeasureKind, Measurement,
+        MeasurementTool,
     };
     use crate::scene::project_segment;
     use crate::scene::tests::two_cloud_scene;
@@ -168,8 +188,8 @@ mod tests {
         assert!(tool.pending.is_some());
         let measurement = tool.click(b.clone()).unwrap();
         assert!(tool.pending.is_none());
-        assert_eq!(measurement.first.local_position, DVec3::ZERO);
-        assert_eq!(measurement.second.local_position, DVec3::X);
+        assert_eq!(measurement.points[0].local_position, DVec3::ZERO);
+        assert_eq!(measurement.points[1].local_position, DVec3::X);
 
         // Escape cancels the first endpoint and bumps the pick epoch, so a
         // readback for the old request no longer counts as a click.
@@ -189,8 +209,11 @@ mod tests {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {
             id: 0,
-            first: endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
-            second: endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
+            kind: MeasureKind::Distance,
+            points: vec![
+                endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
+                endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
+            ],
         };
         // Offsets are [-1; 3] and [1; 3].
         let before = measurement.world_distance(&scene).unwrap();
@@ -200,7 +223,11 @@ mod tests {
         moved.translation = DVec3::new(-2.0, -2.0, 0.0);
         scene.set_transform(key, moved).unwrap();
         assert!((measurement.world_distance(&scene).unwrap() - 2.0).abs() < 1e-9);
-        let [a, b] = measurement.world_ends(&scene).unwrap();
+        let [a, b]: [DVec3; 2] = measurement
+            .world_points(&scene)
+            .unwrap()
+            .try_into()
+            .unwrap();
         assert!((b - a).abs_diff_eq(DVec3::new(0.0, 0.0, 2.0), 1e-9));
     }
 
@@ -209,8 +236,11 @@ mod tests {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {
             id: 0,
-            first: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 0.0))).unwrap(),
-            second: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 3.0))).unwrap(),
+            kind: MeasureKind::Distance,
+            points: vec![
+                endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 0.0))).unwrap(),
+                endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 3.0))).unwrap(),
+            ],
         };
         let key = scene.clouds[0].key;
         let mut turned = scene.clouds[0].view.transform;
@@ -225,8 +255,11 @@ mod tests {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {
             id: 0,
-            first: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 0.0))).unwrap(),
-            second: endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 3.0))).unwrap(),
+            kind: MeasureKind::Distance,
+            points: vec![
+                endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 0.0))).unwrap(),
+                endpoint(&scene, &point(&scene, 0, DVec3::new(0.2, 0.1, 3.0))).unwrap(),
+            ],
         };
         let key = scene.clouds[0].key;
         let mut scaled = scene.clouds[0].view.transform;
@@ -242,8 +275,11 @@ mod tests {
         let mut scene = two_cloud_scene();
         let measurement = Measurement {
             id: 0,
-            first: endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
-            second: endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
+            kind: MeasureKind::Distance,
+            points: vec![
+                endpoint(&scene, &point(&scene, 0, DVec3::ZERO)).unwrap(),
+                endpoint(&scene, &point(&scene, 1, DVec3::ZERO)).unwrap(),
+            ],
         };
         let mut other = scene.clouds[1].key;
         other.generation += 1;
@@ -278,8 +314,11 @@ mod tests {
         let mut scene = two_cloud_scene();
         let measurement = |scene: &crate::scene::Scene, cloud| Measurement {
             id: 0,
-            first: endpoint(scene, &point(scene, cloud, DVec3::ZERO)).unwrap(),
-            second: endpoint(scene, &point(scene, cloud, DVec3::X)).unwrap(),
+            kind: MeasureKind::Distance,
+            points: vec![
+                endpoint(scene, &point(scene, cloud, DVec3::ZERO)).unwrap(),
+                endpoint(scene, &point(scene, cloud, DVec3::X)).unwrap(),
+            ],
         };
         scene.add_measurement(measurement(&scene, 0));
         scene.add_measurement(measurement(&scene, 1));

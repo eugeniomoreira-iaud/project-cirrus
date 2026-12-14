@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use cirrus_app::classes::{ClassEntry, ClassTable};
 use cirrus_app::edits::{EditLayer, EditStack, LayerState};
-use cirrus_app::measurements::{Measurement, MeasurementEndpoint};
+use cirrus_app::measurements::{MeasureKind, Measurement, MeasurementEndpoint};
 use cirrus_app::open_jobs::{OpenJobEvent, OpenManager, OpenRequest, OpenResult};
 use cirrus_app::scene::{into_cloud_state, CloudState, Scene};
 use cirrus_app::scene_file::{
@@ -172,9 +172,21 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     scene.camera.projection = Projection::Orthographic;
     scene.add_measurement(Measurement {
         id: 0,
-        first: endpoint(&scene.clouds[0], DVec3::ZERO),
-        second: endpoint(&scene.clouds[1], DVec3::X),
+        kind: MeasureKind::Distance,
+        points: vec![
+            endpoint(&scene.clouds[0], DVec3::ZERO),
+            endpoint(&scene.clouds[1], DVec3::X),
+        ],
     });
+    scene.add_measurement(Measurement {
+        id: 0,
+        kind: MeasureKind::Height,
+        points: vec![
+            endpoint(&scene.clouds[0], DVec3::new(0.0, 0.0, 2.0)),
+            endpoint(&scene.clouds[1], DVec3::ZERO),
+        ],
+    });
+    let height = scene.measurements[1].world_points(&scene).unwrap();
     let distance = scene.measurements[0].world_distance(&scene).unwrap();
     // A finished lasso on a and a plane on b whose job never finished.
     let layer = |id: u64, kind: LayerKind, complete: bool| {
@@ -286,6 +298,11 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert_eq!(snapshot(&reopened, &[], edl), before);
     let restored = reopened.measurements[0].world_distance(&reopened).unwrap();
     assert!((restored - distance).abs() < 1e-9);
+    assert_eq!(reopened.measurements[1].kind, MeasureKind::Height);
+    assert_eq!(
+        reopened.measurements[1].world_points(&reopened).unwrap(),
+        height
+    );
     let added = convert(&mut manager, dir.path(), "c", &[[0.0; 3]]);
     reopened.add_cloud(added).unwrap();
     assert_eq!(reopened.clouds[2].persistent_cloud_id, 3);
