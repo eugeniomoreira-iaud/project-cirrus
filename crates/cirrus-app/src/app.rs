@@ -232,6 +232,10 @@ pub struct CirrusApp {
     dock_rect: egui::Rect,
     /// A panel to bring to front once the dock is drawn.
     panel_focus: Option<Panel>,
+    /// The platform draws the menus; the in-window bar leaves them out.
+    native_menus: bool,
+    /// Key events a native menu click hands to a focused text field next frame.
+    pending_keys: Vec<egui::Event>,
     /// The dock column is an icon strip.
     dock_icons: bool,
     /// The dock column takes `dock_width` exactly for one frame: after Reset
@@ -475,6 +479,8 @@ impl CirrusApp {
             dock: dock::default_dock(),
             dock_rect: egui::Rect::NOTHING,
             panel_focus: None,
+            native_menus: false,
+            pending_keys: Vec::new(),
             dock_icons: false,
             reset_width: false,
             dock_width: crate::theme::DOCK_WIDTH,
@@ -2423,6 +2429,10 @@ impl CirrusApp {
 }
 
 impl eframe::App for CirrusApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.events.append(&mut self.pending_keys);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_begin = Instant::now();
         self.poll_screenshot(ctx);

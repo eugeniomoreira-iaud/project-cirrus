@@ -7,6 +7,7 @@ use eframe::egui::{self, Key, Modifiers, Popup};
 use egui_phosphor::regular as icons;
 use glam::DVec3;
 
+use super::menu_model::native_shortcut;
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
 };
@@ -137,6 +138,10 @@ impl CirrusApp {
                 continue;
             }
             if let Some(shortcut) = command.shortcut() {
+                // The native menu owns its key equivalents.
+                if self.native_menus && native_shortcut(command) == Some(shortcut) {
+                    continue;
+                }
                 if pressed(shortcut.modifiers, shortcut.logical_key) {
                     match self.command_state(command) {
                         Ok(()) => self.run_command(ctx, command),
@@ -171,7 +176,7 @@ impl CirrusApp {
                 }
             }
         }
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
+        if !self.native_menus && pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
             self.run_command(ctx, Command::Redo);
         }
         if pressed(Modifiers::NONE, Key::Backspace) {
@@ -190,6 +195,7 @@ impl CirrusApp {
 
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let menus: &[_] = if self.native_menus { &[] } else { MENUS };
         let bar = ui.max_rect();
         let mut menus_end = bar.left();
         ui.horizontal_centered(|ui| {
@@ -199,7 +205,7 @@ impl CirrusApp {
             widgets.inactive.weak_bg_fill = theme::NO_FILL;
             lockup(ui, theme::ICON_CHROME, false);
             ui.add_space(theme::MENU_GAP);
-            for menu in MENUS {
+            for menu in menus {
                 ui.menu_button(menu.title, |ui| {
                     theme::menu_items(ui);
                     for item in menu.items {

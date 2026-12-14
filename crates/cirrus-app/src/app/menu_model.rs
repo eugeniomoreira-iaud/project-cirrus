@@ -68,6 +68,37 @@ impl CirrusApp {
             .collect()
     }
 
+    /// Runs a native menu click under the shortcut rules.
+    pub(super) fn native_menu_event(&mut self, ctx: &egui::Context, command: Command) {
+        let sheet = matches!(
+            command,
+            Command::CommandPalette | Command::KeyboardShortcuts
+        );
+        if self.modal_open() && !sheet {
+            return;
+        }
+        if ctx.wants_keyboard_input() && !sheet {
+            // A text field owns the keys: hand it the equivalent next frame.
+            if let Some(shortcut) = native_shortcut(command).or(command.shortcut()) {
+                for pressed in [true, false] {
+                    self.pending_keys.push(egui::Event::Key {
+                        key: shortcut.logical_key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: shortcut.modifiers,
+                    });
+                }
+                ctx.request_repaint();
+            }
+            return;
+        }
+        match self.command_state(command) {
+            Ok(()) => self.run_command(ctx, command),
+            Err(reason) => self.edit_tool.message = Some(reason.to_owned()),
+        }
+    }
+
     fn menu_item_row(&self, command: Command, label: String, checked: Option<bool>) -> MenuRow {
         // A modal dialog leaves only the palette and the shortcut sheet live.
         let live = !self.modal_open()
@@ -155,6 +186,7 @@ mod tests {
     use crate::app::Panel;
     use crate::app::Tool;
     use crate::scene::tests::two_cloud_scene;
+    use egui_kittest::kittest::Queryable;
 
     fn app() -> egui_kittest::Harness<'static, CirrusApp> {
         let mut harness = super::super::tests::app_harness();
@@ -300,5 +332,107 @@ mod tests {
                 egui::Key::Z
             ))
         );
+    }
+
+    /// A cloud selected, the Inspector's Scale field focused and one undoable edit made.
+    fn text_focus_app() -> egui_kittest::Harness<'static, CirrusApp> {
+        let mut harness = app();
+        let key = harness.state().scene.clouds[0].key;
+        let app = harness.state_mut();
+        app.scene.select_only(key);
+        let mut moved = app.scene.clouds[0].view.transform;
+        moved.scale = 2.0;
+        app.scene.set_transform(key, moved).expect("an edit");
+        harness.key_press(egui::Key::T);
+        harness.run();
+        harness.get_by_value("2.0000000").scroll_to_me();
+        harness.run();
+        harness.get_by_value("2.0000000").click();
+        harness.run();
+        assert!(harness.ctx.wants_keyboard_input(), "a text field has focus");
+        harness
+    }
+
+    #[test]
+    fn menu_titles_hide_with_native_menus() {
+        let mut harness = app();
+        harness.get_by_label("File");
+        harness.state_mut().native_menus = true;
+        harness.run();
+        assert!(harness.query_by_label("File").is_none());
+        harness.get_by_label_contains("Search commands");
+    }
+
+    #[test]
+    fn native_undo_in_a_text_field_reaches_the_field() {
+        let mut harness = text_focus_app();
+        let before = harness.state().scene.history.undo_len();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().native_menu_event(&ctx, Command::Undo);
+        // The scene edit stays; the key waits for the next frame's input.
+        assert_eq!(harness.state().scene.history.undo_len(), before);
+        assert_eq!(harness.state().pending_keys.len(), 2);
+        // The harness does not call `raw_input_hook`, so drain through it by hand.
+        let mut raw = egui::RawInput::default();
+        eframe::App::raw_input_hook(harness.state_mut(), &ctx, &mut raw);
+        assert!(harness.state().pending_keys.is_empty());
+        assert!(matches!(
+            raw.events.as_slice(),
+            [
+                egui::Event::Key {
+                    key: egui::Key::Z,
+                    pressed: true,
+                    modifiers,
+                    ..
+                },
+                egui::Event::Key {
+                    key: egui::Key::Z,
+                    pressed: false,
+                    ..
+                },
+            ] if modifiers.command
+        ));
+        harness.input_mut().events.extend(raw.events);
+        harness.run();
+        assert_eq!(harness.state().scene.history.undo_len(), before);
+    }
+
+    #[test]
+    fn native_events_do_nothing_behind_a_modal() {
+        let mut harness = app();
+        let key = harness.state().scene.clouds[0].key;
+        harness.state_mut().scene.select_only(key);
+        harness.state_mut().open_dialog = Some(Default::default());
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .native_menu_event(&ctx, Command::SelectAll);
+        assert_eq!(harness.state().scene.selection, None);
+        harness
+            .state_mut()
+            .native_menu_event(&ctx, Command::CommandPalette);
+        assert!(harness.state().palette.is_some());
+    }
+
+    #[test]
+    fn command_keys_skip_egui_with_native_menus() {
+        let mut harness = app();
+        let key = harness.state().scene.clouds[0].key;
+        harness.state_mut().scene.select_only(key);
+        harness.state_mut().native_menus = true;
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.run();
+        assert_eq!(harness.state().scene.selection, None);
+        // Plain keys still run in egui.
+        harness.state_mut().scene.camera.distance *= 3.0;
+        let camera = format!("{:?}", harness.state().scene.camera);
+        harness.key_press(egui::Key::F);
+        harness.run();
+        assert_ne!(format!("{:?}", harness.state().scene.camera), camera);
+        // Without native menus Cmd A selects.
+        harness.state_mut().native_menus = false;
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.run();
+        assert!(harness.state().scene.selection.is_some());
     }
 }
