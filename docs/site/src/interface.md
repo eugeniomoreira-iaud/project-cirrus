@@ -32,6 +32,17 @@ use **Open cloud…** or **Open scene…**.
 | Window | One row per panel, Collapse panels to icons, Reset layout |
 | Help | Command palette, Keyboard shortcuts, Filters guide…, Diagnostics |
 
+On macOS the menus (plus Window and Help) are in the system menu bar at the
+top of the screen, so they also work in full screen; the in-window bar keeps
+only the logo, the scene name and **Search commands**. Windows and Linux are
+unchanged. The **Cirrus** app menu holds About Cirrus, Hide Cirrus, Hide
+Others, Show All and Quit Cirrus (Command Q); Quit is not in File there. The
+Window menu starts with Minimize, Zoom and Enter Full Screen, then the panel
+rows, and Help has the macOS search field. Only Command shortcuts are shown in
+these menus; single-key shortcuts still work (see Keyboard shortcuts). While
+you type in a text field, Command Z, Command Shift Z / Command Y and
+Command A act on the text; other Command shortcuts act on the scene.
+
 The title in the middle shows the scene name and the number of clouds. A dot
 (●) after it means the scene has unsaved changes.
 

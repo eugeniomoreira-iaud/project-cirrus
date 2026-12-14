@@ -133,7 +133,7 @@ File: [04-macos-menus.md](04-macos-menus.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Menu model | done | |
-| 2 | Native events, shortcut routing, in-window bar | done | |
-| 3 | macOS menu bar with muda | done; real-app checks pending | |
-| 4 | Docs | todo | |
+| 1 | Menu model | done | `75154c0` |
+| 2 | Native events, shortcut routing, in-window bar | done | `7424287`, `0caad49` |
+| 3 | macOS menu bar with muda | done; real-app checks pending | `c0ff2c9`, `9f7517d` |
+| 4 | Docs | done | |

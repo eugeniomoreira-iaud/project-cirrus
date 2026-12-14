@@ -24,7 +24,7 @@ Single-letter keys do nothing while the cursor is in a text field.
 | Command | Key |
 |---|---|
 | Undo | Ctrl Z |
-| Redo | Ctrl Y or Ctrl Shift Z |
+| Redo | Ctrl Y or Ctrl Shift Z (also Command Shift Z on macOS) |
 | Delete selection | Del or Backspace |
 | Assign last class | Enter |
 | Select all | Ctrl A |
