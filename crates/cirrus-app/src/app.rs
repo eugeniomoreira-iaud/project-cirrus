@@ -41,6 +41,7 @@ pub(crate) mod menu_model;
 mod palette;
 mod panels;
 mod register_panel;
+mod results_panel;
 mod select_dialog;
 mod split;
 mod states;
@@ -326,6 +327,7 @@ pub struct CirrusApp {
     matrix: Option<history_panel::MatrixDialog>,
     handles: crate::handles::HandleState,
     clip_edit: clip_tool::ClipEdit,
+    results_selected: Vec<results_panel::ResultRow>,
 }
 
 struct PickerJob {
@@ -554,6 +556,7 @@ impl CirrusApp {
             matrix: None,
             handles: Default::default(),
             clip_edit: Default::default(),
+            results_selected: Vec::new(),
         }
     }
 
