@@ -163,7 +163,26 @@ File: [07-clip-box-drafts.md](07-clip-box-drafts.md)
 | 3 | Clip draft lifecycle | done | d2ca2df |
 | 4 | Clip window: Save, Cancel and cloud box turning | done | 51a7850 |
 | 5 | Boxes panel: applied and unsaved boxes | done | 38ff58d |
-| 6 | Docs and snapshots | done | |
+| 6 | Docs and snapshots | done | 2b3716c |
+
+GPU and fixture tests (`--ignored`) ran on a real adapter; only the known
+failures remain (`performance_popover`; Potree tests needing
+`lion.octree`), plus `real_adapter_upload_at_a_full_gpu_budget_drains` and
+`real_engine_streams_uploads_draws_and_reaches_idle`, which fail the same way
+on 7075c0d. Owner real-app check pending: draw a box, close without saving,
+nothing remains; draw, Save, the box clips without an outline and its row
+toggles it.
+
+### Plan 07 rulings
+
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 6's in the final docs commit — a commit cannot hold its own SHA — none.
+- Ruling: `clip_draft_changed` counts draft ops (`UndoStack::draft_ops`), not draft length — undoing the opening Fit then editing read as unchanged, so a selection change could drop the edit — one getter.
+- Ruling: Save on an unchanged draft discards it, then sets Active on and Shown off as one step only if needed — the fold pushed a net-zero Group, against "no steps, no undo step" — small.
+- Ruling: scene replace also clears `clip_edit.drag` — leftover drag state — none.
+- Ruling: redo during a draft may pull pre-draft redo entries into the draft (discard undoes them, Save folds them) — follows the plan's redo rule, state stays consistent — an odd redo edge case.
+- Ruling: the unsaved-changes prompt's Save (before a scene replace) is not blocked during a draft — the replace drops the draft anyway — a dirty-flag edge case.
+- Ruling: during a draft every undoable edit joins it (other targets' Boxes rows, Inspector, Reset clip), so Cancel reverts them too and Save folds them in — matches spec 3B "undo every step since then"; spec 8's "other rows work" holds for the click itself — if unwanted, disable other rows' Toggle/eye/Unsaved during a draft.
+- Ruling: parked minors — `keeps()` compares in unit-box space (1 ulp at faces), no-op Save still marks dirty, blocked Edit keeps its label with the hint as hover, closed-cloud hover wins over the draft hint, `dragging()` duplicates `drag`, an Unsaved-box save during a draft can reuse the draft's `Box N`; untested: Esc mid-drag, pinned cloud target with another cloud selected, close prompt after an outside change — judged not merge-blocking by the final review — small follow-ups.
 
 ## Plan 08 — Measures: polyline, area, height
 

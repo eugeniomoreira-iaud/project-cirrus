@@ -17,8 +17,8 @@ A point shows only when both boxes keep it.
 
 ## Editing a box
 
-Pressing **C** opens the **Clip box** window and starts a *draft*: a working
-copy of the box. Nothing changes in the scene until you save it.
+Pressing **C** opens the **Clip box** window and starts a *draft*. The box
+changes live as you edit it; only **Save** keeps it.
 
 1. Press **C**. The **Clip box** window opens.
 2. Choose **Scene** or **Cloud** (Cloud edits the selected cloud's box).
@@ -66,10 +66,10 @@ scene.
 - Click a row to apply that box. Click it again to remove it from the view.
   Applied rows are highlighted.
 - The eye on a row shows or hides the box outline without changing the
-  clipping. A box applied by a row clips without an outline until you toggle
-  it.
-- A draft with unsaved changes appears as an **Unsaved box** row, with
-  **Remove** and **Save** buttons.
+  clipping. **Save** hides the outline; applying a row shows it.
+- A box that clips but matches no saved row (an Inspector edit, an older
+  scene, an undone Save) appears as an **Unsaved box** row, with **Remove**
+  and **Save** buttons.
 - The row buttons are **Edit** (open the box as a draft in the Clip box tool),
   **Rename** and **Delete**.
 
