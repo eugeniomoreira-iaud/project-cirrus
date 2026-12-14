@@ -18,7 +18,7 @@ File: [01-render-core.md](01-render-core.md)
 | 4 | See-through mode, edge lines and depth of field | done | 6e12c3b |
 | 5 | Still job | done | 672f65c |
 | 6 | `--render` launch hook and the app job driver | done | 845659c |
-| 7 | Render still dialog and progress | done | |
+| 7 | Render still dialog and progress | done | 9eabcdb |
 
 Task 6 real-app check: `--open` of a 90 000-point synthetic octree (`.shots/wave.octree`) `--render .shots/r01.png` exited 0 in 5 s (launch to exit) and wrote a 1920 × 1080 PNG. `--open-scene` not run: no scene file at hand.
 

@@ -67,7 +67,7 @@ impl CirrusApp {
             let status = run.status();
             let fraction = run.fraction();
             let mut cancel = false;
-            let response = egui::Modal::new(egui::Id::new("render_progress"))
+            egui::Modal::new(egui::Id::new("render_progress"))
                 .frame(theme::dialog_frame())
                 .backdrop_color(theme::BACKDROP)
                 .show(ctx, |ui| {
@@ -84,7 +84,8 @@ impl CirrusApp {
                         cancel = ui.button("Cancel").clicked();
                     });
                 });
-            if cancel || response.should_close() {
+            // Esc cancels; a stray backdrop click must not end a long render.
+            if cancel || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.cancel_render();
             }
             return;
