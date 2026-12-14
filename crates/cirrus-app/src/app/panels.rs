@@ -50,6 +50,7 @@ enum FolderAction {
     Name(String),
     Remove,
     RemoveClouds,
+    Fit,
 }
 
 /// What the Clouds panel's rows asked for this frame.
@@ -726,7 +727,7 @@ impl CirrusApp {
             }
         }
         if let Some((id, action)) = out.folder {
-            self.folder_action(id, action);
+            self.folder_action(ui.ctx(), id, action);
         }
         let Some((key, action)) = out.action else {
             return;
@@ -1033,97 +1034,112 @@ impl CirrusApp {
         } else {
             theme::NO_FILL
         };
-        egui::Frame::new()
-            .fill(fill)
-            .corner_radius(theme::ROW_RADIUS)
-            .inner_margin(theme::ROW_MARGIN)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    let (arrow, hint) = if folder.open {
-                        (icons::CARET_DOWN, "Collapse")
-                    } else {
-                        (icons::CARET_RIGHT, "Expand")
-                    };
-                    if icon_button(ui, true, arrow, hint).clicked() {
-                        out.folder = Some((id, FolderAction::Open));
-                    }
-                    let (eye, hint) = if folder.visible {
-                        (icons::EYE, "Hide folder")
-                    } else {
-                        (icons::EYE_SLASH, "Show folder")
-                    };
-                    let eye = icon_button(ui, true, eye, hint);
-                    eye.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint)
-                    });
-                    if eye.clicked() {
-                        out.folder = Some((id, FolderAction::Eye));
-                    }
-                    if let Some((_, name)) = out.renaming.as_mut().filter(|(at, _)| *at == id) {
-                        let field = ui.add(
-                            egui::TextEdit::singleline(name).desired_width(ui.available_width()),
-                        );
-                        if field.lost_focus() {
-                            let name = name.trim().to_owned();
-                            out.renaming = None;
-                            if !name.is_empty() && !ui.input(|input| input.key_pressed(Key::Escape)) {
-                                out.folder = Some((id, FolderAction::Name(name)));
-                            }
+        // The row background, under the name, arrow and eye: a double-click fits.
+        let row = ui
+            .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            egui::Frame::new()
+                .fill(fill)
+                .corner_radius(theme::ROW_RADIUS)
+                .inner_margin(theme::ROW_MARGIN)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.add_space(indent);
+                        let (arrow, hint) = if folder.open {
+                            (icons::CARET_DOWN, "Collapse")
                         } else {
-                            field.request_focus();
+                            (icons::CARET_RIGHT, "Expand")
+                        };
+                        if icon_button(ui, true, arrow, hint).clicked() {
+                            out.folder = Some((id, FolderAction::Open));
                         }
-                        return;
-                    }
-                    let mut name = egui::RichText::new(&folder.name).color(if folder.visible {
-                        theme::INK
-                    } else {
-                        theme::MUTED
-                    });
-                    if selected {
-                        name = name.family(egui::FontFamily::Name(theme::SEMIBOLD.into()));
-                    }
-                    let row = ui
-                        .add(egui::Label::new(name).truncate().sense(egui::Sense::click()))
-                        .on_hover_text(format!(
-                            "{}\nClick selects its clouds · Shift or Ctrl click adds or removes · double-click renames · right-click for more",
-                            folder.name
-                        ));
-                    if row.double_clicked() {
-                        out.renaming = Some((id, folder.name.clone()));
-                    } else if row.clicked() {
-                        out.focus = true;
-                        let modifiers = super::click_modifiers(ui.ctx());
-                        out.folder = Some((id, FolderAction::Select(modifiers.shift || modifiers.command)));
-                    }
-                    row.context_menu(|ui| {
-                        if ui
-                            .button(theme::icon_label(icons::PENCIL_SIMPLE, "Rename"))
-                            .clicked()
-                        {
+                        let (eye, hint) = if folder.visible {
+                            (icons::EYE, "Hide folder")
+                        } else {
+                            (icons::EYE_SLASH, "Show folder")
+                        };
+                        let eye = icon_button(ui, true, eye, hint);
+                        eye.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint)
+                        });
+                        if eye.clicked() {
+                            out.folder = Some((id, FolderAction::Eye));
+                        }
+                        if let Some((_, name)) = out.renaming.as_mut().filter(|(at, _)| *at == id) {
+                            let field = ui.add(
+                                egui::TextEdit::singleline(name).desired_width(ui.available_width()),
+                            );
+                            if field.lost_focus() {
+                                let name = name.trim().to_owned();
+                                out.renaming = None;
+                                if !name.is_empty() && !ui.input(|input| input.key_pressed(Key::Escape)) {
+                                    out.folder = Some((id, FolderAction::Name(name)));
+                                }
+                            } else {
+                                field.request_focus();
+                            }
+                            return;
+                        }
+                        let mut name = egui::RichText::new(&folder.name).color(if folder.visible {
+                            theme::INK
+                        } else {
+                            theme::MUTED
+                        });
+                        if selected {
+                            name = name.family(egui::FontFamily::Name(theme::SEMIBOLD.into()));
+                        }
+                        let row = ui
+                            .add(egui::Label::new(name).truncate().sense(egui::Sense::click()))
+                            .on_hover_text(format!(
+                                "{}\nClick selects its clouds · Shift or Ctrl click adds or removes · double-click renames · right-click for more",
+                                folder.name
+                            ));
+                        if row.double_clicked() {
                             out.renaming = Some((id, folder.name.clone()));
+                        } else if row.clicked() {
+                            out.focus = true;
+                            let modifiers = super::click_modifiers(ui.ctx());
+                            out.folder = Some((id, FolderAction::Select(modifiers.shift || modifiers.command)));
                         }
-                        if ui
-                            .button(theme::icon_label(icons::FOLDER_MINUS, "Remove folder"))
-                            .on_hover_text("Its contents move up one level")
-                            .clicked()
-                        {
-                            out.folder = Some((id, FolderAction::Remove));
-                        }
-                        ui.separator();
-                        if ui
-                            .button(
-                                theme::icon_label(icons::X, "Remove clouds in folder…")
-                                    .color(theme::ERROR),
-                            )
-                            .clicked()
-                        {
-                            out.folder = Some((id, FolderAction::RemoveClouds));
-                        }
+                        row.context_menu(|ui| {
+                            if ui
+                                .button(theme::icon_label(icons::PENCIL_SIMPLE, "Rename"))
+                                .clicked()
+                            {
+                                out.renaming = Some((id, folder.name.clone()));
+                            }
+                            if ui
+                                .button(theme::icon_label(icons::FOLDER_MINUS, "Remove folder"))
+                                .on_hover_text("Its contents move up one level")
+                                .clicked()
+                            {
+                                out.folder = Some((id, FolderAction::Remove));
+                            }
+                            ui.separator();
+                            if ui
+                                .button(
+                                    theme::icon_label(icons::X, "Remove clouds in folder…")
+                                        .color(theme::ERROR),
+                                )
+                                .clicked()
+                            {
+                                out.folder = Some((id, FolderAction::RemoveClouds));
+                            }
+                        });
                     });
                 });
-            });
+            })
+            .response;
+        if row.double_clicked() && selected {
+            out.folder = Some((id, FolderAction::Fit));
+        } else if row.clicked() {
+            out.focus = true;
+            let modifiers = super::click_modifiers(ui.ctx());
+            out.folder = Some((
+                id,
+                FolderAction::Select(modifiers.shift || modifiers.command),
+            ));
+        }
     }
 
     /// The open clouds inside the folder, subfolders included, in tree order.
@@ -1143,8 +1159,9 @@ impl CirrusApp {
     }
 
     /// Folder operations mark the scene dirty; they are not undoable.
-    fn folder_action(&mut self, id: FolderId, action: FolderAction) {
+    fn folder_action(&mut self, ctx: &egui::Context, id: FolderId, action: FolderAction) {
         match action {
+            FolderAction::Fit => return self.run_command(ctx, Command::FitSelected),
             FolderAction::Select(toggle) => {
                 let keys = self.folder_keys(id);
                 self.scene.select_clouds(&keys, toggle);
@@ -2692,6 +2709,40 @@ mod tests {
         let app = harness.state();
         assert_eq!(folder(app, id).name, "Pair 2");
         assert_eq!(app.renaming_folder, None);
+    }
+
+    #[test]
+    fn double_clicking_a_selected_folder_row_fits_its_clouds() {
+        let mut harness = rail_harness(true);
+        let id = harness.state_mut().scene.tree.new_folder("Pair", &[1, 2]);
+        harness.run();
+        let name = harness.get_by_label("Pair").rect();
+        // Right of the name, inside the row.
+        let pos = egui::pos2(name.right() + 40.0, name.center().y);
+        let click = |harness: &mut AppHarness, count: usize| {
+            harness.event(egui::Event::PointerMoved(pos));
+            harness.run();
+            for _ in 0..count {
+                for pressed in [true, false] {
+                    harness.input_mut().events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            harness.run();
+        };
+        click(&mut harness, 1);
+        let keys: Vec<_> = harness.state().scene.clouds.iter().map(|c| c.key).collect();
+        assert_eq!(harness.state().scene.selected_clouds, keys);
+        let before = harness.state().scene.camera.clone();
+        click(&mut harness, 2);
+        let app = harness.state();
+        assert_ne!(app.scene.camera.target, before.target);
+        assert_eq!(app.renaming_folder, None);
+        assert_eq!(folder(app, id).name, "Pair");
     }
 
     #[test]
