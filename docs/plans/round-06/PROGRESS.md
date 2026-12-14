@@ -151,3 +151,16 @@ File: [05-cloud-tree.md](05-cloud-tree.md)
 | 5 | Folders in the Clouds panel | done | `d291667`, `af9e89a` |
 | 6 | Drag and drop | done | `e291373`, `c79a9b8` |
 | 7 | Snapshot and docs | done | `88fb518`, `6ef5ece` |
+
+## Plan 07 — Clip box drafts and cloud box yaw
+
+File: [07-clip-box-drafts.md](07-clip-box-drafts.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Cloud box yaw in selections, filters and registration | todo | |
+| 2 | Draft steps in the undo history | todo | |
+| 3 | Clip draft lifecycle | todo | |
+| 4 | Clip window: Save, Cancel and cloud box turning | todo | |
+| 5 | Boxes panel: applied and unsaved boxes | todo | |
+| 6 | Docs and snapshots | todo | |
