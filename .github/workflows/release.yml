@@ -6,6 +6,8 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # Manual runs build the installers as workflow artifacts without publishing.
+  workflow_dispatch:
 
 defaults:
   run:
@@ -21,7 +23,9 @@ jobs:
         run: |
           pkgid=$(cargo pkgid -p cirrus-app)
           version=${pkgid##*[#@]}
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: cargo build --release --locked -p cirrus-app
       - name: Portable zip
@@ -52,7 +56,9 @@ jobs:
         run: |
           pkgid=$(cargo pkgid -p cirrus-app)
           version=${pkgid##*[#@]}
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: cargo build --release --locked -p cirrus-app --target aarch64-apple-darwin
@@ -76,6 +82,7 @@ jobs:
           path: dist/*
 
   release:
+    if: github.ref_type == 'tag'
     needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
