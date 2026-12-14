@@ -86,6 +86,8 @@ saved.
 - `SceneFileV1` gains `#[serde(default)] tree: Vec<TreeNodeDto>`, absent in
   older files. A node is either a folder `{ name, open, visible, children }`
   or a cloud reference by the cloud's index in `clouds`.
+  Implementation note: the tree, in memory and in the file, references clouds
+  by their persistent cloud ID (`id` in `clouds`), not by index or `CloudKey`.
 - On read, clouds missing from `tree` are appended at the top level; a tree
   that references a missing index or the same cloud twice is invalid (same
   handling as other validation errors).

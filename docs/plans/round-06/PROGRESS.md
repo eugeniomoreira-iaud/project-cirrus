@@ -144,10 +144,10 @@ File: [05-cloud-tree.md](05-cloud-tree.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Remove confirmation dialog | done | |
-| 2 | Clouds panel focus and the Delete key | done | |
-| 3 | Tree model and effective visibility | done | |
-| 4 | Scene file | done | |
-| 5 | Folders in the Clouds panel | done | |
-| 6 | Drag and drop | done | |
-| 7 | Snapshot and docs | done | |
+| 1 | Remove confirmation dialog | done | `6f369e2` |
+| 2 | Clouds panel focus and the Delete key | done | `93cdbab` |
+| 3 | Tree model and effective visibility | done | `d1c6b21` |
+| 4 | Scene file | done | `a3eb78d` |
+| 5 | Folders in the Clouds panel | done | `d291667`, `af9e89a` |
+| 6 | Drag and drop | done | `e291373`, `c79a9b8` |
+| 7 | Snapshot and docs | done | `88fb518`, `6ef5ece` |
