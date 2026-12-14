@@ -635,6 +635,8 @@ mod tests {
             icons::BOUNDING_BOX,
             icons::INFO,
             icons::RULER,
+            icons::LINE_SEGMENTS,
+            icons::ARROWS_VERTICAL,
             icons::LASSO,
             icons::POLYGON,
             icons::FOLDER_OPEN,

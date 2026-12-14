@@ -295,15 +295,19 @@ mod tests {
 
         let text = format!(
             r#"{{"version": 1, "dock": {good},
-                "shown": {{"select": "plane", "measure": "area"}}}}"#
+                "shown": {{"select": "plane", "measure": "perimeter"}}}}"#
         );
         let (layout, reason) = parse(&text);
-        assert_eq!(reason.as_deref(), Some("unknown tool area"));
+        assert_eq!(reason.as_deref(), Some("unknown tool perimeter"));
         assert_eq!(
             layout.shown[&RailGroup::Select],
             Command::Tool(crate::app::Tool::Plane)
         );
         assert!(!layout.shown.contains_key(&RailGroup::Measure));
+        assert_eq!(
+            member_by_id("area"),
+            Some(Command::MeasureMode(crate::measurements::MeasureKind::Area))
+        );
         assert_eq!(tabs(&layout.dock), default_tabs);
     }
 

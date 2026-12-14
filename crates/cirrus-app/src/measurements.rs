@@ -40,31 +40,62 @@ pub struct Measurement {
     pub points: Vec<MeasurementEndpoint>,
 }
 
-/// The measure tool owns only an incomplete first endpoint; finished
+/// The measure tool owns only the unfinished vertices; finished
 /// measurements live in [`Scene::measurements`].
 #[derive(Default)]
 pub struct MeasurementTool {
-    pub pending: Option<MeasurementEndpoint>,
+    pub kind: MeasureKind,
+    pub pending: Vec<MeasurementEndpoint>,
 }
 
 impl MeasurementTool {
-    /// The first click stores an endpoint; the second completes a measurement.
+    /// Distance/Height complete on the second point. Polyline/Area push; a
+    /// point on the same record as the last vertex calls `finish`.
     pub fn click(&mut self, endpoint: MeasurementEndpoint) -> Option<Measurement> {
-        match self.pending.take() {
-            Some(first) => Some(Measurement {
-                id: 0,
-                kind: MeasureKind::Distance,
-                points: vec![first, endpoint],
-            }),
-            None => {
-                self.pending = Some(endpoint);
-                None
-            }
+        let chain = matches!(self.kind, MeasureKind::Polyline | MeasureKind::Area);
+        if chain
+            && self
+                .pending
+                .last()
+                .is_some_and(|last| last.same_record(&endpoint))
+        {
+            return self.finish();
         }
+        self.pending.push(endpoint);
+        if chain || self.pending.len() < 2 {
+            return None;
+        }
+        self.finish()
+    }
+
+    /// Polyline >= 2, Area >= 3 vertices: takes them as a measure; else None, pending kept.
+    pub fn finish(&mut self) -> Option<Measurement> {
+        let needed = match self.kind {
+            MeasureKind::Area => 3,
+            _ => 2,
+        };
+        (self.pending.len() >= needed).then(|| Measurement {
+            id: 0,
+            kind: self.kind,
+            points: std::mem::take(&mut self.pending),
+        })
+    }
+
+    /// Drops the last vertex; false when none.
+    pub fn pop(&mut self) -> bool {
+        self.pending.pop().is_some()
     }
 
     pub fn cancel(&mut self) {
-        self.pending = None;
+        self.pending.clear();
+    }
+
+    /// Changes mode; drops pending vertices when the kind changes.
+    pub fn set_kind(&mut self, kind: MeasureKind) {
+        if self.kind != kind {
+            self.cancel();
+        }
+        self.kind = kind;
     }
 }
 
@@ -92,6 +123,12 @@ pub fn endpoint(scene: &Scene, point: &PointRef) -> Option<MeasurementEndpoint> 
 }
 
 impl MeasurementEndpoint {
+    fn same_record(&self, other: &Self) -> bool {
+        self.persistent_cloud_id == other.persistent_cloud_id
+            && self.node_name == other.node_name
+            && self.record_index == other.record_index
+    }
+
     /// World position on the open cloud it was picked on; `None` once that
     /// cloud is closed or its source identity changed.
     pub fn world(&self, scene: &Scene) -> Option<DVec3> {
@@ -327,9 +364,9 @@ mod tests {
         let b = endpoint(&scene, &point(&scene, 1, DVec3::X)).unwrap();
         let mut tool = MeasurementTool::default();
         assert!(tool.click(a.clone()).is_none());
-        assert!(tool.pending.is_some());
+        assert_eq!(tool.pending.len(), 1);
         let measurement = tool.click(b.clone()).unwrap();
-        assert!(tool.pending.is_none());
+        assert!(tool.pending.is_empty());
         assert_eq!(measurement.points[0].local_position, DVec3::ZERO);
         assert_eq!(measurement.points[1].local_position, DVec3::X);
 
@@ -341,9 +378,88 @@ mod tests {
         assert!(inspector.is_current(late));
         tool.cancel();
         inspector.invalidate();
-        assert!(tool.pending.is_none());
+        assert!(tool.pending.is_empty());
         assert!(!inspector.is_current(late));
         assert!(tool.click(b).is_none());
+    }
+
+    fn at(scene: &crate::scene::Scene, record: u32) -> super::MeasurementEndpoint {
+        let mut p = point(scene, 0, DVec3::ZERO);
+        p.record_index = record;
+        endpoint(scene, &p).unwrap()
+    }
+
+    #[test]
+    fn polyline_clicks_finish_on_a_repeat_or_enter() {
+        let scene = two_cloud_scene();
+        let (a, b, c) = (at(&scene, 1), at(&scene, 2), at(&scene, 3));
+        let mut tool = MeasurementTool {
+            kind: MeasureKind::Polyline,
+            ..Default::default()
+        };
+        for p in [&a, &b, &c] {
+            assert!(tool.click(p.clone()).is_none());
+        }
+        let m = tool.click(c.clone()).unwrap();
+        assert_eq!(m.kind, MeasureKind::Polyline);
+        let rec: Vec<_> = m.points.iter().map(|p| p.record_index).collect();
+        assert_eq!(rec, [1, 2, 3]);
+        assert!(tool.pending.is_empty());
+        tool.click(a);
+        tool.click(b);
+        assert_eq!(tool.finish().unwrap().points.len(), 2);
+    }
+
+    #[test]
+    fn area_needs_three_vertices() {
+        let scene = two_cloud_scene();
+        let (a, b, c) = (at(&scene, 1), at(&scene, 2), at(&scene, 3));
+        let mut tool = MeasurementTool {
+            kind: MeasureKind::Area,
+            ..Default::default()
+        };
+        tool.click(a);
+        tool.click(b.clone());
+        assert!(tool.click(b).is_none());
+        assert_eq!(tool.pending.len(), 2);
+        assert!(tool.finish().is_none());
+        tool.click(c);
+        let m = tool.finish().unwrap();
+        assert_eq!((m.kind, m.points.len()), (MeasureKind::Area, 3));
+    }
+
+    #[test]
+    fn pop_and_set_kind() {
+        let scene = two_cloud_scene();
+        let (a, b) = (at(&scene, 1), at(&scene, 2));
+        let mut tool = MeasurementTool {
+            kind: MeasureKind::Polyline,
+            ..Default::default()
+        };
+        tool.click(a.clone());
+        tool.click(b);
+        assert!(tool.pop());
+        assert_eq!(tool.pending.len(), 1);
+        assert!(tool.pop());
+        assert!(!tool.pop());
+        tool.click(a);
+        tool.set_kind(MeasureKind::Height);
+        assert!(tool.pending.is_empty());
+        tool.click(at(&scene, 5));
+        tool.set_kind(MeasureKind::Height);
+        assert_eq!(tool.pending.len(), 1);
+    }
+
+    #[test]
+    fn height_completes_on_the_second_point() {
+        let scene = two_cloud_scene();
+        let mut tool = MeasurementTool {
+            kind: MeasureKind::Height,
+            ..Default::default()
+        };
+        assert!(tool.click(at(&scene, 1)).is_none());
+        let m = tool.click(at(&scene, 2)).unwrap();
+        assert_eq!((m.kind, m.points.len()), (MeasureKind::Height, 2));
     }
 
     #[test]

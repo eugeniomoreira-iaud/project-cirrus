@@ -19,6 +19,7 @@ use crate::commands::{
 };
 use crate::handles::TransformMode;
 use crate::health::Health;
+use crate::measurements::MeasureKind;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, ppm_text, rebuild_source, rebuilds_from_las,
@@ -261,6 +262,10 @@ impl CirrusApp {
                 input.modifiers.matches_exact(modifiers) && input.consume_key(modifiers, key)
             })
         };
+        // Before KEYED, where Enter assigns the last class; unfinished vertices own it.
+        if !text_focus && !self.measure.pending.is_empty() && pressed(Modifiers::NONE, Key::Enter) {
+            self.measure_finish();
+        }
         for &command in KEYED {
             if text_focus
                 && !matches!(
@@ -312,7 +317,9 @@ impl CirrusApp {
         if !self.native_menus && pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
             self.run_command(ctx, Command::Redo);
         }
-        if pressed(Modifiers::NONE, Key::Backspace) {
+        if pressed(Modifiers::NONE, Key::Backspace)
+            && !(self.tool == Tool::Measure && self.measure.pop())
+        {
             self.run_command(ctx, Command::DeleteSelection);
         }
         if matches!(self.tool, Tool::AlignPairs | Tool::Register)
@@ -523,6 +530,7 @@ impl CirrusApp {
     pub(super) fn tool_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let active = match self.tool {
             Tool::Transform => Command::TransformMode(self.handles.mode),
+            Tool::Measure => Command::MeasureMode(self.measure.kind),
             tool => Command::Tool(tool),
         };
         let active_group = group_of(active);
@@ -726,6 +734,18 @@ impl CirrusApp {
                 for mode in [TransformMode::Move, TransformMode::Rotate] {
                     let name = Command::TransformMode(mode).label();
                     ui.selectable_value(&mut self.handles.mode, mode, name);
+                }
+            }
+            if self.tool == Tool::Measure {
+                ui.separator();
+                for kind in MeasureKind::ALL {
+                    let command = Command::MeasureMode(kind);
+                    if ui
+                        .selectable_label(self.measure.kind == kind, command.label())
+                        .clicked()
+                    {
+                        self.run_command(&ui.ctx().clone(), command);
+                    }
                 }
             }
             if self.tool == Tool::Plane {
@@ -2074,6 +2094,7 @@ pub(super) fn command_tooltip(command: Command, state: Result<(), &str>, more: u
     // Move and Rotate have no key of their own; T starts the Transform tool.
     let keyed = match command {
         Command::TransformMode(_) => Command::Tool(Tool::Transform),
+        Command::MeasureMode(_) => Command::Tool(Tool::Measure),
         command => command,
     };
     if let Some(key) = keyed.shortcut_text() {
@@ -2645,6 +2666,25 @@ mod tests {
         harness.key_press_modifiers(Modifiers::SHIFT, Key::R);
         harness.run();
         assert_eq!(harness.state().tool, Tool::Register);
+    }
+
+    #[test]
+    fn shift_m_cycles_measure_modes() {
+        use crate::measurements::MeasureKind;
+        let mut harness = rail_harness(false);
+        for kind in [
+            MeasureKind::Polyline,
+            MeasureKind::Area,
+            MeasureKind::Height,
+        ] {
+            harness.key_press_modifiers(Modifiers::SHIFT, Key::M);
+            harness.run();
+            assert_eq!(harness.state().tool, Tool::Measure);
+            assert_eq!(harness.state().measure.kind, kind);
+        }
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::M);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Inspect);
     }
 
     #[test]

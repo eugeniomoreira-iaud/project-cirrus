@@ -176,7 +176,7 @@ fn keyboard_sheet() {
 fn rail_flyout_measure() {
     use egui_kittest::kittest::Queryable;
     let mut h = harness(1.0);
-    h.get_by_label("Measure").click_secondary();
+    h.get_by_label("Distance").click_secondary();
     h.run();
     snap(&mut h, "rail_flyout_measure");
 }
