@@ -75,7 +75,7 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | LookDto, Auto values, render settings and built-in presets | pending | |
+| 1 | LookDto, Auto values, render settings and built-in presets | done | |
 | 2 | Looks and still settings in the scene file and the `--render` hook | pending | |
 | 3 | Saved presets in `looks.json` | pending | |
 | 4 | Engine preview output | pending | |
