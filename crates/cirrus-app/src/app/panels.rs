@@ -926,6 +926,10 @@ impl CirrusApp {
                             if trash.clicked() {
                                 out.action = Some((key, RowAction::Close));
                             }
+                        } else {
+                            // Keeps the name's id, and so its open context menu,
+                            // the same whether or not the trash is shown.
+                            ui.skip_ahead_auto_ids(1);
                         }
                         let dim = if shown { theme::INK_3 } else { theme::MUTED };
                         ui.label(
@@ -2624,6 +2628,24 @@ mod tests {
             Command::Tool(Tool::Lasso)
         );
         assert_eq!(app.edit_tool.message, None);
+    }
+
+    #[test]
+    fn a_cloud_menu_stays_open_when_the_pointer_leaves_the_row() {
+        let mut harness = rail_harness(true);
+        harness
+            .get_all_by_label("cloud 1")
+            .next()
+            .unwrap()
+            .click_secondary();
+        harness.run();
+        let item = harness
+            .get_by_label_contains("Show only this")
+            .rect()
+            .center();
+        harness.event(egui::Event::PointerMoved(item));
+        harness.run();
+        harness.get_by_label_contains("Show only this");
     }
 
     #[test]
