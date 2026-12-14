@@ -20,7 +20,7 @@ pub struct Folder {
     pub children: Vec<TreeNode>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NodeRef {
     Cloud(u64),
     Folder(FolderId),
@@ -44,7 +44,7 @@ pub struct CloudTree {
 }
 
 impl TreeNode {
-    fn node_ref(&self) -> NodeRef {
+    pub fn node_ref(&self) -> NodeRef {
         match self {
             TreeNode::Cloud(id) => NodeRef::Cloud(*id),
             TreeNode::Folder(folder) => NodeRef::Folder(folder.id),

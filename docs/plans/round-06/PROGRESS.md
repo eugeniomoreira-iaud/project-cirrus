@@ -149,5 +149,5 @@ File: [05-cloud-tree.md](05-cloud-tree.md)
 | 3 | Tree model and effective visibility | done | |
 | 4 | Scene file | done | |
 | 5 | Folders in the Clouds panel | done | |
-| 6 | Drag and drop | todo | |
+| 6 | Drag and drop | done | |
 | 7 | Snapshot and docs | todo | |

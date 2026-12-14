@@ -12,7 +12,7 @@ use super::menu_model::native_shortcut;
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
 };
-use crate::cloud_tree::{Folder, FolderId, TreeNode};
+use crate::cloud_tree::{DropAt, Folder, FolderId, NodeRef, TreeNode};
 use crate::commands::{
     filter_commands, group_of, next_in_group, Command, MenuItem, RailGroup, DIAGNOSTICS, KEYED,
     MENUS, RAIL_GROUPS,
@@ -63,6 +63,45 @@ struct TreeOut {
     missing: Option<(u64, bool)>,
     focus: bool,
     renaming: Option<(FolderId, String)>,
+    /// A dragged row released over a drop place.
+    drop: Option<(NodeRef, DropAt)>,
+}
+
+/// While a dragged row hovers `response`, marks where it would land and
+/// records the drop on release. The upper third of a row drops before it,
+/// the lower third after it, and the middle of a folder inside it; `None`
+/// is the space below the last row.
+fn drop_target(ui: &egui::Ui, response: &egui::Response, node: Option<NodeRef>, out: &mut TreeOut) {
+    let dragged = response.dnd_hover_payload::<NodeRef>();
+    let (Some(_), Some(pos)) = (
+        dragged.filter(|dragged| Some(**dragged) != node),
+        ui.ctx().pointer_hover_pos(),
+    ) else {
+        return;
+    };
+    let rect = response.rect;
+    let third = rect.height() / 3.0;
+    let to = match node {
+        None => DropAt::End,
+        Some(node) if pos.y < rect.top() + third => DropAt::Before(node),
+        Some(NodeRef::Folder(folder)) if pos.y <= rect.bottom() - third => DropAt::Into(folder),
+        Some(node) => DropAt::After(node),
+    };
+    let stroke = egui::Stroke::new(2.0_f32, theme::ACCENT);
+    if let DropAt::Into(_) = to {
+        ui.painter()
+            .rect_stroke(rect, theme::ROW_RADIUS, stroke, egui::StrokeKind::Inside);
+    } else {
+        let y = if let DropAt::After(_) = to {
+            rect.bottom()
+        } else {
+            rect.top()
+        };
+        ui.painter().hline(rect.x_range(), y, stroke);
+    }
+    if let Some(node) = response.dnd_release_payload::<NodeRef>() {
+        out.drop = Some((*node, to));
+    }
 }
 
 impl CirrusApp {
@@ -708,7 +747,14 @@ impl CirrusApp {
         };
         self.clouds_rect = ui.max_rect();
         self.tree_rows(ui, &self.scene.tree.roots, 0, &mut out);
+        // The empty space below the last row drops at the end of the top level.
+        let rest = egui::Rect::from_min_max(ui.cursor().min, ui.max_rect().max);
+        let rest = ui.interact(rest, ui.id().with("tree end"), egui::Sense::hover());
+        drop_target(ui, &rest, None, &mut out);
         self.renaming_folder = out.renaming;
+        if let Some((node, to)) = out.drop {
+            self.drop_rows(node, to);
+        }
         self.clouds_focus |= out.focus;
         match out.missing {
             Some((id, true)) => {
@@ -762,27 +808,54 @@ impl CirrusApp {
     fn tree_rows(&self, ui: &mut egui::Ui, nodes: &[TreeNode], depth: usize, out: &mut TreeOut) {
         let indent = depth as f32 * TREE_INDENT;
         for node in nodes {
-            match node {
-                TreeNode::Cloud(id) => {
-                    if let Some(cloud) = self
-                        .scene
-                        .clouds
-                        .iter()
-                        .find(|c| c.persistent_cloud_id == *id)
-                    {
-                        self.cloud_row(ui, cloud, indent, out);
-                    } else if let Some(saved) = self.unresolved_clouds.iter().find(|s| s.id == *id)
-                    {
-                        self.unresolved_row(ui, saved, indent, out);
-                    }
-                }
-                TreeNode::Folder(folder) => {
-                    self.folder_row(ui, folder, indent, out);
-                    if folder.open {
-                        self.tree_rows(ui, &folder.children, depth + 1, out);
-                    }
+            let node_ref = node.node_ref();
+            // The drag sense sits under the row's own widgets, so their clicks
+            // still work; `Ui::dnd_drag_source` would cover them.
+            let row = ui
+                .scope_builder(
+                    egui::UiBuilder::new()
+                        .id_salt(("tree row", node_ref))
+                        .sense(egui::Sense::drag()),
+                    |ui| {
+                        // Selectable text would take the drag.
+                        ui.style_mut().interaction.selectable_labels = false;
+                        match node {
+                            TreeNode::Cloud(id) => {
+                                if let Some(cloud) = self
+                                    .scene
+                                    .clouds
+                                    .iter()
+                                    .find(|c| c.persistent_cloud_id == *id)
+                                {
+                                    self.cloud_row(ui, cloud, indent, out);
+                                } else if let Some(saved) =
+                                    self.unresolved_clouds.iter().find(|s| s.id == *id)
+                                {
+                                    self.unresolved_row(ui, saved, indent, out);
+                                }
+                            }
+                            TreeNode::Folder(folder) => self.folder_row(ui, folder, indent, out),
+                        }
+                    },
+                )
+                .response;
+            if row.dragged() {
+                egui::DragAndDrop::set_payload(ui.ctx(), node_ref);
+            }
+            drop_target(ui, &row, Some(node_ref), out);
+            if let TreeNode::Folder(folder) = node {
+                if folder.open {
+                    self.tree_rows(ui, &folder.children, depth + 1, out);
                 }
             }
+        }
+    }
+
+    /// Moves a dragged row; a refused move shows why.
+    fn drop_rows(&mut self, node: NodeRef, to: DropAt) {
+        match self.scene.tree.move_node(node, to) {
+            Ok(()) => self.scene.mark_dirty(),
+            Err(error) => self.transient_error = Some(error.to_owned()),
         }
     }
 
@@ -2743,6 +2816,86 @@ mod tests {
         assert_ne!(app.scene.camera.target, before.target);
         assert_eq!(app.renaming_folder, None);
         assert_eq!(folder(app, id).name, "Pair");
+    }
+
+    #[test]
+    fn dropping_into_a_folder_moves_the_cloud() {
+        use crate::cloud_tree::{DropAt, NodeRef};
+        let mut harness = rail_harness(true);
+        let id = harness.state_mut().scene.tree.new_folder("Pair", &[1]);
+        harness.run();
+        harness
+            .state_mut()
+            .drop_rows(NodeRef::Cloud(2), DropAt::Into(id));
+        let app = harness.state();
+        assert_eq!(app.scene.tree.roots.len(), 1);
+        assert_eq!(
+            folder(app, id).children,
+            [TreeNode::Cloud(1), TreeNode::Cloud(2)]
+        );
+        assert!(app.scene.is_dirty());
+        assert_eq!(app.transient_error, None);
+    }
+
+    #[test]
+    fn dropping_a_folder_into_its_child_is_refused_with_a_message() {
+        use crate::cloud_tree::{DropAt, NodeRef};
+        let mut harness = rail_harness(true);
+        let tree = &mut harness.state_mut().scene.tree;
+        let inner = tree.new_folder("Inner", &[2]);
+        let outer = tree.new_folder("Outer", &[1]);
+        tree.move_node(NodeRef::Folder(inner), DropAt::Into(outer))
+            .unwrap();
+        let before = tree.clone();
+        harness
+            .state_mut()
+            .drop_rows(NodeRef::Folder(outer), DropAt::Into(inner));
+        let app = harness.state();
+        assert_eq!(app.scene.tree, before);
+        assert_eq!(
+            app.transient_error.as_deref(),
+            Some("A folder cannot go inside itself")
+        );
+    }
+
+    #[test]
+    fn dragging_a_cloud_onto_a_folder_row_moves_it_inside() {
+        let mut harness = rail_harness(true);
+        let id = harness.state_mut().scene.tree.new_folder("Pair", &[1]);
+        harness.run();
+        let from = harness
+            .get_all_by_label("cloud 2")
+            .next()
+            .unwrap()
+            .rect()
+            .center();
+        let to = harness.get_by_label("Pair").rect().center();
+        harness.event(egui::Event::PointerMoved(from));
+        harness.run();
+        harness.event(egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        for pos in [from + egui::vec2(0.0, -10.0), to, to] {
+            harness.event(egui::Event::PointerMoved(pos));
+            harness.run();
+        }
+        harness.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        let app = harness.state();
+        assert_eq!(
+            folder(app, id).children,
+            [TreeNode::Cloud(1), TreeNode::Cloud(2)]
+        );
+        assert!(app.scene.is_dirty());
     }
 
     #[test]
