@@ -113,6 +113,45 @@ bottom. Two more panels appear only while their tool is in use: **Pairs**
 
 ![A floating panel and a collapsed area](images/dock_floating_collapsed.png)
 
+### The Scene panel
+
+![The Scene panel with nested folders and a hidden folder](images/clouds_folders.png)
+
+Folders keep a long list of clouds in order. The folder button at the top of
+the panel makes a folder called "New folder", ready to rename. With clouds
+selected, the new folder holds them and takes the place of the first one.
+
+- **Eyes.** A folder's eye hides every cloud inside it, subfolders included.
+  A cloud keeps its own eye: it draws only when its own eye and the eye of
+  every folder around it are on, and showing a folder again restores each
+  cloud's own state.
+- **Select.** Click a folder to select all its clouds. Shift-click or
+  Ctrl-click adds or removes them as a group. **F** fits the view to the
+  selected clouds; double-clicking the empty part of a folder row does the
+  same.
+- **Rename.** Double-click a folder's name, or right-click it and choose
+  **Rename**.
+- **Move.** Drag a row (a cloud or a folder) onto the middle of a folder to
+  move it inside, or onto the upper or lower third of any row to put it
+  before or after that row. A folder cannot go inside itself. A line or an
+  outline marks the drop place; the row itself does not follow the pointer.
+- **Remove a folder.** Right-click a folder: **Remove folder** deletes only
+  the folder, and its contents move up one level. **Remove clouds in
+  folder…** removes every cloud inside it, hidden or collapsed ones too.
+
+To remove clouds, click the trash button that appears at the right of a hovered
+row, or select them and press Delete or Backspace while the Scene panel has
+focus (you clicked one of its rows last; a click in the viewport or another
+panel, or Escape, ends it). In the viewport, Delete still deletes selected
+points. Every route asks once: "Remove "scan_01.las" from the scene?". The
+file on disk is kept, but the cloud's edits, measurements and undo history in
+the scene are lost, and removing cannot be undone. Escape cancels.
+
+Folders are saved with the scene, with their names, open or closed state and
+eyes. Opening a cloud later adds it at the top level, at the end. Folder
+changes are not in the undo history. Row names can no longer be selected as
+text, because a press on a row starts a drag.
+
 ### Icon strip
 
 To give the viewport more room, click the double arrow at the top right of the

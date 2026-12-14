@@ -88,7 +88,7 @@ remove it from the selection. Right-click a row for:
 - **Fit**, **Show only this**, **Hide**;
 - **Rebuild cache**;
 - **Use as reference** (see [Registration](registration/concepts.md));
-- **Remove from scene**.
+- **Remove from scene**, after a confirmation. The file on disk is kept.
 
 ## Saving the scene
 

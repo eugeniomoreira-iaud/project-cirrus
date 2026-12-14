@@ -150,4 +150,4 @@ File: [05-cloud-tree.md](05-cloud-tree.md)
 | 4 | Scene file | done | |
 | 5 | Folders in the Clouds panel | done | |
 | 6 | Drag and drop | done | |
-| 7 | Snapshot and docs | todo | |
+| 7 | Snapshot and docs | done | |

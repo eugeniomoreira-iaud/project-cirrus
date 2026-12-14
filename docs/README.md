@@ -22,7 +22,7 @@
 | 06 | [toolbars.md](specs/round-06/toolbars.md) | Tools and panels (designed during round 05 time) | implemented | round 06 plan 02 |
 | 06 | [clip-box.md](specs/round-06/clip-box.md) | Scene and cloud clip boxes | implemented | round 06 plan 03 |
 | 06 | [macos-menus.md](specs/round-06/macos-menus.md) | Native menus on macOS | implemented | round 06 plan 04 |
-| 06 | [cloud-tree.md](specs/round-06/cloud-tree.md) | Quick cloud remove and folders | draft | round 06 plan 05 |
+| 06 | [cloud-tree.md](specs/round-06/cloud-tree.md) | Quick cloud remove and folders | implemented | round 06 plan 05 |
 | 06 | [pairs-side-by-side.md](specs/round-06/pairs-side-by-side.md) | Align by pairs: two clouds side by side | draft | round 06 plan 06 |
 
 ## Plans
@@ -60,6 +60,7 @@ Each round has a `PROGRESS.md` with task rows and short SHAs.
 | 06 | [01-handles-and-select](plans/round-06/01-handles-and-select.md) | Transform handles, cloud selection | done | `13f1fbe`..`15cdd17` |
 | 06 | [02-dock-and-grouped-tools](plans/round-06/02-dock-and-grouped-tools.md) | Dock, grouped tool rail, icons | done | `d91e9f7`..`4573aa8` |
 | 06 | [04-macos-menus](plans/round-06/04-macos-menus.md) | Native menus on macOS | done | `75154c0`..`9f7517d` and docs |
+| 06 | [05-cloud-tree](plans/round-06/05-cloud-tree.md) | Quick cloud remove and folders | done | |
 
 Progress trackers: [round 02](plans/round-02/PROGRESS.md), [03](plans/round-03/PROGRESS.md), [04](plans/round-04/PROGRESS.md), [05](plans/round-05/PROGRESS.md), [06](plans/round-06/PROGRESS.md).
 

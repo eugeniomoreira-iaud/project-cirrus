@@ -3001,6 +3001,34 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn snapshot_clouds_panel_with_folders() {
+        let mut harness = rail_harness(true);
+        let app = harness.state_mut();
+        for id in 3..=5 {
+            app.scene
+                .clouds
+                .push(crate::scene::tests::cloud(id, -1.0, 1.0, Vec::new()));
+        }
+        let tree = &mut app.scene.tree;
+        tree.insert(3);
+        tree.insert(4);
+        tree.insert(5);
+        let building = tree.new_folder("Building A", &[1, 4]);
+        let floor = tree.new_folder("Floor 1", &[2]);
+        tree.move_node(NodeRef::Folder(floor), DropAt::Into(building))
+            .unwrap();
+        let survey = tree.new_folder("Site survey", &[3]);
+        tree.folder_mut(survey).unwrap().visible = false;
+        harness.set_size(egui::vec2(1440.0, 1300.0));
+        harness.run();
+        harness.snapshot_options(
+            "clouds_folders",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
     fn snapshot_rail_groups() {
         use crate::commands::RailGroup;
         let mut harness = rail_harness(false);
