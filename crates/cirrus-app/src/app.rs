@@ -2722,7 +2722,12 @@ impl eframe::App for CirrusApp {
                 let selected = self.selected_measurement == Some(measurement.id);
                 Some(crate::viewport::MeasureMark {
                     ends,
-                    label: crate::measurements::measure_label(index + 1, ends, selected),
+                    label: crate::measurements::measure_label(
+                        index + 1,
+                        crate::measurements::MeasureKind::Distance,
+                        &ends,
+                        selected,
+                    ),
                     selected,
                 })
             })

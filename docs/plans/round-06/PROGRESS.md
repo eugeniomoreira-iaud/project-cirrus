@@ -190,8 +190,8 @@ File: [08-measures.md](08-measures.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Measurement model and scene file compatibility | done | |
-| 2 | Length, area and height maths and labels | todo | |
+| 1 | Measurement model and scene file compatibility | done | `7034d84` |
+| 2 | Length, area and height maths and labels | done | |
 | 3 | Measure modes, commands and picking | todo | |
 | 4 | Viewport paths, labels and Measures rows | todo | |
 | 5 | Design system, divergence, manual and snapshots | todo | |

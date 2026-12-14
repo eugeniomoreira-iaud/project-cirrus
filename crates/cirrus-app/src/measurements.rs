@@ -125,14 +125,69 @@ pub fn delta_text(delta: DVec3) -> String {
     format!("Δx {:.2} · Δy {:.2} · Δz {:.2}", delta.x, delta.y, delta.z)
 }
 
-/// Viewport label: "#n · length", plus the delta line when highlighted.
-pub fn measure_label(number: usize, ends: [DVec3; 2], selected: bool) -> String {
-    let mut label = format!("#{number} · {:.3}", ends[0].distance(ends[1]));
-    if selected {
+/// Length of the path through `points`; `closed` adds the last-to-first edge.
+pub fn path_length(points: &[DVec3], closed: bool) -> f64 {
+    let open: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+    match (closed, points.first(), points.last()) {
+        (true, Some(first), Some(last)) if points.len() > 2 => open + last.distance(*first),
+        _ => open,
+    }
+}
+
+/// |Newell vector| of the closed polygon, relative to points[0]; 0 for < 3 points.
+pub fn newell_area(points: &[DVec3]) -> f64 {
+    if points.len() < 3 {
+        return 0.0;
+    }
+    let origin = points[0];
+    let sum = (0..points.len()).fold(DVec3::ZERO, |acc, i| {
+        let a = points[i] - origin;
+        let b = points[(i + 1) % points.len()] - origin;
+        acc + a.cross(b)
+    });
+    sum.length() * 0.5
+}
+
+/// (|Δz|, horizontal distance) between two points.
+pub fn height(a: DVec3, b: DVec3) -> (f64, f64) {
+    ((b.z - a.z).abs(), a.truncate().distance(b.truncate()))
+}
+
+/// Viewport label: "#n · length"; a selected Distance adds the delta line.
+pub fn measure_label(number: usize, kind: MeasureKind, points: &[DVec3], selected: bool) -> String {
+    let mut label = match kind {
+        MeasureKind::Distance | MeasureKind::Polyline => {
+            format!("#{number} · {:.3}", path_length(points, false))
+        }
+        MeasureKind::Area => format!("#{number} · {:.3}", newell_area(points)),
+        MeasureKind::Height => format!("#{number} · Δz {:.3}", height(points[0], points[1]).0),
+    };
+    if selected && kind == MeasureKind::Distance {
         label.push('\n');
-        label.push_str(&delta_text(ends[1] - ends[0]));
+        label.push_str(&delta_text(points[1] - points[0]));
     }
     label
+}
+
+/// Measures row text, e.g. "#4 23.418 · 5 legs".
+pub fn measure_row(number: usize, kind: MeasureKind, points: &[DVec3]) -> String {
+    match kind {
+        MeasureKind::Distance => format!("#{number} {:.3}", path_length(points, false)),
+        MeasureKind::Polyline => format!(
+            "#{number} {:.3} · {} legs",
+            path_length(points, false),
+            points.len() - 1
+        ),
+        MeasureKind::Area => format!(
+            "#{number} {:.3} · perimeter {:.3}",
+            newell_area(points),
+            path_length(points, true)
+        ),
+        MeasureKind::Height => {
+            let (dz, horizontal) = height(points[0], points[1]);
+            format!("#{number} Δz {dz:.3} · horizontal {horizontal:.3}")
+        }
+    }
 }
 
 #[cfg(test)]
@@ -141,8 +196,8 @@ mod tests {
     use glam::{DQuat, DVec3};
 
     use super::{
-        delta_text, endpoint, endpoint_distance, measure_label, MeasureKind, Measurement,
-        MeasurementTool,
+        delta_text, endpoint, endpoint_distance, height, measure_label, measure_row, newell_area,
+        path_length, MeasureKind, Measurement, MeasurementTool,
     };
     use crate::scene::project_segment;
     use crate::scene::tests::two_cloud_scene;
@@ -157,15 +212,102 @@ mod tests {
         }
     }
 
+    fn unit_square() -> Vec<DVec3> {
+        vec![DVec3::ZERO, DVec3::X, DVec3::new(1.0, 1.0, 0.0), DVec3::Y]
+    }
+
     #[test]
     fn measure_label_formats() {
         let ends = [DVec3::ZERO, DVec3::new(3.0, 4.0, 0.0)];
+        let d = MeasureKind::Distance;
         assert_eq!(delta_text(ends[1]), "Δx 3.00 · Δy 4.00 · Δz 0.00");
-        assert_eq!(measure_label(3, ends, false), "#3 · 5.000");
+        assert_eq!(measure_label(3, d, &ends, false), "#3 · 5.000");
         assert_eq!(
-            measure_label(3, ends, true),
+            measure_label(3, d, &ends, true),
             "#3 · 5.000\nΔx 3.00 · Δy 4.00 · Δz 0.00"
         );
+        let path = [ends[0], DVec3::new(3.0, 0.0, 0.0), ends[1]];
+        assert_eq!(
+            measure_label(4, MeasureKind::Polyline, &path, true),
+            "#4 · 7.000"
+        );
+        assert_eq!(
+            measure_label(5, MeasureKind::Area, &unit_square(), true),
+            "#5 · 1.000"
+        );
+        let h = [DVec3::new(0.0, 0.0, 1.0), DVec3::new(3.0, 4.0, 4.204)];
+        assert_eq!(
+            measure_label(6, MeasureKind::Height, &h, true),
+            "#6 · Δz 3.204"
+        );
+    }
+
+    #[test]
+    fn measure_row_formats() {
+        let two = [DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0)];
+        assert_eq!(measure_row(1, MeasureKind::Distance, &two), "#1 3.000");
+        let path = [
+            DVec3::ZERO,
+            DVec3::new(3.0, 0.0, 0.0),
+            DVec3::new(3.0, 4.0, 0.0),
+        ];
+        assert_eq!(
+            measure_row(4, MeasureKind::Polyline, &path),
+            "#4 7.000 · 2 legs"
+        );
+        assert_eq!(
+            measure_row(5, MeasureKind::Area, &unit_square()),
+            "#5 1.000 · perimeter 4.000"
+        );
+        let h = [DVec3::new(0.0, 0.0, 1.0), DVec3::new(3.0, 4.0, 4.204)];
+        assert_eq!(
+            measure_row(6, MeasureKind::Height, &h),
+            "#6 Δz 3.204 · horizontal 5.000"
+        );
+    }
+
+    #[test]
+    fn newell_area_of_a_unit_square_at_any_tilt() {
+        let square = unit_square();
+        assert!((newell_area(&square) - 1.0).abs() < 1e-12);
+        let q = DQuat::from_euler(glam::EulerRot::XYZ, 0.3, -0.7, 1.1);
+        let moved: Vec<DVec3> = square
+            .iter()
+            .map(|p| q * *p + DVec3::new(500_000.0, 4_000_000.0, 40.0))
+            .collect();
+        assert!((newell_area(&moved) - 1.0).abs() < 1e-9);
+        let reversed: Vec<DVec3> = moved.iter().rev().copied().collect();
+        assert!((newell_area(&reversed) - 1.0).abs() < 1e-9);
+        assert_eq!(newell_area(&square[..2]), 0.0);
+    }
+
+    #[test]
+    fn newell_area_of_an_l_shape() {
+        let l: Vec<DVec3> = [(0., 0.), (2., 0.), (2., 1.), (1., 1.), (1., 2.), (0., 2.)]
+            .iter()
+            .map(|&(x, y)| DVec3::new(x, y, 0.0))
+            .collect();
+        assert!((newell_area(&l) - 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn path_length_open_and_closed() {
+        let p = [
+            DVec3::ZERO,
+            DVec3::new(3.0, 0.0, 0.0),
+            DVec3::new(3.0, 4.0, 0.0),
+        ];
+        assert_eq!(path_length(&p, false), 7.0);
+        assert_eq!(path_length(&p, true), 12.0);
+    }
+
+    #[test]
+    fn height_gives_dz_and_horizontal() {
+        let (a, b) = (DVec3::new(0.0, 0.0, 1.0), DVec3::new(3.0, 4.0, 4.204));
+        for (x, y) in [(a, b), (b, a)] {
+            let (dz, h) = height(x, y);
+            assert!((dz - 3.204).abs() < 1e-12 && (h - 5.0).abs() < 1e-12);
+        }
     }
 
     #[test]
