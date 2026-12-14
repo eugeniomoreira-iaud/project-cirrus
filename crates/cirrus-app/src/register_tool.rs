@@ -926,7 +926,7 @@ impl Session {
                 let (Some(pick), Some(c)) = (pick, cloud(scene, id)) else {
                     continue;
                 };
-                if !c.view.visible || self.show == hidden_by {
+                if !scene.shown(c) || self.show == hidden_by {
                     continue;
                 }
                 let mut world = world(c, pick);

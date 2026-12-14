@@ -220,7 +220,8 @@ impl CirrusApp {
         {
             self.clouds_focus = false;
         }
-        if !self.clouds_focus || text_focus || modal || self.scene.selected_clouds.is_empty() {
+        // Delete stays here with nothing selected: it must not reach pending points.
+        if !self.clouds_focus || text_focus || modal {
             return;
         }
         let delete = ctx.input_mut(|input| {
@@ -2679,6 +2680,43 @@ mod tests {
         harness.key_press(Key::Delete);
         harness.run();
         assert_eq!(harness.state().remove_prompt, None);
+    }
+
+    #[test]
+    fn delete_with_panel_focus_and_no_selection_does_nothing() {
+        let mut harness = rail_harness(true);
+        harness.get_all_by_label("cloud 1").next().unwrap().click();
+        harness.run();
+        harness.state_mut().scene.selected_clouds.clear();
+        for key in [Key::Delete, Key::Backspace] {
+            harness.key_press(key);
+            harness.run();
+        }
+        let app = harness.state();
+        assert!(app.clouds_focus);
+        assert_eq!(app.remove_prompt, None);
+        // The points shortcut never ran: it would say "Select points first".
+        assert_eq!(app.edit_tool.message, None);
+    }
+
+    #[test]
+    fn removing_a_saved_cloud_that_opened_meanwhile_closes_it() {
+        let mut harness = rail_harness(true);
+        // Cloud 2 was unresolved when the dialog opened and has loaded since.
+        harness.state_mut().apply_remove(RemoveTarget {
+            clouds: Vec::new(),
+            unresolved: vec![2],
+        });
+        harness.run();
+        let app = harness.state();
+        let ids: Vec<_> = app
+            .scene
+            .clouds
+            .iter()
+            .map(|c| c.persistent_cloud_id)
+            .collect();
+        assert_eq!(ids, [1]);
+        assert_eq!(app.scene.tree.order(), [1]);
     }
 
     fn folder(app: &crate::app::CirrusApp, id: FolderId) -> &crate::cloud_tree::Folder {

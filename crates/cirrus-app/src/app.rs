@@ -1009,10 +1009,13 @@ impl CirrusApp {
                 OpenJobEvent::Ready { job, result } => {
                     self.jobs.remove(&job);
                     self.submitted_requests.remove(&job);
-                    let saved = self.scene_opens.remove(&job).and_then(|id| {
+                    let opened = self.scene_opens.remove(&job);
+                    let saved = opened.and_then(|id| {
                         let index = self.unresolved_clouds.iter().position(|c| c.id == id)?;
                         Some(self.unresolved_clouds.remove(index))
                     });
+                    // Removed from the scene while it was opening.
+                    let removed = opened.is_some() && saved.is_none();
                     // A reopened scene keeps its saved camera.
                     let first = self.scene.clouds.is_empty() && saved.is_none();
                     let (cloud, octree) = into_cloud_state(result);
@@ -1029,7 +1032,9 @@ impl CirrusApp {
                         self.octrees.insert(key, Arc::clone(&octree));
                         engine.attach(key, octree);
                         self.awaiting_first_draw.insert(key);
-                        if let Some(saved) = saved {
+                        if removed {
+                            self.open_manager.close_cloud(key);
+                        } else if let Some(saved) = saved {
                             if !restore_cloud(&mut self.scene, cloud, &saved) {
                                 let mut message = format!(
                                     "{} changed since the scene was saved; its measurements stay unavailable.",
@@ -2143,6 +2148,9 @@ impl CirrusApp {
         self.awaiting_first_draw.clear();
         self.last_open_error = None;
         self.failed_destination = None;
+        self.renaming_folder = None;
+        self.last_folder = None;
+        self.clouds_focus = false;
     }
 
     /// Replaces the engine with one using `limits`; call only with no cloud

@@ -252,10 +252,25 @@ impl CirrusApp {
     }
 
     /// Closes the open clouds and drops the unresolved ones with their measurements.
-    pub(super) fn apply_remove(&mut self, target: RemoveTarget) {
+    pub(super) fn apply_remove(&mut self, mut target: RemoveTarget) {
         for key in target.clouds {
             self.open_manager.close_cloud(key);
         }
+        // A saved cloud that opened while the dialog was up closes like any open one.
+        target.unresolved.retain(|id| {
+            match self
+                .scene
+                .clouds
+                .iter()
+                .find(|c| c.persistent_cloud_id == *id)
+            {
+                Some(cloud) => {
+                    self.open_manager.close_cloud(cloud.key);
+                    false
+                }
+                None => true,
+            }
+        });
         if target.unresolved.is_empty() {
             return;
         }
@@ -636,6 +651,8 @@ mod tests {
     fn removing_an_unresolved_cloud_drops_its_tree_node() {
         let mut harness = remove_harness();
         let app = harness.state_mut();
+        // Cloud 2 is saved but never opened; its tree node stays.
+        app.scene.clouds.pop();
         app.scene.tree.new_folder("Nave", &[2]);
         app.apply_remove(super::RemoveTarget {
             clouds: vec![],
