@@ -75,11 +75,31 @@ impl Default for ClipEdit {
 
 /// A Boxes tab row's action.
 enum SavedAction {
-    Recall(usize),
+    Toggle(usize),
+    Outline(usize),
     Edit(usize),
-    Update(usize),
     Rename(usize, String),
     Delete(usize),
+    RemoveUnsaved(ClipTarget),
+    SaveUnsaved(ClipTarget),
+}
+
+/// Whether `saved` is the live box of its target: bounds, yaw and keep
+/// inside equal; Shown and Active ignored.
+fn applied(saved: &ClipBox, live: Option<ClipBox>) -> bool {
+    live.is_some_and(|live| {
+        live.bounds == saved.bounds
+            && live.yaw == saved.yaw
+            && live.keep_inside == saved.keep_inside
+    })
+}
+
+/// `response` labelled `label` for screen readers and tests.
+fn labelled(response: egui::Response, label: &str) -> egui::Response {
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
+    response
 }
 
 /// A button's change to the edited box, applied as one undo step.
@@ -346,6 +366,7 @@ impl CirrusApp {
             ..clip
         };
         let saved = self.clip_edit.draft.as_ref().and_then(|draft| draft.saved);
+        let cloud = self.saved_cloud(target);
         let changed = self.clip_draft_changed();
         if !changed {
             self.discard_clip_draft();
@@ -361,22 +382,11 @@ impl CirrusApp {
         self.clip_edit.draft = None;
         match saved {
             Some(index) => self.scene.saved_boxes[index].clip = clip,
-            None => {
-                let cloud = match target {
-                    ClipTarget::Scene => None,
-                    ClipTarget::Cloud(key) => self
-                        .scene
-                        .clouds
-                        .iter()
-                        .find(|cloud| cloud.key == key)
-                        .map(|cloud| cloud.persistent_cloud_id),
-                };
-                self.scene.saved_boxes.push(crate::scene::SavedBox {
-                    name: self.clip_edit.save_name.trim().to_owned(),
-                    cloud,
-                    clip,
-                });
-            }
+            None => self.scene.saved_boxes.push(crate::scene::SavedBox {
+                name: self.clip_edit.save_name.trim().to_owned(),
+                cloud,
+                clip,
+            }),
         }
         self.scene.mark_dirty();
         self.set_tool(Tool::Navigate);
@@ -493,7 +503,11 @@ impl CirrusApp {
         let mut align = false;
         let changed = self.clip_draft_changed();
         let no_cloud = scene_box && !self.scene.clouds.iter().any(|c| self.scene.shown(c));
-        let naming = (self.clip_edit.draft.as_ref()).is_some_and(|draft| draft.saved.is_none());
+        let naming = self
+            .clip_edit
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.saved.is_none());
         let (mut save, mut cancel) = (false, false);
         let mut bottom = |ui: &mut egui::Ui, name: &mut String| {
             ui.separator();
@@ -764,12 +778,27 @@ impl CirrusApp {
         }
     }
 
-    /// The Boxes tab: saved clip boxes to recall, edit, update and rename.
+    /// The saved row's cloud id for `target`: `None` for the scene.
+    fn saved_cloud(&self, target: ClipTarget) -> Option<u64> {
+        match target {
+            ClipTarget::Scene => None,
+            ClipTarget::Cloud(key) => self
+                .scene
+                .clouds
+                .iter()
+                .find(|cloud| cloud.key == key)
+                .map(|cloud| cloud.persistent_cloud_id),
+        }
+    }
+
+    /// The Boxes tab: saved clip boxes to apply, edit and rename, and live
+    /// boxes no row holds.
     pub(super) fn boxes_section(&mut self, ui: &mut egui::Ui) {
-        let target = self.clip_edit.target;
-        let current = self.scene.clip_box(target);
-        let kind = match target {
-            ClipTarget::Scene => "scene".to_owned(),
+        ui.small("Click a row to apply or remove its box.");
+        let drafted = self.clip_edit.draft.as_ref().map(|_| self.clip_edit.target);
+        let changed = self.clip_draft_changed();
+        let owner_of = |target: ClipTarget| match target {
+            ClipTarget::Scene => "Scene".to_owned(),
             ClipTarget::Cloud(key) => self
                 .scene
                 .clouds
@@ -777,68 +806,37 @@ impl CirrusApp {
                 .find(|cloud| cloud.key == key)
                 .map_or_else(String::new, |cloud| cloud.name.clone()),
         };
-        ui.small(format!(
-            "Save the {kind} box under a name; click a row to recall it."
-        ));
-        let mut save = false;
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.clip_edit.save_name)
-                    .hint_text("Name")
-                    .desired_width(120.0),
-            );
-            let reason = if current.is_none() {
-                "No box to save: create one with the Clip tool"
-            } else if self.clip_edit.save_name.trim().is_empty() {
-                "Type a name first"
-            } else {
-                ""
-            };
-            save = ui
-                .add_enabled(reason.is_empty(), egui::Button::new("Save current"))
-                .on_disabled_hover_text(reason)
-                .clicked();
-        });
-        if let (true, Some(clip)) = (save, current) {
-            let cloud = match target {
-                ClipTarget::Scene => None,
-                ClipTarget::Cloud(key) => self
-                    .scene
-                    .clouds
-                    .iter()
-                    .find(|cloud| cloud.key == key)
-                    .map(|cloud| cloud.persistent_cloud_id),
-            };
-            self.scene.saved_boxes.push(crate::scene::SavedBox {
-                name: std::mem::take(&mut self.clip_edit.save_name)
-                    .trim()
-                    .to_owned(),
-                cloud,
-                clip,
-            });
-            self.scene.mark_dirty();
-        }
         let rows = self
             .scene
             .saved_boxes
             .iter()
             .map(|saved| {
-                let owner = match saved.cloud {
-                    None => "Scene".to_owned(),
-                    Some(id) => self
-                        .scene
-                        .clouds
-                        .iter()
-                        .find(|cloud| cloud.persistent_cloud_id == id)
-                        .map_or_else(|| "Closed cloud".to_owned(), |cloud| cloud.name.clone()),
-                };
-                let available = self.saved_target(saved.cloud).is_some();
-                (saved.name.clone(), owner, available)
+                let target = self.saved_target(saved.cloud);
+                let live = target.and_then(|target| self.scene.clip_box(target));
+                let owner = target.map_or_else(|| "Closed cloud".to_owned(), owner_of);
+                let on = applied(&saved.clip, live);
+                let shown = live.is_some_and(|live| live.shown);
+                (saved.name.clone(), owner, target, on, shown)
             })
+            .collect::<Vec<_>>();
+        let unsaved = std::iter::once(ClipTarget::Scene)
+            .chain(
+                self.scene
+                    .clouds
+                    .iter()
+                    .map(|cloud| ClipTarget::Cloud(cloud.key)),
+            )
+            .filter(|&target| {
+                Some(target) != drafted
+                    && self.scene.clip_box(target).is_some_and(|live| live.active)
+                    && !rows.iter().any(|row| row.2 == Some(target) && row.3)
+            })
+            .map(|target| (target, owner_of(target)))
             .collect::<Vec<_>>();
         let mut action = None;
         let renaming = &mut self.clip_edit.renaming;
-        for (index, (name, owner, available)) in rows.into_iter().enumerate() {
+        for (index, (name, owner, target, on, shown)) in rows.into_iter().enumerate() {
+            let locked = target.is_some() && target == drafted;
             ui.horizontal(|ui| {
                 if let Some((_, new_name)) = renaming.as_mut().filter(|(at, _)| *at == index) {
                     let field = ui.add(egui::TextEdit::singleline(new_name).desired_width(120.0));
@@ -849,33 +847,61 @@ impl CirrusApp {
                     }
                     return;
                 }
+                let reason = if target.is_none() {
+                    "Its cloud is not open"
+                } else {
+                    "Save or cancel this box first"
+                };
                 if ui
-                    .add_enabled(available, egui::Button::selectable(false, &name))
-                    .on_hover_text(format!("{owner} box: recall it"))
-                    .on_disabled_hover_text("Its cloud is not open")
+                    .add_enabled(
+                        target.is_some() && !locked,
+                        egui::Button::selectable(on, &name),
+                    )
+                    .on_hover_text(format!("{owner} box: apply or remove it"))
+                    .on_disabled_hover_text(reason)
                     .clicked()
                 {
-                    action = Some(SavedAction::Recall(index));
+                    action = Some(SavedAction::Toggle(index));
                 }
                 ui.small(egui::RichText::new(&owner).color(theme::INK_3));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if super::panels::icon_button(ui, true, icons::TRASH, "Delete").clicked() {
+                    let button = |ui: &mut egui::Ui, enabled, icon, hint, label| {
+                        labelled(super::panels::icon_button(ui, enabled, icon, hint), label)
+                    };
+                    if button(ui, !locked, icons::TRASH, "Delete", "Delete").clicked() {
                         action = Some(SavedAction::Delete(index));
                     }
-                    if super::panels::icon_button(ui, true, icons::PENCIL_SIMPLE, "Rename")
-                        .clicked()
-                    {
+                    if button(ui, true, icons::PENCIL_SIMPLE, "Rename", "Rename").clicked() {
                         *renaming = Some((index, name.clone()));
                     }
-                    let update = "Update: store the current box here";
-                    if super::panels::icon_button(ui, available, icons::ARROW_LINE_DOWN, update)
-                        .clicked()
-                    {
-                        action = Some(SavedAction::Update(index));
-                    }
                     let edit = "Edit: recall it in the Clip tool";
-                    if super::panels::icon_button(ui, available, icons::CROP, edit).clicked() {
+                    let blocked = changed && !locked;
+                    let hint = if blocked { reason } else { edit };
+                    let enabled = target.is_some() && !locked && !blocked;
+                    if button(ui, enabled, icons::CROP, hint, edit).clicked() {
                         action = Some(SavedAction::Edit(index));
+                    }
+                    let eye = if shown { icons::EYE } else { icons::EYE_SLASH };
+                    if button(ui, on && !locked, eye, "Outline", "Outline").clicked() {
+                        action = Some(SavedAction::Outline(index));
+                    }
+                });
+            });
+        }
+        for (target, owner) in unsaved {
+            ui.horizontal(|ui| {
+                ui.label("Unsaved box");
+                ui.small(egui::RichText::new(&owner).color(theme::INK_3));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let remove = "Remove the box";
+                    let trash = super::panels::icon_button(ui, true, icons::TRASH, remove);
+                    if labelled(trash, remove).clicked() {
+                        action = Some(SavedAction::RemoveUnsaved(target));
+                    }
+                    let save = "Save the box";
+                    let floppy = super::panels::icon_button(ui, true, icons::FLOPPY_DISK, save);
+                    if labelled(floppy, save).clicked() {
+                        action = Some(SavedAction::SaveUnsaved(target));
                     }
                 });
             });
@@ -884,48 +910,74 @@ impl CirrusApp {
             return;
         };
         let ctx = ui.ctx().clone();
-        match action {
-            SavedAction::Recall(index) | SavedAction::Edit(index) => {
-                let saved = self.scene.saved_boxes[index].clone();
-                let Some(target) = self.saved_target(saved.cloud) else {
-                    return;
-                };
-                let clip = ClipBox {
+        let row_box = |app: &Self, index: usize| {
+            let saved: &crate::scene::SavedBox = &app.scene.saved_boxes[index];
+            app.saved_target(saved.cloud)
+                .map(|target| (target, saved.clip))
+        };
+        let result = match action {
+            SavedAction::Toggle(index) => row_box(self, index).map(|(target, clip)| {
+                let live = self.scene.clip_box(target);
+                let clip = (!applied(&clip, live)).then_some(ClipBox {
                     active: true,
                     shown: true,
-                    ..saved.clip
+                    ..clip
+                });
+                self.scene.set_box(target, clip)
+            }),
+            SavedAction::Outline(index) => row_box(self, index).and_then(|(target, _)| {
+                let live = self.scene.clip_box(target)?;
+                let clip = ClipBox {
+                    shown: !live.shown,
+                    ..live
                 };
-                if let Err(error) = self.scene.set_box(target, Some(clip)) {
-                    self.transient_error = Some(error);
-                }
-                if let SavedAction::Edit(_) = action {
+                Some(self.scene.set_box(target, Some(clip)))
+            }),
+            SavedAction::Edit(index) => {
+                if let Some((target, _)) = row_box(self, index) {
+                    self.set_tool(Tool::Navigate);
                     if let ClipTarget::Cloud(key) = target {
                         self.scene.select_only(key);
                     }
-                    self.clip_edit.target = target;
                     self.run_command(&ctx, crate::commands::Command::Tool(Tool::Clip));
+                    if self.tool == Tool::Clip {
+                        self.move_clip_draft(target, Some(index));
+                    }
                 }
-            }
-            SavedAction::Update(index) => {
-                let cloud = self.scene.saved_boxes[index].cloud;
-                if let Some(clip) = self
-                    .saved_target(cloud)
-                    .and_then(|target| self.scene.clip_box(target))
-                {
-                    self.scene.saved_boxes[index].clip = clip;
-                    self.scene.mark_dirty();
-                }
+                None
             }
             SavedAction::Rename(index, name) => {
                 self.scene.saved_boxes[index].name = name;
                 self.clip_edit.renaming = None;
                 self.scene.mark_dirty();
+                None
             }
             SavedAction::Delete(index) => {
                 self.scene.saved_boxes.remove(index);
+                if let Some(saved) = self.clip_edit.draft.as_mut().and_then(|d| d.saved.as_mut()) {
+                    if index < *saved {
+                        *saved -= 1;
+                    }
+                }
                 self.clip_edit.renaming = None;
                 self.scene.mark_dirty();
+                None
             }
+            SavedAction::RemoveUnsaved(target) => Some(self.scene.set_box(target, None)),
+            SavedAction::SaveUnsaved(target) => {
+                if let Some(clip) = self.scene.clip_box(target) {
+                    self.scene.saved_boxes.push(crate::scene::SavedBox {
+                        name: next_box_name(&self.scene.saved_boxes),
+                        cloud: self.saved_cloud(target),
+                        clip,
+                    });
+                    self.scene.mark_dirty();
+                }
+                None
+            }
+        };
+        if let Some(Err(error)) = result {
+            self.transient_error = Some(error);
         }
     }
 }
@@ -966,34 +1018,6 @@ mod tests {
         assert_eq!(moved.bounds.max[1], created.bounds.max[1]);
         harness.state_mut().undo();
         assert_eq!(harness.state().scene.scene_clip, Some(created));
-    }
-
-    #[test]
-    fn boxes_tab_saves_and_recalls_the_scene_box() {
-        use cirrus_core::Aabb;
-        use cirrus_render::ClipBox;
-        let mut harness = app_harness();
-        let saved = ClipBox::new(Aabb::new([0.0; 3], [1.0; 3]), true);
-        {
-            let app = harness.state_mut();
-            app.scene = crate::scene::tests::two_cloud_scene();
-            app.scene.scene_clip = Some(saved);
-            app.clip_edit.save_name = "Nave".to_owned();
-        }
-        harness.run();
-        harness.get_by_label("Boxes").click();
-        harness.run();
-        harness.get_by_label("Save current").click();
-        harness.run();
-        assert_eq!(harness.state().scene.saved_boxes.len(), 1);
-        harness.state_mut().scene.scene_clip = Some(ClipBox {
-            active: false,
-            ..saved
-        });
-        harness.run();
-        harness.get_by_label("Nave").click();
-        harness.run();
-        assert_eq!(harness.state().scene.scene_clip, Some(saved));
     }
 
     use cirrus_core::Aabb;
@@ -1415,6 +1439,173 @@ mod tests {
         app.finish_scene_replace(&ctx);
         assert!(app.replacing.is_none());
         assert!(app.clip_edit.drag.is_none());
+    }
+
+    /// `row(name)` with `clip`, on cloud `cloud`'s id or the scene.
+    fn saved(
+        app: &crate::app::CirrusApp,
+        name: &str,
+        cloud: Option<usize>,
+        clip: ClipBox,
+    ) -> SavedBox {
+        SavedBox {
+            cloud: cloud.map(|index| app.scene.clouds[index].persistent_cloud_id),
+            clip,
+            ..row(name)
+        }
+    }
+
+    fn open_boxes(harness: &mut Harness) {
+        harness.run();
+        harness.get_by_label("Boxes").click();
+        harness.run();
+    }
+
+    fn click(harness: &mut Harness, label: &str) {
+        harness.get_by_label(label).click();
+        harness.run();
+    }
+
+    const EDIT: &str = "Edit: recall it in the Clip tool";
+
+    #[test]
+    fn rows_toggle_their_box() {
+        let mut harness = draft_harness();
+        let (a, b) = (unit_box(0.0), unit_box(5.0));
+        {
+            let app = harness.state_mut();
+            let rows = vec![saved(app, "A", None, a), saved(app, "B", None, b)];
+            app.scene.saved_boxes = rows;
+            app.scene.scene_clip = Some(ClipBox { shown: false, ..a });
+        }
+        open_boxes(&mut harness);
+        click(&mut harness, "A");
+        assert_eq!(harness.state().scene.scene_clip, None);
+        click(&mut harness, "B");
+        let live = harness.state().scene.scene_clip.unwrap();
+        assert_eq!(live.bounds, b.bounds);
+        assert!(live.active);
+    }
+
+    #[test]
+    fn the_eye_toggles_the_applied_outline() {
+        let mut harness = draft_harness();
+        let a = unit_box(0.0);
+        {
+            let app = harness.state_mut();
+            app.scene.saved_boxes = vec![saved(app, "A", None, a)];
+            app.scene.scene_clip = Some(ClipBox { shown: false, ..a });
+        }
+        open_boxes(&mut harness);
+        click(&mut harness, "Outline");
+        assert!(harness.state().scene.scene_clip.unwrap().shown);
+    }
+
+    #[test]
+    fn an_unsaved_box_can_be_saved_or_removed() {
+        let mut harness = draft_harness();
+        harness.state_mut().scene.scene_clip = Some(unit_box(0.0));
+        open_boxes(&mut harness);
+        harness.get_by_label("Unsaved box");
+        click(&mut harness, "Save the box");
+        assert_eq!(harness.state().scene.saved_boxes.len(), 1);
+        assert_eq!(harness.state().scene.saved_boxes[0].name, "Box 1");
+        assert!(harness.query_by_label("Unsaved box").is_none());
+        harness.state_mut().scene.scene_clip = Some(unit_box(5.0));
+        harness.run();
+        click(&mut harness, "Remove the box");
+        assert_eq!(harness.state().scene.scene_clip, None);
+    }
+
+    #[test]
+    fn the_drafts_rows_are_disabled() {
+        let mut harness = draft_harness();
+        {
+            let app = harness.state_mut();
+            let rows = vec![
+                saved(app, "A", None, unit_box(0.0)),
+                saved(app, "C", Some(1), unit_box(0.0)),
+            ];
+            app.scene.saved_boxes = rows;
+            app.set_tool(Tool::Clip);
+        }
+        open_boxes(&mut harness);
+        assert!(harness.get_by_label("A").accesskit_node().is_disabled());
+        assert!(!harness.get_by_label("C").accesskit_node().is_disabled());
+        assert!(harness.query_by_label("Unsaved box").is_none());
+    }
+
+    #[test]
+    fn edit_then_save_overwrites_the_row() {
+        let mut harness = draft_harness();
+        let m = unit_box(7.0);
+        {
+            let app = harness.state_mut();
+            app.scene.saved_boxes = vec![saved(app, "Nave", None, unit_box(0.0))];
+        }
+        open_boxes(&mut harness);
+        click(&mut harness, EDIT);
+        {
+            let app = harness.state_mut();
+            assert_eq!(app.tool, Tool::Clip);
+            assert_eq!(app.clip_edit.draft.as_ref().unwrap().saved, Some(0));
+            app.scene.set_box(ClipTarget::Scene, Some(m)).unwrap();
+            app.save_clip_draft();
+            assert_eq!(app.scene.saved_boxes.len(), 1);
+            assert_eq!(app.scene.saved_boxes[0].name, "Nave");
+            assert_eq!(app.scene.saved_boxes[0].clip.bounds, m.bounds);
+        }
+        harness.run();
+        let before = harness.state().scene.scene_clip;
+        click(&mut harness, EDIT);
+        harness
+            .state_mut()
+            .scene
+            .set_box(ClipTarget::Scene, Some(unit_box(9.0)))
+            .unwrap();
+        harness.run();
+        click(&mut harness, "Cancel");
+        assert_eq!(harness.state().scene.scene_clip, before);
+    }
+
+    #[test]
+    fn deleting_a_row_above_keeps_the_edited_row() {
+        let mut harness = draft_harness();
+        let m = unit_box(7.0);
+        {
+            let app = harness.state_mut();
+            let rows = vec![
+                saved(app, "C", Some(1), unit_box(0.0)),
+                saved(app, "Nave", None, unit_box(0.0)),
+            ];
+            app.scene.saved_boxes = rows;
+        }
+        open_boxes(&mut harness);
+        harness.get_all_by_label(EDIT).nth(1).unwrap().click();
+        harness.run();
+        harness.get_all_by_label("Delete").next().unwrap().click();
+        harness.run();
+        let app = harness.state_mut();
+        app.scene.set_box(ClipTarget::Scene, Some(m)).unwrap();
+        app.save_clip_draft();
+        assert_eq!(app.scene.saved_boxes.len(), 1);
+        assert_eq!(app.scene.saved_boxes[0].name, "Nave");
+        assert_eq!(app.scene.saved_boxes[0].clip.bounds, m.bounds);
+    }
+
+    #[test]
+    fn edit_is_refused_while_the_draft_has_changes() {
+        let mut harness = draft_harness();
+        {
+            let app = harness.state_mut();
+            app.scene.saved_boxes = vec![saved(app, "C", Some(1), unit_box(0.0))];
+            app.set_tool(Tool::Clip);
+            app.scene
+                .set_box(ClipTarget::Scene, Some(unit_box(5.0)))
+                .unwrap();
+        }
+        open_boxes(&mut harness);
+        assert!(harness.get_by_label(EDIT).accesskit_node().is_disabled());
     }
 
     #[test]
