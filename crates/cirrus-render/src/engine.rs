@@ -7,6 +7,8 @@ use cirrus_core::Octree;
 
 use crate::gpu::{FrameUploadBudget, FrameView, GpuState, POINT_BYTES};
 use crate::picking::{PickId, PickSnapshot};
+use crate::quality::renderer::QualityState;
+use crate::quality::{Look, RenderedImage};
 use crate::streaming::{
     decrement_pending, next_revision, ClassOverlay, Control, DecodedNode, ScalarOverlay,
     ScalarSlot, ViewUpdate, WorkerMessage, WorkerSystem,
@@ -75,6 +77,8 @@ pub struct ViewerEngine {
     reported_errors: HashSet<(CloudKey, String)>,
     gpu: Option<GpuState>,
     gpu_init_error: Option<String>,
+    /// Still-job targets, between a job's first sample and `release_quality`.
+    quality: Option<QualityState>,
 }
 
 impl ViewerEngine {
@@ -116,6 +120,7 @@ impl ViewerEngine {
             reported_errors: HashSet::new(),
             gpu: None,
             gpu_init_error: None,
+            quality: None,
         }
     }
 
@@ -759,6 +764,73 @@ impl ViewerEngine {
             })
             .collect();
         propagate_spacing(nodes)
+    }
+
+    /// Draws sample `index` of the current view (the last `set_view`) over
+    /// `selected_nodes()` (no draw cap) and folds it into the running mean
+    /// of `accumulated` earlier samples; `accumulated == 0` starts over.
+    /// Creates the quality targets at the view's size on first use. Submit
+    /// each sample before encoding the next: its uniforms go through
+    /// `queue.write_buffer`.
+    pub fn render_sample(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        look: &Look,
+        index: u32,
+        accumulated: u32,
+    ) -> Result<(), String> {
+        look.validate()?;
+        let (camera, viewport, clouds) = self.last_view.clone().ok_or("no view to render")?;
+        let max = device.limits().max_texture_dimension_2d;
+        if viewport.iter().any(|side| *side == 0 || *side > max) {
+            return Err(format!("Largest size on this GPU is {max} × {max}"));
+        }
+        let draws = self.selected_nodes();
+        let gpu = self.gpu.as_ref().ok_or_else(|| {
+            self.gpu_init_error
+                .clone()
+                .unwrap_or_else(|| "no GPU renderer".to_owned())
+        })?;
+        if self
+            .quality
+            .as_ref()
+            .is_none_or(|quality| quality.size != viewport)
+        {
+            self.quality = Some(QualityState::new(device, gpu, viewport));
+        }
+        let quality = self.quality.as_mut().expect("created above");
+        quality.sample(
+            device,
+            queue,
+            encoder,
+            gpu,
+            (&camera, &clouds, &draws),
+            look,
+            index,
+            accumulated,
+        );
+        Ok(())
+    }
+
+    /// Encodes sRGB (alpha = coverage when `transparent`, else 1), copies
+    /// out, waits for the map and returns the image.
+    pub fn finish_image(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        transparent: bool,
+    ) -> Result<RenderedImage, String> {
+        self.quality
+            .as_ref()
+            .ok_or("no samples rendered")?
+            .finish(device, queue, transparent)
+    }
+
+    /// Drops the quality targets and buffers.
+    pub fn release_quality(&mut self) {
+        self.quality = None;
     }
 
     pub fn color_view(&self) -> Option<&wgpu::TextureView> {

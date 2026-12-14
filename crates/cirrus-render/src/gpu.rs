@@ -20,6 +20,12 @@ use crate::{
 /// 256 class styles packed as `0xVVBBGGRR` u32s.
 const PALETTE_BYTES: u64 = 256 * 4;
 pub(crate) const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
+pub(crate) const POINT_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+    0 => Float32x3,
+    1 => Uint32,
+    2 => Float32x4,
+    3 => Uint32
+];
 const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const FRAME_UPLOAD_MILLIS: u128 = 2;
 /// Staging room kept free for an upload in flight: one full copy chunk.
@@ -176,13 +182,13 @@ impl CloudMetadata {
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
-struct Uniforms {
-    view_projection: [[f32; 4]; 4],
+pub(crate) struct Uniforms {
+    pub(crate) view_projection: [[f32; 4]; 4],
     rotation_0: [f32; 4],
     rotation_1: [f32; 4],
     rotation_2: [f32; 4],
     base_relative: [f32; 4],
-    pivot_point_size: [f32; 4],
+    pub(crate) pivot_point_size: [f32; 4],
     viewport: [f32; 2],
     pick_slot: [u32; 2],
     uniform_color: [f32; 4],
@@ -412,16 +418,16 @@ pub(crate) struct GpuState {
     edl: EdlSettings,
     /// Linear RGB the viewport pass clears to.
     background: [f64; 3],
-    uniform_layout: wgpu::BindGroupLayout,
+    pub(crate) uniform_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
     // ponytail: 1 KiB, not charged to the GPU budget.
-    palette_buffer: wgpu::Buffer,
+    pub(crate) palette_buffer: wgpu::Buffer,
     /// At least 256 entries; the buffer is replaced when it grows.
     palette: Vec<u32>,
     palette_dirty: bool,
     uniform_reservation: Option<Reservation>,
-    uniform_stride: u64,
+    pub(crate) uniform_stride: u64,
     uniform_capacity: usize,
     /// Uniform slots: cloud and adaptive spacing bits.
     uniform_clouds: Vec<(CloudKey, u32)>,
@@ -439,7 +445,7 @@ pub(crate) struct GpuState {
     wanted: HashMap<NodeKey, u32>,
     pending: VecDeque<Arc<DecodedNode>>,
     upload: Option<UploadNode>,
-    metadata: HashMap<CloudKey, CloudMetadata>,
+    pub(crate) metadata: HashMap<CloudKey, CloudMetadata>,
     metadata_revision: u64,
     submission_resources: Vec<SubmissionResource>,
     retired_bytes: Arc<AtomicU64>,
@@ -497,12 +503,6 @@ impl GpuState {
             bind_group_layouts: &[&uniform_layout],
             push_constant_ranges: &[],
         });
-        let point_attributes = wgpu::vertex_attr_array![
-            0 => Float32x3,
-            1 => Uint32,
-            2 => Float32x4,
-            3 => Uint32
-        ];
         let create_pipeline = |label, fragment, targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -514,7 +514,7 @@ impl GpuState {
                     buffers: &[wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<GpuPoint>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &point_attributes,
+                        attributes: &POINT_ATTRIBUTES,
                     }],
                 },
                 primitive: wgpu::PrimitiveState {
@@ -1439,15 +1439,27 @@ impl GpuState {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.pipeline);
+        self.encode_points(
+            &mut pass,
+            &self.uniform_bind_group,
+            self.uniform_stride as u32,
+            commands,
+        );
+    }
+
+    /// Draws resident nodes; `slot` picks the uniform at `slot * stride`.
+    pub(crate) fn encode_points(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        bind_group: &wgpu::BindGroup,
+        stride: u32,
+        commands: &[(NodeKey, u32, usize)],
+    ) {
         for (key, count, slot) in commands {
             let Some(resident) = self.residents.get(key) else {
                 continue;
             };
-            pass.set_bind_group(
-                0,
-                &self.uniform_bind_group,
-                &[u32::try_from(*slot as u64 * self.uniform_stride).unwrap()],
-            );
+            pass.set_bind_group(0, bind_group, &[u32::try_from(*slot).unwrap() * stride]);
             pass.set_vertex_buffer(0, resident.buffer.slice(..));
             pass.draw(0..6, 0..*count);
         }
@@ -1891,7 +1903,7 @@ fn spacing_bits(spacing: &HashMap<NodeKey, f32>, key: NodeKey) -> u32 {
 }
 
 impl Uniforms {
-    fn new(
+    pub(crate) fn new(
         camera: &Camera,
         viewport: [u32; 2],
         view: &CloudView,
@@ -2003,7 +2015,7 @@ impl Uniforms {
     }
 }
 
-fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+pub(crate) fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cirrus point uniforms"),
         size,
@@ -2012,7 +2024,7 @@ fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
-fn create_uniform_bind_group(
+pub(crate) fn create_uniform_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,

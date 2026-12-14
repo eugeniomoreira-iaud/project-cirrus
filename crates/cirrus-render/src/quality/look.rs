@@ -85,6 +85,12 @@ impl Look {
                 return Err(format!("{name} {v} is outside {lo} to {hi}"));
             }
         }
+        if let Some(focus) = self
+            .focus_distance
+            .filter(|focus| focus.is_nan() || *focus <= 0.0)
+        {
+            return Err(format!("focus distance {focus} must be above 0"));
+        }
         Ok(())
     }
 }
@@ -115,6 +121,10 @@ mod tests {
             },
             Look {
                 aperture: -1.0,
+                ..Look::default()
+            },
+            Look {
+                focus_distance: Some(0.0),
                 ..Look::default()
             },
         ] {

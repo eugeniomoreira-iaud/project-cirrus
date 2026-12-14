@@ -2,12 +2,51 @@ mod common;
 
 use std::sync::Arc;
 
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+
 use cirrus_core::Aabb;
-use cirrus_render::{Camera, RenderLimits, SelectionStatus, ViewerEngine};
+use cirrus_render::quality::{Look, RenderedImage, ToneMap};
+use cirrus_render::{
+    Camera, CloudView, ColorMode, Projection, RenderLimits, SelectionStatus, ViewerEngine,
+};
+use glam::DVec3;
 
-use common::{real_device, test_octree, view};
+use common::{point_octree, real_device, test_octree, view, TestOctree};
 
-fn settle(limits: RenderLimits) -> Result<(SelectionStatus, u64), String> {
+fn frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    engine: &mut ViewerEngine,
+) -> Result<(), String> {
+    let mut encoder =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    engine.prepare_frame(device, queue, &mut encoder);
+    queue.submit([encoder.finish()]);
+    engine.after_submit(queue);
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Runs frames until the selection is no longer loading.
+fn settle(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    engine: &mut ViewerEngine,
+) -> Result<SelectionStatus, String> {
+    for _ in 0..600 {
+        frame(device, queue, engine)?;
+        let status = engine.selection_status();
+        if status != SelectionStatus::Loading {
+            return Ok(status);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    Ok(SelectionStatus::Loading)
+}
+
+fn settle_fixture(limits: RenderLimits) -> Result<(SelectionStatus, u64), String> {
     let (_, device, queue) = real_device()?;
     let fixture = test_octree(1000, &[1000, 1000]);
     let mut engine =
@@ -18,28 +57,14 @@ fn settle(limits: RenderLimits) -> Result<(SelectionStatus, u64), String> {
         [64, 64],
         vec![view(1)],
     );
-    for _ in 0..600 {
-        let mut encoder =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        engine.prepare_frame(&device, &queue, &mut encoder);
-        queue.submit([encoder.finish()]);
-        engine.after_submit(&queue);
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| error.to_string())?;
-        let status = engine.selection_status();
-        if status != SelectionStatus::Loading {
-            return Ok((status, engine.stats().visible_points));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    Ok((SelectionStatus::Loading, engine.stats().visible_points))
+    let status = settle(&device, &queue, &mut engine)?;
+    Ok((status, engine.stats().visible_points))
 }
 
 #[test]
 #[ignore = "requires a real graphics adapter"]
 fn real_adapter_selection_completes_on_a_small_octree() -> Result<(), String> {
-    let (status, points) = settle(RenderLimits::default())?;
+    let (status, points) = settle_fixture(RenderLimits::default())?;
     assert_eq!(status, SelectionStatus::Complete);
     assert_eq!(points, 3000);
     Ok(())
@@ -48,10 +73,297 @@ fn real_adapter_selection_completes_on_a_small_octree() -> Result<(), String> {
 #[test]
 #[ignore = "requires a real graphics adapter"]
 fn real_adapter_reports_budget_limited_instead_of_hanging() -> Result<(), String> {
-    let (status, _) = settle(RenderLimits {
+    let (status, _) = settle_fixture(RenderLimits {
         gpu_bytes: 1000 * 36 + 64 * 1024,
         ..Default::default()
     })?;
     assert_eq!(status, SelectionStatus::BudgetLimited);
+    Ok(())
+}
+
+const COLOUR: [f32; 3] = [0.5, 0.25, 0.75];
+const BACKGROUND: [f32; 3] = [0.2, 0.4, 0.6];
+
+fn decode(value: f64) -> f64 {
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn encode(value: f64) -> f64 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.0031308 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn byte(value: f64) -> i32 {
+    (value * 255.0).round() as i32
+}
+
+fn pixel(image: &RenderedImage, x: u32, y: u32) -> [u8; 4] {
+    let start = ((y * image.size[0] + x) * 4) as usize;
+    image.rgba[start..start + 4].try_into().unwrap()
+}
+
+fn assert_near(actual: [u8; 4], expected: [f64; 3], tolerance: i32) {
+    for channel in 0..3 {
+        let difference = (i32::from(actual[channel]) - byte(expected[channel])).abs();
+        assert!(
+            difference <= tolerance,
+            "{actual:?} vs {expected:?} (channel {channel})"
+        );
+    }
+}
+
+/// A dense grid at z = 0 covering a top-down view.
+fn grid() -> Vec<[f64; 3]> {
+    (-100..=100)
+        .flat_map(|x| (-100..=100).map(move |y| [f64::from(x) * 0.02, f64::from(y) * 0.02, 0.0]))
+        .collect()
+}
+
+struct Job {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    engine: ViewerEngine,
+    _fixture: TestOctree,
+}
+
+impl Job {
+    fn new(points: &[[f64; 3]], size: [u32; 2]) -> Result<Self, String> {
+        let (_, device, queue) = real_device()?;
+        let fixture = point_octree(points);
+        let mut engine = ViewerEngine::new(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+            RenderLimits::default(),
+        );
+        let cloud = CloudView {
+            color: ColorMode::Uniform(COLOUR),
+            ..view(1)
+        };
+        engine.attach(cloud.key, Arc::clone(&fixture.octree));
+        let camera = Camera {
+            target: DVec3::ZERO,
+            yaw: -FRAC_PI_2,
+            pitch: FRAC_PI_2,
+            distance: 4.0,
+            vertical_fov: FRAC_PI_4,
+            ortho_height: 4.0,
+            projection: Projection::Perspective,
+        };
+        engine.set_view(camera, size, vec![cloud]);
+        assert_eq!(
+            settle(&device, &queue, &mut engine)?,
+            SelectionStatus::Complete
+        );
+        Ok(Self {
+            device,
+            queue,
+            engine,
+            _fixture: fixture,
+        })
+    }
+
+    fn sample(&mut self, look: &Look, index: u32, accumulated: u32) -> Result<(), String> {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        self.engine.render_sample(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            look,
+            index,
+            accumulated,
+        )?;
+        self.queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
+    fn still(
+        &mut self,
+        look: &Look,
+        samples: u32,
+        transparent: bool,
+    ) -> Result<RenderedImage, String> {
+        for index in 0..samples {
+            self.sample(look, index, index)?;
+        }
+        self.engine
+            .finish_image(&self.device, &self.queue, transparent)
+    }
+
+    fn one(&mut self, look: &Look, index: u32) -> Result<RenderedImage, String> {
+        self.sample(look, index, 0)?;
+        self.engine.finish_image(&self.device, &self.queue, false)
+    }
+
+    /// The live viewport colour target as tight RGBA8 rows (64 px wide).
+    fn live(&mut self) -> Result<Vec<u8>, String> {
+        frame(&self.device, &self.queue, &mut self.engine)?;
+        let texture = self.engine.color_texture().ok_or("no colour target")?;
+        let size = texture.size();
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(size.width * size.height * 4),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.width * 4),
+                    rows_per_image: Some(size.height),
+                },
+            },
+            size,
+        );
+        self.queue.submit([encoder.finish()]);
+        readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        let pixels = readback.slice(..).get_mapped_range().to_vec();
+        Ok(pixels)
+    }
+}
+
+fn flat(look: Look) -> Look {
+    Look {
+        edl_strength: 0.0,
+        point_size: 4.0,
+        background: BACKGROUND,
+        ..look
+    }
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_flat_solid_keeps_point_colour() -> Result<(), String> {
+    let mut job = Job::new(&grid(), [64, 64])?;
+    let image = job.still(&flat(Look::default()), 1, false)?;
+    assert_near(pixel(&image, 32, 32), COLOUR.map(f64::from), 1);
+
+    let image = job.still(
+        &flat(Look {
+            exposure: 1.0,
+            ..Look::default()
+        }),
+        1,
+        false,
+    )?;
+    let centre = pixel(&image, 32, 32);
+    for channel in 0..3 {
+        let actual = decode(f64::from(centre[channel]) / 255.0);
+        let expected = (2.0 * decode(f64::from(COLOUR[channel]))).min(1.0);
+        assert!(
+            (actual - expected).abs() <= 2.0 / 255.0,
+            "channel {channel}: {actual} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_background_is_not_tone_mapped() -> Result<(), String> {
+    let mut job = Job::new(&[[0.0; 3]], [64, 64])?;
+    let look = Look {
+        tone_map: ToneMap::Filmic,
+        exposure: 2.0,
+        background: BACKGROUND,
+        ..Look::default()
+    };
+    let image = job.still(&look, 1, false)?;
+    assert_near(
+        pixel(&image, 0, 0),
+        BACKGROUND.map(|c| encode(f64::from(c))),
+        1,
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_accumulation_equals_mean_of_single_samples() -> Result<(), String> {
+    let points = (-3..=3)
+        .flat_map(|x| {
+            (-3..=3).map(move |y| [f64::from(x) * 0.3, f64::from(y) * 0.3, f64::from(x) * 0.1])
+        })
+        .collect::<Vec<_>>();
+    let mut job = Job::new(&points, [64, 64])?;
+    let look = Look {
+        point_size: 3.0,
+        background: BACKGROUND,
+        ..Look::default()
+    };
+    let accumulated = job.still(&look, 4, false)?;
+    let singles = (0..4)
+        .map(|index| job.one(&look, index))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (i, actual) in accumulated.rgba.iter().enumerate() {
+        let mean = singles
+            .iter()
+            .map(|image| decode(f64::from(image.rgba[i]) / 255.0))
+            .sum::<f64>()
+            / 4.0;
+        let expected = if i % 4 == 3 { 255 } else { byte(encode(mean)) };
+        assert!(
+            (i32::from(*actual) - expected).abs() <= 2,
+            "byte {i}: {actual} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_transparent_alpha_is_coverage() -> Result<(), String> {
+    let mut job = Job::new(&[[0.0; 3]], [64, 64])?;
+    let look = flat(Look::default());
+    let image = job.still(&look, 1, true)?;
+    assert_eq!(pixel(&image, 0, 0)[3], 0);
+    assert_eq!(pixel(&image, 32, 32)[3], 255);
+    let image = job.still(&look, 1, false)?;
+    assert_eq!(pixel(&image, 0, 0)[3], 255);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_readback_unpads_odd_widths() -> Result<(), String> {
+    let mut job = Job::new(&[[0.0; 3]], [1001, 7])?;
+    let image = job.still(&flat(Look::default()), 1, false)?;
+    assert_eq!(image.size, [1001, 7]);
+    assert_eq!(image.rgba.len(), 1001 * 7 * 4);
+    assert_near(
+        pixel(&image, 1000, 0),
+        BACKGROUND.map(|c| encode(f64::from(c))),
+        1,
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_live_frame_unchanged_after_release() -> Result<(), String> {
+    let mut job = Job::new(&grid(), [64, 64])?;
+    let before = job.live()?;
+    job.still(&Look::default(), 2, false)?;
+    job.engine.release_quality();
+    assert_eq!(job.live()?, before);
     Ok(())
 }
