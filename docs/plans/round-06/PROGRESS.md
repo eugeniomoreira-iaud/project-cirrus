@@ -148,6 +148,6 @@ File: [05-cloud-tree.md](05-cloud-tree.md)
 | 2 | Clouds panel focus and the Delete key | done | |
 | 3 | Tree model and effective visibility | done | |
 | 4 | Scene file | done | |
-| 5 | Folders in the Clouds panel | todo | |
+| 5 | Folders in the Clouds panel | done | |
 | 6 | Drag and drop | todo | |
 | 7 | Snapshot and docs | todo | |

@@ -2,7 +2,7 @@
 //! view bar.
 
 use cirrus_core::Aabb;
-use cirrus_render::{ColorMode, Projection, RenderStats, ViewerEngine};
+use cirrus_render::{CloudKey, ColorMode, Projection, RenderStats, ViewerEngine};
 use eframe::egui::{self, Key, Modifiers, Popup};
 use egui_phosphor::regular as icons;
 use glam::DVec3;
@@ -12,6 +12,7 @@ use super::menu_model::native_shortcut;
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
 };
+use crate::cloud_tree::{Folder, FolderId, TreeNode};
 use crate::commands::{
     filter_commands, group_of, next_in_group, Command, MenuItem, RailGroup, DIAGNOSTICS, KEYED,
     MENUS, RAIL_GROUPS,
@@ -21,14 +22,17 @@ use crate::health::Health;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, ppm_text, rebuild_source, rebuilds_from_las,
-    rotation_degrees, rotation_from_degrees, ColorAvailability,
+    rotation_degrees, rotation_from_degrees, CloudState, ColorAvailability,
 };
+use crate::scene_file::CloudDto;
 use crate::theme;
 
 /// The centred scene title never grows past this many points.
 const MAX_TITLE_WIDTH: f32 = 360.0;
 /// A rail flyout's outer width.
 const FLYOUT_WIDTH: f32 = 220.0;
+/// Each folder level indents the Clouds panel's rows by this much.
+const TREE_INDENT: f32 = 14.0;
 
 enum RowAction {
     Select,
@@ -37,6 +41,27 @@ enum RowAction {
     Close,
     Rebuild,
     Reference,
+}
+
+enum FolderAction {
+    Select(bool),
+    Eye,
+    Open,
+    Name(String),
+    Remove,
+    RemoveClouds,
+}
+
+/// What the Clouds panel's rows asked for this frame.
+#[derive(Default)]
+struct TreeOut {
+    visibility: Vec<(CloudKey, bool)>,
+    action: Option<(CloudKey, RowAction)>,
+    folder: Option<(FolderId, FolderAction)>,
+    /// A missing cloud's ID, and whether to relink (else remove) it.
+    missing: Option<(u64, bool)>,
+    focus: bool,
+    renaming: Option<(FolderId, String)>,
 }
 
 impl CirrusApp {
@@ -676,238 +701,15 @@ impl CirrusApp {
         if let Some(job) = cancel {
             self.cancel_job(job);
         }
-        let mut visibility = Vec::new();
-        let mut action = None;
-        let mut focus = false;
+        let mut out = TreeOut {
+            renaming: self.renaming_folder.take(),
+            ..Default::default()
+        };
         self.clouds_rect = ui.max_rect();
-        let reference = self.scene.reference_id();
-        for cloud in &self.scene.clouds {
-            let key = cloud.key;
-            let selected = self.scene.is_selected(key);
-            let visible = cloud.view.visible;
-            let fill = if selected {
-                theme::SELECTED
-            } else {
-                theme::NO_FILL
-            };
-            egui::Frame::new()
-                .fill(fill)
-                .corner_radius(theme::ROW_RADIUS)
-                .inner_margin(theme::ROW_MARGIN)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let (icon, hint) = if visible {
-                            (icons::EYE, "Hide")
-                        } else {
-                            (icons::EYE_SLASH, "Show")
-                        };
-                        if icon_button(ui, true, icon, hint).clicked() {
-                            visibility.push((key, !visible));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.rect_contains_pointer(ui.max_rect()) {
-                                let trash = icon_button(ui, true, icons::TRASH, "Remove from scene");
-                                trash.widget_info(|| {
-                                    egui::WidgetInfo::labeled(
-                                        egui::WidgetType::Button,
-                                        true,
-                                        "Remove from scene",
-                                    )
-                                });
-                                if trash.clicked() {
-                                    action = Some((key, RowAction::Close));
-                                }
-                            }
-                            let dim = if visible { theme::INK_3 } else { theme::MUTED };
-                            ui.label(
-                                theme::mono(format_points(cloud.metadata.points), theme::COUNT_TEXT)
-                                    .color(dim),
-                            );
-                            if let Some(error) = self.cloud_errors.get(&key) {
-                                ui.colored_label(ui.visuals().error_fg_color, icons::WARNING)
-                                    .on_hover_text(error);
-                            } else if self.awaiting_first_draw.contains(&key) {
-                                ui.small("Loading");
-                            }
-                            let changed = self
-                                .scene
-                                .measurements
-                                .iter()
-                                .flat_map(|measurement| [&measurement.first, &measurement.second])
-                                .any(|end| {
-                                    end.persistent_cloud_id == cloud.persistent_cloud_id
-                                        && !end
-                                            .source_identity
-                                            .same_content(&cloud.source_identity)
-                                });
-                            if changed {
-                                ui.colored_label(ui.visuals().warn_fg_color, icons::LINK_BREAK)
-                                    .on_hover_text(
-                                        "Source changed since its measurements were taken; they stay unavailable",
-                                    );
-                            }
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    let mut name = egui::RichText::new(&cloud.name)
-                                        .color(if visible { theme::INK } else { theme::MUTED });
-                                    if selected {
-                                        name = name.family(egui::FontFamily::Name(
-                                            theme::SEMIBOLD.into(),
-                                        ));
-                                    }
-                                    let row = ui
-                                        .add(egui::Label::new(name).truncate().sense(egui::Sense::click()))
-                                        .on_hover_text(format!(
-                                            "{}\n{} points\n{}\nShift or Ctrl click adds or removes · double-click fits · right-click for more",
-                                            cloud.name,
-                                            cloud.metadata.points,
-                                            cloud.output_path.display()
-                                        ));
-                                    if row.double_clicked() && visible {
-                                        action = Some((key, RowAction::Fit));
-                                    } else if row.clicked() {
-                                        focus = true;
-                                        let modifiers = super::click_modifiers(ui.ctx());
-                                        let toggle = modifiers.shift || modifiers.command;
-                                        action = Some((
-                                            key,
-                                            if toggle { RowAction::Toggle } else { RowAction::Select },
-                                        ));
-                                    }
-                                    row.context_menu(|ui| {
-                                        if ui
-                                            .add_enabled(
-                                                visible,
-                                                egui::Button::new(theme::icon_label(
-                                                    icons::CORNERS_OUT,
-                                                    "Fit",
-                                                ))
-                                                .shortcut_text("F"),
-                                            )
-                                            .on_disabled_hover_text("Show the cloud to fit it")
-                                            .clicked()
-                                        {
-                                            action = Some((key, RowAction::Fit));
-                                        }
-                                        if ui
-                                            .button(theme::icon_label(icons::EYE, "Show only this"))
-                                            .clicked()
-                                        {
-                                            visibility.extend(
-                                                self.scene
-                                                    .clouds
-                                                    .iter()
-                                                    .map(|other| (other.key, other.key == key)),
-                                            );
-                                        }
-                                        if ui
-                                            .add_enabled(
-                                                visible,
-                                                egui::Button::new(theme::icon_label(
-                                                    icons::EYE_SLASH,
-                                                    "Hide",
-                                                )),
-                                            )
-                                            .clicked()
-                                        {
-                                            visibility.push((key, false));
-                                        }
-                                        let rebuild = rebuild_source(&cloud.metadata.sources);
-                                        let hint = match &rebuild {
-                                            Ok(_) => "Close every cloud using this cache and convert it again",
-                                            Err(reason) => reason.as_str(),
-                                        };
-                                        if ui
-                                            .add_enabled(
-                                                rebuild.is_ok(),
-                                                egui::Button::new(theme::icon_label(
-                                                    icons::ARROWS_CLOCKWISE,
-                                                    "Rebuild cache",
-                                                )),
-                                            )
-                                            .on_hover_text(hint)
-                                            .on_disabled_hover_text(hint)
-                                            .clicked()
-                                        {
-                                            action = Some((key, RowAction::Rebuild));
-                                        }
-                                        if ui
-                                            .add_enabled(
-                                                reference != Some(cloud.persistent_cloud_id),
-                                                egui::Button::new(theme::icon_label(
-                                                    icons::FLAG,
-                                                    "Use as reference",
-                                                )),
-                                            )
-                                            .clicked()
-                                        {
-                                            action = Some((key, RowAction::Reference));
-                                        }
-                                        ui.separator();
-                                        if ui
-                                            .button(
-                                                theme::icon_label(icons::X, "Remove from scene")
-                                                    .color(theme::ERROR),
-                                            )
-                                            .clicked()
-                                        {
-                                            action = Some((key, RowAction::Close));
-                                        }
-                                    });
-                                },
-                            );
-                        });
-                    });
-                });
-        }
-        self.clouds_focus |= focus;
-        let mut missing_action = None;
-        for saved in &self.unresolved_clouds {
-            // Still opening: its job row above shows progress.
-            if self.scene_opens.values().any(|id| *id == saved.id) {
-                continue;
-            }
-            // Waiting for its turn to open: not missing yet.
-            if self.scene_queue.contains(&saved.id) {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new());
-                    ui.label(&saved.name).on_hover_text(&saved.output_path);
-                    ui.small("Queued");
-                });
-                continue;
-            }
-            theme::banner_frame(theme::WARNING_FILL, theme::WARNING).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    let warning = |text: &str| egui::RichText::new(text).color(theme::WARNING);
-                    ui.label(warning(icons::WARNING));
-                    ui.label(warning(&format!("{} was moved or renamed", saved.name)))
-                        .on_hover_text(&saved.output_path);
-                });
-                ui.label(
-                    egui::RichText::new(
-                        "Relink its .octree folder to keep its edits and measurements.",
-                    )
-                    .small()
-                    .color(theme::INK_2),
-                );
-                ui.horizontal(|ui| {
-                    if ui.button("Relink…").clicked() {
-                        missing_action = Some((saved.id, true));
-                    }
-                    if ui
-                        .button(egui::RichText::new("Remove from scene").color(theme::ERROR))
-                        .on_hover_text("Also removes its measurements")
-                        .clicked()
-                    {
-                        missing_action = Some((saved.id, false));
-                    }
-                });
-            });
-        }
-        match missing_action {
+        self.tree_rows(ui, &self.scene.tree.roots, 0, &mut out);
+        self.renaming_folder = out.renaming;
+        self.clouds_focus |= out.focus;
+        match out.missing {
             Some((id, true)) => {
                 let ctx = ui.ctx().clone();
                 self.start_picker(&ctx, DialogKind::Relink { id });
@@ -918,14 +720,18 @@ impl CirrusApp {
             }),
             None => {}
         }
-        for (key, visible) in visibility {
+        for (key, visible) in out.visibility {
             if let Err(error) = self.scene.set_visible(key, visible) {
                 self.transient_error = Some(error);
             }
         }
-        let Some((key, action)) = action else {
+        if let Some((id, action)) = out.folder {
+            self.folder_action(id, action);
+        }
+        let Some((key, action)) = out.action else {
             return;
         };
+        self.last_folder = None;
         match action {
             RowAction::Close => {
                 return self.ask_remove(RemoveTarget {
@@ -949,6 +755,444 @@ impl CirrusApp {
             }
             RowAction::Select | RowAction::Toggle | RowAction::Close => {}
         }
+    }
+
+    /// Draws `nodes` and, inside open folders, their children.
+    fn tree_rows(&self, ui: &mut egui::Ui, nodes: &[TreeNode], depth: usize, out: &mut TreeOut) {
+        let indent = depth as f32 * TREE_INDENT;
+        for node in nodes {
+            match node {
+                TreeNode::Cloud(id) => {
+                    if let Some(cloud) = self
+                        .scene
+                        .clouds
+                        .iter()
+                        .find(|c| c.persistent_cloud_id == *id)
+                    {
+                        self.cloud_row(ui, cloud, indent, out);
+                    } else if let Some(saved) = self.unresolved_clouds.iter().find(|s| s.id == *id)
+                    {
+                        self.unresolved_row(ui, saved, indent, out);
+                    }
+                }
+                TreeNode::Folder(folder) => {
+                    self.folder_row(ui, folder, indent, out);
+                    if folder.open {
+                        self.tree_rows(ui, &folder.children, depth + 1, out);
+                    }
+                }
+            }
+        }
+    }
+
+    fn cloud_row(&self, ui: &mut egui::Ui, cloud: &CloudState, indent: f32, out: &mut TreeOut) {
+        let key = cloud.key;
+        let selected = self.scene.is_selected(key);
+        let visible = cloud.view.visible;
+        let shown = self.scene.shown(cloud);
+        let fill = if selected {
+            theme::SELECTED
+        } else {
+            theme::NO_FILL
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .corner_radius(theme::ROW_RADIUS)
+            .inner_margin(theme::ROW_MARGIN)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+                    let (icon, hint) = if visible {
+                        (icons::EYE, "Hide")
+                    } else {
+                        (icons::EYE_SLASH, "Show")
+                    };
+                    if icon_button(ui, true, icon, hint).clicked() {
+                        out.visibility.push((key, !visible));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.rect_contains_pointer(ui.max_rect()) {
+                            let trash = icon_button(ui, true, icons::TRASH, "Remove from scene");
+                            trash.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    "Remove from scene",
+                                )
+                            });
+                            if trash.clicked() {
+                                out.action = Some((key, RowAction::Close));
+                            }
+                        }
+                        let dim = if shown { theme::INK_3 } else { theme::MUTED };
+                        ui.label(
+                            theme::mono(format_points(cloud.metadata.points), theme::COUNT_TEXT)
+                                .color(dim),
+                        );
+                        if let Some(error) = self.cloud_errors.get(&key) {
+                            ui.colored_label(ui.visuals().error_fg_color, icons::WARNING)
+                                .on_hover_text(error);
+                        } else if self.awaiting_first_draw.contains(&key) {
+                            ui.small("Loading");
+                        }
+                        let changed = self
+                            .scene
+                            .measurements
+                            .iter()
+                            .flat_map(|measurement| [&measurement.first, &measurement.second])
+                            .any(|end| {
+                                end.persistent_cloud_id == cloud.persistent_cloud_id
+                                    && !end
+                                        .source_identity
+                                        .same_content(&cloud.source_identity)
+                            });
+                        if changed {
+                            ui.colored_label(ui.visuals().warn_fg_color, icons::LINK_BREAK)
+                                .on_hover_text(
+                                    "Source changed since its measurements were taken; they stay unavailable",
+                                );
+                        }
+                        ui.with_layout(
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let mut name = egui::RichText::new(&cloud.name)
+                                    .color(if shown { theme::INK } else { theme::MUTED });
+                                if selected {
+                                    name = name.family(egui::FontFamily::Name(
+                                        theme::SEMIBOLD.into(),
+                                    ));
+                                }
+                                let row = ui
+                                    .add(egui::Label::new(name).truncate().sense(egui::Sense::click()))
+                                    .on_hover_text(format!(
+                                        "{}\n{} points\n{}\nShift or Ctrl click adds or removes · double-click fits · right-click for more",
+                                        cloud.name,
+                                        cloud.metadata.points,
+                                        cloud.output_path.display()
+                                    ));
+                                if row.double_clicked() && shown {
+                                    out.action = Some((key, RowAction::Fit));
+                                } else if row.clicked() {
+                                    out.focus = true;
+                                    let modifiers = super::click_modifiers(ui.ctx());
+                                    let toggle = modifiers.shift || modifiers.command;
+                                    out.action = Some((
+                                        key,
+                                        if toggle { RowAction::Toggle } else { RowAction::Select },
+                                    ));
+                                }
+                                row.context_menu(|ui| {
+                                    if ui
+                                        .add_enabled(
+                                            shown,
+                                            egui::Button::new(theme::icon_label(
+                                                icons::CORNERS_OUT,
+                                                "Fit",
+                                            ))
+                                            .shortcut_text("F"),
+                                        )
+                                        .on_disabled_hover_text("Show the cloud to fit it")
+                                        .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::Fit));
+                                    }
+                                    if ui
+                                        .button(theme::icon_label(icons::EYE, "Show only this"))
+                                        .clicked()
+                                    {
+                                        out.visibility.extend(
+                                            self.scene
+                                                .clouds
+                                                .iter()
+                                                .map(|other| (other.key, other.key == key)),
+                                        );
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            visible,
+                                            egui::Button::new(theme::icon_label(
+                                                icons::EYE_SLASH,
+                                                "Hide",
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        out.visibility.push((key, false));
+                                    }
+                                    let rebuild = rebuild_source(&cloud.metadata.sources);
+                                    let hint = match &rebuild {
+                                        Ok(_) => "Close every cloud using this cache and convert it again",
+                                        Err(reason) => reason.as_str(),
+                                    };
+                                    if ui
+                                        .add_enabled(
+                                            rebuild.is_ok(),
+                                            egui::Button::new(theme::icon_label(
+                                                icons::ARROWS_CLOCKWISE,
+                                                "Rebuild cache",
+                                            )),
+                                        )
+                                        .on_hover_text(hint)
+                                        .on_disabled_hover_text(hint)
+                                        .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::Rebuild));
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            self.scene.reference_id() != Some(cloud.persistent_cloud_id),
+                                            egui::Button::new(theme::icon_label(
+                                                icons::FLAG,
+                                                "Use as reference",
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::Reference));
+                                    }
+                                    ui.separator();
+                                    if ui
+                                        .button(
+                                            theme::icon_label(icons::X, "Remove from scene")
+                                                .color(theme::ERROR),
+                                        )
+                                        .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::Close));
+                                    }
+                                });
+                            },
+                        );
+                    });
+                });
+            });
+    }
+
+    /// A saved cloud not open yet: queued, or missing with relink and remove.
+    fn unresolved_row(&self, ui: &mut egui::Ui, saved: &CloudDto, indent: f32, out: &mut TreeOut) {
+        // Still opening: its job row above shows progress.
+        if self.scene_opens.values().any(|id| *id == saved.id) {
+            return;
+        }
+        // Waiting for its turn to open: not missing yet.
+        if self.scene_queue.contains(&saved.id) {
+            ui.horizontal(|ui| {
+                ui.add_space(indent);
+                ui.add(egui::Spinner::new());
+                ui.label(&saved.name).on_hover_text(&saved.output_path);
+                ui.small("Queued");
+            });
+            return;
+        }
+        theme::banner_frame(theme::WARNING_FILL, theme::WARNING)
+            .outer_margin(egui::Margin {
+                left: indent as i8,
+                ..egui::Margin::ZERO
+            })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    let warning = |text: &str| egui::RichText::new(text).color(theme::WARNING);
+                    ui.label(warning(icons::WARNING));
+                    ui.label(warning(&format!("{} was moved or renamed", saved.name)))
+                        .on_hover_text(&saved.output_path);
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "Relink its .octree folder to keep its edits and measurements.",
+                    )
+                    .small()
+                    .color(theme::INK_2),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Relink…").clicked() {
+                        out.missing = Some((saved.id, true));
+                    }
+                    if ui
+                        .button(egui::RichText::new("Remove from scene").color(theme::ERROR))
+                        .on_hover_text("Also removes its measurements")
+                        .clicked()
+                    {
+                        out.missing = Some((saved.id, false));
+                    }
+                });
+            });
+    }
+
+    fn folder_row(&self, ui: &mut egui::Ui, folder: &Folder, indent: f32, out: &mut TreeOut) {
+        let id = folder.id;
+        let keys = self.folder_keys(id);
+        let selected = if keys.is_empty() {
+            self.last_folder == Some(id)
+        } else {
+            keys.iter().all(|key| self.scene.is_selected(*key))
+        };
+        let fill = if selected {
+            theme::SELECTED
+        } else {
+            theme::NO_FILL
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .corner_radius(theme::ROW_RADIUS)
+            .inner_margin(theme::ROW_MARGIN)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+                    let (arrow, hint) = if folder.open {
+                        (icons::CARET_DOWN, "Collapse")
+                    } else {
+                        (icons::CARET_RIGHT, "Expand")
+                    };
+                    if icon_button(ui, true, arrow, hint).clicked() {
+                        out.folder = Some((id, FolderAction::Open));
+                    }
+                    let (eye, hint) = if folder.visible {
+                        (icons::EYE, "Hide folder")
+                    } else {
+                        (icons::EYE_SLASH, "Show folder")
+                    };
+                    let eye = icon_button(ui, true, eye, hint);
+                    eye.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint)
+                    });
+                    if eye.clicked() {
+                        out.folder = Some((id, FolderAction::Eye));
+                    }
+                    if let Some((_, name)) = out.renaming.as_mut().filter(|(at, _)| *at == id) {
+                        let field = ui.add(
+                            egui::TextEdit::singleline(name).desired_width(ui.available_width()),
+                        );
+                        if field.lost_focus() {
+                            let name = name.trim().to_owned();
+                            out.renaming = None;
+                            if !name.is_empty() && !ui.input(|input| input.key_pressed(Key::Escape)) {
+                                out.folder = Some((id, FolderAction::Name(name)));
+                            }
+                        } else {
+                            field.request_focus();
+                        }
+                        return;
+                    }
+                    let mut name = egui::RichText::new(&folder.name).color(if folder.visible {
+                        theme::INK
+                    } else {
+                        theme::MUTED
+                    });
+                    if selected {
+                        name = name.family(egui::FontFamily::Name(theme::SEMIBOLD.into()));
+                    }
+                    let row = ui
+                        .add(egui::Label::new(name).truncate().sense(egui::Sense::click()))
+                        .on_hover_text(format!(
+                            "{}\nClick selects its clouds · Shift or Ctrl click adds or removes · double-click renames · right-click for more",
+                            folder.name
+                        ));
+                    if row.double_clicked() {
+                        out.renaming = Some((id, folder.name.clone()));
+                    } else if row.clicked() {
+                        out.focus = true;
+                        let modifiers = super::click_modifiers(ui.ctx());
+                        out.folder = Some((id, FolderAction::Select(modifiers.shift || modifiers.command)));
+                    }
+                    row.context_menu(|ui| {
+                        if ui
+                            .button(theme::icon_label(icons::PENCIL_SIMPLE, "Rename"))
+                            .clicked()
+                        {
+                            out.renaming = Some((id, folder.name.clone()));
+                        }
+                        if ui
+                            .button(theme::icon_label(icons::FOLDER_MINUS, "Remove folder"))
+                            .on_hover_text("Its contents move up one level")
+                            .clicked()
+                        {
+                            out.folder = Some((id, FolderAction::Remove));
+                        }
+                        ui.separator();
+                        if ui
+                            .button(
+                                theme::icon_label(icons::X, "Remove clouds in folder…")
+                                    .color(theme::ERROR),
+                            )
+                            .clicked()
+                        {
+                            out.folder = Some((id, FolderAction::RemoveClouds));
+                        }
+                    });
+                });
+            });
+    }
+
+    /// The open clouds inside the folder, subfolders included, in tree order.
+    fn folder_keys(&self, id: FolderId) -> Vec<CloudKey> {
+        self.scene
+            .tree
+            .clouds_in(id)
+            .into_iter()
+            .filter_map(|cloud| {
+                self.scene
+                    .clouds
+                    .iter()
+                    .find(|c| c.persistent_cloud_id == cloud)
+                    .map(|c| c.key)
+            })
+            .collect()
+    }
+
+    /// Folder operations mark the scene dirty; they are not undoable.
+    fn folder_action(&mut self, id: FolderId, action: FolderAction) {
+        match action {
+            FolderAction::Select(toggle) => {
+                let keys = self.folder_keys(id);
+                self.scene.select_clouds(&keys, toggle);
+                self.last_folder = Some(id);
+                return;
+            }
+            FolderAction::RemoveClouds => {
+                let unresolved = self
+                    .scene
+                    .tree
+                    .clouds_in(id)
+                    .into_iter()
+                    .filter(|cloud| self.unresolved_clouds.iter().any(|s| s.id == *cloud))
+                    .collect();
+                return self.ask_remove(RemoveTarget {
+                    clouds: self.folder_keys(id),
+                    unresolved,
+                });
+            }
+            FolderAction::Remove => self.scene.tree.remove_folder(id),
+            FolderAction::Eye | FolderAction::Open | FolderAction::Name(_) => {
+                let Some(folder) = self.scene.tree.folder_mut(id) else {
+                    return;
+                };
+                match action {
+                    FolderAction::Eye => folder.visible = !folder.visible,
+                    FolderAction::Open => folder.open = !folder.open,
+                    FolderAction::Name(name) => folder.name = name,
+                    _ => {}
+                }
+            }
+        }
+        self.scene.mark_dirty();
+    }
+
+    /// The header's New folder: wraps the selected clouds, then edits its name.
+    pub(super) fn new_folder(&mut self) {
+        let selected: Vec<u64> = self
+            .scene
+            .selected_states()
+            .iter()
+            .map(|cloud| cloud.persistent_cloud_id)
+            .collect();
+        let mut containing = self.scene.tree.order();
+        containing.retain(|id| selected.contains(id));
+        let id = self.scene.tree.new_folder("New folder", &containing);
+        self.scene.mark_dirty();
+        self.renaming_folder = Some((id, "New folder".to_owned()));
     }
 
     /// The selection's count and actions, shown in the floating bar.
@@ -2318,6 +2562,187 @@ mod tests {
         harness.key_press(Key::Delete);
         harness.run();
         assert_eq!(harness.state().remove_prompt, None);
+    }
+
+    fn folder(app: &crate::app::CirrusApp, id: FolderId) -> &crate::cloud_tree::Folder {
+        app.scene.tree.folder(id).expect("folder")
+    }
+
+    #[test]
+    fn new_folder_wraps_the_selected_clouds() {
+        let mut harness = rail_harness(true);
+        let key = harness.state().scene.clouds[1].key;
+        harness.state_mut().scene.selected_clouds = vec![key];
+        harness.get_by_label("New folder").click();
+        harness.run();
+        let app = harness.state();
+        let Some(TreeNode::Folder(created)) = app.scene.tree.roots.get(1) else {
+            panic!("a folder where cloud 2 was: {:?}", app.scene.tree.roots);
+        };
+        assert_eq!(created.name, "New folder");
+        assert_eq!(created.children, [TreeNode::Cloud(2)]);
+        assert_eq!(
+            app.renaming_folder,
+            Some((created.id, "New folder".to_owned()))
+        );
+        assert!(app.scene.is_dirty());
+        assert!(harness
+            .query_all_by_value("New folder")
+            .any(|node| node.is_focused()));
+    }
+
+    #[test]
+    fn clicking_a_folder_selects_its_clouds() {
+        let mut harness = rail_harness(true);
+        let keys: Vec<_> = harness.state().scene.clouds.iter().map(|c| c.key).collect();
+        harness.state_mut().scene.tree.new_folder("Pair", &[1, 2]);
+        harness.run();
+        harness.get_by_label("Pair").click();
+        harness.run();
+        assert_eq!(harness.state().scene.selected_clouds, keys);
+        assert!(harness.state().clouds_focus);
+        harness.get_all_by_label("cloud 1").next().unwrap().click();
+        harness.run();
+        assert_eq!(harness.state().scene.selected_clouds, [keys[0]]);
+        harness
+            .get_by_label("Pair")
+            .click_modifiers(Modifiers::SHIFT);
+        harness.run();
+        assert_eq!(harness.state().scene.selected_clouds, keys);
+        harness
+            .get_all_by_label("cloud 2")
+            .next()
+            .unwrap()
+            .click_modifiers(Modifiers::SHIFT);
+        harness.run();
+        assert_eq!(harness.state().scene.selected_clouds, [keys[0]]);
+        harness
+            .get_by_label("Pair")
+            .click_modifiers(Modifiers::SHIFT);
+        harness.run();
+        assert_eq!(harness.state().scene.selected_clouds, keys);
+        harness.get_all_by_label("cloud 1").next().unwrap().click();
+        harness.run();
+        harness
+            .get_by_label("Pair")
+            .click_modifiers(Modifiers::COMMAND);
+        harness.run();
+        harness
+            .get_by_label("Pair")
+            .click_modifiers(Modifiers::COMMAND);
+        harness.run();
+        assert!(harness.state().scene.selected_clouds.is_empty());
+    }
+
+    #[test]
+    fn folder_eye_hides_its_clouds_but_not_their_eyes() {
+        let mut harness = rail_harness(true);
+        harness.state_mut().scene.tree.new_folder("Pair", &[1]);
+        harness.run();
+        harness.get_by_label("Hide folder").click();
+        harness.run();
+        let scene = &harness.state().scene;
+        assert!(scene.clouds[0].view.visible);
+        assert!(!scene.shown(&scene.clouds[0]));
+        assert!(scene.shown(&scene.clouds[1]));
+        assert!(scene.is_dirty());
+        harness.get_by_label("Show folder").click();
+        harness.run();
+        let scene = &harness.state().scene;
+        assert!(scene.shown(&scene.clouds[0]));
+    }
+
+    #[test]
+    fn rename_commits_on_enter_and_escape_cancels() {
+        let mut harness = rail_harness(true);
+        let id = harness.state_mut().scene.tree.new_folder("Pair", &[1, 2]);
+        harness.run();
+        // The harness runs one frame per queued event; a double-click needs both in one frame.
+        let name = harness.get_by_label("Pair");
+        name.hover();
+        let pos = name.rect().center();
+        harness.run();
+        for pressed in [true, false, true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.run();
+        assert_eq!(
+            harness.state().renaming_folder,
+            Some((id, "Pair".to_owned()))
+        );
+        harness.event(egui::Event::Text(" 2".into()));
+        harness.key_press(Key::Enter);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(folder(app, id).name, "Pair 2");
+        assert_eq!(app.renaming_folder, None);
+        assert!(app.scene.is_dirty());
+        harness.get_by_label("Pair 2").click_secondary();
+        harness.run();
+        harness.get_by_label_contains("Rename").click();
+        harness.run();
+        harness.event(egui::Event::Text("x".into()));
+        harness.key_press(Key::Escape);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(folder(app, id).name, "Pair 2");
+        assert_eq!(app.renaming_folder, None);
+    }
+
+    #[test]
+    fn remove_clouds_in_folder_asks_for_all_of_them() {
+        use crate::cloud_tree::{DropAt, NodeRef};
+        use crate::scene::SourceIdentity;
+        use crate::scene_file::{CloudDto, ColorDto, TransformDto};
+        let mut harness = rail_harness(true);
+        let keys: Vec<_> = harness.state().scene.clouds.iter().map(|c| c.key).collect();
+        let app = harness.state_mut();
+        app.unresolved_clouds.push(CloudDto {
+            id: 3,
+            name: "north".into(),
+            original_input: "C:/data/north.las".into(),
+            output_path: "C:/data/north.octree".into(),
+            source_identity: SourceIdentity { files: Vec::new() },
+            visible: true,
+            point_size: 2.0,
+            color: ColorDto::Rgb,
+            transform: TransformDto {
+                translation: [0.0; 3],
+                pivot: [0.0; 3],
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+            },
+            clip: None,
+        });
+        let tree = &mut app.scene.tree;
+        tree.insert(3);
+        let inner = tree.new_folder("Inner", &[2]);
+        let outer = tree.new_folder("Outer", &[1, 3]);
+        tree.move_node(NodeRef::Folder(inner), DropAt::Into(outer))
+            .unwrap();
+        harness.run();
+        // The missing cloud keeps its slot inside the folder.
+        harness.get_by_label("north was moved or renamed");
+        harness.get_by_label("Outer").click_secondary();
+        harness.run();
+        harness
+            .get_by_label_contains("Remove clouds in folder…")
+            .click();
+        harness.run();
+        let app = harness.state();
+        assert_eq!(
+            app.remove_prompt,
+            Some(RemoveTarget {
+                clouds: keys,
+                unresolved: vec![3],
+            })
+        );
+        assert!(app.scene.tree.folder(outer).is_some());
     }
 
     #[test]

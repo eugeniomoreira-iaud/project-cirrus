@@ -236,6 +236,13 @@ impl CirrusApp {
                         if icon_button(ui, state.is_ok(), icons::PLUS, hint).clicked() {
                             self.run_command(&ui.ctx().clone(), Command::OpenCloud);
                         }
+                        let folder = icon_button(ui, true, icons::FOLDER_PLUS, "New folder");
+                        folder.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New folder")
+                        });
+                        if folder.clicked() {
+                            self.new_folder();
+                        }
                     });
                 });
                 self.scene_panel(ui);

@@ -1010,6 +1010,7 @@ mod tests {
             },
             clip: None,
         });
+        harness.state_mut().scene.tree.insert(7);
         harness.run();
         harness.snapshot_options(
             "missing_source",
