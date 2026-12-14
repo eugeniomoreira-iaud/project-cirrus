@@ -254,6 +254,7 @@ mod tests {
             source_identity: SourceIdentity { files: Vec::new() },
             persistent_cloud_id: 1,
             view: cirrus_render::CloudView {
+                scene_clip: None,
                 key,
                 visible: true,
                 transform: cirrus_render::Transform::identity(glam::DVec3::ZERO),

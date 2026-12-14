@@ -113,6 +113,7 @@ fn lasso_kind(polygon: &[[f64; 2]], local_to_clip: [[f64; 4]; 4]) -> LayerKind {
 
 fn lasso(polygon: &[[f64; 2]], local_to_clip: [[f64; 4]; 4]) -> LayerSpec {
     LayerSpec {
+        scene_clip: None,
         id: 1,
         ops: vec![SelectOp::Add(lasso_kind(polygon, local_to_clip))],
         target: 6,

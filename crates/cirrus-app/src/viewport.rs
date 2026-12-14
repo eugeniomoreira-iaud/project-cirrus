@@ -237,6 +237,7 @@ pub fn show(
     plane_picks: &[DVec3],
     pair_marks: &[PickMark],
     gizmo: Option<&GizmoView>,
+    clip_view: Option<&crate::clip_handles::ClipView>,
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -275,7 +276,8 @@ pub fn show(
             frame.rect = rect;
             let pointer_delta = response.drag_delta();
             // A handle drag owns the left button and the wheel.
-            let captured = gizmo.is_some_and(|gizmo| gizmo.captured);
+            let captured = gizmo.is_some_and(|gizmo| gizmo.captured)
+                || clip_view.is_some_and(|view| view.captured);
             let wheel = if response.hovered() && !captured {
                 ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
             } else {
@@ -421,11 +423,50 @@ pub fn show(
                     egui::Stroke::new(2.0_f32, crate::theme::PENDING),
                 ));
             }
+            if let Some(view) = clip_view {
+                paint_clip_view(&painter, camera, viewport, view);
+            }
             if let Some(gizmo) = gizmo {
                 paint_gizmo(&painter, camera, viewport, gizmo, pixels_per_point);
             }
         });
     frame
+}
+
+/// Draws the scene box outline and the grabbed face or edge.
+fn paint_clip_view(
+    painter: &egui::Painter,
+    camera: &Camera,
+    viewport: [u32; 2],
+    view: &crate::clip_handles::ClipView,
+) {
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    let segment = |[start, end]: [DVec3; 2]| {
+        project_segment(camera, viewport, start, end).map(|[a, b]| [to_screen(a), to_screen(b)])
+    };
+    let stroke = egui::Stroke::new(1.0_f32, crate::theme::SKY);
+    for edge in &view.edges {
+        if let Some(points) = segment(*edge) {
+            painter.line_segment(points, stroke);
+        }
+    }
+    if let Some(face) = view.face {
+        // ponytail: a face crossing the near plane is not filled.
+        let points = face
+            .iter()
+            .map(|point| segment([*point, *point]).map(|[a, _]| a))
+            .collect::<Option<Vec<_>>>();
+        if let Some(points) = points {
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                crate::theme::SKY.gamma_multiply(0.18),
+                egui::Stroke::new(2.0_f32, crate::theme::SKY),
+            ));
+        }
+    }
+    if let Some(points) = view.edge.and_then(segment) {
+        painter.line_segment(points, egui::Stroke::new(3.0_f32, crate::theme::SKY));
+    }
 }
 
 /// Draws the Transform handles in axis colours, the active one wider, with

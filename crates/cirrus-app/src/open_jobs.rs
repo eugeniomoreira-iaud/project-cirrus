@@ -15,17 +15,53 @@ use crate::scene::SourceIdentity;
 const REQUEST_QUEUE_CAPACITY: usize = 32;
 const TERMINAL_QUEUE_CAPACITY: usize = 1;
 const MAX_EVENTS_PER_POLL: usize = 16;
-/// Conversion memory budget suggested for this machine right now: 80 % of
-/// the free RAM, capped at 60 % of the total, at least 1 GiB.
-pub fn default_conversion_memory_budget() -> u64 {
+/// Total and available RAM in bytes. On macOS sysinfo subtracts the pages the
+/// memory compressor occupies from free + inactive, which reads as zero on a
+/// busy Mac, so take the kernel's own free percentage instead.
+fn memory_total_and_available() -> (u64, u64) {
     let system = sysinfo::System::new_with_specifics(
         sysinfo::RefreshKind::nothing().with_memory(sysinfo::MemoryRefreshKind::everything()),
     );
-    let total = system.total_memory() as f64 * 0.6;
-    let free = system.available_memory() as f64 * 0.8;
-    (total.min(free) as u64).max(1 << 30)
+    let total = system.total_memory();
+    #[cfg(target_os = "macos")]
+    {
+        let mut level: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>();
+        // SAFETY: the name is NUL-terminated and `level`/`size` describe a valid c_int buffer.
+        let status = unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_level".as_ptr(),
+                (&raw mut level).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if status == 0 && (0..=100).contains(&level) {
+            return (total, total / 100 * level as u64);
+        }
+    }
+    (total, system.available_memory())
 }
 
+/// Conversion memory budget suggested for this machine right now: 80 % of
+/// the free RAM, capped at 60 % of the total, at least 1 GiB.
+pub fn default_conversion_memory_budget() -> u64 {
+    let (total, available) = memory_total_and_available();
+    ((total as f64 * 0.6).min(available as f64 * 0.8) as u64).max(1 << 30)
+}
+
+/// Most memory a conversion should take right now: all the free RAM, capped
+/// at 80 % of the total so the system never pages, at least 1 GiB.
+pub fn max_conversion_memory_budget() -> u64 {
+    let (total, available) = memory_total_and_available();
+    ((total as f64 * 0.8) as u64).min(available).max(1 << 30)
+}
+
+/// Most threads a conversion can use: every logical core.
+pub fn max_conversion_threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |cores| cores.get())
+}
 /// Conversion threads suggested for this machine: every logical core but
 /// one, so the window stays responsive, at least 1.
 pub fn default_conversion_threads() -> usize {
@@ -2528,5 +2564,14 @@ mod machine_default_tests {
         let threads = super::default_conversion_threads();
         let cores = std::thread::available_parallelism().map_or(1, |c| c.get());
         assert!(threads >= 1 && threads <= cores.max(1));
+        assert_eq!(super::max_conversion_threads(), cores);
+        let (total, available) = super::memory_total_and_available();
+        assert!(
+            available > 0 && available <= total,
+            "{available} of {total}"
+        );
+        let max = super::max_conversion_memory_budget();
+        assert!(max >= super::default_conversion_memory_budget());
+        assert!(max <= (total as f64 * 0.8) as u64 || max == 1 << 30);
     }
 }

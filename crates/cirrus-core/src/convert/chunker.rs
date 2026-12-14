@@ -35,11 +35,15 @@ impl Default for ChunkLimits {
     }
 }
 
-/// Smallest level in `0..=5` whose estimated cell population is at most 10M.
+/// Deepest chunk grid: 32^3 cells.
+pub const MAX_CHUNK_LEVEL: u32 = 5;
+
+/// Smallest level in `0..=MAX_CHUNK_LEVEL` whose estimated cell population is
+/// at most 10M.
 pub fn choose_chunk_level(total_points: u64) -> u32 {
     let mut level = 0u32;
     let mut capacity = MAX_CHUNK_POINTS;
-    while total_points > capacity && level < 5 {
+    while total_points > capacity && level < MAX_CHUNK_LEVEL {
         level += 1;
         capacity = capacity.saturating_mul(8);
     }

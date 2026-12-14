@@ -1,3 +1,4 @@
+use cirrus_core::edits::ClipFrame;
 use cirrus_core::{Aabb, NodeId};
 use glam::{DMat4, DQuat, DVec3};
 
@@ -55,8 +56,45 @@ impl Transform {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClipBox {
+    /// Before `yaw`, in the box's frame: cloud-local for a cloud's box,
+    /// world for the scene's.
     pub bounds: Aabb,
+    /// Radians about the vertical axis through the centre of `bounds`.
+    pub yaw: f64,
     pub keep_inside: bool,
+    /// Whether it clips.
+    pub active: bool,
+    /// Whether its outline is drawn.
+    pub shown: bool,
+}
+
+impl ClipBox {
+    /// An unturned box, active and shown.
+    pub fn new(bounds: Aabb, keep_inside: bool) -> Self {
+        Self {
+            bounds,
+            yaw: 0.0,
+            keep_inside,
+            active: true,
+            shown: true,
+        }
+    }
+
+    /// The box as a test on positions that `to_frame` maps into its frame.
+    pub fn frame(&self, to_frame: DMat4) -> ClipFrame {
+        ClipFrame::new(
+            self.bounds.min,
+            self.bounds.max,
+            self.yaw,
+            affine_rows(to_frame),
+            self.keep_inside,
+        )
+    }
+}
+
+/// The top three rows of an affine matrix.
+pub fn affine_rows(matrix: DMat4) -> [[f64; 4]; 3] {
+    std::array::from_fn(|row| matrix.row(row).to_array())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,6 +148,8 @@ pub struct CloudView {
     pub visible: bool,
     pub transform: Transform,
     pub clip: Option<ClipBox>,
+    /// The scene's box, in world coordinates; clips every cloud.
+    pub scene_clip: Option<ClipBox>,
     pub color: ColorMode,
     pub point_size: f32,
 }

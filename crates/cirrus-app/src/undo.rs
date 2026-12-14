@@ -10,6 +10,13 @@ pub struct StepChange {
     pub dropped: Vec<TransformStep>,
 }
 
+/// Whose clip box a command changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipTarget {
+    Scene,
+    Cloud(CloudKey),
+}
+
 #[derive(Clone, Debug)]
 pub enum EditCommand {
     Transform {
@@ -19,7 +26,7 @@ pub enum EditCommand {
         steps: StepChange,
     },
     Clip {
-        key: CloudKey,
+        target: ClipTarget,
         before: Option<ClipBox>,
         after: Option<ClipBox>,
     },
@@ -46,8 +53,8 @@ impl EditCommand {
     /// cloud of its inner commands.
     pub fn touches(&self, key: CloudKey) -> bool {
         match self {
+            Self::Clip { target, .. } => *target == ClipTarget::Cloud(key),
             Self::Transform { key: own, .. }
-            | Self::Clip { key: own, .. }
             | Self::AddLayer { key: own, .. }
             | Self::Restore { key: own, .. } => *own == key,
             Self::Group(commands) => commands.iter().any(|command| command.touches(key)),
@@ -112,7 +119,7 @@ impl UndoStack {
 mod tests {
     use cirrus_render::{CloudKey, Transform};
 
-    use super::{EditCommand, UndoStack};
+    use super::{ClipTarget, EditCommand, UndoStack};
 
     #[test]
     fn new_edit_clears_redo() {
@@ -132,7 +139,7 @@ mod tests {
         });
         assert!(history.undo().is_some());
         history.push(EditCommand::Clip {
-            key,
+            target: ClipTarget::Cloud(key),
             before: None,
             after: None,
         });
@@ -152,7 +159,7 @@ mod tests {
         };
         for key in [old, new].into_iter().cycle().take(130) {
             history.push(EditCommand::Clip {
-                key,
+                target: ClipTarget::Cloud(key),
                 before: None,
                 after: None,
             });

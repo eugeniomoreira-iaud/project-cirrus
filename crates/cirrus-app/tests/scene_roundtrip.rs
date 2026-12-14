@@ -82,6 +82,8 @@ fn endpoint(cloud: &CloudState, local: DVec3) -> MeasurementEndpoint {
 
 fn new_scene() -> Scene {
     Scene {
+        scene_clip: None,
+        saved_boxes: Vec::new(),
         clouds: Vec::new(),
         camera: Camera::fit(Aabb::new([0.0; 3], [1.0; 3]), 1.0),
         limits: RenderLimits::default(),
@@ -135,6 +137,9 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     moved.scale = 1.02;
     scene.set_transform(a, moved).unwrap();
     let clip = ClipBox {
+        yaw: 0.0,
+        active: true,
+        shown: true,
         bounds: Aabb::new([-1.0; 3], [0.5, 1.0, 1.0]),
         keep_inside: false,
     };
@@ -176,6 +181,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         members.insert("r", 2, vec![1]);
         Layer {
             spec: LayerSpec {
+                scene_clip: None,
                 id,
                 ops: vec![SelectOp::Add(kind)],
                 target: 6,
@@ -393,6 +399,7 @@ fn unreadable_layer_file_is_skipped() {
         cloud: 1,
         layer: Layer {
             spec: LayerSpec {
+                scene_clip: None,
                 id,
                 ops: vec![SelectOp::Add(plane())],
                 target: 6,

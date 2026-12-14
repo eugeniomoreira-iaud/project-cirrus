@@ -18,7 +18,29 @@ or with **Shift T**.
   through the pivot. A label shows the angle, for example "Rx +12.5°".
 
 Hold **Ctrl** while dragging to snap: moves snap to 0.1 units and rotations to
-5°. Press **Esc** during a drag to cancel it. Each drag is one undo step.
+5°. Press **Esc** during a drag to cancel that drag.
+
+## Move and rotate dialog
+
+The tool opens the **Move and rotate** window for the selected clouds. Drags
+and typed values only preview: the clouds move, but nothing is recorded until
+you press **Apply**. You can combine as many moves and rotations as you need,
+and the history gets one **Transform** step with the final matrix.
+
+- **Move** and **Rotate** switch the handles, as the options bar does.
+- **Move X, Y, Z** (metres) and **Rotate X, Y, Z** (degrees) show the total
+  change since the window opened. Type or drag a value to change it; the
+  handles follow.
+- **Undo** (or **Ctrl Z**) steps back through the drags and edits made in the
+  window.
+- **Reset** returns the clouds to where they were when the window opened,
+  without closing it.
+- **Cancel** (or **Esc**) puts the clouds back and records nothing.
+- **Apply** records the change as one undo step and one history step per
+  cloud.
+
+Leaving the tool or selecting other clouds keeps the pending change, as if you
+had pressed Apply.
 
 The handles work in world axes and keep the same size on screen at any zoom.
 An arrow that points straight at you is hidden; orbit a little to use it.
@@ -57,7 +79,8 @@ lists each change to that cloud's position:
 `N  Source · date and time (UTC) · RMS`
 
 The source says where the change came from: Start (the original position),
-Move, Rotate, Transform (typed in the Inspector), Reset, Pairs and ICP
+Transform (the Move and rotate dialog or values typed in the Inspector), Move
+and Rotate (single drags in scenes saved before the dialog), Reset, Pairs and ICP
 (registration, with their RMS error), Matrix, or "Inverse of N". Steps are
 saved with the scene.
 

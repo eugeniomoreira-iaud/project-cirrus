@@ -13,6 +13,8 @@ use cirrus_core::edits::{
 use cirrus_core::{CancelToken, NodeData, Octree};
 use cirrus_render::ClassOverlay;
 
+use crate::classes::FIRST_DELETION_INDEX;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerState {
     Active,
@@ -67,7 +69,7 @@ pub fn eligible_mask(
     data.positions
         .iter()
         .zip(stack.effective(cloud, node, &base_classes(data)))
-        .map(|(position, class)| eligible(visible, clip, position.map(f64::from), class))
+        .map(|(position, class)| eligible(visible, clip, None, position.map(f64::from), class))
         .collect()
 }
 
@@ -109,6 +111,22 @@ impl EditStack {
                 )
             })
             .collect()
+    }
+
+    /// `cloud`'s active deletion layer IDs, or `None` while one still fills.
+    pub fn settled_deletions(&self, cloud: u64) -> Option<Vec<u64>> {
+        let mut ids = Vec::new();
+        for edit in self.read().iter().filter(|edit| {
+            edit.cloud == cloud
+                && edit.state == LayerState::Active
+                && edit.layer.spec.target >= FIRST_DELETION_INDEX
+        }) {
+            if !edit.layer.complete {
+                return None;
+            }
+            ids.push(edit.layer.spec.id);
+        }
+        Some(ids)
     }
 
     /// `cloud`'s active layers as (layer ID, job finished): with the visible
@@ -281,6 +299,117 @@ impl EditStack {
     }
 }
 
+/// Global box of `cloud`'s points that no deletion hides; `None` if none
+/// remain, a node cannot be read or the scan is cancelled.
+pub fn remaining_bounds(
+    stack: &EditStack,
+    cloud: u64,
+    octree: &Octree,
+    cancel: &AtomicBool,
+) -> Option<[[f64; 3]; 2]> {
+    let mut min = [i32::MAX; 3];
+    let mut max = [i32::MIN; 3];
+    let mut nodes = vec![octree.root()];
+    while let Some(id) = nodes.pop() {
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        nodes.extend(octree.try_children(id).ok()?);
+        let positions = octree.read_positions(id).ok()?;
+        // Source classes are below 256, so zeros stand in for them.
+        let classes = stack.effective(cloud, &octree.node_name(id), &vec![0; positions.len()]);
+        for (position, class) in positions.iter().zip(classes) {
+            if class < FIRST_DELETION_INDEX {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(position[axis]);
+                    max[axis] = max[axis].max(position[axis]);
+                }
+            }
+        }
+    }
+    let quantizer = octree.quantizer();
+    (min[0] <= max[0]).then(|| {
+        [
+            quantizer.dequantize_global(min),
+            quantizer.dequantize_global(max),
+        ]
+    })
+}
+
+struct BoundsScan {
+    octree: Arc<Octree>,
+    deletions: Vec<u64>,
+    cancel: CancelToken,
+    bounds: Arc<Mutex<Option<[[f64; 3]; 2]>>>,
+}
+
+/// Each cloud's box around the points its deletions leave, rescanned on a
+/// thread whenever its settled deletions change.
+pub struct RemainingBounds {
+    scans: HashMap<u64, BoundsScan>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl RemainingBounds {
+    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            scans: HashMap::new(),
+            wake: Arc::new(wake),
+        }
+    }
+
+    /// `cloud`'s box after its deletions: `None` without deletions, the last
+    /// known box (or `None`) while a scan runs or a deletion still fills.
+    pub fn get(
+        &mut self,
+        stack: &EditStack,
+        cloud: u64,
+        octree: &Arc<Octree>,
+    ) -> Option<[[f64; 3]; 2]> {
+        let known = |scan: &BoundsScan| *scan.bounds.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(deletions) = stack.settled_deletions(cloud) else {
+            return self.scans.get(&cloud).and_then(known);
+        };
+        if deletions.is_empty() {
+            if let Some(old) = self.scans.remove(&cloud) {
+                old.cancel.store(true, Ordering::Release);
+            }
+            return None;
+        }
+        let stale = self
+            .scans
+            .get(&cloud)
+            .is_none_or(|scan| scan.deletions != deletions || !Arc::ptr_eq(&scan.octree, octree));
+        if stale {
+            let last = self.scans.get(&cloud).and_then(known);
+            if let Some(old) = self.scans.get(&cloud) {
+                old.cancel.store(true, Ordering::Release);
+            }
+            let scan = BoundsScan {
+                octree: Arc::clone(octree),
+                deletions,
+                cancel: Arc::default(),
+                bounds: Arc::new(Mutex::new(last)),
+            };
+            let (stack, octree, cancel, bounds, wake) = (
+                stack.clone(),
+                Arc::clone(octree),
+                Arc::clone(&scan.cancel),
+                Arc::clone(&scan.bounds),
+                Arc::clone(&self.wake),
+            );
+            std::thread::spawn(move || {
+                if let Some(found) = remaining_bounds(&stack, cloud, &octree, &cancel) {
+                    *bounds.lock().unwrap_or_else(|p| p.into_inner()) = Some(found);
+                    wake();
+                }
+            });
+            self.scans.insert(cloud, scan);
+        }
+        self.scans.get(&cloud).and_then(known)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditEvent {
     Progress {
@@ -327,6 +456,7 @@ type FilterKey = (
     FilterSpec,
     Vec<ClassIndex>,
     Option<([f64; 3], [f64; 3], bool)>,
+    Option<cirrus_core::edits::ClipFrame>,
     Vec<(u64, LayerState, bool)>,
 );
 type FilterCache = Vec<(FilterKey, Arc<Members>)>;
@@ -615,7 +745,13 @@ impl EditJobs {
                             .iter()
                             .zip(effective(node, data))
                             .map(|(position, class)| {
-                                eligible(&visible, spec.clip, position.map(f64::from), class)
+                                eligible(
+                                    &visible,
+                                    spec.clip,
+                                    spec.scene_clip.as_ref(),
+                                    position.map(f64::from),
+                                    class,
+                                )
                             })
                             .collect()
                     };
@@ -626,6 +762,7 @@ impl EditJobs {
                             filter.clone(),
                             spec.visible.clone(),
                             spec.clip,
+                            spec.scene_clip,
                             below.clone(),
                         );
                         let members = match cached.iter().find(|(known, _)| *known == key) {
@@ -809,6 +946,26 @@ mod tests {
         assert_eq!(state(&scene), LayerState::Active);
         assert!(scene.undo());
         assert!(!scene.undo());
+    }
+
+    #[test]
+    fn remaining_bounds_leave_out_deleted_points() {
+        let (_directory, octree) = octree(2);
+        let mut scene = two_cloud_scene();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let bounds = |scene: &crate::scene::Scene| {
+            super::remaining_bounds(&scene.edits, 1, &octree, &cancel).unwrap()
+        };
+        assert!((bounds(&scene)[1][0] - 0.3).abs() < 1e-9);
+        let spec = scene.select(KEY, plane(), true).unwrap();
+        scene.edits.update(spec.id, |layer| {
+            layer.members.insert("r1", 1, vec![0]);
+            layer.complete = true;
+        });
+        scene.commit_selection(None);
+        assert_eq!(scene.edits.settled_deletions(1), Some(vec![spec.id]));
+        let [min, max] = bounds(&scene);
+        assert!((min[0] - 0.1).abs() < 1e-9 && (max[0] - 0.2).abs() < 1e-9);
     }
 
     #[test]

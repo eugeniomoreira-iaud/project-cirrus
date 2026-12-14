@@ -20,6 +20,10 @@
 | 05 | [registration-design.md](specs/round-05/registration-design.md) | Registration | implemented; partly superseded by `registration-split.md` | round 05 plans 01 to 05 |
 | 05 | [registration-split.md](specs/round-05/registration-split.md) | Register split and transform history | implemented | round 05 plan 06 |
 | 06 | [toolbars.md](specs/round-06/toolbars.md) | Tools and panels (designed during round 05 time) | implemented | round 06 plan 02 |
+| 06 | [clip-box.md](specs/round-06/clip-box.md) | Scene and cloud clip boxes | implemented | round 06 plan 03 |
+| 06 | [macos-menus.md](specs/round-06/macos-menus.md) | Native menus on macOS | draft | round 06 plan 04 (next) |
+| 06 | [cloud-tree.md](specs/round-06/cloud-tree.md) | Quick cloud remove and folders | draft | round 06 plan 05 |
+| 06 | [pairs-side-by-side.md](specs/round-06/pairs-side-by-side.md) | Align by pairs: two clouds side by side | draft | round 06 plan 06 |
 
 ## Plans
 

@@ -350,17 +350,37 @@ impl CirrusApp {
                     }
                 }
                 ExportEvent::Finished { points, files } => {
-                    self.edit_tool.message = Some(format!(
-                        "Exported {points} points to {}.",
-                        files_text(files)
-                    ));
+                    match self.split_open.take() {
+                        Some(path) => {
+                            self.edit_tool.message = Some(format!(
+                                "Split {points} points into {}; it opens as a new cloud.",
+                                path.display()
+                            ));
+                            self.submit(crate::open_jobs::OpenRequest::Source {
+                                input: path,
+                                output: None,
+                            });
+                        }
+                        None => {
+                            self.edit_tool.message = Some(format!(
+                                "Exported {points} points to {}.",
+                                files_text(files)
+                            ));
+                        }
+                    }
                     ended = true;
                 }
                 ExportEvent::Failed(reason) => {
-                    self.transient_error = Some(format!("Export failed: {reason}"));
+                    self.transient_error = Some(match self.split_open.take() {
+                        Some(_) => format!(
+                            "Split failed: {reason}. The points stay deleted; Ctrl+Z restores them."
+                        ),
+                        None => format!("Export failed: {reason}"),
+                    });
                     ended = true;
                 }
                 ExportEvent::Cancelled => {
+                    self.split_open = None;
                     self.edit_tool.message = Some("Export cancelled.".to_owned());
                     ended = true;
                 }

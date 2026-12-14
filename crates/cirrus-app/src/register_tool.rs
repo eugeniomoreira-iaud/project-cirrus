@@ -176,6 +176,7 @@ type Clip = ([f64; 3], [f64; 3], bool);
 fn clip_of(c: &CloudState) -> Option<Clip> {
     c.view
         .clip
+        .filter(|clip| clip.active)
         .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside))
 }
 
@@ -629,9 +630,7 @@ impl Session {
             return Err("A region takes lasso and plane shapes only.".to_owned());
         }
         if self.use_clip {
-            region.clip = cloud(scene, self.target)
-                .and_then(|c| c.view.clip)
-                .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside));
+            region.clip = cloud(scene, self.target).and_then(clip_of);
         }
         Ok(region)
     }
@@ -1378,6 +1377,9 @@ pub(crate) mod tests {
             .set_clip(
                 key,
                 Some(ClipBox {
+                    yaw: 0.0,
+                    active: true,
+                    shown: true,
                     bounds,
                     keep_inside: true,
                 }),
@@ -1445,6 +1447,9 @@ pub(crate) mod tests {
         for index in 0..2 {
             let key = scene.clouds[index].key;
             let clip = ClipBox {
+                yaw: 0.0,
+                active: true,
+                shown: true,
                 bounds: cirrus_core::Aabb::new([-0.5; 3], [0.5; 3]),
                 keep_inside: true,
             };
@@ -1457,6 +1462,7 @@ pub(crate) mod tests {
         // Deleted points: an active edit layer on either cloud.
         for cloud in [1, 2] {
             let spec = LayerSpec {
+                scene_clip: None,
                 id: cloud,
                 ops: Vec::new(),
                 target: 256,

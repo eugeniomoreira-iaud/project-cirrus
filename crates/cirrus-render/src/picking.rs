@@ -23,10 +23,6 @@ pub fn decode_id(raw: [u32; 2], depth: f32) -> Option<PickId> {
     })
 }
 
-pub fn row_pitch(bytes: u32) -> Option<u32> {
-    bytes.checked_add(255).map(|n| (n / 256) * 256)
-}
-
 /// Everything a pick was rendered from, frozen at click time. Draw slots are
 /// transient indices into `slots`; only `NodeKey` plus record index leave it.
 pub(crate) struct PickSnapshot {
@@ -37,23 +33,48 @@ pub(crate) struct PickSnapshot {
     pub slots: Vec<NodeKey>,
 }
 
-/// Clip-space transform that maps physical `pixel` of `viewport` onto a 1x1
-/// target. With the shader's viewport uniform set to `[1, 1]`, splat radii,
-/// depth and coverage at that pixel match the full-size render exactly.
-pub(crate) fn crop_to_pixel(pixel: [u32; 2], viewport: [u32; 2]) -> DMat4 {
+/// Side of the square pick window in physical pixels, odd so the clicked
+/// pixel is its centre. A click between splats still finds the nearest point.
+pub(crate) const PICK_WINDOW: u32 = 17;
+
+/// Clip-space transform that maps the `PICK_WINDOW` square centred on
+/// physical `pixel` of `viewport` onto the pick target. With the shader's
+/// viewport uniform set to the window size, splat radii, depth and coverage
+/// match the full-size render exactly.
+pub(crate) fn crop_to_window(pixel: [u32; 2], viewport: [u32; 2]) -> DMat4 {
     let width = f64::from(viewport[0].max(1));
     let height = f64::from(viewport[1].max(1));
+    let n = f64::from(PICK_WINDOW);
     DMat4::from_cols(
-        DVec4::new(width, 0.0, 0.0, 0.0),
-        DVec4::new(0.0, height, 0.0, 0.0),
+        DVec4::new(width / n, 0.0, 0.0, 0.0),
+        DVec4::new(0.0, height / n, 0.0, 0.0),
         DVec4::Z,
         DVec4::new(
-            width - 2.0 * f64::from(pixel[0]) - 1.0,
-            1.0 - height + 2.0 * f64::from(pixel[1]),
+            (width - 2.0 * f64::from(pixel[0]) - 1.0) / n,
+            (1.0 - height + 2.0 * f64::from(pixel[1])) / n,
             0.0,
             1.0,
         ),
     )
+}
+
+/// The hit in a row-major `PICK_WINDOW` square nearest its centre; the
+/// nearer depth breaks a tie.
+pub(crate) fn nearest_hit(texels: impl Iterator<Item = ([u32; 2], f32)>) -> Option<PickId> {
+    let centre = (PICK_WINDOW / 2) as i64;
+    texels
+        .enumerate()
+        .filter_map(|(index, (raw, depth))| {
+            let id = decode_id(raw, depth)?;
+            let (x, y) = (
+                (index as u32 % PICK_WINDOW) as i64,
+                (index as u32 / PICK_WINDOW) as i64,
+            );
+            let distance = (x - centre).pow(2) + (y - centre).pow(2);
+            Some((distance, depth, id))
+        })
+        .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map(|(_, _, id)| id)
 }
 
 pub(crate) fn resolve_hit(
@@ -111,18 +132,39 @@ mod tests {
         );
         assert_eq!(decode_id([u32::MAX, u32::MAX], 1.0), None);
         assert_eq!(decode_id([7, 0], f32::NAN), None);
-        assert_eq!(row_pitch(8), Some(256));
-        assert_eq!(row_pitch(260), Some(512));
-        assert_eq!(row_pitch(u32::MAX), None);
     }
 
     #[test]
     fn crop_centers_the_clicked_pixel() {
         // Pixel (3, 0) of a 4x2 viewport has its center at NDC (0.75, 0.5).
-        let cropped = crop_to_pixel([3, 0], [4, 2]) * DVec4::new(0.75, 0.5, 0.25, 1.0);
+        let cropped = crop_to_window([3, 0], [4, 2]) * DVec4::new(0.75, 0.5, 0.25, 1.0);
         assert!(cropped
             .truncate()
             .abs_diff_eq(DVec3::new(0.0, 0.0, 0.25), 1e-12));
+        // The next pixel right of (5, 5) in a 100x100 viewport is one window
+        // pixel right of the centre: NDC x 2/n.
+        let n = f64::from(PICK_WINDOW);
+        let next = crop_to_window([5, 5], [100, 100]) * DVec4::new(-0.87, 0.89, 0.5, 1.0);
+        assert!((next.x - 2.0 / n).abs() < 1e-12, "{next}");
+        assert!(next.y.abs() < 1e-12, "{next}");
+    }
+
+    #[test]
+    fn nearest_hit_prefers_the_centre_then_the_nearer_depth() {
+        let n = PICK_WINDOW as usize;
+        let miss = ([u32::MAX; 2], 1.0);
+        let mut texels = vec![miss; n * n];
+        assert_eq!(nearest_hit(texels.iter().copied()), None);
+        // Two points three pixels from the centre: the nearer depth wins.
+        let c = n / 2;
+        texels[c * n + c + 3] = ([1, 10], 0.6);
+        texels[(c + 3) * n + c] = ([2, 20], 0.4);
+        texels[0] = ([3, 30], 0.1);
+        let hit = nearest_hit(texels.iter().copied()).unwrap();
+        assert_eq!((hit.draw_slot, hit.record_index), (2, 20));
+        texels[c * n + c] = ([4, 40], 0.9);
+        let hit = nearest_hit(texels.iter().copied()).unwrap();
+        assert_eq!((hit.draw_slot, hit.record_index), (4, 40));
     }
 
     #[test]

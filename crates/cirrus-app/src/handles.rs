@@ -35,16 +35,92 @@ pub struct HandleState {
     pub drag: Option<Drag>,
     /// Escape cancelled a drag whose button is still held.
     pub cancelled: bool,
+    /// The open move and rotate dialog, while the Transform tool has clouds.
+    pub session: Option<Session>,
 }
 
 pub struct Drag {
     pub handle: Handle,
     pub press: DVec2,
+    /// The handles' centre when the drag began.
     pub center: DVec3,
-    /// Each cloud's key, transform and offset when the drag began.
-    pub start: Vec<(CloudKey, Transform, DVec3)>,
+    /// The session pose when the drag began.
+    pub pose: Pose,
     /// Scene units for an arrow, radians for a ring.
     pub amount: f64,
+}
+
+/// A move and a rotation made in one session: the group turns by `rotation`
+/// about the session centre, then moves by `translation`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pose {
+    pub translation: DVec3,
+    pub rotation: DQuat,
+}
+
+impl Pose {
+    pub fn apply(self, start: Transform, offset: DVec3, center: DVec3) -> Transform {
+        let turned = rotate_about(start, offset, center, self.rotation);
+        Transform {
+            translation: turned.translation + self.translation,
+            ..turned
+        }
+    }
+}
+
+/// Drags and typed values preview a pose until Apply records it as one step.
+pub struct Session {
+    /// Each cloud's key, transform and offset when the session began.
+    pub start: Vec<(CloudKey, Transform, DVec3)>,
+    /// The group centre when the session began.
+    pub center: DVec3,
+    pub pose: Pose,
+    /// The pose after the last finished drag or edit.
+    pub settled: Pose,
+    /// Settled poses to go back to, oldest first.
+    pub undo: Vec<Pose>,
+}
+
+impl Session {
+    pub fn new(start: Vec<(CloudKey, Transform, DVec3)>, center: DVec3) -> Self {
+        Session {
+            start,
+            center,
+            pose: Pose::default(),
+            settled: Pose::default(),
+            undo: Vec::new(),
+        }
+    }
+
+    /// Each cloud's transform at the current pose.
+    pub fn transforms(&self) -> Vec<(CloudKey, Transform)> {
+        self.start
+            .iter()
+            .map(|&(key, start, offset)| (key, self.pose.apply(start, offset, self.center)))
+            .collect()
+    }
+
+    /// Ends a drag or an edit: the pose before it becomes an undo step.
+    pub fn settle(&mut self) {
+        if self.pose != self.settled {
+            self.undo.push(self.settled);
+            self.settled = self.pose;
+        }
+    }
+
+    /// Back to the pose before the last finished drag or edit.
+    pub fn undo(&mut self) -> bool {
+        let Some(pose) = self.undo.pop() else {
+            return false;
+        };
+        self.pose = pose;
+        self.settled = pose;
+        true
+    }
+
+    pub fn changed(&self) -> bool {
+        self.pose != Pose::default()
+    }
 }
 
 /// What the viewport draws for the handles.
@@ -161,7 +237,7 @@ pub fn handle_lines(
     lines
 }
 
-fn segment_distance(point: DVec2, [a, b]: [DVec2; 2]) -> f64 {
+pub(crate) fn segment_distance(point: DVec2, [a, b]: [DVec2; 2]) -> f64 {
     let edge = b - a;
     let length = edge.length_squared();
     let t = if length > 0.0 {

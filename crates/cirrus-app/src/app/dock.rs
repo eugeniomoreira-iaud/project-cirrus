@@ -22,6 +22,7 @@ pub enum Panel {
     Scene,
     Classes,
     Measures,
+    Boxes,
     Inspector,
     History,
     Charts,
@@ -31,10 +32,11 @@ pub enum Panel {
 
 impl Panel {
     /// The Window menu's rows: every closable panel.
-    pub const MENU: [Panel; 6] = [
+    pub const MENU: [Panel; 7] = [
         Panel::Scene,
         Panel::Classes,
         Panel::Measures,
+        Panel::Boxes,
         Panel::Inspector,
         Panel::History,
         Panel::Charts,
@@ -45,6 +47,7 @@ impl Panel {
             Panel::Scene => "Scene",
             Panel::Classes => "Classes",
             Panel::Measures => "Measures",
+            Panel::Boxes => "Boxes",
             Panel::Inspector => "Inspector",
             Panel::History => "History",
             Panel::Charts => "Charts",
@@ -58,6 +61,7 @@ impl Panel {
             Panel::Scene => icons::STACK,
             Panel::Classes => icons::SWATCHES,
             Panel::Measures => icons::CLIPBOARD_TEXT,
+            Panel::Boxes => icons::CUBE,
             Panel::Inspector => icons::SLIDERS_HORIZONTAL,
             Panel::History => icons::CLOCK_COUNTER_CLOCKWISE,
             Panel::Charts => icons::CHART_LINE,
@@ -86,14 +90,14 @@ const WINDOW_FRAME: f32 = 26.0;
 /// The Pairs window's default height.
 const PAIRS_HEIGHT: f32 = 480.0;
 
-/// Scene on top, Classes | Measures in the middle, Inspector | History below.
+/// Scene on top, Classes | Measures | Boxes in the middle, Inspector | History below.
 pub(crate) fn default_dock() -> DockState<Panel> {
     let mut dock = DockState::new(vec![Panel::Scene]);
     let surface = dock.main_surface_mut();
     let [_, rest] = surface.split_below(
         NodeIndex::root(),
         0.30,
-        vec![Panel::Classes, Panel::Measures],
+        vec![Panel::Classes, Panel::Measures, Panel::Boxes],
     );
     surface.split_below(
         rest,
@@ -238,6 +242,7 @@ impl CirrusApp {
             }
             Panel::Classes => self.class_tree(ui),
             Panel::Measures => self.measurements_section(ui),
+            Panel::Boxes => self.boxes_section(ui),
             Panel::Inspector => self.inspector(ui),
             Panel::History => match self.scene.selected().map(|cloud| cloud.key) {
                 Some(key) => self.history_section(ui, key),
@@ -523,7 +528,7 @@ mod tests {
             leaves,
             [
                 &[Panel::Scene][..],
-                &[Panel::Classes, Panel::Measures],
+                &[Panel::Classes, Panel::Measures, Panel::Boxes],
                 &[Panel::Inspector, Panel::History],
             ]
         );
@@ -548,7 +553,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(harness.state().dock.iter_all_tabs().count(), 5);
+        assert_eq!(harness.state().dock.iter_all_tabs().count(), 6);
     }
 
     #[test]

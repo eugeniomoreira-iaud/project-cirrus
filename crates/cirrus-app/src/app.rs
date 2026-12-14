@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
 use cirrus_render::{
-    Camera, CloudKey, EdlSettings, PickHit, RenderEvent, RenderLimits, ViewerEngine,
+    Camera, CloudKey, CloudView, EdlSettings, PickHit, RenderEvent, RenderLimits, ViewerEngine,
 };
 use eframe::egui;
 
 use crate::commands::Command;
 use crate::dev_log::DevLog;
-use crate::edits::{EditEvent, EditJobs};
+use crate::edits::{EditEvent, EditJobs, RemainingBounds};
 use crate::gpu_memory::{self, GpuMemory};
 use crate::open_jobs::{
     supported_source, FileJob, OpenError, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest,
@@ -31,6 +31,7 @@ use crate::scene_file::{
 
 mod charts_window;
 mod class_tree;
+mod clip_tool;
 mod dialogs;
 pub(crate) mod dock;
 mod export_dialog;
@@ -39,6 +40,8 @@ mod history_panel;
 mod palette;
 mod panels;
 mod register_panel;
+mod select_dialog;
+mod split;
 mod states;
 mod transform_handles;
 
@@ -272,6 +275,8 @@ pub struct CirrusApp {
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
     export: Option<crate::export::ExportJob>,
+    /// The LAS file a running split writes; it opens as a cloud when done.
+    split_open: Option<PathBuf>,
     /// What to continue with once the running save succeeds.
     after_save: Option<Proceed>,
     /// Set only by `--acceptance-report`.
@@ -288,6 +293,8 @@ pub struct CirrusApp {
     palette: Option<palette::Palette>,
     shortcut_sheet: bool,
     edit_jobs: EditJobs,
+    /// Selection boxes around the points deletions leave.
+    remaining_bounds: RemainingBounds,
     /// Readers of the open clouds, for selection jobs.
     octrees: HashMap<CloudKey, Arc<cirrus_core::Octree>>,
     /// The Align by pairs session; kept while another tool is active.
@@ -303,6 +310,7 @@ pub struct CirrusApp {
     /// The open Cloud matrix dialog.
     matrix: Option<history_panel::MatrixDialog>,
     handles: crate::handles::HandleState,
+    clip_edit: clip_tool::ClipEdit,
 }
 
 struct PickerJob {
@@ -415,6 +423,8 @@ impl CirrusApp {
         }
         Self {
             scene: Scene {
+                scene_clip: None,
+                saved_boxes: Vec::new(),
                 clouds: Vec::new(),
                 camera: Camera::fit(cirrus_core_bounds(), 16.0 / 9.0),
                 limits,
@@ -491,6 +501,7 @@ impl CirrusApp {
             filter_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
+            split_open: None,
             after_save: None,
             acceptance: None,
             screenshot: None,
@@ -505,6 +516,10 @@ impl CirrusApp {
                 let repaint = cc.egui_ctx.clone();
                 EditJobs::new(move || repaint.request_repaint())
             },
+            remaining_bounds: {
+                let repaint = cc.egui_ctx.clone();
+                RemainingBounds::new(move || repaint.request_repaint())
+            },
             octrees: HashMap::new(),
             align: None,
             register: None,
@@ -513,6 +528,7 @@ impl CirrusApp {
             history_row: None,
             matrix: None,
             handles: Default::default(),
+            clip_edit: Default::default(),
         }
     }
 
@@ -1194,6 +1210,11 @@ impl CirrusApp {
                         self.measure_pick(hit);
                     }
                 }
+                RenderEvent::Pick { request, hit } if self.tool == Tool::Clip => {
+                    if self.inspector.is_current(request) {
+                        self.clip_align_pick(hit);
+                    }
+                }
                 RenderEvent::Pick { request, hit } if self.tool == Tool::Plane => {
                     if self.inspector.is_current(request) {
                         self.plane_pick(hit);
@@ -1337,16 +1358,16 @@ impl CirrusApp {
     /// Commits the pending selection: deletes it when `target` is `None`,
     /// else assigns `target` and remembers it for Enter. Every commit path
     /// goes through here.
-    pub(super) fn commit_pending(&mut self, target: Option<u32>) {
-        if self.scene.commit_selection(target).is_none() {
-            return;
-        }
+    /// Commits the pending selection; returns its layer ID.
+    pub(super) fn commit_pending(&mut self, target: Option<u32>) -> Option<u64> {
+        let id = self.scene.commit_selection(target)?;
         if target.is_some() {
             self.edit_tool.last_class = target;
         }
         self.edit_tool.picks.clear();
         self.edit_tool.message = None;
         self.apply_reloads();
+        Some(id)
     }
 
     /// Ctrl+Z: removes the pending selection's last op; with no selection
@@ -1354,6 +1375,9 @@ impl CirrusApp {
     /// step the selection is the region, kept as drawn: Ctrl+Z undoes the
     /// last scene edit, such as an Apply.
     pub(super) fn undo(&mut self) {
+        if self.undo_session() {
+            return;
+        }
         let Some(id) = self.scene.selection.filter(|_| self.undo_pops_selection()) else {
             if self.scene.undo() {
                 self.refresh_pending();
@@ -1457,7 +1481,7 @@ impl CirrusApp {
 
     /// Builds the plane shape from the three picks, in the selected cloud's
     /// local frame. The picks stay for the slab preview.
-    fn apply_plane(&mut self) {
+    pub(super) fn apply_plane(&mut self) {
         let Some(cloud) = self.scene.selected() else {
             return;
         };
@@ -1470,7 +1494,7 @@ impl CirrusApp {
                 let (op, replace) = op_for(
                     cirrus_core::edits::LayerKind::Plane(plane),
                     self.edit_tool.pick_modifiers,
-                    SelectMode::Replace,
+                    self.edit_tool.select_mode,
                 );
                 self.select(op, replace);
             }
@@ -1625,6 +1649,11 @@ impl CirrusApp {
             Command::Undo
                 if !self.undo_pops_selection()
                     && self.scene.preview.is_none()
+                    && self
+                        .handles
+                        .session
+                        .as_ref()
+                        .is_none_or(|s| s.undo.is_empty())
                     && !self.scene.history.can_undo() =>
             {
                 Err("Nothing to undo")
@@ -1645,7 +1674,7 @@ impl CirrusApp {
             Command::ExportLas if self.export.is_some() => Err("An export is running"),
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
-                if color_supported(mode, a.rgb, a.intensity, a.classification) {
+                if color_supported(mode, a.rgb, a.intensity) {
                     Ok(())
                 } else {
                     Err("This cloud has no data for that color mode")
@@ -1693,7 +1722,9 @@ impl CirrusApp {
                     session.remove_selected();
                 }
             }
-            Command::DeleteSelection => self.commit_pending(None),
+            Command::DeleteSelection => {
+                self.commit_pending(None);
+            }
             Command::AssignLastClass => {
                 // A scene replace or a class removal can leave it without an entry.
                 let class = self.edit_tool.last_class.filter(|class| {
@@ -1703,14 +1734,18 @@ impl CirrusApp {
                         .any(|entry| entry.index == *class)
                 });
                 match class {
-                    Some(class) => self.commit_pending(Some(class)),
+                    Some(class) => {
+                        self.commit_pending(Some(class));
+                    }
                     None => {
                         self.edit_tool.message =
                             Some("Assign a class once to use Enter.".to_owned())
                     }
                 }
             }
-            Command::AssignClass(class) => self.commit_pending(Some(class)),
+            Command::AssignClass(class) => {
+                self.commit_pending(Some(class));
+            }
             Command::NewClassFromSelection => self.open_class_form(true),
             Command::NewClass => self.open_class_form(false),
             Command::ResetTransform => edit = self.scene.reset_transform(key.expect("checked")),
@@ -2268,7 +2303,7 @@ impl CirrusApp {
                 }
             }
             .to_owned(),
-            Tool::Clip => "Edit Min and Max in the Inspector".to_owned(),
+            Tool::Clip => "Drag the box faces, or type values in the Clip box window".to_owned(),
             Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
                 (true, _) => "No displayed point there · click again",
                 (false, false) => "Click the first point",
@@ -2476,6 +2511,9 @@ impl eframe::App for CirrusApp {
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
         self.matrix_dialog(ctx);
+        self.transform_dialog(ctx);
+        self.select_dialog(ctx);
+        self.clip_dialog(ctx);
         self.export_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
@@ -2529,7 +2567,10 @@ impl eframe::App for CirrusApp {
             .scene
             .clouds
             .iter()
-            .map(|cloud| cloud.view.clone())
+            .map(|cloud| CloudView {
+                scene_clip: self.scene.scene_clip,
+                ..cloud.view.clone()
+            })
             .collect::<Vec<_>>();
         let (register_step, pair_marks) = match self.session() {
             Some(session) => {
@@ -2543,6 +2584,7 @@ impl eframe::App for CirrusApp {
         let register_lasso = register_step == Some(crate::register_tool::Step::Region);
         // Before the overlay, so the pivot cross follows this frame's drag.
         let gizmo = self.update_handles(ctx, self.viewport_rect);
+        let clip_view = self.update_clip_handles(ctx, self.viewport_rect);
         let group = self.gizmo_group();
         let overlay = if group.len() > 1 {
             crate::handles::group_center(&group).map(|center| (center, Vec::new()))
@@ -2598,7 +2640,20 @@ impl eframe::App for CirrusApp {
                 .selected_states()
                 .into_iter()
                 .filter(|cloud| cloud.view.visible)
-                .flat_map(crate::scene::selection_edges)
+                .flat_map(|cloud| {
+                    let bounds = self
+                        .octrees
+                        .get(&cloud.key)
+                        .and_then(|octree| {
+                            self.remaining_bounds.get(
+                                &self.scene.edits,
+                                cloud.persistent_cloud_id,
+                                octree,
+                            )
+                        })
+                        .unwrap_or_else(|| crate::scene::tight_bounds(&cloud.metadata));
+                    crate::scene::selection_edges(cloud, bounds)
+                })
                 .collect()
         } else {
             Vec::new()
@@ -2658,6 +2713,7 @@ impl eframe::App for CirrusApp {
             &plane_picks,
             &pair_marks,
             gizmo.as_ref(),
+            Some(&clip_view),
         );
         self.viewport_rect = viewport_frame.rect;
         self.state_cards(ctx, viewport_frame.area);
@@ -2685,14 +2741,15 @@ impl eframe::App for CirrusApp {
                 crate::view_cube::show(ctx, viewport_frame.rect, &self.scene.camera, click)
             })
             .flatten();
-        if let Some(face) = cube_face {
-            face.apply(&mut self.scene);
+        if let Some(view) = cube_face {
+            view.apply(&mut self.scene);
         }
         if let (true, true, Some(pixel), Some(engine)) = (
             matches!(
                 self.tool,
                 Tool::Inspect | Tool::Measure | Tool::Plane | Tool::Navigate | Tool::Transform
-            ) || register_picks,
+            ) || register_picks
+                || (self.tool == Tool::Clip && self.clip_edit.align.is_some()),
             viewport_frame.clicked && cube_face.is_none(),
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),

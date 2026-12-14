@@ -267,14 +267,29 @@ impl CirrusApp {
                                 edited |= enter && threads.lost_focus();
                             });
                         });
-                    if ui
-                        .small_button("Suggest from free memory and cores")
-                        .clicked()
-                    {
-                        manager.conversion_memory_budget =
-                            crate::open_jobs::default_conversion_memory_budget();
-                        manager.conversion_threads = crate::open_jobs::default_conversion_threads();
-                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .small_button("Suggest from free memory and cores")
+                            .clicked()
+                        {
+                            manager.conversion_memory_budget =
+                                crate::open_jobs::default_conversion_memory_budget();
+                            manager.conversion_threads =
+                                crate::open_jobs::default_conversion_threads();
+                        }
+                        if ui
+                            .small_button("Maximum")
+                            .on_hover_text(
+                                "All free memory (up to 80 % of the total) and every core. \
+                                 The window may stutter while converting.",
+                            )
+                            .clicked()
+                        {
+                            manager.conversion_memory_budget =
+                                crate::open_jobs::max_conversion_memory_budget();
+                            manager.conversion_threads = crate::open_jobs::max_conversion_threads();
+                        }
+                    });
                     // Enter that commits a typed value must not also open the clouds.
                     if edited {
                         ui.input_mut(|input| {

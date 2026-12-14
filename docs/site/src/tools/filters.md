@@ -4,7 +4,7 @@
 
 The filters find noise and stray points. A filter never deletes anything: its
 result becomes a [pending selection](select.md#the-pending-selection), which
-you then delete, classify or clear.
+you then delete, classify, [split](select.md#splitting-a-cloud) or clear.
 
 1. Select one cloud.
 2. Choose a filter from the **Filters** menu or the Filters group on the rail.

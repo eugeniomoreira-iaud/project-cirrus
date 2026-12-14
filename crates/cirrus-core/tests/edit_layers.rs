@@ -10,6 +10,7 @@ fn lasso_layer(id: u64, target: u32, nodes: &[(&str, u32, Vec<u32>)]) -> Layer {
     }
     Layer {
         spec: LayerSpec {
+            scene_clip: None,
             id,
             ops: vec![
                 SelectOp::Add(LayerKind::Lasso(LassoGeometry {

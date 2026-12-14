@@ -16,7 +16,9 @@ use crate::classes::{ClassEntry, ClassTable};
 use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::measurements::{Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
-use crate::scene::{color_availability, color_supported, CloudState, Scene, SourceIdentity};
+use crate::scene::{
+    color_availability, color_supported, CloudState, SavedBox, Scene, SourceIdentity,
+};
 use crate::transform_steps::TransformStep;
 
 /// The scene format version this build writes; it also reads version 1,
@@ -47,6 +49,12 @@ pub struct SceneFileV1 {
     /// Every cloud's transform history; absent in older files.
     #[serde(default)]
     pub transform_steps: Vec<TransformStep>,
+    /// The box clipping every cloud; absent in older files.
+    #[serde(default)]
+    pub scene_clip: Option<ClipDto>,
+    /// Named clip boxes; absent in older files.
+    #[serde(default)]
+    pub saved_boxes: Vec<SavedBoxDto>,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -118,11 +126,68 @@ impl From<&TransformDto> for Transform {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct SavedBoxDto {
+    pub name: String,
+    /// Persistent cloud ID; absent for the scene box.
+    pub cloud: Option<u64>,
+    pub clip: ClipDto,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct ClipDto {
     pub min: [f64; 3],
     pub max: [f64; 3],
     pub keep_inside: bool,
+    /// Radians; absent before clip boxes turned.
+    #[serde(default)]
+    pub yaw: f64,
+    /// Absent before boxes could be switched off or hidden.
+    #[serde(default = "yes")]
+    pub active: bool,
+    #[serde(default = "yes")]
+    pub shown: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn check_clip(at: &str, clip: &ClipDto) -> Result<(), String> {
+    finite(&format!("{at}.min"), &clip.min)?;
+    finite(&format!("{at}.max"), &clip.max)?;
+    if !clip.yaw.is_finite() {
+        return Err(format!("{at}.yaw: not a finite number"));
+    }
+    if (0..3).any(|axis| clip.min[axis] > clip.max[axis]) {
+        return Err(format!("{at}: minimum exceeds maximum on an axis"));
+    }
+    Ok(())
+}
+
+impl From<&ClipBox> for ClipDto {
+    fn from(clip: &ClipBox) -> Self {
+        Self {
+            min: clip.bounds.min,
+            max: clip.bounds.max,
+            keep_inside: clip.keep_inside,
+            yaw: clip.yaw,
+            active: clip.active,
+            shown: clip.shown,
+        }
+    }
+}
+
+impl From<&ClipDto> for ClipBox {
+    fn from(clip: &ClipDto) -> Self {
+        Self {
+            bounds: Aabb::new(clip.min, clip.max),
+            yaw: clip.yaw,
+            keep_inside: clip.keep_inside,
+            active: clip.active,
+            shown: clip.shown,
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -281,15 +346,14 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
         }
         check_transform(&at("transform"), &cloud.transform)?;
         if let Some(clip) = &cloud.clip {
-            finite(&at("clip.min"), &clip.min)?;
-            finite(&at("clip.max"), &clip.max)?;
-            if (0..3).any(|axis| clip.min[axis] > clip.max[axis]) {
-                return Err(format!(
-                    "{}: minimum exceeds maximum on an axis",
-                    at("clip")
-                ));
-            }
+            check_clip(&at("clip"), clip)?;
         }
+    }
+    if let Some(clip) = &file.scene_clip {
+        check_clip("scene_clip", clip)?;
+    }
+    for (index, saved) in file.saved_boxes.iter().enumerate() {
+        check_clip(&format!("saved_boxes[{index}].clip"), &saved.clip)?;
     }
     if let Some(id) = file.reference.filter(|id| !ids.contains(id)) {
         return Err(format!("reference: no cloud with ID {id}"));
@@ -603,11 +667,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                     ColorMode::Scalar { .. } => ColorDto::Rgb,
                 },
                 transform: TransformDto::from(&view.transform),
-                clip: view.clip.map(|clip| ClipDto {
-                    min: clip.bounds.min,
-                    max: clip.bounds.max,
-                    keep_inside: clip.keep_inside,
-                }),
+                clip: view.clip.as_ref().map(ClipDto::from),
             }
         })
         .collect::<Vec<_>>();
@@ -687,6 +747,16 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
         registrations,
         reference,
         transform_steps,
+        scene_clip: scene.scene_clip.as_ref().map(ClipDto::from),
+        saved_boxes: scene
+            .saved_boxes
+            .iter()
+            .map(|saved| SavedBoxDto {
+                name: saved.name.clone(),
+                cloud: saved.cloud,
+                clip: ClipDto::from(&saved.clip),
+            })
+            .collect(),
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -767,6 +837,16 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         registrations: file.registrations.clone(),
         reference: file.reference,
         transform_steps: file.transform_steps.clone(),
+        scene_clip: file.scene_clip.as_ref().map(ClipBox::from),
+        saved_boxes: file
+            .saved_boxes
+            .iter()
+            .map(|saved| SavedBox {
+                name: saved.name.clone(),
+                cloud: saved.cloud,
+                clip: ClipBox::from(&saved.clip),
+            })
+            .collect(),
     }
 }
 
@@ -796,21 +876,13 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     };
     let available = color_availability(&cloud.metadata.attributes);
     let view = &mut cloud.view;
-    if color_supported(
-        color,
-        available.rgb,
-        available.intensity,
-        available.classification,
-    ) {
+    if color_supported(color, available.rgb, available.intensity) {
         view.color = color;
     }
     view.visible = saved.visible;
     view.point_size = saved.point_size;
     view.transform = Transform::from(&saved.transform);
-    view.clip = saved.clip.map(|clip| ClipBox {
-        bounds: Aabb::new(clip.min, clip.max),
-        keep_inside: clip.keep_inside,
-    });
+    view.clip = saved.clip.as_ref().map(ClipBox::from);
     scene.last_cloud_id = scene.last_cloud_id.max(saved.id);
     scene.register_classes(&cloud.metadata);
     if scene.selected_clouds.is_empty() {
@@ -868,6 +940,8 @@ mod tests {
             registrations: Vec::new(),
             reference: None,
             transform_steps: Vec::new(),
+            scene_clip: None,
+            saved_boxes: Vec::new(),
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -890,6 +964,9 @@ mod tests {
                 scale: 1.0,
             },
             clip: Some(ClipDto {
+                yaw: 0.0,
+                active: true,
+                shown: true,
                 min: [0.0; 3],
                 max: [1.0; 3],
                 keep_inside: false,
@@ -1093,6 +1170,31 @@ mod tests {
         scene.remove_cloud(key(2));
         assert_eq!(snapshot(&scene, &[], edl).reference, None);
         assert_eq!(snapshot(&scene, &[cloud(2)], edl).reference, Some(2));
+    }
+
+    #[test]
+    fn scene_box_and_saved_boxes_round_trip() {
+        let mut scene = two_cloud_scene();
+        let mut clip = ClipBox::new(Aabb::new([0.0; 3], [2.0, 1.0, 3.0]), false);
+        clip.yaw = 0.25;
+        clip.shown = false;
+        scene.scene_clip = Some(clip);
+        scene.saved_boxes.push(SavedBox {
+            name: "Nave".to_owned(),
+            cloud: Some(1),
+            clip,
+        });
+        let file = snapshot(&scene, &[], EdlSettings::default());
+        let json = serde_json::to_string(&file).unwrap();
+        let read: SceneFileV1 = serde_json::from_str(&json).unwrap();
+        let back = scene_from_file(&read);
+        assert_eq!(back.scene_clip, Some(clip));
+        assert_eq!(back.saved_boxes, scene.saved_boxes);
+        // Older files have neither; their clip boxes are active and shown.
+        let old: ClipDto =
+            serde_json::from_str(r#"{"min":[0,0,0],"max":[1,1,1],"keep_inside":true}"#).unwrap();
+        let old = ClipBox::from(&old);
+        assert!(old.active && old.shown && old.yaw == 0.0);
     }
 
     #[test]

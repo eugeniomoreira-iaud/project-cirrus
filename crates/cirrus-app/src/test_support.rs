@@ -23,7 +23,8 @@ pub fn write_test_octree(path: &Path, original_source: Option<&Path>) {
     write_test_tree(path, original_source, 0);
 }
 
-/// A one-point root with `children` one-point children `r0`, `r1`, ….
+/// A one-point root with `children` one-point children `r0`, `r1`, …; node
+/// `i` in that order holds the point (0.1 i + 0.1, 0.5, 0.5).
 pub fn write_test_tree(path: &Path, original_source: Option<&Path>, children: usize) {
     std::fs::create_dir_all(path).unwrap();
     let attributes = RecordLayout::standard_attributes(true, true, false, &[]);
@@ -34,10 +35,10 @@ pub fn write_test_tree(path: &Path, original_source: Option<&Path>, children: us
         scale: [0.001; 3],
     };
     let mut data = Vec::new();
-    for _ in 0..=children {
+    for index in 0..=children {
         layout.write_record(
             &mut data,
-            quantizer.quantize([0.5; 3]),
+            quantizer.quantize([0.1 * index as f64 + 0.1, 0.5, 0.5]),
             Some([1, 2, 3]),
             Some(4),
             None,
@@ -178,6 +179,7 @@ pub fn lattice_cloud(dir: &Path, id: u64, points: &[[f64; 3]]) -> (CloudState, A
         source_identity: SourceIdentity { files: Vec::new() },
         persistent_cloud_id: id,
         view: CloudView {
+            scene_clip: None,
             key,
             visible: true,
             transform: Transform::identity(default_pivot(&metadata)),

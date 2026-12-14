@@ -8,8 +8,7 @@ use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::{
-    format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, SelectMode,
-    Tool,
+    format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
 };
 use crate::commands::{
     filter_commands, group_of, next_in_group, Command, MenuItem, RailGroup, DIAGNOSTICS, KEYED,
@@ -562,9 +561,6 @@ impl CirrusApp {
             egui::Stroke::new(1.0_f32, theme::DIVIDER),
         );
         let mut retune = false;
-        let mut invert = false;
-        let mut keep_inside = None;
-        let mut reset_clip = false;
         ui.horizontal_centered(|ui| {
             ui.add_space(theme::OPTIONS_BAR_LEAD);
             let command = Command::Tool(self.tool);
@@ -586,55 +582,12 @@ impl CirrusApp {
                     .size(theme::CHROME_TEXT)
                     .color(theme::INK_3),
             );
-            if self.tool == Tool::Lasso {
-                ui.separator();
-                for (mode, name) in [
-                    (SelectMode::Replace, "Replace"),
-                    (SelectMode::Add, "Add (Shift)"),
-                    (SelectMode::Subtract, "Subtract (Alt)"),
-                ] {
-                    ui.radio_value(&mut self.edit_tool.select_mode, mode, name);
-                }
-                let state = self.command_state(Command::InvertSelection);
-                invert = ui
-                    .add_enabled(
-                        state.is_ok(),
-                        egui::Button::new(format!("{} Invert", icons::SELECTION_INVERSE)),
-                    )
-                    .on_hover_text("Invert  Ctrl I")
-                    .on_disabled_hover_text(state.err().unwrap_or_default())
-                    .clicked();
-            }
             if self.tool == Tool::Transform {
                 ui.separator();
                 for mode in [TransformMode::Move, TransformMode::Rotate] {
                     let name = Command::TransformMode(mode).label();
                     ui.selectable_value(&mut self.handles.mode, mode, name);
                 }
-            }
-            if self.tool == Tool::Clip {
-                ui.separator();
-                let clip = self.scene.selected().map(|cloud| cloud.view.clip);
-                let reason = match clip {
-                    None => "Select one cloud first",
-                    Some(None) => "Turn on the clip box in the Inspector",
-                    Some(Some(_)) => "",
-                };
-                let current = clip.flatten().is_none_or(|clip| clip.keep_inside);
-                ui.add_enabled_ui(reason.is_empty(), |ui| {
-                    for (value, name) in [(true, "Keep inside"), (false, "Keep outside")] {
-                        let mut keep = current;
-                        let radio = ui.radio_value(&mut keep, value, name);
-                        if radio.on_disabled_hover_text(reason).changed() {
-                            keep_inside = Some(value);
-                        }
-                    }
-                });
-                let state = self.command_state(Command::ResetClip);
-                reset_clip = ui
-                    .add_enabled(state.is_ok(), egui::Button::new("Reset"))
-                    .on_disabled_hover_text(state.err().unwrap_or_default())
-                    .clicked();
             }
             if self.tool == Tool::Plane {
                 ui.separator();
@@ -650,25 +603,8 @@ impl CirrusApp {
                 retune = field.drag_stopped() || field.lost_focus();
             }
         });
-        if invert {
-            self.run_command(ui.ctx(), Command::InvertSelection);
-        }
         if retune {
             self.retune_plane();
-        }
-        if reset_clip {
-            self.run_command(ui.ctx(), Command::ResetClip);
-        }
-        if let (Some(keep), Some(cloud)) = (keep_inside, self.scene.selected()) {
-            let key = cloud.key;
-            let clip = cloud.view.clip.map(|mut clip| {
-                clip.keep_inside = keep;
-                clip
-            });
-            match self.scene.preview_clip(key, clip) {
-                Ok(()) => self.scene.commit_preview(),
-                Err(error) => self.transient_error = Some(error),
-            }
         }
     }
 
@@ -960,7 +896,7 @@ impl CirrusApp {
     }
 
     /// The selection's count and actions, shown in the floating bar.
-    fn selection_actions(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn selection_actions(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some((count, refining)) = self.selection_count() {
             ui.label(theme::mono(count, theme::CHROME_TEXT));
@@ -981,6 +917,7 @@ impl CirrusApp {
                 .map(|entry| entry.name.clone())
         });
         let mut command = None;
+        let mut split = false;
         ui.horizontal(|ui| {
             if ui.button("Delete").on_hover_text("Delete  Del").clicked() {
                 command = Some(Command::DeleteSelection);
@@ -1010,6 +947,18 @@ impl CirrusApp {
             if ui.button("New class…").clicked() {
                 command = Some(Command::NewClassFromSelection);
             }
+            let state = self.split_state();
+            if ui
+                .add_enabled(state.is_ok(), egui::Button::new("Split"))
+                .on_hover_text(
+                    "Move the selected points into a new cloud: they are written to a LAS \
+                     file next to the source and deleted here (Ctrl+Z restores them)",
+                )
+                .on_disabled_hover_text(state.err().unwrap_or_default())
+                .clicked()
+            {
+                split = true;
+            }
             if ui.button("Clear").on_hover_text("Clear  Esc").clicked() {
                 command = Some(Command::ClearSelection);
             }
@@ -1017,12 +966,18 @@ impl CirrusApp {
         if let Some(command) = command {
             self.run_command(&ctx, command);
         }
+        if split {
+            self.split_selection(&ctx);
+        }
     }
 
     /// The selection's actions floating above the view bar.
     pub(super) fn selection_bar(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
         // While registering the pending selection is the region, not an edit.
-        if self.scene.selection.is_none() || self.tool == Tool::Register {
+        // The Select window carries the actions in the Lasso and Plane tools.
+        if self.scene.selection.is_none()
+            || matches!(self.tool, Tool::Register | Tool::Lasso | Tool::Plane)
+        {
             return;
         }
         egui::Area::new(egui::Id::new("selection_bar"))
@@ -1863,11 +1818,7 @@ fn display_controls(
             let modes = [
                 (ColorMode::Rgb, "RGB", availability.rgb),
                 (ColorMode::Intensity, "Intensity", availability.intensity),
-                (
-                    ColorMode::Classification,
-                    "Class",
-                    availability.classification,
-                ),
+                (ColorMode::Classification, "Class", true),
                 (ColorMode::Elevation, "Elevation", true),
             ];
             for (index, (mode, name, available)) in modes.into_iter().enumerate() {
@@ -1909,9 +1860,9 @@ fn display_controls(
         }
         if !availability.classification {
             ui.small(if las_source {
-                "No classification in this cloud. Rebuild cache to import it from a LAS source."
+                "Class shows only classes assigned here. Rebuild cache to import the LAS classification."
             } else {
-                "No classification in this cloud."
+                "Class shows only classes assigned here; the source has none."
             });
         }
     }

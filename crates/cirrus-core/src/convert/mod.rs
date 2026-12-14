@@ -22,7 +22,7 @@ pub use progress::{CancelToken, Pass, Progress, ProgressFn};
 pub use sampler::OccupancyGrid;
 
 use crate::convert::bounds::{choose_scale, choose_spacing, compute_bounds_with_batch_size};
-use crate::convert::chunker::{chunk_sources, ChunkLimits, ChunkResult};
+use crate::convert::chunker::{chunk_sources, ChunkLimits, ChunkResult, MAX_CHUNK_LEVEL};
 use crate::convert::merge::{
     build_upper_tree_with_grid, estimate_upper_tree_memory_with_grid, fill_ranges, finalize,
     graft_chunk_trees, sum_points, write_upper_tree,
@@ -264,6 +264,20 @@ fn estimate_chunk_memory_with_grid(
         .saturating_add(structures)
         .saturating_add(writer_and_names)
         .saturating_add(output_maps)
+}
+
+/// Memory the indexing pass reserves for the biggest chunk, plus what it
+/// holds for the whole pass.
+fn largest_chunk_memory(chunks: &ChunkResult, record_size: usize, grid_bytes: u64) -> u64 {
+    let largest = chunks.cells.iter().map(|cell| cell.3).max().unwrap_or(0);
+    estimate_chunk_memory_with_grid(
+        largest as usize,
+        (largest as usize).saturating_mul(record_size),
+        chunks.level,
+        grid_bytes,
+    )
+    .saturating_add(WRITER_BUFFER_CAPACITY as u64)
+    .saturating_add(chunk_metadata_bytes(chunks))
 }
 
 fn chunk_metadata_bytes(chunks: &ChunkResult) -> u64 {
@@ -803,8 +817,8 @@ fn convert_in_pool(
         .collect::<Result<Vec<_>>>()?;
 
     let cube_local = Aabb::new([0.0; 3], [edge; 3]);
-    let level = choose_chunk_level(bounds.total_points);
-    let chunks = chunk_sources(
+    let mut level = choose_chunk_level(bounds.total_points);
+    let mut chunks = chunk_sources(
         sources,
         &attrs,
         &layout,
@@ -818,6 +832,37 @@ fn convert_in_pool(
         cancel,
     )?;
     check_cancel(cancel)?;
+    // The level above assumes points fill the cube. A surface such as a drone
+    // capture packs them into a few cells, and one chunk can then need more
+    // than the budget to index. Bin the inputs again one level deeper until
+    // the biggest chunk fits.
+    // ponytail: each retry re-reads the inputs; a counting pass would pick
+    // the level up front if retries ever show up as slow.
+    while level < MAX_CHUNK_LEVEL
+        && largest_chunk_memory(&chunks, layout.record_size, grid_config.bytes()) > budget
+    {
+        remove_existing(&chunks_dir)?;
+        level += 1;
+        let sources = opts
+            .inputs
+            .iter()
+            .map(|path| open_source(path))
+            .collect::<Result<Vec<_>>>()?;
+        chunks = chunk_sources(
+            sources,
+            &attrs,
+            &layout,
+            &quantizer,
+            &bounds.cube,
+            bounds.total_points,
+            level,
+            limits,
+            &chunks_dir,
+            progress,
+            cancel,
+        )?;
+        check_cancel(cancel)?;
+    }
 
     let writer = OctreeWriter::new(partial)?;
     let tx = writer.sender();

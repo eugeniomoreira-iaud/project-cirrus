@@ -1493,6 +1493,7 @@ mod tests {
             generation: 1,
         };
         let mut hidden = CloudView {
+            scene_clip: None,
             key,
             visible: false,
             transform: crate::Transform::identity(DVec3::ZERO),

@@ -1,16 +1,27 @@
 //! Transform tool handles: pointer input to group drags, and what the viewport paints.
 
 use eframe::egui;
-use glam::{DQuat, DVec2, DVec3};
+use glam::{DQuat, DVec2, DVec3, EulerRot};
 
+use super::dialogs::dialog_title;
 use super::{CirrusApp, Tool};
+use crate::commands::Command;
 use crate::handles::{
-    delta_label, group_center, handle_lines, hit, move_amount, rotate_about, rotate_angle, snap,
-    Drag, GizmoView, Handle, MOVE_SNAP, ROTATE_SNAP_DEGREES,
+    delta_label, group_center, handle_lines, hit, move_amount, rotate_angle, snap, Drag, GizmoView,
+    Handle, Pose, Session, TransformMode, MOVE_SNAP, ROTATE_SNAP_DEGREES,
 };
 use crate::scene::CloudState;
-use crate::theme::HANDLE_HIT;
+use crate::theme::{self, HANDLE_HIT};
 use crate::transform_steps::StepSource;
+use egui_phosphor::regular as icons;
+
+/// Equal up to the rounding `preview_transforms` adds when it normalises.
+fn same_transform(a: &cirrus_render::Transform, b: &cirrus_render::Transform) -> bool {
+    a.translation.abs_diff_eq(b.translation, 1e-9)
+        && a.rotation.abs_diff_eq(b.rotation, 1e-9)
+        && a.pivot == b.pivot
+        && a.scale == b.scale
+}
 
 const AXES: [DVec3; 3] = [DVec3::X, DVec3::Y, DVec3::Z];
 
@@ -27,29 +38,115 @@ impl CirrusApp {
             .collect()
     }
 
-    pub(super) fn begin_handle_drag(&mut self, handle: Handle, press: DVec2) {
-        let group = self.gizmo_group();
-        let Some(center) = group_center(&group) else {
+    /// Keeps the move and rotate session in step with the tool and the
+    /// selection: opens one for the selected clouds, and starts it again when
+    /// the group changes or something else moved its clouds. Leaving the tool
+    /// commits the pending preview (`set_tool`), so nothing is lost.
+    pub(super) fn sync_session(&mut self) {
+        if self.handles.drag.is_some() {
             return;
-        };
-        let start = group
+        }
+        let group = self.gizmo_group();
+        let center = group_center(&group);
+        let start: Vec<_> = group
             .iter()
             .map(|cloud| {
                 let offset = DVec3::from_array(cloud.metadata.offset);
                 (cloud.key, cloud.view.transform, offset)
             })
             .collect();
+        let in_step = self.handles.session.as_ref().is_some_and(|session| {
+            let expected = session.transforms();
+            expected.len() == start.len()
+                && expected
+                    .iter()
+                    .zip(&start)
+                    .all(|((key, want), (other, have, _))| {
+                        key == other && same_transform(want, have)
+                    })
+        });
+        if in_step {
+            return;
+        }
+        // A new selection keeps what the last one's session changed, as
+        // leaving the tool does.
+        let other_clouds = self.handles.session.as_ref().is_some_and(|session| {
+            session.changed()
+                && !session
+                    .start
+                    .iter()
+                    .map(|entry| entry.0)
+                    .eq(start.iter().map(|entry| entry.0))
+        });
+        if other_clouds {
+            self.scene.commit_preview_as(StepSource::Transform, None);
+        }
+        // ponytail: an Inspector or matrix edit made mid-session commits the
+        // session's preview as its own step first; rebase rather than merge.
+        self.handles.session = center.map(|center| Session::new(start, center));
+    }
+
+    /// Previews the session pose on its clouds.
+    fn preview_session(&mut self) {
+        let Some(session) = &self.handles.session else {
+            return;
+        };
+        if !session.changed() {
+            // Back at the start: nothing pending, so Esc and Undo stay idle.
+            self.scene.cancel_preview();
+            return;
+        }
+        if let Err(error) = self.scene.preview_transforms(&session.transforms()) {
+            self.scene.cancel_preview();
+            self.handles.session = None;
+            self.transient_error = Some(error);
+        }
+    }
+
+    /// Records the session as one history step and starts a new one.
+    pub(super) fn apply_session(&mut self) {
+        self.scene.commit_preview_as(StepSource::Transform, None);
+        self.handles.session = None;
+        self.sync_session();
+    }
+
+    /// Puts the clouds back where the session began.
+    pub(super) fn cancel_session(&mut self) {
+        self.scene.cancel_preview();
+        self.handles.session = None;
+        self.sync_session();
+    }
+
+    /// Ctrl+Z inside the session; `false` when it has nothing to undo.
+    pub(super) fn undo_session(&mut self) -> bool {
+        let undone = self
+            .handles
+            .session
+            .as_mut()
+            .is_some_and(|session| session.undo());
+        if undone {
+            self.preview_session();
+        }
+        undone
+    }
+
+    pub(super) fn begin_handle_drag(&mut self, handle: Handle, press: DVec2) {
+        self.sync_session();
+        let Some(session) = &self.handles.session else {
+            return;
+        };
         self.handles.drag = Some(Drag {
             handle,
             press,
-            center,
-            start,
+            center: session.center + session.pose.translation,
+            pose: session.pose,
             amount: 0.0,
         });
     }
 
     pub(super) fn drag_handle_to(&mut self, pixel: DVec2, snap_to_step: bool) {
-        let Some(drag) = &mut self.handles.drag else {
+        let (Some(drag), Some(session)) = (&mut self.handles.drag, &mut self.handles.session)
+        else {
             return;
         };
         let (camera, viewport) = (&self.scene.camera, self.viewport);
@@ -70,46 +167,174 @@ impl CirrusApp {
                 amount
             };
         }
-        let values: Vec<_> = drag
-            .start
-            .iter()
-            .map(|&(key, transform, offset)| {
-                let value = match drag.handle {
-                    Handle::Arrow(axis) => cirrus_render::Transform {
-                        translation: transform.translation + AXES[axis] * drag.amount,
-                        ..transform
-                    },
-                    Handle::Ring(axis) => rotate_about(
-                        transform,
-                        offset,
-                        drag.center,
-                        DQuat::from_axis_angle(AXES[axis], drag.amount),
-                    ),
-                };
-                (key, value)
-            })
-            .collect();
-        if let Err(error) = self.scene.preview_transforms(&values) {
-            self.cancel_handle_drag();
-            self.transient_error = Some(error);
-        }
+        session.pose = match drag.handle {
+            Handle::Arrow(axis) => Pose {
+                translation: drag.pose.translation + AXES[axis] * drag.amount,
+                ..drag.pose
+            },
+            // About the handles' centre, which the session's moves carry along.
+            Handle::Ring(axis) => Pose {
+                rotation: DQuat::from_axis_angle(AXES[axis], drag.amount) * drag.pose.rotation,
+                ..drag.pose
+            },
+        };
+        self.preview_session();
     }
 
     pub(super) fn end_handle_drag(&mut self) {
-        if let Some(drag) = self.handles.drag.take() {
-            let source = match drag.handle {
-                Handle::Arrow(_) => StepSource::Move,
-                Handle::Ring(_) => StepSource::Rotate,
-            };
-            self.scene.commit_preview_as(source, None);
+        if self.handles.drag.take().is_some() {
+            if let Some(session) = &mut self.handles.session {
+                session.settle();
+            }
         }
     }
 
+    /// Esc during a drag: back to the pose the drag began at.
     pub(super) fn cancel_handle_drag(&mut self) {
-        self.scene.cancel_preview();
-        self.handles.drag = None;
+        if let (Some(drag), Some(session)) = (self.handles.drag.take(), &mut self.handles.session) {
+            session.pose = drag.pose;
+            self.preview_session();
+        }
         self.handles.hover = None;
         self.handles.cancelled = true;
+    }
+
+    /// The non-modal "Move and rotate" window of the Transform tool.
+    pub(super) fn transform_dialog(&mut self, ctx: &egui::Context) {
+        self.sync_session();
+        let Some(session) = &self.handles.session else {
+            return;
+        };
+        let mut pose = session.pose;
+        let (changed, can_undo, count) = (
+            session.changed(),
+            !session.undo.is_empty(),
+            session.start.len(),
+        );
+        let (euler_x, euler_y, euler_z) = pose.rotation.to_euler(EulerRot::XYZ);
+        // Float noise such as -1e-15 would read "-0.00°" on an untouched axis.
+        let mut degrees = [euler_x, euler_y, euler_z].map(|angle| {
+            let degrees = angle.to_degrees();
+            if degrees.abs() < 1e-9 {
+                0.0
+            } else {
+                degrees
+            }
+        });
+        let mut translation = pose.translation.to_array();
+        let (mut edited, mut settled) = (false, false);
+        let (mut apply, mut cancel, mut reset, mut undo) = (false, false, false, false);
+        let mut window = egui::Window::new("Move and rotate");
+        // Headless runs have no viewport rect yet.
+        if self.viewport_rect.is_finite() {
+            window = window.default_pos(self.viewport_rect.right_top() + egui::vec2(-12.0, 12.0));
+        }
+        window
+            .id(egui::Id::new("transform_dialog"))
+            .frame(theme::dialog_frame())
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .show(ctx, |ui| {
+                dialog_title(ui, icons::ARROWS_OUT_CARDINAL, "Move and rotate");
+                let what = if count == 1 {
+                    "1 cloud".to_owned()
+                } else {
+                    format!("{count} clouds")
+                };
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{what}. Drag the handles or type values; Apply records one step."
+                    ))
+                    .color(theme::INK_3),
+                );
+                ui.horizontal(|ui| {
+                    for mode in [TransformMode::Move, TransformMode::Rotate] {
+                        let name = Command::TransformMode(mode).label();
+                        ui.selectable_value(&mut self.handles.mode, mode, name);
+                    }
+                });
+                egui::Grid::new("transform_values")
+                    .num_columns(4)
+                    .show(ui, |ui| {
+                        ui.label("");
+                        for axis in ["X", "Y", "Z"] {
+                            ui.label(egui::RichText::new(axis).color(theme::INK_3));
+                        }
+                        ui.end_row();
+                        let mut row = |ui: &mut egui::Ui,
+                                       label: &str,
+                                       values: &mut [f64; 3],
+                                       speed: f64,
+                                       suffix: &str,
+                                       decimals: usize| {
+                            ui.label(label);
+                            for value in values.iter_mut() {
+                                theme::with_mono_numbers(ui, |ui| {
+                                    let response = ui.add(
+                                        egui::DragValue::new(value)
+                                            .speed(speed)
+                                            .suffix(suffix)
+                                            .fixed_decimals(decimals),
+                                    );
+                                    edited |= response.changed();
+                                    settled |= response.drag_stopped() || response.lost_focus();
+                                });
+                            }
+                            ui.end_row();
+                        };
+                        row(ui, "Move", &mut translation, 0.01, " m", 3);
+                        row(ui, "Rotate", &mut degrees, 0.5, "°", 2);
+                    });
+                ui.add_space(theme::DIALOG_PADDING.into());
+                ui.horizontal(|ui| {
+                    reset = ui
+                        .add_enabled(changed, egui::Button::new("Reset"))
+                        .clicked();
+                    undo = ui
+                        .add_enabled(can_undo, egui::Button::new("Undo"))
+                        .on_hover_text("Undo the last drag or edit  Ctrl Z")
+                        .clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        apply = ui
+                            .add_enabled(changed, theme::primary_button("Apply"))
+                            .on_disabled_hover_text("Nothing to apply yet")
+                            .clicked();
+                        cancel = ui
+                            .add_enabled(changed, egui::Button::new("Cancel"))
+                            .clicked();
+                    });
+                });
+            });
+        if edited {
+            pose.translation = DVec3::from_array(translation);
+            let [x, y, z] = degrees.map(f64::to_radians);
+            pose.rotation = DQuat::from_euler(EulerRot::XYZ, x, y, z);
+            if let Some(session) = &mut self.handles.session {
+                session.pose = pose;
+            }
+            self.preview_session();
+        }
+        if reset {
+            if let Some(session) = &mut self.handles.session {
+                session.pose = Pose::default();
+            }
+            self.preview_session();
+            settled = true;
+        }
+        if settled {
+            if let Some(session) = &mut self.handles.session {
+                session.settle();
+            }
+        }
+        if undo {
+            self.undo_session();
+        } else if apply {
+            self.apply_session();
+        } else if cancel {
+            self.cancel_session();
+        }
     }
 
     /// Runs the handles for this frame before the viewport draws; `rect` is
@@ -131,6 +356,11 @@ impl CirrusApp {
         // Before anything that needs the rect, which is empty headless.
         if escape && self.handles.drag.is_some() {
             self.cancel_handle_drag();
+        } else if escape
+            && !ctx.wants_keyboard_input()
+            && self.handles.session.as_ref().is_some_and(Session::changed)
+        {
+            self.cancel_session();
         }
         let ppp = ctx.pixels_per_point();
         let pixel = position.map(|position| {
@@ -146,7 +376,12 @@ impl CirrusApp {
                         .is_some_and(|layer| layer.order == egui::Order::Background)
             })
         });
-        let center = group_center(&self.gizmo_group());
+        self.sync_session();
+        let center = self
+            .handles
+            .session
+            .as_ref()
+            .map(|session| session.center + session.pose.translation);
         if self.handles.drag.is_none() && !self.handles.cancelled {
             self.handles.hover = center.zip(over).and_then(|(center, pixel)| {
                 let lines = handle_lines(
@@ -227,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn arrow_drag_moves_the_group_as_one_step() {
+    fn arrow_drag_previews_until_apply_records_one_step() {
         let mut harness = app_harness();
         let app = harness.state_mut();
         setup(app, &[0, 1]);
@@ -241,9 +476,11 @@ mod tests {
         }
         app.end_handle_drag();
         assert!(app.handles.drag.is_none());
+        assert_eq!(app.scene.history.undo_len(), 0);
+        app.apply_session();
         assert_eq!(app.scene.history.undo_len(), 1);
-        assert_eq!(last_source(app, 0), StepSource::Move);
-        assert_eq!(last_source(app, 1), StepSource::Move);
+        assert_eq!(last_source(app, 0), StepSource::Transform);
+        assert_eq!(last_source(app, 1), StepSource::Transform);
         assert!(app.scene.undo());
         for (cloud, before) in app.scene.clouds.iter().zip(&before) {
             assert_eq!(cloud.view.transform, *before);
@@ -280,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_drag_commits_one_step_and_escape_cancels() {
+    fn pointer_drag_previews_and_escape_cancels_the_drag() {
         let mut harness = app_harness();
         let app = harness.state_mut();
         setup(app, &[0]);
@@ -304,6 +541,8 @@ mod tests {
         assert!(app.scene.clouds[0].view.transform.translation != before.translation);
         frame(app, &ctx, pointer(end, Some(false)));
         assert!(app.handles.drag.is_none());
+        assert_eq!(app.scene.history.undo_len(), 0);
+        app.apply_session();
         assert_eq!(app.scene.history.undo_len(), 1);
         assert!(app.scene.undo());
 
@@ -348,8 +587,9 @@ mod tests {
             "{second}"
         );
         app.end_handle_drag();
-        assert_eq!(last_source(app, 0), StepSource::Rotate);
-        assert_eq!(last_source(app, 1), StepSource::Rotate);
+        app.apply_session();
+        assert_eq!(last_source(app, 0), StepSource::Transform);
+        assert_eq!(last_source(app, 1), StepSource::Transform);
     }
 
     #[test]
@@ -427,6 +667,7 @@ mod tests {
         assert_eq!(app.handles.drag.as_ref().unwrap().center, c);
         app.drag_handle_to(px(app, c + DVec3::X), false);
         app.end_handle_drag();
+        app.apply_session();
         assert_eq!(app.scene.clouds[1].view.transform, before);
         let id = app.scene.clouds[1].persistent_cloud_id;
         assert!(app.scene.steps(id).is_empty());
@@ -434,5 +675,99 @@ mod tests {
             .scene
             .steps(app.scene.clouds[0].persistent_cloud_id)
             .is_empty());
+    }
+
+    #[test]
+    fn move_then_rotate_is_one_step_with_undo_inside_the_session() {
+        let mut harness = app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        setup(app, &[0, 1]);
+        app.scene.camera.distance *= 3.0;
+        let before: Vec<_> = app.scene.clouds.iter().map(|c| c.view.transform).collect();
+        let c = DVec3::ONE;
+        app.begin_handle_drag(Handle::Arrow(0), px(app, c));
+        app.drag_handle_to(px(app, c + DVec3::X), true);
+        app.end_handle_drag();
+        let moved: Vec<_> = app.scene.clouds.iter().map(|c| c.view.transform).collect();
+        app.handles.mode = TransformMode::Rotate;
+        let c = c + DVec3::X;
+        app.begin_handle_drag(Handle::Ring(2), px(app, c + DVec3::X * 0.5));
+        app.drag_handle_to(px(app, c + DVec3::Y * 0.5), true);
+        app.end_handle_drag();
+        assert_eq!(app.scene.history.undo_len(), 0);
+        assert_eq!(app.handles.session.as_ref().unwrap().undo.len(), 2);
+
+        // Ctrl Z steps back through the session, not the scene history.
+        assert_eq!(app.command_state(Command::Undo), Ok(()));
+        app.run_command(&ctx, Command::Undo);
+        let now: Vec<_> = app.scene.clouds.iter().map(|c| c.view.transform).collect();
+        assert_eq!(now, moved);
+
+        app.apply_session();
+        assert_eq!(app.scene.history.undo_len(), 1);
+        let id = app.scene.clouds[0].persistent_cloud_id;
+        let steps = app.scene.steps(id);
+        assert_eq!(steps.len(), 2, "the start and one Transform step");
+        assert_eq!(steps[1].source, StepSource::Transform);
+        assert!(app.scene.undo());
+        let now: Vec<_> = app.scene.clouds.iter().map(|c| c.view.transform).collect();
+        assert_eq!(now, before);
+    }
+
+    #[test]
+    fn cancel_puts_the_clouds_back_and_records_nothing() {
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        setup(app, &[0]);
+        let before = app.scene.clouds[0].view.transform;
+        let c = pivot_world(&app.scene.clouds[0]);
+        app.begin_handle_drag(Handle::Arrow(1), px(app, c));
+        app.drag_handle_to(px(app, c + DVec3::Y), false);
+        app.end_handle_drag();
+        assert_ne!(app.scene.clouds[0].view.transform, before);
+        app.cancel_session();
+        assert_eq!(app.scene.clouds[0].view.transform, before);
+        assert!(!app.scene.history.can_undo());
+        assert!(app.scene.preview.is_none());
+        assert!(!app.handles.session.as_ref().unwrap().changed());
+    }
+
+    #[test]
+    fn leaving_the_tool_keeps_the_session_as_one_step() {
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        setup(app, &[0]);
+        let c = pivot_world(&app.scene.clouds[0]);
+        app.begin_handle_drag(Handle::Arrow(1), px(app, c));
+        app.drag_handle_to(px(app, c + DVec3::Y), false);
+        app.end_handle_drag();
+        let moved = app.scene.clouds[0].view.transform;
+        app.set_tool(Tool::Navigate);
+        app.sync_session();
+        assert!(app.handles.session.is_none());
+        assert_eq!(app.scene.clouds[0].view.transform, moved);
+        assert_eq!(app.scene.history.undo_len(), 1);
+        assert_eq!(last_source(app, 0), StepSource::Transform);
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_transform_dialog() {
+        let mut harness = app_harness();
+        {
+            let app = harness.state_mut();
+            setup(app, &[0, 1]);
+            app.scene.camera.distance *= 3.0;
+            let c = DVec3::ONE;
+            app.begin_handle_drag(Handle::Arrow(0), px(app, c));
+            app.drag_handle_to(px(app, c + DVec3::X * 0.5), true);
+            app.end_handle_drag();
+        }
+        harness.run();
+        harness.snapshot_options(
+            "transform_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 }

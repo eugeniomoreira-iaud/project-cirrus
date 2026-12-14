@@ -65,6 +65,7 @@ impl Rig {
         camera.distance *= zoom;
         camera.ortho_height *= zoom;
         let view = CloudView {
+            scene_clip: None,
             key,
             visible: true,
             transform: Transform::identity(DVec3::ZERO),

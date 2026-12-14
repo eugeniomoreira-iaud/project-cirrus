@@ -20,7 +20,7 @@ use crate::open_jobs::OpenResult;
 use crate::registration::RegistrationRecord;
 use crate::scene_file::TransformDto;
 use crate::transform_steps::{cloud_matrix, StepSource, TransformStep};
-use crate::undo::{EditCommand, StepChange, UndoStack};
+use crate::undo::{ClipTarget, EditCommand, StepChange, UndoStack};
 
 pub struct Scene {
     pub clouds: Vec<CloudState>,
@@ -54,6 +54,18 @@ pub struct Scene {
     /// Every cloud's transform history, each cloud's steps in order; see
     /// [`Scene::steps`].
     pub transform_steps: Vec<TransformStep>,
+    /// The box that clips every cloud, in world coordinates.
+    pub scene_clip: Option<ClipBox>,
+    pub saved_boxes: Vec<SavedBox>,
+}
+
+/// A named clip box kept with the scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedBox {
+    pub name: String,
+    /// Persistent ID of the cloud whose box it is; `None` for the scene box.
+    pub cloud: Option<u64>,
+    pub clip: ClipBox,
 }
 
 pub struct CloudState {
@@ -68,17 +80,13 @@ pub struct CloudState {
     pub view: CloudView,
 }
 
-pub fn color_supported(
-    mode: ColorMode,
-    has_rgb: bool,
-    has_intensity: bool,
-    has_classification: bool,
-) -> bool {
+pub fn color_supported(mode: ColorMode, has_rgb: bool, has_intensity: bool) -> bool {
     match mode {
         ColorMode::Rgb => has_rgb,
         ColorMode::Intensity => has_intensity,
-        ColorMode::Elevation | ColorMode::Uniform(_) => true,
-        ColorMode::Classification => has_classification,
+        // Classes assigned or deleted in Cirrus show on any cloud; points the
+        // source never classified show as class 0.
+        ColorMode::Elevation | ColorMode::Uniform(_) | ColorMode::Classification => true,
         // Display-only: never stored in a cloud's view.
         ColorMode::Scalar { .. } => false,
     }
@@ -117,14 +125,14 @@ pub fn default_pivot(metadata: &Metadata) -> DVec3 {
 /// Clip box around the whole cloud in cloud-local coordinates.
 pub fn default_clip(metadata: &Metadata) -> ClipBox {
     let offset = DVec3::from_array(metadata.offset);
-    let bounds = &metadata.bounding_box;
-    ClipBox {
-        bounds: Aabb::new(
-            (DVec3::from_array(bounds.min) - offset).to_array(),
-            (DVec3::from_array(bounds.max) - offset).to_array(),
+    let [min, max] = tight_bounds(metadata);
+    ClipBox::new(
+        Aabb::new(
+            (DVec3::from_array(min) - offset).to_array(),
+            (DVec3::from_array(max) - offset).to_array(),
         ),
-        keep_inside: true,
-    }
+        true,
+    )
 }
 
 pub fn rotation_from_degrees(degrees: DVec3) -> DQuat {
@@ -168,40 +176,34 @@ pub fn pivot_world(cloud: &CloudState) -> DVec3 {
 
 /// World-space edges of the cloud's local clip box after its transform.
 pub fn clip_edges(cloud: &CloudState) -> Vec<[DVec3; 2]> {
-    let Some(clip) = cloud.view.clip else {
+    let Some(clip) = cloud.view.clip.filter(|clip| clip.shown) else {
         return Vec::new();
     };
     let offset = DVec3::from_array(cloud.metadata.offset);
-    let corner = |index: usize| {
-        let pick = |axis: usize| {
-            if index & (1 << axis) == 0 {
-                clip.bounds.min[axis]
-            } else {
-                clip.bounds.max[axis]
-            }
-        };
-        let local = DVec3::new(pick(0), pick(1), pick(2));
-        cloud.view.transform.local_to_world(local, offset)
-    };
-    (0..8)
-        .flat_map(|index| (0..3).map(move |axis| (index, index | 1 << axis)))
-        .filter(|(start, end)| start != end)
-        .map(|(start, end)| [corner(start), corner(end)])
-        .collect()
+    crate::clip_handles::edges(&clip, cloud.view.transform.local_to_world_matrix(offset))
 }
 
-/// The 12 world edges of the cloud's bounding box under its transform.
-pub fn selection_edges(cloud: &CloudState) -> Vec<[DVec3; 2]> {
-    let bounds = &cloud.metadata.bounding_box;
+/// Global box around a cloud's points: the converter's position range, or
+/// the octree's cube when the metadata has none.
+pub fn tight_bounds(metadata: &Metadata) -> [[f64; 3]; 2] {
+    metadata
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name == "position")
+        .and_then(|position| {
+            Some([
+                position.min.as_slice().try_into().ok()?,
+                position.max.as_slice().try_into().ok()?,
+            ])
+        })
+        .unwrap_or([metadata.bounding_box.min, metadata.bounding_box.max])
+}
+
+/// The 12 world edges of the global box `bounds` under the cloud's transform.
+pub fn selection_edges(cloud: &CloudState, bounds: [[f64; 3]; 2]) -> Vec<[DVec3; 2]> {
     let offset = DVec3::from_array(cloud.metadata.offset);
     let corner = |index: usize| {
-        let pick = |axis: usize| {
-            if index & (1 << axis) == 0 {
-                bounds.min[axis]
-            } else {
-                bounds.max[axis]
-            }
-        };
+        let pick = |axis: usize| bounds[usize::from(index & (1 << axis) != 0)][axis];
         let global = DVec3::new(pick(0), pick(1), pick(2));
         cloud.view.transform.local_to_world(global - offset, offset)
     };
@@ -270,7 +272,7 @@ fn valid_transform(mut value: Transform) -> Result<Transform, String> {
 fn valid_clip(clip: ClipBox) -> Result<ClipBox, String> {
     let min = DVec3::from_array(clip.bounds.min);
     let max = DVec3::from_array(clip.bounds.max);
-    if !min.is_finite() || !max.is_finite() {
+    if !min.is_finite() || !max.is_finite() || !clip.yaw.is_finite() {
         Err("Clip bounds must be finite numbers.".to_owned())
     } else if min.cmpgt(max).any() {
         Err("Clip minimum must not exceed maximum on any axis.".to_owned())
@@ -564,9 +566,26 @@ impl Scene {
     }
 
     pub fn set_clip(&mut self, key: CloudKey, value: Option<ClipBox>) -> Result<(), String> {
-        self.preview_clip(key, value)?;
+        self.set_box(ClipTarget::Cloud(key), value)
+    }
+
+    /// Sets a cloud's or the scene's clip box as one undo step.
+    pub fn set_box(&mut self, target: ClipTarget, value: Option<ClipBox>) -> Result<(), String> {
+        self.preview_box(target, value)?;
         self.commit_preview();
         Ok(())
+    }
+
+    /// The current box of `target`.
+    pub fn clip_box(&self, target: ClipTarget) -> Option<ClipBox> {
+        match target {
+            ClipTarget::Scene => self.scene_clip,
+            ClipTarget::Cloud(key) => self
+                .clouds
+                .iter()
+                .find(|cloud| cloud.key == key)
+                .and_then(|cloud| cloud.view.clip),
+        }
     }
 
     /// Clears translation and rotation and restores the default pivot.
@@ -629,9 +648,26 @@ impl Scene {
 
     /// Clip counterpart of [`Scene::preview_transform`].
     pub fn preview_clip(&mut self, key: CloudKey, value: Option<ClipBox>) -> Result<(), String> {
+        self.preview_box(ClipTarget::Cloud(key), value)
+    }
+
+    /// Clip counterpart of [`Scene::preview_transform`] for either box.
+    pub fn preview_box(
+        &mut self,
+        target: ClipTarget,
+        value: Option<ClipBox>,
+    ) -> Result<(), String> {
         let after = value.map(valid_clip).transpose()?;
-        let before = std::mem::replace(&mut self.cloud_mut(key)?.view.clip, after);
-        self.stage(EditCommand::Clip { key, before, after });
+        let slot = match target {
+            ClipTarget::Scene => &mut self.scene_clip,
+            ClipTarget::Cloud(key) => &mut self.cloud_mut(key)?.view.clip,
+        };
+        let before = std::mem::replace(slot, after);
+        self.stage(EditCommand::Clip {
+            target,
+            before,
+            after,
+        });
         Ok(())
     }
 
@@ -649,11 +685,17 @@ impl Scene {
                 steps: StepChange::default(),
             }),
             (
-                Some(EditCommand::Clip { key, before, .. }),
+                Some(EditCommand::Clip { target, before, .. }),
                 EditCommand::Clip {
-                    key: next, after, ..
+                    target: next,
+                    after,
+                    ..
                 },
-            ) if key == next => Some(EditCommand::Clip { key, before, after }),
+            ) if target == next => Some(EditCommand::Clip {
+                target,
+                before,
+                after,
+            }),
             (Some(EditCommand::Group(pending)), EditCommand::Group(mut next))
                 if pending.len() == next.len()
                     && pending.iter().zip(&next).all(|pair| {
@@ -827,10 +869,18 @@ impl Scene {
                 }
             }
             EditCommand::Clip {
-                key, before, after, ..
+                target,
+                before,
+                after,
             } => {
-                if let Ok(cloud) = self.cloud_mut(key) {
-                    cloud.view.clip = if undo { before } else { after };
+                let value = if undo { before } else { after };
+                match target {
+                    ClipTarget::Scene => self.scene_clip = value,
+                    ClipTarget::Cloud(key) => {
+                        if let Ok(cloud) = self.cloud_mut(key) {
+                            cloud.view.clip = value;
+                        }
+                    }
                 }
             }
             EditCommand::AddLayer { .. } | EditCommand::Restore { .. } | EditCommand::Group(_) => {
@@ -880,6 +930,7 @@ impl Scene {
                         target,
                         visible: Vec::new(),
                         clip: None,
+                        scene_clip: None,
                     },
                 );
                 self.selection = Some(id);
@@ -918,13 +969,23 @@ impl Scene {
         let clip = cloud
             .view
             .clip
+            .filter(|clip| clip.active)
             .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside));
-        if spec.visible == visible && spec.clip == clip {
+        let scene_clip = self.scene_clip.filter(|clip| clip.active).map(|clip| {
+            clip.frame(
+                cloud
+                    .view
+                    .transform
+                    .local_to_world_matrix(DVec3::from_array(cloud.metadata.offset)),
+            )
+        });
+        if spec.visible == visible && spec.clip == clip && spec.scene_clip == scene_clip {
             return None;
         }
         self.edits.update(id, |layer| {
             layer.spec.visible = visible;
             layer.spec.clip = clip;
+            layer.spec.scene_clip = scene_clip;
         });
         self.edits.spec(id).map(|(_, spec)| spec)
     }
@@ -1056,12 +1117,7 @@ impl Scene {
         let key = self.selected().ok_or("Select one cloud first.")?.key;
         let cloud = self.cloud_mut(key)?;
         let available = color_availability(&cloud.metadata.attributes);
-        if !color_supported(
-            mode,
-            available.rgb,
-            available.intensity,
-            available.classification,
-        ) {
+        if !color_supported(mode, available.rgb, available.intensity) {
             return Err(format!(
                 "{} has no usable data for {mode:?} color.",
                 cloud.name
@@ -1332,6 +1388,7 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
         visible: true,
         transform: Transform::identity(pivot),
         clip: None,
+        scene_clip: None,
         color,
         point_size: 2.0,
     };
@@ -1455,6 +1512,7 @@ pub(crate) mod tests {
             source_identity: SourceIdentity { files: Vec::new() },
             persistent_cloud_id: id,
             view: CloudView {
+                scene_clip: None,
                 key,
                 visible: true,
                 transform: Transform::identity(DVec3::splat((max - min) * 0.5)),
@@ -1467,6 +1525,8 @@ pub(crate) mod tests {
 
     pub(crate) fn two_cloud_scene() -> Scene {
         Scene {
+            scene_clip: None,
+            saved_boxes: Vec::new(),
             clouds: vec![
                 cloud(1, -1.0, 1.0, Vec::new()),
                 cloud(2, 1.0, 3.0, Vec::new()),
@@ -1693,27 +1753,12 @@ pub(crate) mod tests {
 
     #[test]
     fn display_modes_follow_available_attributes() {
-        assert!(!color_supported(ColorMode::Rgb, false, true, false));
-        assert!(color_supported(ColorMode::Intensity, false, true, false));
-        assert!(color_supported(ColorMode::Elevation, false, false, false));
-        assert!(color_supported(
-            ColorMode::Uniform([0.5; 3]),
-            false,
-            false,
-            false
-        ));
-        assert!(!color_supported(
-            ColorMode::Classification,
-            true,
-            true,
-            false
-        ));
-        assert!(color_supported(
-            ColorMode::Classification,
-            false,
-            false,
-            true
-        ));
+        assert!(!color_supported(ColorMode::Rgb, false, true));
+        assert!(color_supported(ColorMode::Intensity, false, true));
+        assert!(color_supported(ColorMode::Elevation, false, false));
+        assert!(color_supported(ColorMode::Uniform([0.5; 3]), false, false));
+        // Without a source classification the classes assigned in Cirrus show.
+        assert!(color_supported(ColorMode::Classification, false, false));
     }
 
     #[test]
@@ -1746,9 +1791,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn scene_box_edits_undo_and_reach_the_selection() {
+        let mut scene = two_cloud_scene();
+        let clip = ClipBox::new(cirrus_core::Aabb::new([0.0; 3], [1.0; 3]), true);
+        let target = crate::undo::ClipTarget::Scene;
+        scene.preview_box(target, Some(clip)).unwrap();
+        let turned = ClipBox { yaw: 0.5, ..clip };
+        scene.preview_box(target, Some(turned)).unwrap();
+        scene.commit_preview();
+        assert_eq!(scene.clip_box(target), Some(turned));
+        assert!(scene.undo());
+        assert_eq!(scene.scene_clip, None);
+        assert!(scene.redo());
+        assert_eq!(scene.scene_clip, Some(turned));
+        scene.set_box(target, Some(turned)).unwrap();
+        let spec = scene
+            .select(key(1), cirrus_core::edits::SelectOp::Invert, true)
+            .unwrap();
+        assert!(spec.scene_clip.is_some());
+        scene
+            .set_box(
+                target,
+                Some(ClipBox {
+                    active: false,
+                    ..turned
+                }),
+            )
+            .unwrap();
+        let spec = scene.refresh_selection().unwrap();
+        assert_eq!(spec.scene_clip, None);
+    }
+
+    #[test]
     fn selection_edges_follow_the_transform() {
         let mut scene = two_cloud_scene();
-        let edges = super::selection_edges(&scene.clouds[0]);
+        let edges = super::selection_edges(
+            &scene.clouds[0],
+            super::tight_bounds(&scene.clouds[0].metadata),
+        );
         assert_eq!(edges.len(), 12);
         let coords = |edges: &[[DVec3; 2]]| {
             edges
@@ -1761,7 +1841,10 @@ pub(crate) mod tests {
         let mut transform = scene.clouds[0].view.transform;
         transform.translation = DVec3::new(1.0, 0.0, 0.0);
         scene.set_transform(key(1), transform).unwrap();
-        let edges = super::selection_edges(&scene.clouds[0]);
+        let edges = super::selection_edges(
+            &scene.clouds[0],
+            super::tight_bounds(&scene.clouds[0].metadata),
+        );
         assert!(edges.iter().flatten().all(|p| p.x == 0.0 || p.x == 2.0));
     }
 
@@ -2080,6 +2163,9 @@ pub(crate) mod tests {
             cirrus_core::Aabb::new([f64::NAN, 0.0, 0.0], [1.0; 3]),
         ] {
             let clip = Some(ClipBox {
+                yaw: 0.0,
+                active: true,
+                shown: true,
                 bounds,
                 keep_inside: true,
             });
@@ -2089,6 +2175,9 @@ pub(crate) mod tests {
             .set_clip(
                 key(9),
                 Some(ClipBox {
+                    yaw: 0.0,
+                    active: true,
+                    shown: true,
                     bounds: local,
                     keep_inside: true
                 })

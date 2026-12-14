@@ -730,3 +730,25 @@ fn merge_with_ply_fills_classification_zero() {
     assert_eq!(&codes[codes.len() - 4..], &[2, 6, 6, 18]);
     assert!(codes[..codes.len() - 4].iter().all(|code| *code == 0));
 }
+
+#[test]
+fn flat_cloud_overfilling_one_chunk_is_chunked_deeper() {
+    // A drone capture is a surface: every point lands in the bottom cells of
+    // the chunk grid, so a chunk can hold far more than its 3D share.
+    let bbox = cirrus_core::Aabb::new(
+        UTM_MIN,
+        [UTM_MIN[0] + EDGE, UTM_MIN[1] + EDGE, UTM_MIN[2] + 1.0],
+    );
+    let points = random_cloud(300_000, 7, bbox);
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("flat.ply");
+    write_ply_binary(&input, &points);
+    let mut opts = options(&input, dir.path().join("flat.octree"));
+    opts.memory_budget = Some(96 * 1024 * 1024);
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    let report = convert(&opts, &noop, &cancel).unwrap();
+    assert_eq!(report.points, 300_000);
+    let octree = Octree::open(&opts.output).unwrap();
+    let quantizer = *octree.quantizer();
+    assert_eq!(octree_records(&octree), source_records(&input, &quantizer));
+}

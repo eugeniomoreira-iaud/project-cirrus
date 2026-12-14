@@ -175,10 +175,16 @@ fn real_adapter_picks_the_nearest_visible_unclipped_record() -> Result<(), Strin
     let side = harness.pixel_of(SIDE, VIEWPORT);
     assert_ne!(side, center);
     assert_record(harness.pick(2, side)?, "r", 2, SIDE);
+    // A click in the gap beside a splat still finds the nearest point.
+    let beside = [side[0] + 6, side[1]];
+    assert_record(harness.pick(7, beside)?, "r", 2, SIDE);
     assert!(harness.pick(3, [0, 0])?.is_none(), "background");
     assert!(harness.pick(4, [VIEWPORT[0], 0])?.is_none(), "outside");
 
     harness.cloud.clip = Some(ClipBox {
+        yaw: 0.0,
+        active: true,
+        shown: true,
         bounds: Aabb::new([-1.0; 3], [1.0, 1.0, 0.0]),
         keep_inside: true,
     });
@@ -190,6 +196,35 @@ fn real_adapter_picks_the_nearest_visible_unclipped_record() -> Result<(), Strin
     harness.set_view(VIEWPORT);
     harness.settle(0)?;
     assert!(harness.pick(6, center)?.is_none(), "hidden cloud");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_hides_points_in_a_turned_scene_box() -> Result<(), String> {
+    let fixture = point_octree(&[NEAR, FAR, SIDE]);
+    let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;
+    harness.settle(3)?;
+    let side = harness.pixel_of(SIDE, VIEWPORT);
+    // Thin in X and long in Y around (0.6, 0, 0): SIDE, 0.3 off on Y, is in
+    // it; turned a quarter, the box is thin in Y and SIDE is out.
+    let mut scene = ClipBox::new(Aabb::new([0.55, -0.4, -0.1], [0.65, 0.4, 0.1]), false);
+    let side_index = |hit: Option<cirrus_render::PickHit>| hit.map(|hit| hit.point.record_index);
+    harness.cloud.scene_clip = Some(scene);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_ne!(side_index(harness.pick(1, side)?), Some(2), "kept outside");
+    scene.yaw = std::f64::consts::FRAC_PI_2;
+    harness.cloud.scene_clip = Some(scene);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_record(harness.pick(2, side)?, "r", 2, SIDE);
+    scene.active = false;
+    scene.yaw = 0.0;
+    harness.cloud.scene_clip = Some(scene);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_record(harness.pick(3, side)?, "r", 2, SIDE);
     Ok(())
 }
 

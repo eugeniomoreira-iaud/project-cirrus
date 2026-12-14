@@ -3,6 +3,21 @@
 The Select group picks points so you can delete or classify them. Both tools
 need exactly one selected cloud.
 
+## The Select window
+
+Pressing **L** or **P** opens the **Select** window. It stays open while you
+work, so you can combine shapes before deciding what to do with the points:
+
+- **Shape** switches between Lasso and Plane without losing the selection.
+- **Mode** sets what the next shape does, for both shapes: **Replace** starts
+  a new selection, **Add (Shift)** adds to it, **Subtract (Alt)** removes from
+  it. Holding Shift or Alt while drawing or clicking does the same.
+- **Steps** lists the shapes so far, for example "1 Add lasso", "2 Subtract
+  plane". **Undo** (Ctrl Z) removes the last one.
+- **Invert** (Ctrl I) swaps selected and unselected points.
+- The bottom row finishes the selection: **Delete**, **Assign to**, **New
+  class…**, **Split** or **Clear** (see below).
+
 Selections are computed at full resolution: every point of the cloud that
 falls inside the shape is selected, not only the points drawn on screen.
 Hidden classes and clipped points are never selected.
@@ -19,14 +34,7 @@ Hidden classes and clipped points are never selected.
 The lasso selects every point whose position on screen, as seen at the moment
 you drew, falls inside the outline, through the whole depth of the cloud.
 
-The options bar sets what a new lasso does:
-
-- **Replace** starts a new selection;
-- **Add (Shift)** adds to it; holding Shift while drawing does the same;
-- **Subtract (Alt)** removes from it; holding Alt while drawing does the same;
-- **Invert** (Ctrl I) swaps selected and unselected points.
-
-Combine several lassos from different viewpoints to cut a precise shape.
+The Select window's **Mode** sets what a new lasso does. Combine several lassos from different viewpoints to cut a precise shape.
 
 ## Plane (P)
 
@@ -41,8 +49,11 @@ façade.
 3. Set **Thickness ±**: the distance on each side of the plane, in source
    units. The default is 0.01. The selection updates as you change it.
 
-Hold Shift or Alt on the third click to add to or subtract from the current
-selection. A fourth click starts a new plane. The plane has no edges; use the
+The third click applies the plane with the window's **Mode**; hold Shift or
+Alt on it to add or subtract instead. A fourth click starts a new plane.
+
+A click only needs to land near a point: the pick takes the displayed point
+nearest the cursor, within a few pixels. The plane has no edges; use the
 [clip box](clip.md) to limit it.
 
 ## The pending selection
@@ -51,7 +62,8 @@ Selected points are highlighted and counted in the status line. The selection
 is pending: nothing has changed yet, and it survives orbiting and switching
 tools. While it is still being computed the count reads "≥ N selected".
 
-A floating bar over the viewport offers what to do with it:
+The Select window, or in other tools a floating bar over the viewport, offers
+what to do with it:
 
 | Button | Key | Effect |
 |---|---|---|
@@ -59,10 +71,26 @@ A floating bar over the viewport offers what to do with it:
 | Assign to *last class* | Enter | Puts the points into the last class you used |
 | Assign to ▾ | | Puts the points into a class you choose |
 | New class… | | Creates a class and assigns the points to it |
+| Split | | Moves the points into a new cloud (see below) |
 | Clear | Esc | Drops the selection |
 
 The Select menu also has **Select all** (Ctrl A) and **Invert selection**
 (Ctrl I). While a selection is pending, Ctrl Z removes its last shape.
+
+## Splitting a cloud
+
+**Split** turns the selection into a cloud of its own. It works for any
+pending selection: lasso, plane or a filter's result.
+
+1. The selected points are deleted from their cloud, as with **Delete**, in a
+   class named "Split off — *file*".
+2. They are written in world coordinates to `name split 1.las` (the number
+   goes up when the file exists) in the folder of the cloud's source.
+3. That file is converted and opens as a new cloud.
+
+The new file keeps position, colour, intensity and class. Normals and extra
+attributes are not carried over. Ctrl Z restores the points in the original
+cloud. The new cloud stays open until you close it.
 
 ## Deleting is reversible
 

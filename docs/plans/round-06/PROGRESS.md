@@ -113,3 +113,27 @@ Parked items:
 - A non-bool `icons` or bad `dock_width` in the layout file falls back silently; `clamp_windows` runs after the first draw (one-frame flash); no test for a non-NotFound read error.
 - No tests for the final fix wave's widget-info, strip-drop and `layout_dirty` changes.
 - Commit 2a9149a's trailer names Sonnet 5.5.
+
+## Plan 03 — Clip boxes
+
+File: [03-clip-box.md](03-clip-box.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Clip math in core and the shader | done | |
+| 2 | Scene box model | done | |
+| 3 | Viewport editing | done | |
+| 4 | Clip window | done | |
+| 5 | Boxes tab | done | |
+| 6 | Docs and gate | done | |
+
+## Plan 04 — Native menus on macOS
+
+File: [04-macos-menus.md](04-macos-menus.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Menu model | todo | |
+| 2 | Native events, shortcut routing, in-window bar | todo | |
+| 3 | macOS menu bar with muda | todo | |
+| 4 | Docs | todo | |

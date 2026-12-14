@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rayon::prelude::*;
 
 use super::filter::{FilterHits, FilterSpec};
-use super::layer::{ClassIndex, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry, SelectOp};
+use super::layer::{
+    ClassIndex, ClipFrame, LassoGeometry, LayerKind, LayerSpec, PlaneGeometry, SelectOp,
+};
 use super::members::{Members, NodeMembers};
 use crate::convert::CancelToken;
 use crate::{Error, NodeData, NodeId, Octree, Result};
@@ -100,10 +102,11 @@ fn hit(kind: &LayerKind, p: Vec3, hits: &NodeHits, index: u32) -> bool {
 }
 
 /// Whether a point takes part in a selection or filter: its effective class
-/// is visible and the clip box keeps it.
+/// is visible and the cloud's and the scene's clip boxes keep it.
 pub fn eligible(
     visible: &HashSet<ClassIndex>,
     clip: Option<([f64; 3], [f64; 3], bool)>,
+    scene_clip: Option<&ClipFrame>,
     p: [f64; 3],
     class: ClassIndex,
 ) -> bool {
@@ -112,6 +115,7 @@ pub fn eligible(
             let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
             inside == keep_inside
         })
+        && scene_clip.is_none_or(|frame| frame.keeps(p))
 }
 
 /// Indices of `data`'s points that `spec` selects: eligible points (visible
@@ -134,7 +138,7 @@ fn select_node(
         .enumerate()
         .filter(|&(index, (position, class))| {
             let p = position.map(f64::from);
-            eligible(visible, spec.clip, p, *class)
+            eligible(visible, spec.clip, spec.scene_clip.as_ref(), p, *class)
                 && spec.ops.iter().fold(false, |selected, op| match op {
                     SelectOp::Add(kind) => selected || hit(kind, p, &hits, index as u32),
                     SelectOp::Subtract(kind) => selected && !hit(kind, p, &hits, index as u32),

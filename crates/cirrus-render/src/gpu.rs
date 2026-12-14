@@ -10,7 +10,7 @@ use cirrus_core::NodeData;
 use glam::{DQuat, DVec3};
 
 use crate::budget::{Budget, Reservation};
-use crate::picking::{crop_to_pixel, decode_id, row_pitch, PickId, PickSnapshot};
+use crate::picking::{crop_to_window, nearest_hit, PickId, PickSnapshot, PICK_WINDOW};
 use crate::streaming::DecodedNode;
 use crate::{
     Camera, ClassStyle, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
@@ -28,10 +28,11 @@ const UPLOAD_CHUNK_BYTES: u64 = UPLOAD_CHUNK_RECORDS as u64 * POINT_BYTES;
 const COMPLETION_DRAIN_RESOURCES: usize = 8;
 const COMPLETION_DRAIN_BYTES: u64 = 8 * 1024 * 1024;
 const PICKS_IN_FLIGHT: usize = 2;
-/// One aligned 256-byte row per readback attachment: IDs at 0, depth at 256.
-const PICK_READBACK_BYTES: u64 = 512;
-/// One pixel each of Rg32Uint, R32Float and Depth32Float.
-const PICK_TARGET_BYTES: u64 = 16;
+/// One aligned 256-byte row per window row, for the IDs and then the depths.
+const PICK_ROW_BYTES: u64 = 256;
+const PICK_READBACK_BYTES: u64 = 2 * PICK_WINDOW as u64 * PICK_ROW_BYTES;
+/// Rg32Uint, R32Float and Depth32Float for every window pixel.
+const PICK_TARGET_BYTES: u64 = 16 * PICK_WINDOW as u64 * PICK_WINDOW as u64;
 /// Strength, radius, near/far ratio and projection flag as four f32s.
 const EDL_UNIFORM_BYTES: u64 = 16;
 
@@ -187,12 +188,13 @@ struct Uniforms {
     uniform_color: [f32; 4],
     intensity_range: [f32; 4],
     elevation: [f32; 4],
-    clip_min: [f32; 4],
-    clip_max: [f32; 4],
+    /// Local position to the unit cube of the cloud's and the scene's clip
+    /// boxes, three affine rows each.
+    clip_rows: [[f32; 4]; 6],
     flags: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 256);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 320);
 
 struct ResidentNode {
     buffer: wgpu::Buffer,
@@ -1552,7 +1554,7 @@ impl GpuState {
     /// Freezes the draw packet a click saw. Replacing an unrendered click
     /// completes it as a miss; at most one click waits for a readback slot.
     pub(crate) fn queue_pick(&mut self, request: u64, pixel: [u32; 2], frame: FrameView<'_>) {
-        let matrix = (crop_to_pixel(pixel, frame.viewport)
+        let matrix = (crop_to_window(pixel, frame.viewport)
             * frame.camera.view_projection(frame.viewport))
         .to_cols_array();
         let view_projection = std::array::from_fn(|column| {
@@ -1577,7 +1579,7 @@ impl GpuState {
                 f32::from_bits(spacing_bits(frame.spacing, draw.key)),
             );
             uniform.view_projection = view_projection;
-            uniform.viewport = [1.0; 2];
+            uniform.viewport = [PICK_WINDOW as f32; 2];
             uniform.pick_slot = [slots.len() as u32, 0];
             let start = uniforms.len();
             uniforms.resize(start + self.uniform_stride as usize, 0);
@@ -1639,8 +1641,8 @@ impl GpuState {
         };
 
         let size = wgpu::Extent3d {
-            width: 1,
-            height: 1,
+            width: PICK_WINDOW,
+            height: PICK_WINDOW,
             depth_or_array_layers: 1,
         };
         let target = |label, format, usage| {
@@ -1749,7 +1751,7 @@ impl GpuState {
                 pass.draw(0..6, 0..*count);
             }
         }
-        for (texture, offset) in [(&ids, 0), (&depths, 256)] {
+        for (texture, offset) in [(&ids, 0), (&depths, PICK_READBACK_BYTES / 2)] {
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
                     texture,
@@ -1761,8 +1763,8 @@ impl GpuState {
                     buffer: &readback,
                     layout: wgpu::TexelCopyBufferLayout {
                         offset,
-                        bytes_per_row: row_pitch(8),
-                        rows_per_image: Some(1),
+                        bytes_per_row: Some(PICK_ROW_BYTES as u32),
+                        rows_per_image: Some(PICK_WINDOW),
                     },
                 },
                 size,
@@ -1804,7 +1806,14 @@ impl GpuState {
                     let word = |offset: usize| {
                         u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
                     };
-                    decode_id([word(0), word(4)], f32::from_bits(word(256)))
+                    let (row, depths) = (PICK_ROW_BYTES as usize, PICK_READBACK_BYTES as usize / 2);
+                    let window = PICK_WINDOW as usize;
+                    nearest_hit((0..window * window).map(|index| {
+                        let (x, y) = (index % window, index / window);
+                        let id = y * row + x * 8;
+                        let depth = depths + y * row + x * 4;
+                        ([word(id), word(id + 4)], f32::from_bits(word(depth)))
+                    }))
                 };
                 pick.readback.unmap();
                 hit
@@ -1913,14 +1922,27 @@ impl Uniforms {
             ColorMode::Classification => (4, [1.0, 1.0, 1.0]),
             ColorMode::Scalar { .. } => (5, [1.0, 1.0, 1.0]),
         };
-        let (clip_min, clip_max, clip_mode) = match view.clip {
-            Some(clip) => (
-                clip.bounds.min,
-                clip.bounds.max,
-                if clip.keep_inside { 1 } else { 2 },
-            ),
-            None => ([-f64::MAX; 3], [f64::MAX; 3], 0),
-        };
+        // Mode per box: 0 off, 1 keeps the inside, 2 keeps the outside.
+        let local_to_world = view
+            .transform
+            .local_to_world_matrix(DVec3::from_array(metadata.offset));
+        let mut clip_rows = [[0.0; 4]; 6];
+        let mut clip_mode = 0;
+        for (slot, (clip, to_frame)) in [
+            (view.clip, glam::DMat4::IDENTITY),
+            (view.scene_clip, local_to_world),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if let Some(clip) = clip.filter(|clip| clip.active) {
+                let frame = clip.frame(to_frame);
+                for (row, values) in frame.rows.iter().enumerate() {
+                    clip_rows[slot * 3 + row] = values.map(|value| value as f32);
+                }
+                clip_mode |= (if clip.keep_inside { 1 } else { 2 }) << (2 * slot);
+            }
+        }
         let point_size = if view.point_size.is_finite() {
             view.point_size.clamp(1.0, 256.0)
         } else {
@@ -1966,18 +1988,7 @@ impl Uniforms {
                 0.0,
                 0.0,
             ],
-            clip_min: [
-                clip_min[0] as f32,
-                clip_min[1] as f32,
-                clip_min[2] as f32,
-                0.0,
-            ],
-            clip_max: [
-                clip_max[0] as f32,
-                clip_max[1] as f32,
-                clip_max[2] as f32,
-                0.0,
-            ],
+            clip_rows,
             flags: [
                 mode,
                 u32::from(metadata.has_rgb),
@@ -2540,6 +2551,7 @@ mod tests {
 
     fn test_view(color: ColorMode, point_size: f32) -> CloudView {
         CloudView {
+            scene_clip: None,
             key: CloudKey {
                 id: 1,
                 generation: 1,

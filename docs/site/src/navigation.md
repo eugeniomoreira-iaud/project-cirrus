@@ -21,8 +21,15 @@ Navigation keys do nothing while the cursor is in a text field.
 ### View cube
 
 The cube at the top right of the viewport shows the camera's orientation.
-Click a face (TOP, BTM, FRONT, BACK, L, R) to look straight at the scene from
-that side.
+Each face is a 3 by 3 grid; the zone under the pointer lights up:
+
+- the **centre** of a face (TOP, BTM, FRONT, BACK, L, R) looks straight at the
+  scene from that side;
+- an **edge** strip looks from 45° between its two faces, for example
+  top-front;
+- a **corner** square looks from the isometric direction of its three faces,
+  for example top-front-right. Switch to Orthographic (5) for a true
+  isometric view.
 
 ### View bar
 

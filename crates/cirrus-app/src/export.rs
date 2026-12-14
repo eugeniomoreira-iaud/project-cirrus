@@ -658,6 +658,7 @@ mod tests {
             cloud: 7,
             layer: Layer {
                 spec: LayerSpec {
+                    scene_clip: None,
                     id,
                     ops: vec![SelectOp::Add(kind)],
                     target,

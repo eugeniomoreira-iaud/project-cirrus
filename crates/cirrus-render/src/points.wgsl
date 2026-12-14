@@ -10,8 +10,9 @@ struct Uniforms {
     uniform_color: vec4<f32>,
     intensity_range: vec4<f32>,
     elevation: vec4<f32>,
-    clip_min: vec4<f32>,
-    clip_max: vec4<f32>,
+    // Local position to the unit cube of the cloud's (rows 0-2) and the
+    // scene's (rows 3-5) clip boxes.
+    clip_rows: array<vec4<f32>, 6>,
     flags: vec4<u32>,
 };
 
@@ -165,10 +166,18 @@ fn discard_masked(input: VertexOutput) {
     if input.hidden != 0u || dot(input.circle, input.circle) > 1.0 {
         discard;
     }
-    let inside = all(input.local_position >= uniforms.clip_min.xyz)
-        && all(input.local_position <= uniforms.clip_max.xyz);
-    if (uniforms.flags.w == 1u && !inside) || (uniforms.flags.w == 2u && inside) {
-        discard;
+    let p = vec4<f32>(input.local_position, 1.0);
+    for (var slot = 0u; slot < 2u; slot++) {
+        let mode = (uniforms.flags.w >> (2u * slot)) & 3u;
+        let unit = vec3<f32>(
+            dot(uniforms.clip_rows[slot * 3u], p),
+            dot(uniforms.clip_rows[slot * 3u + 1u], p),
+            dot(uniforms.clip_rows[slot * 3u + 2u], p),
+        );
+        let inside = all(abs(unit) <= vec3<f32>(1.0));
+        if (mode == 1u && !inside) || (mode == 2u && inside) {
+            discard;
+        }
     }
 }
 

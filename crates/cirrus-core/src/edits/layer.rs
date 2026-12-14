@@ -57,7 +57,79 @@ pub struct LayerSpec {
     pub visible: Vec<ClassIndex>,
     /// The clip box at creation: min, max, and whether it keeps the inside.
     pub clip: Option<([f64; 3], [f64; 3], bool)>,
+    /// The scene's clip box at creation, seen from the cloud's local frame.
+    #[serde(default)]
+    pub scene_clip: Option<ClipFrame>,
 }
+
+/// A clip box as a test on positions: `rows` map a position to the box's
+/// unit cube, -1 to 1 on each axis.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClipFrame {
+    pub rows: [[f64; 4]; 3],
+    pub keep_inside: bool,
+}
+
+impl ClipFrame {
+    /// The box `min`..`max`, turned by `yaw` radians about the vertical axis
+    /// through its centre, for positions that the affine rows `to_frame` map
+    /// into the box's frame.
+    pub fn new(
+        min: [f64; 3],
+        max: [f64; 3],
+        yaw: f64,
+        to_frame: [[f64; 4]; 3],
+        keep_inside: bool,
+    ) -> Self {
+        let centre: [f64; 3] = std::array::from_fn(|a| 0.5 * (min[a] + max[a]));
+        let half: [f64; 3] = std::array::from_fn(|a| (0.5 * (max[a] - min[a])).max(1e-12));
+        let (sin, cos) = yaw.sin_cos();
+        let unit = [
+            [
+                cos / half[0],
+                sin / half[0],
+                0.0,
+                -(cos * centre[0] + sin * centre[1]) / half[0],
+            ],
+            [
+                -sin / half[1],
+                cos / half[1],
+                0.0,
+                (sin * centre[0] - cos * centre[1]) / half[1],
+            ],
+            [0.0, 0.0, 1.0 / half[2], -centre[2] / half[2]],
+        ];
+        let rows = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                let through = (0..3).map(|k| unit[i][k] * to_frame[k][j]).sum::<f64>();
+                if j == 3 {
+                    through + unit[i][3]
+                } else {
+                    through
+                }
+            })
+        });
+        Self { rows, keep_inside }
+    }
+
+    /// `p` in the box's unit cube.
+    pub fn unit(&self, p: [f64; 3]) -> [f64; 3] {
+        self.rows
+            .map(|row| row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3])
+    }
+
+    pub fn keeps(&self, p: [f64; 3]) -> bool {
+        let inside = self.unit(p).iter().all(|u| u.abs() <= 1.0);
+        inside == self.keep_inside
+    }
+}
+
+/// Affine rows of the identity.
+pub const IDENTITY_ROWS: [[f64; 4]; 3] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
@@ -239,5 +311,41 @@ fn format_error(path: &Path, detail: String) -> Error {
     Error::Format {
         path: path.to_owned(),
         detail,
+    }
+}
+
+#[cfg(test)]
+mod clip_frame_tests {
+    use super::{ClipFrame, IDENTITY_ROWS};
+
+    #[test]
+    fn a_yawed_box_keeps_points_along_its_own_axes() {
+        // 4 m by 1 m box at (10, 0, 0), turned 90°: long along world Y.
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let frame = ClipFrame::new(
+            [8.0, -0.5, 0.0],
+            [12.0, 0.5, 1.0],
+            quarter,
+            IDENTITY_ROWS,
+            true,
+        );
+        assert!(frame.keeps([10.0, 1.9, 0.5]));
+        assert!(!frame.keeps([11.9, 0.0, 0.5]));
+        assert!(!frame.keeps([10.0, 0.0, 1.5]));
+        let outside = ClipFrame {
+            keep_inside: false,
+            ..frame
+        };
+        assert!(outside.keeps([11.9, 0.0, 0.5]));
+    }
+
+    #[test]
+    fn to_frame_maps_positions_before_the_test() {
+        // Local positions shifted by +100 on X reach the box's frame.
+        let mut shift = IDENTITY_ROWS;
+        shift[0][3] = 100.0;
+        let frame = ClipFrame::new([99.0; 3], [101.0; 3], 0.0, shift, true);
+        assert!(frame.keeps([0.0, 100.0, 100.0]));
+        assert!(!frame.keeps([100.0, 100.0, 100.0]));
     }
 }
