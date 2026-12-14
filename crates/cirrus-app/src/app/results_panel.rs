@@ -81,9 +81,10 @@ impl CirrusApp {
                 ui.label(
                     theme::mono(format!("#{}", index + 1), theme::COUNT_TEXT).color(theme::INK_3),
                 );
-                let response = ui
-                    .add_enabled(open.is_some(), egui::Button::selectable(selected, &title))
-                    .on_disabled_hover_text("Cloud not open");
+                let mut response = ui.add(egui::Button::selectable(selected, &title));
+                if open.is_none() {
+                    response = response.on_hover_text("Cloud not open");
+                }
                 if response.clicked() {
                     click = Some((
                         row,
@@ -113,7 +114,7 @@ impl CirrusApp {
             } else {
                 self.results_selected = vec![row];
             }
-            if let Some(key) = open {
+            if let (Some(key), true) = (open, self.results_selected.contains(&row)) {
                 self.scene.select_only(key);
                 self.scene.fit_selected(self.viewport);
             }
@@ -204,6 +205,39 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().scene.selected_clouds, [key]);
         assert_ne!(harness.state().scene.camera.target, before);
+    }
+
+    #[test]
+    fn closed_cloud_row_exports_and_multi_selects() {
+        let mut harness = harness_with_records();
+        show_results(&mut harness);
+        let titles: Vec<_> = harness
+            .get_all_by_label_contains("Registration ·")
+            .collect();
+        assert_eq!(titles.len(), 2);
+        // Row 2 (`moving 99`) has no open cloud.
+        titles[1].click_secondary();
+        harness.run();
+        harness.get_by_label("Export report…");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        harness
+            .get_all_by_label_contains("Registration ·")
+            .nth(1)
+            .unwrap()
+            .click();
+        harness.run();
+        assert_eq!(
+            harness.state().results_selected,
+            [ResultRow::Registration(2)]
+        );
+        harness
+            .get_all_by_label_contains("Registration ·")
+            .next()
+            .unwrap()
+            .click_modifiers(egui::Modifiers::SHIFT);
+        harness.run();
+        assert_eq!(harness.state().results_selected.len(), 2);
     }
 
     #[test]
