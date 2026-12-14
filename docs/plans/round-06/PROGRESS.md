@@ -192,6 +192,6 @@ File: [08-measures.md](08-measures.md)
 |---|---|---|---|
 | 1 | Measurement model and scene file compatibility | done | `7034d84` |
 | 2 | Length, area and height maths and labels | done | `7ea2980` |
-| 3 | Measure modes, commands and picking | done | |
-| 4 | Viewport paths, labels and Measures rows | todo | |
+| 3 | Measure modes, commands and picking | done | `990bf22` |
+| 4 | Viewport paths, labels and Measures rows | done | |
 | 5 | Design system, divergence, manual and snapshots | todo | |

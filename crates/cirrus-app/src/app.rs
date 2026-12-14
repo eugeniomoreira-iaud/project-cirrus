@@ -1855,6 +1855,7 @@ impl CirrusApp {
             Command::Tool(tool) => self.set_tool(tool),
             Command::MeasureMode(kind) => {
                 self.measure.set_kind(kind);
+                self.measure_missed = false;
                 self.set_tool(Tool::Measure);
             }
             Command::TransformMode(mode) => {
@@ -2738,29 +2739,33 @@ impl eframe::App for CirrusApp {
             .iter()
             .enumerate()
             .filter_map(|(index, measurement)| {
-                let ends =
-                    <[glam::DVec3; 2]>::try_from(measurement.world_points(&self.scene)?).ok()?;
+                let points = measurement.world_points(&self.scene)?;
                 let selected = self.selected_measurement == Some(measurement.id);
+                let (path, closed) = crate::measurements::mark_path(measurement.kind, &points);
                 Some(crate::viewport::MeasureMark {
-                    ends,
+                    path,
+                    closed,
                     label: crate::measurements::measure_label(
                         index + 1,
-                        crate::measurements::MeasureKind::Distance,
-                        &ends,
+                        measurement.kind,
+                        &points,
                         selected,
                     ),
                     selected,
                 })
             })
             .collect::<Vec<_>>();
-        // The pending first endpoint is a marker without a segment or label.
-        marks.extend(pending.and_then(|p| p.last().copied()).map(|point| {
-            crate::viewport::MeasureMark {
-                ends: [point; 2],
-                label: String::new(),
-                selected: false,
-            }
-        }));
+        // Unfinished vertices draw as one open, unlabelled mark.
+        marks.extend(
+            pending
+                .filter(|p| !p.is_empty())
+                .map(|path| crate::viewport::MeasureMark {
+                    path,
+                    closed: false,
+                    label: String::new(),
+                    selected: false,
+                }),
+        );
         let selection_edges = if matches!(self.tool, Tool::Navigate | Tool::Transform) {
             self.scene
                 .selected_states()

@@ -1714,14 +1714,16 @@ impl CirrusApp {
     pub(super) fn measurements_section(&mut self, ui: &mut egui::Ui) {
         let mut measure_action = None;
         {
-            ui.small("Distances in source units. Measure tool (M): click two displayed points.");
+            ui.small(
+                "Measure tool (M): Distance, Polyline, Area or Height. Values in source units.",
+            );
             for (index, measurement) in self.scene.measurements.iter().enumerate() {
-                let ends = measurement
-                    .world_points(&self.scene)
-                    .and_then(|points| <[DVec3; 2]>::try_from(points).ok());
+                let points = measurement.world_points(&self.scene);
                 ui.horizontal(|ui| {
-                    let label = match ends {
-                        Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),
+                    let label = match &points {
+                        Some(points) => {
+                            crate::measurements::measure_row(index + 1, measurement.kind, points)
+                        }
                         None => format!("#{} unavailable", index + 1),
                     };
                     if ui
@@ -1738,13 +1740,18 @@ impl CirrusApp {
                         measure_action = Some((index, measurement.id, true));
                     }
                 });
-                match ends {
-                    Some([a, b]) => ui.label(theme::mono(
-                        crate::measurements::delta_text(b - a),
-                        theme::COUNT_TEXT,
-                    )),
-                    None => ui.small("A measured cloud is missing or its source changed."),
-                };
+                match &points {
+                    Some(points) if measurement.kind == MeasureKind::Distance => {
+                        ui.label(theme::mono(
+                            crate::measurements::delta_text(points[1] - points[0]),
+                            theme::COUNT_TEXT,
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        ui.small("A measured cloud is missing or its source changed.");
+                    }
+                }
             }
         }
 
@@ -2410,6 +2417,39 @@ fn edit_vec3(ui: &mut egui::Ui, label: &str, value: &mut DVec3, speed: f64) -> (
 mod tests {
     use super::*;
     use egui_kittest::kittest::{NodeT, Queryable};
+
+    #[test]
+    fn measures_rows_name_their_kind() {
+        use crate::measurements::{endpoint, Measurement};
+        let mut harness = super::super::tests::app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        for (kind, n) in [(MeasureKind::Polyline, 3), (MeasureKind::Height, 2)] {
+            let points = (0..n)
+                .map(|i| {
+                    let point = cirrus_render::PointRef {
+                        cloud: app.scene.clouds[0].key,
+                        node_name: "r0".to_owned(),
+                        record_index: i,
+                        local_position: DVec3::new(i as f64, 0.0, 0.0),
+                    };
+                    endpoint(&app.scene, &point).unwrap()
+                })
+                .collect();
+            app.scene.add_measurement(Measurement {
+                id: 0,
+                kind,
+                points,
+            });
+        }
+        app.run_command(&ctx, Command::Tool(Tool::Measure));
+        harness.run();
+        harness.get_by_label_contains("· 2 legs");
+        harness.get_by_label_contains("#2 Δz ");
+        assert!(harness.query_by_label_contains("Δx").is_none());
+    }
 
     #[test]
     fn display_controls_without_cloud() {

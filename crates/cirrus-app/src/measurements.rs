@@ -206,6 +206,21 @@ pub fn measure_label(number: usize, kind: MeasureKind, points: &[DVec3], selecte
     label
 }
 
+/// What the viewport draws: the points, Area closed, Height as [higher, elbow, lower].
+pub fn mark_path(kind: MeasureKind, points: &[DVec3]) -> (Vec<DVec3>, bool) {
+    match kind {
+        MeasureKind::Height if points.len() == 2 => {
+            let (high, low) = if points[0].z >= points[1].z {
+                (points[0], points[1])
+            } else {
+                (points[1], points[0])
+            };
+            (vec![high, DVec3::new(low.x, low.y, high.z), low], false)
+        }
+        _ => (points.to_vec(), kind == MeasureKind::Area),
+    }
+}
+
 /// Measures row text, e.g. "#4 23.418 · 5 legs".
 pub fn measure_row(number: usize, kind: MeasureKind, points: &[DVec3]) -> String {
     match kind {
@@ -233,8 +248,8 @@ mod tests {
     use glam::{DQuat, DVec3};
 
     use super::{
-        delta_text, endpoint, endpoint_distance, height, measure_label, measure_row, newell_area,
-        path_length, MeasureKind, Measurement, MeasurementTool,
+        delta_text, endpoint, endpoint_distance, height, mark_path, measure_label, measure_row,
+        newell_area, path_length, MeasureKind, Measurement, MeasurementTool,
     };
     use crate::scene::project_segment;
     use crate::scene::tests::two_cloud_scene;
@@ -277,6 +292,23 @@ mod tests {
             measure_label(6, MeasureKind::Height, &h, true),
             "#6 · Δz 3.204"
         );
+    }
+
+    #[test]
+    fn mark_path_shapes() {
+        let square = unit_square();
+        assert_eq!(
+            mark_path(MeasureKind::Area, &square[..3]),
+            (square[..3].to_vec(), true)
+        );
+        assert_eq!(
+            mark_path(MeasureKind::Polyline, &square[..3]),
+            (square[..3].to_vec(), false)
+        );
+        let (low, high) = (DVec3::new(0.0, 0.0, 1.0), DVec3::new(3.0, 4.0, 4.0));
+        let want = (vec![high, DVec3::new(0.0, 0.0, 4.0), low], false);
+        assert_eq!(mark_path(MeasureKind::Height, &[low, high]), want);
+        assert_eq!(mark_path(MeasureKind::Height, &[high, low]), want);
     }
 
     #[test]
@@ -610,5 +642,14 @@ mod tests {
         )
         .unwrap();
         assert!(near.distance(far) > 0.01, "{near:?} {far:?}");
+        let path = [
+            offset,
+            offset + DVec3::X * 0.5,
+            offset + DVec3::new(0.5, 0.5, 0.0),
+        ];
+        for leg in path.windows(2) {
+            let [a, b] = project_segment(&camera, viewport, leg[0], leg[1]).unwrap();
+            assert!(a.distance(b) > 1.0, "{a:?} {b:?}");
+        }
     }
 }
