@@ -37,6 +37,7 @@ pub(crate) mod dock;
 mod export_dialog;
 mod filter_dialog;
 mod history_panel;
+pub(crate) mod menu_model;
 mod palette;
 mod panels;
 mod register_panel;
