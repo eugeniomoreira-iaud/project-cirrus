@@ -207,3 +207,17 @@ GPU and fixture tests (`--ignored`) ran on a real adapter; only the known failur
 - Ruling: parked minors — `validate`'s Polyline ≥ 2 arm is always true; no test for a Height/Distance with extra `more` vertices; `paint_measurements`' leg and label-midpoint logic has no unit test; the Measures rows test has no Distance row asserting the Δx line — judged not merge-blocking — small follow-ups.
 - Ruling: design-system §13 lists Enter for Measure but not Backspace — the conformance test `keyboard_map_is_bound_or_logged` needs every §13 key bound in `commands.rs`, and Backspace is handled in `handle_shortcuts`; §9 and the manual document it — a keyboard-map gap.
 - Ruling: `world_distance` now measures first to last vertex (a chord for Polyline and Area) and only tests call it — kept per the plan's interface — misleading if reused.
+
+## Plan 09 — Results panel and Section tool
+
+File: [09-results-and-section.md](09-results-and-section.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Results panel with registration rows | todo | |
+| 2 | Section model, scene file and Results rows | todo | |
+| 3 | Third clip slot and dim bit | todo | |
+| 4 | Section tool: picks, options bar, handle, status | todo | |
+| 5 | Series | todo | |
+| 6 | Look along section and the Inspector | todo | |
+| 7 | Design system, manual and snapshots | todo | |
