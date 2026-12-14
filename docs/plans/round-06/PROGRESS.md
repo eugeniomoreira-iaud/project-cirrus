@@ -137,3 +137,17 @@ File: [04-macos-menus.md](04-macos-menus.md)
 | 2 | Native events, shortcut routing, in-window bar | done | `7424287`, `0caad49` |
 | 3 | macOS menu bar with muda | done; real-app checks pending | `c0ff2c9`, `9f7517d` |
 | 4 | Docs | done | |
+
+## Plan 05 — Cloud tree: quick remove and folders
+
+File: [05-cloud-tree.md](05-cloud-tree.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Remove confirmation dialog | todo | |
+| 2 | Clouds panel focus and the Delete key | todo | |
+| 3 | Tree model and effective visibility | todo | |
+| 4 | Scene file | todo | |
+| 5 | Folders in the Clouds panel | todo | |
+| 6 | Drag and drop | todo | |
+| 7 | Snapshot and docs | todo | |
