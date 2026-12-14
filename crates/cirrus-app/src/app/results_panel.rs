@@ -1,15 +1,17 @@
-//! The Results tab: one row per registration, oldest first.
+//! The Results tab: one row per registration or section, oldest first.
 
 use eframe::egui;
 
-use super::CirrusApp;
+use super::{format_count, CirrusApp};
 use crate::scene::Scene;
+use crate::section::SectionKind;
 use crate::theme;
 
-/// One Results row; the number is the record's id.
+/// One Results row; the number is the record's or section's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResultRow {
     Registration(u64),
+    Section(u64),
 }
 
 /// Every row, oldest `created` first.
@@ -18,6 +20,12 @@ pub(crate) fn result_rows(scene: &Scene) -> Vec<ResultRow> {
         .registrations
         .iter()
         .map(|record| (record.created, ResultRow::Registration(record.id)))
+        .chain(
+            scene
+                .sections
+                .iter()
+                .map(|section| (section.created, ResultRow::Section(section.id))),
+        )
         .collect();
     rows.sort_by_key(|row| row.0);
     rows.into_iter().map(|row| row.1).collect()
@@ -35,6 +43,21 @@ pub(crate) fn row_text(scene: &Scene, row: ResultRow) -> Option<(String, String)
                 ),
                 record.metric_text(),
             ))
+        }
+        ResultRow::Section(id) => {
+            let section = scene.sections.iter().find(|section| section.id == id)?;
+            let title = match section.kind {
+                SectionKind::Horizontal => {
+                    format!("{} · horizontal {:.3} m", section.name, section.origin[2])
+                }
+                SectionKind::Vertical => {
+                    format!("{} · vertical {:.2} m", section.name, section.thickness)
+                }
+            };
+            let metric = section
+                .points
+                .map_or("—".to_owned(), |n| format!("{} pts", format_count(n)));
+            Some((title, metric))
         }
     }
 }
@@ -59,30 +82,57 @@ impl CirrusApp {
         }
         let mut click = None;
         let mut export = None;
+        let mut rename = None;
+        let mut remove_id = None;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
             };
-            let ResultRow::Registration(id) = row;
-            let open = self
-                .scene
-                .registrations
-                .iter()
-                .find(|r| r.id == id)
-                .and_then(|record| {
-                    self.scene
-                        .clouds
-                        .iter()
-                        .find(|cloud| cloud.persistent_cloud_id == record.moving.id)
-                        .map(|cloud| cloud.key)
-                });
-            let selected = self.results_selected.contains(&row);
+            let open = match row {
+                ResultRow::Registration(id) => self
+                    .scene
+                    .registrations
+                    .iter()
+                    .find(|r| r.id == id)
+                    .and_then(|record| {
+                        self.scene
+                            .clouds
+                            .iter()
+                            .find(|cloud| cloud.persistent_cloud_id == record.moving.id)
+                            .map(|cloud| cloud.key)
+                    }),
+                ResultRow::Section(_) => None,
+            };
+            let selected = match row {
+                ResultRow::Section(id) => {
+                    self.scene.sections.iter().any(|s| s.id == id && s.applied)
+                }
+                _ => self.results_selected.contains(&row),
+            };
             ui.horizontal(|ui| {
                 ui.label(
                     theme::mono(format!("#{}", index + 1), theme::COUNT_TEXT).color(theme::INK_3),
                 );
+                if let ResultRow::Section(id) = row {
+                    if let Some((_, name)) =
+                        self.results_renaming.as_mut().filter(|(at, _)| *at == id)
+                    {
+                        let field = ui.add(egui::TextEdit::singleline(name).desired_width(120.0));
+                        if field.lost_focus() {
+                            // Escape or an empty name keeps the old one.
+                            let new = name.trim().to_owned();
+                            if !new.is_empty() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                rename = Some((id, new));
+                            }
+                            self.results_renaming = None;
+                        } else {
+                            field.request_focus();
+                        }
+                        return;
+                    }
+                }
                 let mut response = ui.add(egui::Button::selectable(selected, &title));
-                if open.is_none() {
+                if open.is_none() && matches!(row, ResultRow::Registration(_)) {
                     response = response.on_hover_text("Cloud not open");
                 }
                 if response.clicked() {
@@ -92,10 +142,25 @@ impl CirrusApp {
                         ui.input(|i| i.modifiers.command || i.modifiers.shift),
                     ));
                 }
-                response.context_menu(|ui| {
-                    if ui.button("Export report…").clicked() {
-                        export = Some(id);
-                        ui.close();
+                response.context_menu(|ui| match row {
+                    ResultRow::Registration(id) => {
+                        if ui.button("Export report…").clicked() {
+                            export = Some(id);
+                            ui.close();
+                        }
+                    }
+                    ResultRow::Section(id) => {
+                        if ui.button("Rename").clicked() {
+                            let name = self.scene.sections.iter().find(|s| s.id == id);
+                            self.results_renaming =
+                                Some((id, name.map_or_else(String::new, |s| s.name.clone())));
+                            ui.close();
+                        }
+                        let remove = egui::RichText::new("Remove").color(theme::ERROR);
+                        if ui.button(remove).clicked() {
+                            remove_id = Some(id);
+                            ui.close();
+                        }
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -113,11 +178,27 @@ impl CirrusApp {
                 }
             } else {
                 self.results_selected = vec![row];
+                if let ResultRow::Section(id) = row {
+                    let applied = self.scene.sections.iter().any(|s| s.id == id && s.applied);
+                    self.scene.apply_section((!applied).then_some(id));
+                }
             }
             if let (Some(key), true) = (open, self.results_selected.contains(&row)) {
                 self.scene.select_only(key);
                 self.scene.fit_selected(self.viewport);
             }
+        }
+        if let Some((id, name)) = rename {
+            if let Some(section) = self.scene.sections.iter().find(|s| s.id == id) {
+                let section = crate::section::Section {
+                    name,
+                    ..section.clone()
+                };
+                self.scene.update_section(section);
+            }
+        }
+        if let Some(id) = remove_id {
+            self.scene.remove_section(id);
         }
         if let Some(id) = export {
             self.start_picker(ui.ctx(), super::DialogKind::RegistrationReport { id });
@@ -238,6 +319,66 @@ mod tests {
             .click_modifiers(egui::Modifiers::SHIFT);
         harness.run();
         assert_eq!(harness.state().results_selected.len(), 2);
+    }
+
+    fn section_scene() -> egui_kittest::Harness<'static, CirrusApp> {
+        use crate::section::Section;
+        use glam::DVec3;
+        let mut harness = crate::app::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        app.scene.add_sections(
+            vec![Section::horizontal(DVec3::new(0.0, 0.0, 3.2), 0.05)],
+            false,
+        );
+        harness.run();
+        show_results(&mut harness);
+        harness
+    }
+
+    #[test]
+    fn section_rows_toggle_and_remove() {
+        let mut harness = section_scene();
+        harness.get_by_label_contains("Section 1 ·").click();
+        harness.run();
+        assert!(harness.state().scene.sections[0].applied);
+        harness.get_by_label("Section 1 applied");
+        harness
+            .get_by_label_contains("Section 1 ·")
+            .click_secondary();
+        harness.run();
+        harness.get_by_label("Remove").click();
+        harness.run();
+        assert!(harness.state().scene.sections.is_empty());
+        assert!(harness.query_by_label("Section 1 applied").is_none());
+    }
+
+    #[test]
+    fn section_row_text() {
+        use crate::section::Section;
+        use glam::DVec3;
+        let mut scene = two_cloud_scene();
+        scene.add_sections(
+            vec![
+                Section::horizontal(DVec3::new(0.0, 0.0, 3.2), 0.05),
+                Section::vertical(DVec3::ZERO, DVec3::X, 0.05).unwrap(),
+            ],
+            false,
+        );
+        scene.sections[1].points = Some(1_204_330);
+        let text = |id| row_text(&scene, ResultRow::Section(id)).unwrap();
+        assert_eq!(
+            text(1),
+            ("Section 1 · horizontal 3.200 m".to_owned(), "—".to_owned())
+        );
+        assert_eq!(
+            text(2),
+            (
+                "Section 2 · vertical 0.05 m".to_owned(),
+                "1,204,330 pts".to_owned()
+            )
+        );
     }
 
     #[test]

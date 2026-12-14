@@ -20,6 +20,7 @@ use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::registration::RegistrationRecord;
 use crate::scene_file::TransformDto;
+use crate::section::{next_section_name, Section, MIN_THICKNESS};
 use crate::transform_steps::{cloud_matrix, StepSource, TransformStep};
 use crate::undo::{ClipTarget, EditCommand, StepChange, UndoStack};
 
@@ -60,6 +61,10 @@ pub struct Scene {
     pub saved_boxes: Vec<SavedBox>,
     /// The Clouds panel's folders; a cloud shows only while they are all on.
     pub tree: CloudTree,
+    /// Saved sections; at most one is applied.
+    pub sections: Vec<Section>,
+    /// Draw the clipped-away points dimmed; not saved.
+    pub section_dim: bool,
 }
 
 /// A named clip box kept with the scene.
@@ -476,6 +481,69 @@ impl Scene {
         if self.clouds.len() != count {
             self.mark_dirty();
         }
+    }
+
+    /// Union of every open cloud's transformed bounds.
+    pub fn all_bounds(&self) -> Option<Aabb> {
+        self.clouds.iter().map(transformed_bounds).reduce(|a, b| {
+            Aabb::new(
+                std::array::from_fn(|i| a.min[i].min(b.min[i])),
+                std::array::from_fn(|i| a.max[i].max(b.max[i])),
+            )
+        })
+    }
+
+    /// Numbers each section above every current ID, names and dates it, and
+    /// applies the first when `apply`. Returns the new IDs.
+    pub fn add_sections(&mut self, sections: Vec<Section>, apply: bool) -> Vec<u64> {
+        let created = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let mut ids = Vec::new();
+        for mut section in sections {
+            section.id = self
+                .sections
+                .iter()
+                .map(|s| s.id)
+                .max()
+                .map_or(1, |m| m + 1);
+            section.name = next_section_name(&self.sections);
+            section.created = created;
+            section.applied = false;
+            ids.push(section.id);
+            self.sections.push(section);
+        }
+        if let (true, Some(first)) = (apply, ids.first().copied()) {
+            self.apply_section(Some(first));
+        }
+        self.mark_dirty();
+        ids
+    }
+
+    /// Applies `id`, or none; clears every other `applied`.
+    pub fn apply_section(&mut self, id: Option<u64>) {
+        for section in &mut self.sections {
+            section.applied = Some(section.id) == id;
+        }
+        self.mark_dirty();
+    }
+
+    pub fn applied_section(&self) -> Option<&Section> {
+        self.sections.iter().find(|section| section.applied)
+    }
+
+    /// Replaces the section of the same ID, thickness kept at least 1 mm.
+    pub fn update_section(&mut self, mut section: Section) {
+        section.thickness = section.thickness.max(MIN_THICKNESS);
+        if let Some(old) = self.sections.iter_mut().find(|s| s.id == section.id) {
+            *old = section;
+            self.mark_dirty();
+        }
+    }
+
+    pub fn remove_section(&mut self, id: u64) {
+        self.sections.retain(|section| section.id != id);
+        self.mark_dirty();
     }
 
     /// Numbers `record` above every current ID, then replaces the record of
@@ -1624,8 +1692,26 @@ pub(crate) mod tests {
             registrations: Vec::new(),
             reference: None,
             transform_steps: Vec::new(),
+            sections: Vec::new(),
+            section_dim: false,
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
+    }
+
+    #[test]
+    fn one_section_applied_at_a_time() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        let flat = |z| Section::horizontal(DVec3::new(0.0, 0.0, z), 0.05);
+        let ids = scene.add_sections(vec![flat(1.0), flat(2.0)], true);
+        assert_eq!(scene.applied_section().map(|s| s.id), Some(ids[0]));
+        scene.apply_section(Some(ids[1]));
+        assert_eq!(scene.sections.iter().filter(|s| s.applied).count(), 1);
+        assert_eq!(scene.applied_section().map(|s| s.id), Some(ids[1]));
+        scene.saved_revision = scene.revision;
+        scene.apply_section(None);
+        assert!(scene.applied_section().is_none());
+        assert!(scene.is_dirty());
     }
 
     fn key(id: u64) -> CloudKey {

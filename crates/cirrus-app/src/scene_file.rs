@@ -20,6 +20,7 @@ use crate::registration::RegistrationRecord;
 use crate::scene::{
     color_availability, color_supported, CloudState, SavedBox, Scene, SourceIdentity,
 };
+use crate::section::Section;
 use crate::transform_steps::TransformStep;
 
 /// The scene format version this build writes; it also reads version 1,
@@ -56,6 +57,9 @@ pub struct SceneFileV1 {
     /// Named clip boxes; absent in older files.
     #[serde(default)]
     pub saved_boxes: Vec<SavedBoxDto>,
+    /// Saved sections; absent in older files.
+    #[serde(default)]
+    pub sections: Vec<Section>,
     /// The Clouds panel's folders; absent in older files, which open flat.
     #[serde(default)]
     pub tree: Vec<TreeNodeDto>,
@@ -410,6 +414,18 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     }
     for (index, saved) in file.saved_boxes.iter().enumerate() {
         check_clip(&format!("saved_boxes[{index}].clip"), &saved.clip)?;
+    }
+    let mut section_ids = HashSet::new();
+    for (index, section) in file.sections.iter().enumerate() {
+        if !section_ids.insert(section.id) {
+            return Err(format!(
+                "sections[{index}].id: {} is not unique",
+                section.id
+            ));
+        }
+        section
+            .check()
+            .map_err(|why| format!("sections[{index}] ({}): {why}", section.name))?;
     }
     if let Some(id) = file.reference.filter(|id| !ids.contains(id)) {
         return Err(format!("reference: no cloud with ID {id}"));
@@ -854,6 +870,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
         reference,
         transform_steps,
         scene_clip: scene.scene_clip.as_ref().map(ClipDto::from),
+        sections: scene.sections.clone(),
         saved_boxes: scene
             .saved_boxes
             .iter()
@@ -948,6 +965,15 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         registrations: file.registrations.clone(),
         reference: file.reference,
         transform_steps: file.transform_steps.clone(),
+        sections: {
+            let mut sections = file.sections.clone();
+            // At most one stays applied, whatever a hand-edited file says.
+            for section in sections.iter_mut().filter(|s| s.applied).skip(1) {
+                section.applied = false;
+            }
+            sections
+        },
+        section_dim: false,
         scene_clip: file.scene_clip.as_ref().map(ClipBox::from),
         saved_boxes: file
             .saved_boxes
@@ -1060,6 +1086,7 @@ pub(crate) mod tests {
             registrations: Vec::new(),
             reference: None,
             transform_steps: Vec::new(),
+            sections: Vec::new(),
             scene_clip: None,
             saved_boxes: Vec::new(),
             tree: Vec::new(),
@@ -1391,6 +1418,46 @@ pub(crate) mod tests {
             serde_json::from_str(r#"{"min":[0,0,0],"max":[1,1,1],"keep_inside":true}"#).unwrap();
         let old = ClipBox::from(&old);
         assert!(old.active && old.shown && old.yaw == 0.0);
+    }
+
+    #[test]
+    fn sections_round_trip_and_older_scenes_open_empty() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        for cloud in &mut scene.clouds {
+            cloud.original_input = PathBuf::from("C:/data/scan.las");
+            cloud.output_path = PathBuf::from("C:/data/scan.octree");
+        }
+        let mut section = Section::vertical(DVec3::ZERO, DVec3::X, 0.05).unwrap();
+        section.points = Some(7);
+        scene.add_sections(vec![section], true);
+        let file = snapshot(&scene, &[], EdlSettings::default());
+        let json = serde_json::to_value(&file).unwrap();
+        let read: SceneFileV1 = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(validate(&read), Ok(()));
+        assert_eq!(scene_from_file(&read).sections, scene.sections);
+        let mut old = json;
+        old.as_object_mut().unwrap().remove("sections");
+        let old: SceneFileV1 = serde_json::from_value(old).unwrap();
+        assert!(old.sections.is_empty());
+    }
+
+    #[test]
+    fn a_broken_section_fails_the_load() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        for cloud in &mut scene.clouds {
+            cloud.original_input = PathBuf::from("C:/data/scan.las");
+            cloud.output_path = PathBuf::from("C:/data/scan.octree");
+        }
+        scene.add_sections(vec![Section::horizontal(DVec3::ZERO, 0.05)], false);
+        let mut file = snapshot(&scene, &[], EdlSettings::default());
+        file.sections[0].thickness = 0.0;
+        let error = validate(&file).unwrap_err();
+        assert!(error.contains("Section 1"), "{error}");
+        file.sections[0].thickness = 0.05;
+        file.sections[0].origin[0] = f64::NAN;
+        assert!(validate(&file).unwrap_err().contains("Section 1"));
     }
 
     #[test]

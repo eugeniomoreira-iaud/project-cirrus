@@ -214,8 +214,8 @@ File: [09-results-and-section.md](09-results-and-section.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Results panel with registration rows | done | |
-| 2 | Section model, scene file and Results rows | todo | |
+| 1 | Results panel with registration rows | done | 8f72756 |
+| 2 | Section model, scene file and Results rows | done | |
 | 3 | Third clip slot and dim bit | todo | |
 | 4 | Section tool: picks, options bar, handle, status | todo | |
 | 5 | Series | todo | |

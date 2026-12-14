@@ -328,6 +328,8 @@ pub struct CirrusApp {
     handles: crate::handles::HandleState,
     clip_edit: clip_tool::ClipEdit,
     results_selected: Vec<results_panel::ResultRow>,
+    /// The section row being renamed and its new name.
+    results_renaming: Option<(u64, String)>,
 }
 
 struct PickerJob {
@@ -459,6 +461,8 @@ impl CirrusApp {
                 registrations: Vec::new(),
                 reference: None,
                 transform_steps: Vec::new(),
+                sections: Vec::new(),
+                section_dim: false,
                 tree: Default::default(),
             },
             startup_error,
@@ -557,6 +561,7 @@ impl CirrusApp {
             handles: Default::default(),
             clip_edit: Default::default(),
             results_selected: Vec::new(),
+            results_renaming: None,
         }
     }
 

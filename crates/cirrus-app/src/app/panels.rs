@@ -1811,6 +1811,12 @@ impl CirrusApp {
                     format!("{} pts", format_points(stats.visible_points)),
                     theme::CHROME_TEXT,
                 ));
+                if let Some(section) = self.scene.applied_section() {
+                    ui.label(
+                        theme::mono(format!("{} applied", section.name), theme::CHROME_TEXT)
+                            .color(theme::PENDING),
+                    );
+                }
                 self.activity_button(ui);
             });
         });
