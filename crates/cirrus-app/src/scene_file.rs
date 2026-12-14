@@ -13,6 +13,7 @@ use glam::{DQuat, DVec3};
 use cirrus_core::edits::{read_layer, write_layer, Layer};
 
 use crate::classes::{ClassEntry, ClassTable};
+use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode};
 use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::measurements::{Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
@@ -55,6 +56,9 @@ pub struct SceneFileV1 {
     /// Named clip boxes; absent in older files.
     #[serde(default)]
     pub saved_boxes: Vec<SavedBoxDto>,
+    /// The Clouds panel's folders; absent in older files, which open flat.
+    #[serde(default)]
+    pub tree: Vec<TreeNodeDto>,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -63,6 +67,53 @@ pub struct SceneFileV1 {
     /// opens without those layers.
     #[serde(skip)]
     pub layer_errors: Vec<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeNodeDto {
+    Cloud(u64),
+    Folder {
+        name: String,
+        open: bool,
+        visible: bool,
+        children: Vec<TreeNodeDto>,
+    },
+}
+
+impl From<&TreeNode> for TreeNodeDto {
+    fn from(node: &TreeNode) -> Self {
+        match node {
+            TreeNode::Cloud(id) => TreeNodeDto::Cloud(*id),
+            TreeNode::Folder(folder) => TreeNodeDto::Folder {
+                name: folder.name.clone(),
+                open: folder.open,
+                visible: folder.visible,
+                children: folder.children.iter().map(Self::from).collect(),
+            },
+        }
+    }
+}
+
+impl From<&TreeNodeDto> for TreeNode {
+    fn from(node: &TreeNodeDto) -> Self {
+        match node {
+            TreeNodeDto::Cloud(id) => TreeNode::Cloud(*id),
+            TreeNodeDto::Folder {
+                name,
+                open,
+                visible,
+                children,
+            } => TreeNode::Folder(Folder {
+                // `CloudTree::from_roots` numbers the folders.
+                id: FolderId(0),
+                name: name.clone(),
+                open: *open,
+                visible: *visible,
+                children: children.iter().map(Self::from).collect(),
+            }),
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -358,6 +409,7 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     if let Some(id) = file.reference.filter(|id| !ids.contains(id)) {
         return Err(format!("reference: no cloud with ID {id}"));
     }
+    check_tree(&file.tree, &ids, &mut HashSet::new())?;
     let mut record_ids = HashSet::new();
     for (index, record) in file.registrations.iter().enumerate() {
         if !record_ids.insert(record.id) {
@@ -635,6 +687,29 @@ fn absolute_path(dir: &Path, stored: &str) -> String {
     portable(&resolved)
 }
 
+fn check_tree(
+    nodes: &[TreeNodeDto],
+    ids: &HashSet<u64>,
+    seen: &mut HashSet<u64>,
+) -> Result<(), String> {
+    for node in nodes {
+        match node {
+            TreeNodeDto::Cloud(id) if !ids.contains(id) => {
+                return Err(format!("tree: cloud {id} is not in clouds"))
+            }
+            TreeNodeDto::Cloud(id) if !seen.insert(*id) => {
+                return Err(format!("tree: cloud {id} appears twice"))
+            }
+            TreeNodeDto::Cloud(_) => {}
+            TreeNodeDto::Folder { name, .. } if name.trim().is_empty() => {
+                return Err("tree: folder name must not be empty".to_owned())
+            }
+            TreeNodeDto::Folder { children, .. } => check_tree(children, ids, seen)?,
+        }
+    }
+    Ok(())
+}
+
 /// In-memory scene record; paths stay absolute until a file worker saves it.
 pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> SceneFileV1 {
     let camera = &scene.camera;
@@ -757,6 +832,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                 clip: ClipDto::from(&saved.clip),
             })
             .collect(),
+        tree: scene.tree.roots.iter().map(TreeNodeDto::from).collect(),
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -847,7 +923,14 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
                 clip: ClipBox::from(&saved.clip),
             })
             .collect(),
-        tree: Default::default(),
+        tree: {
+            let mut tree = CloudTree::from_roots(file.tree.iter().map(TreeNode::from).collect());
+            // Older files hold no tree: their clouds open flat.
+            for cloud in &file.clouds {
+                tree.insert(cloud.id);
+            }
+            tree
+        },
     }
 }
 
@@ -944,6 +1027,7 @@ mod tests {
             transform_steps: Vec::new(),
             scene_clip: None,
             saved_boxes: Vec::new(),
+            tree: Vec::new(),
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -1044,7 +1128,7 @@ mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 19] = [
+        let cases: [(&str, Corrupt); 22] = [
             ("version", |file| file.version = 5),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
@@ -1102,6 +1186,20 @@ mod tests {
                     file: "../4.layer".to_owned(),
                     enabled: true,
                 }];
+            }),
+            ("tree: cloud 9 is not in clouds", |file| {
+                file.tree = vec![TreeNodeDto::Cloud(9)]
+            }),
+            ("tree: cloud 1 appears twice", |file| {
+                file.tree = vec![TreeNodeDto::Cloud(1), TreeNodeDto::Cloud(1)]
+            }),
+            ("tree: folder name must not be empty", |file| {
+                file.tree = vec![TreeNodeDto::Folder {
+                    name: " ".to_owned(),
+                    open: true,
+                    visible: true,
+                    children: Vec::new(),
+                }]
             }),
         ];
         assert_eq!(validate(&sample()), Ok(()));
@@ -1172,6 +1270,29 @@ mod tests {
         scene.remove_cloud(key(2));
         assert_eq!(snapshot(&scene, &[], edl).reference, None);
         assert_eq!(snapshot(&scene, &[cloud(2)], edl).reference, Some(2));
+    }
+
+    #[test]
+    fn tree_round_trips_names_open_and_eyes() {
+        let mut scene = two_cloud_scene();
+        let id = scene.tree.new_folder("Nave", &[2]);
+        let folder = scene.tree.folder_mut(id).unwrap();
+        folder.open = false;
+        folder.visible = false;
+        let json = serde_json::to_string(&snapshot(&scene, &[], EdlSettings::default())).unwrap();
+        let read: SceneFileV1 = serde_json::from_str(&json).unwrap();
+        assert_eq!(scene_from_file(&read).tree.roots, scene.tree.roots);
+    }
+
+    #[test]
+    fn older_scene_without_tree_opens_flat() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json.as_object_mut().unwrap().remove("tree");
+        let read: SceneFileV1 = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            scene_from_file(&read).tree.roots,
+            [TreeNode::Cloud(1), TreeNode::Cloud(2)]
+        );
     }
 
     #[test]

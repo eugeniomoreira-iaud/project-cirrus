@@ -377,6 +377,40 @@ fn plane() -> LayerKind {
 }
 
 #[test]
+fn unresolved_cloud_keeps_its_folder_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("clouds")).unwrap();
+    let mut manager = OpenManager::new();
+    let mut scene = new_scene();
+    for name in ["a", "b"] {
+        let cloud = convert(&mut manager, dir.path(), name, &[[0.0; 3]]);
+        scene.add_cloud(cloud).unwrap();
+    }
+    let id_b = scene.clouds[1].persistent_cloud_id;
+    scene.tree.new_folder("Nave", &[id_b]);
+    let edl = EdlSettings::default();
+    let path = dir.path().join("site.cirrus-scene");
+    save_to(&path, snapshot(&scene, &[], edl)).unwrap();
+    let file = open_from(&path).unwrap();
+
+    // b's octree moves away; it stays unresolved inside its folder.
+    std::fs::rename(
+        dir.path().join("clouds").join("b.octree"),
+        dir.path().join("moved.octree"),
+    )
+    .unwrap();
+    let mut reopened = scene_from_file(&file);
+    let saved_a = saved(&file.clouds, "a");
+    let saved_b = saved(&file.clouds, "b");
+    let state = open_cloud(&mut manager, existing(&saved_a.output_path)).unwrap();
+    restore_cloud(&mut reopened, state, saved_a);
+    assert!(open_cloud(&mut manager, existing(&saved_b.output_path)).is_err());
+    let kept = snapshot(&reopened, std::slice::from_ref(saved_b), edl);
+    assert_eq!(kept.tree, file.tree);
+    assert_eq!(reopened.tree.roots, scene.tree.roots);
+}
+
+#[test]
 fn pending_selection_is_not_saved() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("clouds")).unwrap();

@@ -261,6 +261,9 @@ impl CirrusApp {
         }
         self.unresolved_clouds
             .retain(|saved| !target.unresolved.contains(&saved.id));
+        for &id in &target.unresolved {
+            self.scene.tree.remove_cloud(id);
+        }
         self.scene.measurements.retain(|measurement| {
             !target
                 .unresolved
@@ -627,6 +630,18 @@ mod tests {
             .clouds
             .iter()
             .all(|cloud| cloud.key != key));
+    }
+
+    #[test]
+    fn removing_an_unresolved_cloud_drops_its_tree_node() {
+        let mut harness = remove_harness();
+        let app = harness.state_mut();
+        app.scene.tree.new_folder("Nave", &[2]);
+        app.apply_remove(super::RemoveTarget {
+            clouds: vec![],
+            unresolved: vec![2],
+        });
+        assert_eq!(app.scene.tree.order(), [1]);
     }
 
     #[test]
