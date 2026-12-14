@@ -89,7 +89,7 @@ impl CirrusApp {
                     let path = path.clone();
                     let budget = self.performance.tier().max_budget(self.performance.memory);
                     let mut settings = self.render_still.clone();
-                    if !self.look_from_file {
+                    if !self.render_still_from_file {
                         settings.samples = 16;
                         settings.detail = 1;
                     }

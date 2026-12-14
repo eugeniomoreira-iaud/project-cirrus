@@ -19,10 +19,6 @@ use cirrus_core::Aabb;
 use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits};
 use glam::{DQuat, DVec3};
 
-fn reopened_look(file: &cirrus_app::scene_file::SceneFileV1) -> cirrus_app::looks::LookDto {
-    file.look.clone().unwrap_or_default()
-}
-
 fn write_ply(path: &Path, points: &[[f64; 3]]) {
     let mut text = format!(
         "ply\nformat ascii 1.0\nelement vertex {}\nproperty double x\nproperty double y\nproperty double z\nend_header\n",
@@ -306,7 +302,11 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     }
     assert!(!reopened.is_dirty());
     assert_eq!(reopened.clouds[0].view.transform.scale, 1.02);
-    let (kept_look, kept_still) = (reopened_look(&before), still.clone());
+    assert_eq!(file.look.as_ref(), Some(&look));
+    let (kept_look, kept_still) = (
+        file.look.clone().unwrap(),
+        file.render_still.clone().unwrap(),
+    );
     assert_eq!(
         snapshot(&reopened, &[], edl, &kept_look, &kept_still),
         before

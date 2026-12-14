@@ -266,6 +266,8 @@ pub struct CirrusApp {
     pub(crate) render_still: crate::looks::RenderSettingsDto,
     /// False when the scene had no look; `--render` then uses Draft.
     pub(crate) look_from_file: bool,
+    /// False when the scene had no still settings; `--render` then uses 16 samples.
+    pub(crate) render_still_from_file: bool,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
     scene_save: Option<SceneSave>,
@@ -529,6 +531,7 @@ impl CirrusApp {
             look: Default::default(),
             render_still: Default::default(),
             look_from_file: false,
+            render_still_from_file: false,
             scene_path: None,
             scene_save: None,
             scene_load: None,
@@ -2240,6 +2243,7 @@ impl CirrusApp {
         }
         self.edl = edl_settings(&file.edl);
         self.look_from_file = file.look.is_some();
+        self.render_still_from_file = file.render_still.is_some();
         self.look = file.look.clone().unwrap_or_default();
         self.render_still = file.render_still.clone().unwrap_or_default();
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();

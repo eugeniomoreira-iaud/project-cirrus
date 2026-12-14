@@ -94,7 +94,7 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 - R44: An unreadable `looks.json` is renamed to `looks.json.bad` (replacing an older one) — the spec says "kept aside"; layout.json only reports — one older bad file is lost.
 - R45: The plan 01 settings modal is removed; the Look panel's Output section replaces it and File > Render still… opens the Render tool — spec section 8 — none.
 - R46: `resolve` always yields a focus distance (Auto clamped to at least 0.001) and clamps a set see-through opacity into range — keeps every resolved look valid — none.
-- R47: The `--render` hook treats a scene without a look as one without still settings (16 samples, detail 1), since `snapshot` always writes both — one flag, `look_from_file`, covers both — none.
+- R47: The hook defaults the look and the still settings independently (`look_from_file`, `render_still_from_file`) — spec 5.2 names both fallbacks separately — none.
 - R48: The Render still dialog is kept for now: it loads its fields from the scene's look and settings on open and writes them back when a render starts, until the Look panel replaces it — keeps the scene's values authoritative — none.
 
 ## Plan 03 — Normals and light
