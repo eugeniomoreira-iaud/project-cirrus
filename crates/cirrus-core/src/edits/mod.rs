@@ -15,8 +15,8 @@ pub use filter::{
 };
 pub use filter_info::{default_filter, filter_info, Citation, FilterInfo, ParameterInfo, FILTERS};
 pub use layer::{
-    merge_classes, read_layer, write_layer, ClassIndex, ClipFrame, LassoGeometry, Layer, LayerKind,
-    LayerSpec, PlaneGeometry, SelectOp, IDENTITY_ROWS,
+    merge_classes, read_layer, write_layer, ClassIndex, ClipFrame, CloudClip, LassoGeometry, Layer,
+    LayerKind, LayerSpec, PlaneGeometry, SelectOp, IDENTITY_ROWS,
 };
 pub use members::{Members, NodeMembers};
 pub use select::{eligible, plane_from_points, select};

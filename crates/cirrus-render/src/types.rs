@@ -1,4 +1,4 @@
-use cirrus_core::edits::ClipFrame;
+use cirrus_core::edits::{ClipFrame, CloudClip};
 use cirrus_core::{Aabb, NodeId};
 use glam::{DMat4, DQuat, DVec3};
 
@@ -89,6 +89,16 @@ impl ClipBox {
             affine_rows(to_frame),
             self.keep_inside,
         )
+    }
+
+    /// The box as a cloud stores it: bounds, side and yaw; not `active` or `shown`.
+    pub fn cloud_clip(&self) -> CloudClip {
+        CloudClip {
+            min: self.bounds.min,
+            max: self.bounds.max,
+            keep_inside: self.keep_inside,
+            yaw: self.yaw,
+        }
     }
 }
 

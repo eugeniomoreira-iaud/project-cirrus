@@ -158,7 +158,7 @@ File: [07-clip-box-drafts.md](07-clip-box-drafts.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Cloud box yaw in selections, filters and registration | todo | |
+| 1 | Cloud box yaw in selections, filters and registration | done | |
 | 2 | Draft steps in the undo history | todo | |
 | 3 | Clip draft lifecycle | todo | |
 | 4 | Clip window: Save, Cancel and cloud box turning | todo | |

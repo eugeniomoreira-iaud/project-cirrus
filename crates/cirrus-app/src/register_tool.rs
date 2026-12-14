@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cirrus_core::edits::{ClassIndex, LayerKind, SelectOp};
+use cirrus_core::edits::{ClassIndex, CloudClip, LayerKind, SelectOp};
 use cirrus_core::register::{
     refine, solve_pairs, CloudInput, Event, IterationRow, Pair, PairOptions, PairSolve, Params,
     Refinement, Region, ResidualField, Setup, Similarity, Which,
@@ -170,14 +170,11 @@ pub struct ResidualMap {
     pub field: Arc<ResidualField>,
 }
 
-/// A clip box as the refine takes it: min, max, keep inside.
-type Clip = ([f64; 3], [f64; 3], bool);
-
-fn clip_of(c: &CloudState) -> Option<Clip> {
+fn clip_of(c: &CloudState) -> Option<CloudClip> {
     c.view
         .clip
         .filter(|clip| clip.active)
-        .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside))
+        .map(|clip| clip.cloud_clip())
 }
 
 /// What, besides the `Setup`, decides which points sample a refine (spec 8.3):
@@ -186,7 +183,7 @@ fn clip_of(c: &CloudState) -> Option<Clip> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Eligibility {
     visible: Vec<ClassIndex>,
-    clips: [Option<Clip>; 2],
+    clips: [Option<CloudClip>; 2],
     layers: [Vec<(u64, bool)>; 2],
     /// Moving and target as they are now: Fine align starts from them.
     transforms: [Option<Transform>; 2],
@@ -199,7 +196,7 @@ pub struct RefineInput {
     /// Persistent cloud ID, for the effective classes.
     pub cloud: u64,
     pub visible: HashSet<ClassIndex>,
-    pub clip: Option<([f64; 3], [f64; 3], bool)>,
+    pub clip: Option<CloudClip>,
 }
 
 #[derive(Debug)]
@@ -1373,23 +1370,19 @@ pub(crate) mod tests {
         );
 
         let bounds = cirrus_core::Aabb::new([-0.5; 3], [0.5; 3]);
-        scene
-            .set_clip(
-                key,
-                Some(ClipBox {
-                    yaw: 0.0,
-                    active: true,
-                    shown: true,
-                    bounds,
-                    keep_inside: true,
-                }),
-            )
-            .unwrap();
+        let clip = ClipBox {
+            yaw: 0.5,
+            active: true,
+            shown: true,
+            bounds,
+            keep_inside: true,
+        };
+        scene.set_clip(key, Some(clip)).unwrap();
         assert_eq!(session.region(&scene).unwrap().clip, None);
         session.use_clip = true;
         assert_eq!(
             session.region(&scene).unwrap().clip,
-            Some(([-0.5; 3], [0.5; 3], true))
+            Some(clip.cloud_clip())
         );
 
         let filter = SelectOp::Add(LayerKind::Filter(FilterSpec::StatisticalOutlier {

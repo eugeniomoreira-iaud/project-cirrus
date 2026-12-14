@@ -1,7 +1,7 @@
 //! What the scene keeps of a registration: enough to rebuild its report and
 //! tell whether it still describes the clouds, and the report itself.
 
-use cirrus_core::edits::Citation;
+use cirrus_core::edits::{Citation, CloudClip};
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::register::{
     Histogram, IterationRow, Pair, Params, Refinement, Role, Setup, Similarity, Which, PRNG,
@@ -488,11 +488,22 @@ fn region_text(record: &RegistrationRecord) -> String {
         let ops: Vec<_> = region.ops.iter().map(op_text).collect();
         lines.push(format!("Shapes on {target}: {}.", ops.join(" ")));
     }
-    if let Some((min, max, inside)) = region.clip {
+    if let Some(CloudClip {
+        min,
+        max,
+        keep_inside,
+        yaw,
+    }) = region.clip
+    {
+        let turned = if yaw != 0.0 {
+            format!(", turned {:.1}°", yaw.to_degrees())
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "Clip box of {target}, cloud-local: min {:.3} {:.3} {:.3}, max {:.3} {:.3} {:.3}, keeping {}.",
+            "Clip box of {target}, cloud-local: min {:.3} {:.3} {:.3}, max {:.3} {:.3} {:.3}{turned}, keeping {}.",
             min[0], min[1], min[2], max[0], max[1], max[2],
-            if inside { "inside" } else { "outside" }
+            if keep_inside { "inside" } else { "outside" }
         ));
     }
     if lines.is_empty() {
@@ -1071,6 +1082,27 @@ mod tests {
         let text = format!("{} was removed after this alignment", record.target.name);
         assert_eq!(record.notes(&scene, &[]), [text]);
         assert!(record.notes(&scene, &[record.target.id]).is_empty());
+    }
+
+    #[test]
+    fn region_text_names_a_turned_box() {
+        let mut record = registration_record(true);
+        let mut clip = CloudClip {
+            min: [0.0; 3],
+            max: [1.0; 3],
+            keep_inside: true,
+            yaw: 0.0,
+        };
+        record.setup.region.clip = Some(clip);
+        let plain = region_text(&record);
+        assert!(
+            plain.ends_with("max 1.000 1.000 1.000, keeping inside."),
+            "{plain}"
+        );
+        clip.yaw = 0.5;
+        record.setup.region.clip = Some(clip);
+        let text = region_text(&record);
+        assert!(text.contains(", turned 28.6°, keeping inside."), "{text}");
     }
 
     #[test]

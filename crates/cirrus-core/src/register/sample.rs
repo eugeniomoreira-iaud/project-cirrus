@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::align::IterationRow;
 use super::linalg::{invert_similarity, transform_point};
 use super::{Similarity, Vec3};
-use crate::edits::{in_lasso, in_plane, LayerKind, SelectOp};
+use crate::edits::{in_lasso, in_plane, CloudClip, LayerKind, SelectOp};
 use crate::{Aabb, CancelToken, Error, NodeData, NodeId, Octree, Result};
 
 /// One cloud to read: its octree, its cloud-local to world matrix, and which
@@ -39,8 +39,8 @@ pub struct CloudPoints {
 pub struct Region {
     /// A selection's ops, folded in order as in `edits::select`.
     pub ops: Vec<SelectOp>,
-    /// The target's clip box: min, max, and whether it keeps the inside.
-    pub clip: Option<(Vec3, Vec3, bool)>,
+    /// The target's clip box.
+    pub clip: Option<CloudClip>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,10 +192,7 @@ pub(crate) fn in_region(region: &Region, p: Vec3) -> bool {
             SelectOp::Subtract(kind) => selected && !hit(kind),
             SelectOp::Invert => !selected,
         });
-    selected
-        && region.clip.is_none_or(|(min, max, keep_inside)| {
-            (0..3).all(|a| min[a] <= p[a] && p[a] <= max[a]) == keep_inside
-        })
+    selected && region.clip.is_none_or(|clip| clip.frame().keeps(p))
 }
 
 /// World positions (`estimate ∘ local_to_world`) of the in-region points,
@@ -284,10 +281,33 @@ mod tests {
         assert!(in_region(&Region::default(), [1e6, 0.0, 0.0]));
         let clip = Region {
             ops: vec![],
-            clip: Some(([0.0; 3], [1.0; 3], false)),
+            clip: Some(CloudClip {
+                min: [0.0; 3],
+                max: [1.0; 3],
+                keep_inside: false,
+                yaw: 0.0,
+            }),
         };
         assert!(!in_region(&clip, [0.5; 3]));
         assert!(in_region(&clip, [2.0, 0.5, 0.5]));
+    }
+
+    #[test]
+    fn in_region_uses_the_clip_yaw() {
+        let region = Region {
+            ops: vec![],
+            clip: Some(CloudClip {
+                min: [-0.75, -0.1, -1.0],
+                max: [0.75, 0.1, 1.0],
+                keep_inside: true,
+                yaw: std::f64::consts::FRAC_PI_2,
+            }),
+        };
+        assert!(in_region(&region, [0.0, 0.5, 0.0]));
+        assert!(!in_region(&region, [0.5, 0.0, 0.0]));
+        let old: Region =
+            serde_json::from_str(r#"{"ops":[],"clip":[[0,0,0],[1,1,1],false]}"#).unwrap();
+        assert_eq!(old.clip.unwrap().yaw, 0.0);
     }
 
     #[test]

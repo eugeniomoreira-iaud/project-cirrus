@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use cirrus_core::edits::CloudClip;
 use cirrus_core::register::{
     load, refine, refine_points, solve_pairs, CloudInput, CloudPoints, Direction, Event, Pair,
     PairOptions, PairSolve, Params, Refinement, Region, ResidualField, Setup, Similarity, Stop,
@@ -852,7 +853,12 @@ fn random_case(seed: u64) -> (CloudPoints, CloudPoints, Setup) {
     let setup = Setup {
         region: Region {
             ops: Vec::new(),
-            clip: Some(([low, -1.0, -1.0], [high, 1.0, 1.0], true)),
+            clip: Some(CloudClip {
+                min: [low, -1.0, -1.0],
+                max: [high, 1.0, 1.0],
+                keep_inside: true,
+                yaw: 0.0,
+            }),
         },
         start: solve_pairs(&pairs, options).unwrap(),
         pairs,

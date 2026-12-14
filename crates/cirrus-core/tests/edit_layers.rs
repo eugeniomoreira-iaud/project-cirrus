@@ -1,6 +1,6 @@
 use cirrus_core::edits::{
-    merge_classes, read_layer, write_layer, FilterSpec, LassoGeometry, Layer, LayerKind, LayerSpec,
-    Members, NodeMembers, SelectOp,
+    merge_classes, read_layer, write_layer, CloudClip, FilterSpec, LassoGeometry, Layer, LayerKind,
+    LayerSpec, Members, NodeMembers, SelectOp,
 };
 
 fn lasso_layer(id: u64, target: u32, nodes: &[(&str, u32, Vec<u32>)]) -> Layer {
@@ -27,7 +27,12 @@ fn lasso_layer(id: u64, target: u32, nodes: &[(&str, u32, Vec<u32>)]) -> Layer {
             ],
             target,
             visible: vec![2, 6],
-            clip: Some(([-1.0, -2.0, -3.0], [1.0, 2.0, 3.0], true)),
+            clip: Some(CloudClip {
+                min: [-1.0, -2.0, -3.0],
+                max: [1.0, 2.0, 3.0],
+                keep_inside: true,
+                yaw: 0.0,
+            }),
         },
         members,
         complete: false,

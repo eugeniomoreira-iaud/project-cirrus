@@ -1220,8 +1220,14 @@ fn overlap_box(moving: &CloudInput, target: &CloudInput, setup: &Setup) -> Aabb 
     };
     let at_pair_result = box_through(&setup.start.transform.matrix(), &world(moving));
     let mut boxes = vec![at_pair_result, world(target)];
-    if let Some((min, max, true)) = setup.region.clip {
-        boxes.push(box_through(&target.local_to_world, &Aabb::new(min, max)));
+    // ponytail: a turned box is not cut (the overlap reads all of it);
+    // in_region still applies the yaw. Cut by the turned box's bounds if
+    // sampling cost matters.
+    if let Some(clip) = setup.region.clip.filter(|c| c.keep_inside && c.yaw == 0.0) {
+        boxes.push(box_through(
+            &target.local_to_world,
+            &Aabb::new(clip.min, clip.max),
+        ));
     }
     let mut overlap = boxes[0];
     for b in &boxes[1..] {

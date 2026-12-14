@@ -230,6 +230,35 @@ fn real_adapter_hides_points_in_a_turned_scene_box() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires a real graphics adapter"]
+fn real_adapter_hides_points_in_a_turned_cloud_box() -> Result<(), String> {
+    let fixture = point_octree(&[NEAR, FAR, SIDE]);
+    let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;
+    harness.settle(3)?;
+    let side = harness.pixel_of(SIDE, VIEWPORT);
+    // Thin in X and long in Y around (0.6, 0, 0): SIDE, 0.3 off on Y, is in
+    // it; turned a quarter, the box is thin in Y and SIDE is out.
+    let mut clip = ClipBox::new(Aabb::new([0.55, -0.4, -0.1], [0.65, 0.4, 0.1]), false);
+    let side_index = |hit: Option<cirrus_render::PickHit>| hit.map(|hit| hit.point.record_index);
+    harness.cloud.clip = Some(clip);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_ne!(side_index(harness.pick(1, side)?), Some(2), "kept outside");
+    clip.yaw = std::f64::consts::FRAC_PI_2;
+    harness.cloud.clip = Some(clip);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_record(harness.pick(2, side)?, "r", 2, SIDE);
+    clip.active = false;
+    clip.yaw = 0.0;
+    harness.cloud.clip = Some(clip);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_record(harness.pick(3, side)?, "r", 2, SIDE);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
 fn real_adapter_picks_a_scaled_cloud() -> Result<(), String> {
     let fixture = point_octree(&[NEAR, FAR, SIDE]);
     let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;

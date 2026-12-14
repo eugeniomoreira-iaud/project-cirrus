@@ -105,16 +105,13 @@ fn hit(kind: &LayerKind, p: Vec3, hits: &NodeHits, index: u32) -> bool {
 /// is visible and the cloud's and the scene's clip boxes keep it.
 pub fn eligible(
     visible: &HashSet<ClassIndex>,
-    clip: Option<([f64; 3], [f64; 3], bool)>,
+    clip: Option<&ClipFrame>,
     scene_clip: Option<&ClipFrame>,
     p: [f64; 3],
     class: ClassIndex,
 ) -> bool {
     visible.contains(&class)
-        && clip.is_none_or(|(min, max, keep_inside)| {
-            let inside = (0..3).all(|axis| min[axis] <= p[axis] && p[axis] <= max[axis]);
-            inside == keep_inside
-        })
+        && clip.is_none_or(|frame| frame.keeps(p))
         && scene_clip.is_none_or(|frame| frame.keeps(p))
 }
 
@@ -132,13 +129,14 @@ fn select_node(
         .iter()
         .map(|(spec, members)| (spec, members.get(node)))
         .collect::<Vec<_>>();
+    let clip = spec.clip.map(|clip| clip.frame());
     data.positions
         .iter()
         .zip(classes)
         .enumerate()
         .filter(|&(index, (position, class))| {
             let p = position.map(f64::from);
-            eligible(visible, spec.clip, spec.scene_clip.as_ref(), p, *class)
+            eligible(visible, clip.as_ref(), spec.scene_clip.as_ref(), p, *class)
                 && spec.ops.iter().fold(false, |selected, op| match op {
                     SelectOp::Add(kind) => selected || hit(kind, p, &hits, index as u32),
                     SelectOp::Subtract(kind) => selected && !hit(kind, p, &hits, index as u32),

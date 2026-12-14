@@ -2,8 +2,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use cirrus_core::edits::{
-    plane_from_points, select, ClassIndex, FilterSpec, LassoGeometry, LayerKind, LayerSpec,
-    Members, SelectOp,
+    plane_from_points, select, ClassIndex, CloudClip, FilterSpec, LassoGeometry, LayerKind,
+    LayerSpec, Members, SelectOp,
 };
 use cirrus_core::format::hierarchy::{encode_hierarchy, TreeNode};
 use cirrus_core::format::layout::RecordLayout;
@@ -175,13 +175,37 @@ fn lasso_skips_points_behind_the_camera() {
 fn selection_respects_clip_box() {
     let fixture = octree(&grid(), &[]);
     let mut spec = lasso(&WHOLE, IDENTITY);
-    spec.clip = Some(([-1.0; 3], [-0.25, 1.0, 1.0], true));
+    let mut clip = CloudClip {
+        min: [-1.0; 3],
+        max: [-0.25, 1.0, 1.0],
+        keep_inside: true,
+        yaw: 0.0,
+    };
+    spec.clip = Some(clip);
     assert_eq!(indices(&run(&fixture.octree, &spec), "r"), [0, 3, 6]);
-    spec.clip = Some(([-1.0; 3], [-0.25, 1.0, 1.0], false));
+    clip.keep_inside = false;
+    spec.clip = Some(clip);
     assert_eq!(
         indices(&run(&fixture.octree, &spec), "r"),
         [1, 2, 4, 5, 7, 8]
     );
+}
+
+#[test]
+fn selection_respects_a_turned_clip_box() {
+    let fixture = octree(&grid(), &[]);
+    let mut spec = lasso(&WHOLE, IDENTITY);
+    let mut clip = CloudClip {
+        min: [-0.75, -0.1, -1.0],
+        max: [0.75, 0.1, 1.0],
+        keep_inside: true,
+        yaw: 0.0,
+    };
+    spec.clip = Some(clip);
+    assert_eq!(indices(&run(&fixture.octree, &spec), "r"), [3, 4, 5]);
+    clip.yaw = std::f64::consts::FRAC_PI_2;
+    spec.clip = Some(clip);
+    assert_eq!(indices(&run(&fixture.octree, &spec), "r"), [1, 4, 7]);
 }
 
 #[test]

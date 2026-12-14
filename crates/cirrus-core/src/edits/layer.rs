@@ -55,11 +55,35 @@ pub struct LayerSpec {
     pub target: ClassIndex,
     /// Classes visible when the layer was created; only their points count.
     pub visible: Vec<ClassIndex>,
-    /// The clip box at creation: min, max, and whether it keeps the inside.
-    pub clip: Option<([f64; 3], [f64; 3], bool)>,
+    /// The cloud's clip box at creation.
+    pub clip: Option<CloudClip>,
     /// The scene's clip box at creation, seen from the cloud's local frame.
     #[serde(default)]
     pub scene_clip: Option<ClipFrame>,
+}
+
+/// A cloud's clip box in its local frame. Field order is load-bearing: the
+/// old `[min, max, keep_inside]` array deserializes into it with yaw 0.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CloudClip {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub keep_inside: bool,
+    /// Radians about the cloud frame's Z through the box centre.
+    #[serde(default)]
+    pub yaw: f64,
+}
+
+impl CloudClip {
+    pub fn frame(&self) -> ClipFrame {
+        ClipFrame::new(
+            self.min,
+            self.max,
+            self.yaw,
+            IDENTITY_ROWS,
+            self.keep_inside,
+        )
+    }
 }
 
 /// A clip box as a test on positions: `rows` map a position to the box's
@@ -316,7 +340,38 @@ fn format_error(path: &Path, detail: String) -> Error {
 
 #[cfg(test)]
 mod clip_frame_tests {
-    use super::{ClipFrame, IDENTITY_ROWS};
+    use super::{ClipFrame, CloudClip, LayerSpec, IDENTITY_ROWS};
+
+    #[test]
+    fn legacy_clip_tuples_load_unturned() {
+        let clip: CloudClip = serde_json::from_str("[[-1,-1,-1],[1,1,1],true]").unwrap();
+        assert_eq!(
+            clip,
+            CloudClip {
+                min: [-1.0; 3],
+                max: [1.0; 3],
+                keep_inside: true,
+                yaw: 0.0
+            }
+        );
+        let spec: LayerSpec = serde_json::from_str(
+            r#"{"id":1,"ops":[],"target":2,"visible":[2],"clip":[[0,0,0],[1,1,1],false]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            spec.clip,
+            Some(CloudClip {
+                min: [0.0; 3],
+                max: [1.0; 3],
+                keep_inside: false,
+                yaw: 0.0
+            })
+        );
+        assert_eq!(spec.scene_clip, None);
+        let turned = CloudClip { yaw: 0.5, ..clip };
+        let text = serde_json::to_string(&turned).unwrap();
+        assert_eq!(serde_json::from_str::<CloudClip>(&text).unwrap(), turned);
+    }
 
     #[test]
     fn a_yawed_box_keeps_points_along_its_own_axes() {

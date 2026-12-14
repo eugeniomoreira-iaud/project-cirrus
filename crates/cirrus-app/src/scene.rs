@@ -1010,7 +1010,7 @@ impl Scene {
             .view
             .clip
             .filter(|clip| clip.active)
-            .map(|clip| (clip.bounds.min, clip.bounds.max, clip.keep_inside));
+            .map(|clip| clip.cloud_clip());
         let scene_clip = self.scene_clip.filter(|clip| clip.active).map(|clip| {
             clip.frame(
                 cloud
@@ -1862,6 +1862,21 @@ pub(crate) mod tests {
             .unwrap();
         let spec = scene.refresh_selection().unwrap();
         assert_eq!(spec.scene_clip, None);
+    }
+
+    #[test]
+    fn refresh_selection_captures_the_cloud_box_yaw() {
+        let mut scene = two_cloud_scene();
+        scene
+            .select(key(1), cirrus_core::edits::SelectOp::Invert, true)
+            .unwrap();
+        let clip = ClipBox::new(cirrus_core::Aabb::new([0.0; 3], [1.0; 3]), true);
+        scene
+            .set_clip(key(1), Some(ClipBox { yaw: 0.5, ..clip }))
+            .unwrap();
+        let spec = scene.refresh_selection().unwrap();
+        assert_eq!(spec.clip.unwrap().yaw, 0.5);
+        assert!(scene.refresh_selection().is_none());
     }
 
     #[test]

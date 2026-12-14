@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 
 use cirrus_core::edits::{
-    eligible, merge_classes, run_filter, select, ClassIndex, FilterSpec, Layer, LayerKind,
-    LayerSpec, Members, SelectOp, TILE_POINTS,
+    eligible, merge_classes, run_filter, select, ClassIndex, CloudClip, FilterSpec, Layer,
+    LayerKind, LayerSpec, Members, SelectOp, TILE_POINTS,
 };
 use cirrus_core::{CancelToken, NodeData, Octree};
 use cirrus_render::ClassOverlay;
@@ -62,14 +62,17 @@ pub fn eligible_mask(
     stack: &EditStack,
     cloud: u64,
     visible: &HashSet<ClassIndex>,
-    clip: Option<([f64; 3], [f64; 3], bool)>,
+    clip: Option<CloudClip>,
     node: &str,
     data: &NodeData,
 ) -> Vec<bool> {
+    let clip = clip.map(|clip| clip.frame());
     data.positions
         .iter()
         .zip(stack.effective(cloud, node, &base_classes(data)))
-        .map(|(position, class)| eligible(visible, clip, None, position.map(f64::from), class))
+        .map(|(position, class)| {
+            eligible(visible, clip.as_ref(), None, position.map(f64::from), class)
+        })
         .collect()
 }
 
@@ -455,7 +458,7 @@ type FilterKey = (
     u64,
     FilterSpec,
     Vec<ClassIndex>,
-    Option<([f64; 3], [f64; 3], bool)>,
+    Option<CloudClip>,
     Option<cirrus_core::edits::ClipFrame>,
     Vec<(u64, LayerState, bool)>,
 );
@@ -740,6 +743,7 @@ impl EditJobs {
                     let below = stack.fingerprint(cloud, id);
                     let cached = cache.lock().unwrap_or_else(|p| p.into_inner()).clone();
                     let visible = spec.visible.iter().copied().collect::<HashSet<_>>();
+                    let clip = spec.clip.map(|clip| clip.frame());
                     let eligible = |node: &str, data: &NodeData| {
                         data.positions
                             .iter()
@@ -747,7 +751,7 @@ impl EditJobs {
                             .map(|(position, class)| {
                                 eligible(
                                     &visible,
-                                    spec.clip,
+                                    clip.as_ref(),
                                     spec.scene_clip.as_ref(),
                                     position.map(f64::from),
                                     class,
@@ -870,7 +874,9 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use cirrus_core::edits::{FilterSpec, LassoGeometry, LayerKind, PlaneGeometry, SelectOp};
+    use cirrus_core::edits::{
+        CloudClip, FilterSpec, LassoGeometry, LayerKind, PlaneGeometry, SelectOp,
+    };
     use cirrus_core::{NodeData, Octree};
     use cirrus_render::CloudKey;
 
@@ -1249,7 +1255,19 @@ mod tests {
 
         // A clip box that keeps every point still changes the key.
         scene.edits.update(spec.id, |layer| {
-            layer.spec.clip = Some(([0.0; 3], [1.0; 3], true));
+            layer.spec.clip = Some(CloudClip {
+                min: [0.0; 3],
+                max: [1.0; 3],
+                keep_inside: true,
+                yaw: 0.0,
+            });
+        });
+        let spec = scene.edits.get(spec.id).unwrap().layer.spec;
+        assert!(run(&mut jobs, spec.clone()));
+
+        // So does turning it.
+        scene.edits.update(spec.id, |layer| {
+            layer.spec.clip.as_mut().unwrap().yaw = 0.5;
         });
         let spec = scene.edits.get(spec.id).unwrap().layer.spec;
         assert!(run(&mut jobs, spec.clone()));
@@ -1305,8 +1323,28 @@ mod tests {
             ..Default::default()
         };
         let visible = HashSet::from([2]);
-        let clip = Some(([-1.0; 3], [2.0; 3], true));
+        let clip = Some(CloudClip {
+            min: [-1.0; 3],
+            max: [2.0; 3],
+            keep_inside: true,
+            yaw: 0.0,
+        });
         let mask = eligible_mask(&EditStack::default(), 1, &visible, clip, "r", &data);
         assert_eq!(mask, [true, false, false]);
+
+        // A box long on Y after a quarter turn: it was thin in Y before.
+        let turned = Some(CloudClip {
+            min: [-1.0, -0.1, -1.0],
+            max: [1.0, 0.1, 1.0],
+            keep_inside: true,
+            yaw: std::f64::consts::FRAC_PI_2,
+        });
+        let data = NodeData {
+            positions: vec![[0.0, 0.5, 0.0], [0.5, 0.0, 0.0]],
+            classification: Some(vec![2, 2]),
+            ..Default::default()
+        };
+        let mask = eligible_mask(&EditStack::default(), 1, &visible, turned, "r", &data);
+        assert_eq!(mask, [true, false]);
     }
 }
