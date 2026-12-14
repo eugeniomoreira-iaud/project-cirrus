@@ -548,27 +548,32 @@ impl Still {
         )
     }
 
-    /// Steps `job` up to `max` times. Returns the step count, the image if
-    /// done, and the viewport bytes after the last loading step.
+    /// Steps `job` up to `max` times. Returns the step count and the image
+    /// if done; quality targets must be released once done.
     fn run(
         &mut self,
         job: &mut StillJob,
         max: u32,
-    ) -> Result<(u32, Option<RenderedImage>, u64), String> {
-        let mut before = 0;
+    ) -> Result<(u32, Option<RenderedImage>), String> {
         for count in 1..=max {
             match job.step(&mut self.engine, &self.device, &self.queue, Instant::now())? {
-                JobStep::Loading => before = self.engine.stats().viewport_bytes,
-                JobStep::Sampled(_) => assert_ne!(
-                    self.engine.selection_status(),
-                    SelectionStatus::Loading,
-                    "sampled before the selection completed"
-                ),
-                JobStep::Done(image) => return Ok((count, Some(image), before)),
+                JobStep::Loading => {}
+                JobStep::Sampled(_) => {
+                    assert_ne!(
+                        self.engine.selection_status(),
+                        SelectionStatus::Loading,
+                        "sampled before the selection completed"
+                    );
+                    assert!(self.engine.quality_resident());
+                }
+                JobStep::Done(image) => {
+                    assert!(!self.engine.quality_resident(), "quality not released");
+                    return Ok((count, Some(image)));
+                }
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        Ok((max, None, before))
+        Ok((max, None))
     }
 }
 
@@ -577,13 +582,12 @@ impl Still {
 fn real_adapter_still_job_waits_then_samples() -> Result<(), String> {
     let mut still = Still::new(RenderLimits::default())?;
     let mut job = still.job(true, 8)?;
-    let (_, image, before) = still.run(&mut job, 2000)?;
+    let (_, image) = still.run(&mut job, 2000)?;
     let image = image.ok_or("job did not finish")?;
     assert_eq!(image.size, [320, 200]);
     let report = job.report();
     assert_eq!(report.samples, 8);
     assert!(!report.timed_out && !report.budget_limited);
-    assert_eq!(still.engine.stats().viewport_bytes, before);
     Ok(())
 }
 
@@ -595,7 +599,7 @@ fn real_adapter_still_job_finishes_budget_limited() -> Result<(), String> {
         ..Default::default()
     })?;
     let mut job = still.job(true, 2)?;
-    let (_, image, _) = still.run(&mut job, 1000)?;
+    let (_, image) = still.run(&mut job, 1000)?;
     assert!(image.is_some(), "job did not finish");
     assert!(job.report().budget_limited);
     Ok(())
@@ -606,7 +610,7 @@ fn real_adapter_still_job_finishes_budget_limited() -> Result<(), String> {
 fn real_adapter_still_job_on_hidden_clouds_is_background() -> Result<(), String> {
     let mut still = Still::new(RenderLimits::default())?;
     let mut job = still.job(false, 2)?;
-    let (_, image, _) = still.run(&mut job, 100)?;
+    let (_, image) = still.run(&mut job, 100)?;
     let image = image.ok_or("job did not finish")?;
     for y in 0..200 {
         for x in 0..320 {
@@ -625,7 +629,6 @@ fn real_adapter_still_job_on_hidden_clouds_is_background() -> Result<(), String>
 fn real_adapter_cancel_releases_quality() -> Result<(), String> {
     let mut still = Still::new(RenderLimits::default())?;
     let mut job = still.job(true, 8)?;
-    let mut before = 0;
     let mut sampled = 0;
     while sampled < 2 {
         match job.step(
@@ -634,13 +637,14 @@ fn real_adapter_cancel_releases_quality() -> Result<(), String> {
             &still.queue,
             Instant::now(),
         )? {
-            JobStep::Loading => before = still.engine.stats().viewport_bytes,
+            JobStep::Loading => {}
             JobStep::Sampled(_) => sampled += 1,
             JobStep::Done(_) => return Err("finished early".to_owned()),
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+    assert!(still.engine.quality_resident());
     job.cancel(&mut still.engine);
-    assert_eq!(still.engine.stats().viewport_bytes, before);
+    assert!(!still.engine.quality_resident());
     Ok(())
 }

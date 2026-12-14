@@ -836,6 +836,11 @@ impl ViewerEngine {
         self.quality = None;
     }
 
+    /// Whether the quality targets are allocated.
+    pub fn quality_resident(&self) -> bool {
+        self.quality.is_some()
+    }
+
     pub fn color_view(&self) -> Option<&wgpu::TextureView> {
         self.gpu.as_ref().and_then(GpuState::color_view)
     }

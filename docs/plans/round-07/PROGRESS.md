@@ -16,7 +16,7 @@ File: [01-render-core.md](01-render-core.md)
 | 2 | Look, sample offsets and the sample camera | done | 2e55f1a |
 | 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | done | 3faf8f7 |
 | 4 | See-through mode, edge lines and depth of field | done | 6e12c3b |
-| 5 | Still job | done | |
+| 5 | Still job | done | 672f65c |
 | 6 | `--render` launch hook and the app job driver | todo | |
 | 7 | Render still dialog and progress | todo | |
 
@@ -54,6 +54,7 @@ Rulings (what — why — cost if wrong):
 - R28: Edge sensitivity sets the depth step as `0.1 − 0.095 · s` (log2 units) — simple linear map — high sensitivity may line oblique terrain; retune in plan 02.
 - R29: See-through mode has no fog; opacity is the blend constant — the see-through formula has no fog term — fog in X-ray needs a later pass.
 - R30: Edge neighbour offsets use at least 1 px, so the 0.5 px minimum thickness still draws a line — WGSL `round` takes 0.5 to 0 — none.
+- R31: Quality release is proven with `ViewerEngine::quality_resident()`, not `stats().viewport_bytes` — the stat counts only the live viewport targets — none.
 
 ### Plan 01 parked items
 
