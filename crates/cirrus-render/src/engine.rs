@@ -793,12 +793,15 @@ impl ViewerEngine {
                 .clone()
                 .unwrap_or_else(|| "no GPU renderer".to_owned())
         })?;
+        let mut accumulated = accumulated;
         if self
             .quality
             .as_ref()
             .is_none_or(|quality| quality.size != viewport)
         {
             self.quality = Some(QualityState::new(device, gpu, viewport));
+            // New targets hold no mean to fold into.
+            accumulated = 0;
         }
         let quality = self.quality.as_mut().expect("created above");
         quality.sample(

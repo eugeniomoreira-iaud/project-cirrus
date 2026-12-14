@@ -79,7 +79,7 @@ fn fragment_shade(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
         var c = mix(colour, lit, 0.0);
         let view_distance = view_depth(depth);
         if quality.edl.x > 0.0 {
-            // edl.wgsl's response; background neighbours outline the points.
+            // edl.wgsl's response; background neighbours never darken a point.
             let last = vec2<i32>(textureDimensions(g_depth)) - 1;
             let center = log2(view_distance);
             var sum = 0.0;
@@ -87,9 +87,7 @@ fn fragment_shade(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
                 let angle = f32(i) * 0.7853982;
                 let offset = vec2<i32>(round(vec2<f32>(cos(angle), sin(angle)) * quality.edl.y));
                 let neighbour = textureLoad(g_depth, clamp(pixel + offset, vec2<i32>(0), last), 0).r;
-                if neighbour >= 1.0 {
-                    sum += 100.0;
-                } else {
+                if neighbour < 1.0 {
                     sum += max(0.0, center - log2(view_depth(neighbour)));
                 }
             }

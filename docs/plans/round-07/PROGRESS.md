@@ -14,7 +14,7 @@ File: [01-render-core.md](01-render-core.md)
 |---|---|---|---|
 | 1 | Selection status and detail factor | done | 813dcec |
 | 2 | Look, sample offsets and the sample camera | done | 2e55f1a |
-| 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | done | |
+| 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | done | 3faf8f7 |
 | 4 | See-through mode, edge lines and depth of field | todo | |
 | 5 | Still job | todo | |
 | 6 | `--render` launch hook and the app job driver | todo | |
@@ -40,6 +40,15 @@ Rulings (what — why — cost if wrong):
 - R14: The job does not remember live settings; the app re-applies them after Done or Cancel — the app already owns them — none.
 - R15: While a job runs the viewport is not driven (engine passed as `None`); the progress modal covers it — spec 4.1 says the viewport does not respond — the last live image may show stretched under the modal.
 - R16: The minimal dialog (Task 7) exposes size, samples, detail, mode, point size and transparency only; the full Look panel is plan 02 — spec 10 item 1 asks for a minimal dialog — none.
+- R17: Normal G-buffer target is `Rgba8Unorm` holding `n * 0.5 + 0.5`, not `Rgba8Snorm` — `Rgba8Snorm` is not renderable without a wgpu feature — plan 03 must decode `* 2 - 1`.
+- R18: Colour G-buffer target is `Rgba8UnormSrgb` — linear colour in 8-bit unorm bands dark tones; same cost — none.
+- R19: The `R32Float` depth target holds 0..1 depth; the shade pass converts it to view distance with near/far — portable across backends — none.
+- R20: EDL in the quality shade pass ignores background neighbours (a point is never darkened by the background) — counting them as 100 blacked out sparse points with the default look — no silhouette outline from EDL; edge lines (Task 4) draw silhouettes.
+- R21: The transparent finish subtracts `background * (1 - a)` before dividing by `a` — transparency is known only at `finish_image` — none; equals the plan's formula.
+- R22: `Look::validate` also rejects `focus_distance` unless it is greater than 0 — the lens shear divides by focus — none.
+- R23: Tasks 6 and 7 do not rebase on `main` — another controller is working on `main`; the owner merges round-07 — merge conflicts surface at merge time instead.
+- R24: Two ignored GPU tests (`real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`) fail on this machine's adapter on clean `main` too — pre-existing, out of scope — none for round 07.
+- R25: Each row's commit cell is filled by the next commit — a commit cannot hold its own SHA — none.
 
 ### Plan 01 parked items
 

@@ -367,3 +367,17 @@ fn real_adapter_live_frame_unchanged_after_release() -> Result<(), String> {
     assert_eq!(job.live()?, before);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_edl_keeps_an_isolated_point_colour() -> Result<(), String> {
+    let mut job = Job::new(&[[0.0; 3]], [64, 64])?;
+    let look = Look {
+        point_size: 4.0,
+        ..Look::default()
+    };
+    assert_eq!(look.edl_strength, 1.0);
+    let image = job.still(&look, 1, false)?;
+    assert_near(pixel(&image, 32, 32), COLOUR.map(f64::from), 2);
+    Ok(())
+}
