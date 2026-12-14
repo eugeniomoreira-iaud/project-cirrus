@@ -1,0 +1,58 @@
+# Round 07 Progress
+
+Spec: [render-and-camera-path.md](../../specs/round-07/render-and-camera-path.md).
+Plans are written one at a time, in the order of the spec's section 10:
+01 render core, 02 looks and presets, 03 normals and light, 04 views and path.
+
+Update the row's status and short SHA in the same commit as the task.
+
+## Plan 01 — Render core
+
+File: [01-render-core.md](01-render-core.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Selection status and detail factor | todo | |
+| 2 | Look, sample offsets and the sample camera | todo | |
+| 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | todo | |
+| 4 | See-through mode, edge lines and depth of field | todo | |
+| 5 | Still job | todo | |
+| 6 | `--render` launch hook and the app job driver | todo | |
+| 7 | Render still dialog and progress | todo | |
+
+### Plan 01 rulings (owner to review)
+
+Rulings (what — why — cost if wrong):
+
+- R1: Plans follow the spec's section 10 split; 01 is the render core — the spec proposes it — none.
+- R2: `selection_complete()` is `selection_status() -> SelectionStatus { Loading, Complete, BudgetLimited }` — one call answers both signals the job needs — a rename.
+- R3: BudgetLimited means the wanted bytes exceed `RenderLimits.gpu_bytes` and no load is pending — a deterministic rule, testable without timing — a load failure on a node that fits also ends as "limited" only after the 120 s timeout; a stuck upload queue would wait for the timeout too.
+- R4: Detail `k` scales the viewport handed to the selection worker on both sides — keeps the frustum aspect and changes no `select_nodes` signature — none; the point budget still caps selection as the spec says.
+- R5: Samples never call `set_view`; the quality renderer writes its own jittered uniforms into its own buffer — `set_view` per sample would republish the selection and reset completeness every sample — one extra uniform buffer per job.
+- R6: Accumulation is a running mean in two ping-pong `Rgba32Float` targets read with `textureLoad` — portable (no `FLOAT32_BLENDABLE`, no float filtering) and exact at 1024 samples — about 52 B/px for solid (≈430 MB at 4K) against the spec's estimate of 32 B/px; fall back to `Rgba16Float` sums if integrated GPUs run out.
+- R7: Exposure, contrast, saturation and tone map run per sample on point pixels before accumulation, not once after — keeps the background untouched by construction and anti-aliases tone-mapped edges — highlights average slightly differently than the spec's order; not visible at these ranges.
+- R8: Edge lines are drawn in solid mode only — see-through has no nearest-depth target, and the spec allows this limit — plan 02 adds a depth pre-pass if the owner wants edges on X-ray.
+- R9: Depth of field is ignored in orthographic views — a lens has no meaning there — none.
+- R10: `Look` lives in `cirrus-render` as a plain struct without serde, holding only plan 01's parameters; `focus_distance: None` stands for Auto — the renderer has no serde dependency; plan 02 adds Auto toggles and the scene DTO, plan 03 the light fields — plan 02 reshapes the struct slightly.
+- R11: `--render` also accepts `--open <octree>`, not only `--open-scene` (which is new) — the real-app check then needs no scene file — none.
+- R12: Until plan 02 stores looks and render settings in the scene, `--render` uses `Look::default()` (Classic: flat colour plus live EDL) on the live background, 1920 × 1080, 16 samples, detail 1, Auto budget; `--view` is parked for plan 04 — the spec's fallback values — none.
+- R13: Auto point budget is `Tier::max_budget(memory)` of the current tier; the GPU byte budget stays the engine's `RenderLimits.gpu_bytes`, so a selection over it reports BudgetLimited — no engine rebuild per job — renders of huge scenes may say "detail limited" where a larger byte budget would have fitted; plan 02 shows the estimate and can rebuild.
+- R14: The job does not remember live settings; the app re-applies them after Done or Cancel — the app already owns them — none.
+- R15: While a job runs the viewport is not driven (engine passed as `None`); the progress modal covers it — spec 4.1 says the viewport does not respond — the last live image may show stretched under the modal.
+- R16: The minimal dialog (Task 7) exposes size, samples, detail, mode, point size and transparency only; the full Look panel is plan 02 — spec 10 item 1 asks for a minimal dialog — none.
+
+### Plan 01 parked items
+
+- None yet.
+
+## Plan 02 — Looks and presets
+
+Not written.
+
+## Plan 03 — Normals and light
+
+Not written.
+
+## Plan 04 — Views and path
+
+Not written.
