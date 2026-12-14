@@ -119,6 +119,37 @@ impl CirrusApp {
         }
     }
 
+    /// Delete and Backspace remove the selected clouds while the Clouds panel has focus.
+    pub(super) fn clouds_keys(&mut self, ctx: &egui::Context, text_focus: bool, modal: bool) {
+        let (press, escape) = ctx.input(|input| {
+            (
+                input
+                    .pointer
+                    .any_pressed()
+                    .then(|| input.pointer.interact_pos()),
+                input.key_pressed(Key::Escape),
+            )
+        });
+        if escape || press.is_some_and(|pos| pos.is_none_or(|pos| !self.clouds_rect.contains(pos)))
+        {
+            self.clouds_focus = false;
+        }
+        if !self.clouds_focus || text_focus || modal || self.scene.selected_clouds.is_empty() {
+            return;
+        }
+        let delete = ctx.input_mut(|input| {
+            input.modifiers.matches_exact(Modifiers::NONE)
+                && (input.consume_key(Modifiers::NONE, Key::Delete)
+                    || input.consume_key(Modifiers::NONE, Key::Backspace))
+        });
+        if delete {
+            self.ask_remove(RemoveTarget {
+                clouds: self.scene.selected_clouds.clone(),
+                ..Default::default()
+            });
+        }
+    }
+
     /// Keyboard shortcuts other than Escape; the caller skips this while a modal
     /// is open. With `text_focus` only the palette and the sheet run, so text
     /// fields keep Ctrl A, Z, C, V and X.
@@ -647,6 +678,8 @@ impl CirrusApp {
         }
         let mut visibility = Vec::new();
         let mut action = None;
+        let mut focus = false;
+        self.clouds_rect = ui.max_rect();
         let reference = self.scene.reference_id();
         for cloud in &self.scene.clouds {
             let key = cloud.key;
@@ -735,6 +768,7 @@ impl CirrusApp {
                                     if row.double_clicked() && visible {
                                         action = Some((key, RowAction::Fit));
                                     } else if row.clicked() {
+                                        focus = true;
                                         let modifiers = super::click_modifiers(ui.ctx());
                                         let toggle = modifiers.shift || modifiers.command;
                                         action = Some((
@@ -828,6 +862,7 @@ impl CirrusApp {
                     });
                 });
         }
+        self.clouds_focus |= focus;
         let mut missing_action = None;
         for saved in &self.unresolved_clouds {
             // Still opening: its job row above shows progress.
@@ -2224,6 +2259,62 @@ mod tests {
             Command::Tool(Tool::Lasso)
         );
         assert_eq!(app.edit_tool.message, None);
+    }
+
+    #[test]
+    fn delete_after_a_row_click_asks_to_remove_clouds() {
+        let mut harness = rail_harness(true);
+        let key = harness.state().scene.clouds[0].key;
+        harness.get_all_by_label("cloud 1").next().unwrap().click();
+        harness.run();
+        harness.key_press(Key::Delete);
+        harness.run();
+        let app = harness.state();
+        let prompt = app.remove_prompt.as_ref().expect("remove prompt");
+        assert_eq!(prompt.clouds, [key]);
+        assert!(app.scene.edits.deletions().is_empty());
+    }
+
+    #[test]
+    fn backspace_works_like_delete_in_the_panel() {
+        let mut harness = rail_harness(true);
+        harness.get_all_by_label("cloud 1").next().unwrap().click();
+        harness.run();
+        harness.key_press(Key::Backspace);
+        harness.run();
+        assert!(harness.state().remove_prompt.is_some());
+    }
+
+    #[test]
+    fn a_viewport_click_returns_delete_to_points() {
+        let mut harness = rail_harness(true);
+        harness.get_all_by_label("cloud 1").next().unwrap().click();
+        harness.run();
+        assert!(harness.state().clouds_focus);
+        let viewport = harness.ctx.content_rect().center();
+        assert!(!harness.state().clouds_rect.contains(viewport));
+        pointer(&harness, viewport, true);
+        harness.run();
+        pointer(&harness, viewport, false);
+        harness.run();
+        assert!(!harness.state().clouds_focus);
+        harness.key_press(Key::Delete);
+        harness.run();
+        assert_eq!(harness.state().remove_prompt, None);
+    }
+
+    #[test]
+    fn escape_clears_panel_focus() {
+        let mut harness = rail_harness(true);
+        harness.get_all_by_label("cloud 1").next().unwrap().click();
+        harness.run();
+        assert!(harness.state().clouds_focus);
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert!(!harness.state().clouds_focus);
+        harness.key_press(Key::Delete);
+        harness.run();
+        assert_eq!(harness.state().remove_prompt, None);
     }
 
     #[test]

@@ -279,6 +279,9 @@ pub struct CirrusApp {
     scene_opens: HashMap<u64, u64>,
     unsaved_prompt: Option<Proceed>,
     remove_prompt: Option<dialogs::RemoveTarget>,
+    /// Delete and Backspace remove clouds, not points, after a click in the Clouds panel.
+    clouds_focus: bool,
+    clouds_rect: egui::Rect,
     filter_dialog: filter_dialog::FilterDialog,
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
@@ -511,6 +514,8 @@ impl CirrusApp {
             scene_opens: HashMap::new(),
             unsaved_prompt: None,
             remove_prompt: None,
+            clouds_focus: false,
+            clouds_rect: egui::Rect::NOTHING,
             filter_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
@@ -2511,6 +2516,7 @@ impl eframe::App for CirrusApp {
             && self.filter_dialog.kind.is_none()
             && self.matrix.is_none()
             && self.handles.drag.is_none();
+        self.clouds_keys(ctx, text_focus, modal);
         if !modal && self.handles.drag.is_none() {
             self.handle_shortcuts(ctx, text_focus);
         }

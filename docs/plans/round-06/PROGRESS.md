@@ -145,7 +145,7 @@ File: [05-cloud-tree.md](05-cloud-tree.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Remove confirmation dialog | done | |
-| 2 | Clouds panel focus and the Delete key | todo | |
+| 2 | Clouds panel focus and the Delete key | done | |
 | 3 | Tree model and effective visibility | todo | |
 | 4 | Scene file | todo | |
 | 5 | Folders in the Clouds panel | todo | |
