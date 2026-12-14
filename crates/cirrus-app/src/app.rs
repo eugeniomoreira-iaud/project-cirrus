@@ -249,6 +249,9 @@ pub struct CirrusApp {
     dock_width: f32,
     /// `layout.json`; none under `--screenshot` and in tests.
     layout_path: Option<PathBuf>,
+    /// Saved look presets; in memory only under `--screenshot` and in tests.
+    #[allow(dead_code)] // read by the Look panel (plan 02 task 5)
+    saved_looks: crate::looks::SavedLooks,
     /// The text last written to `layout_path`.
     layout_written: Option<String>,
     /// A layout command ran; check the file even without a pointer release.
@@ -519,6 +522,7 @@ impl CirrusApp {
             reset_width: false,
             dock_width: crate::theme::DOCK_WIDTH,
             layout_path: None,
+            saved_looks: Default::default(),
             layout_written: None,
             layout_dirty: false,
             clamp_windows: false,
@@ -613,6 +617,11 @@ impl CirrusApp {
         app.log_startup();
         if app.screenshot.is_none() {
             app.load_layout();
+            let (saved, message) = crate::looks::SavedLooks::load(crate::looks::looks_path());
+            app.saved_looks = saved;
+            if message.is_some() {
+                app.edit_tool.message = message;
+            }
             #[cfg(target_os = "macos")]
             match crate::macos_menu::NativeMenuBar::new(&cc.egui_ctx, &app.menu_model()) {
                 Ok(bar) => {

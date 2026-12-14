@@ -76,8 +76,8 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | LookDto, Auto values, render settings and built-in presets | done | `9bf6dd3` |
-| 2 | Looks and still settings in the scene file and the `--render` hook | done | |
-| 3 | Saved presets in `looks.json` | pending | |
+| 2 | Looks and still settings in the scene file and the `--render` hook | done | `b534cd9` |
+| 3 | Saved presets in `looks.json` | done | |
 | 4 | Engine preview output | pending | |
 | 5 | Render tool and Look panel | pending | |
 | 6 | Rendered preview and frame guide | pending | |
@@ -96,6 +96,7 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 - R46: `resolve` always yields a focus distance (Auto clamped to at least 0.001) and clamps a set see-through opacity into range — keeps every resolved look valid — none.
 - R47: The hook defaults the look and the still settings independently (`look_from_file`, `render_still_from_file`) — spec 5.2 names both fallbacks separately — none.
 - R48: The Render still dialog is kept for now: it loads its fields from the scene's look and settings on open and writes them back when a render starts, until the Look panel replaces it — keeps the scene's values authoritative — none.
+- R49: A failed rename of a bad `looks.json` leaves saved looks in memory only for the session, and `delete` of an unknown name is `Ok` — never overwrite an unreadable file — presets silently not persisted that session.
 
 ## Plan 03 — Normals and light
 

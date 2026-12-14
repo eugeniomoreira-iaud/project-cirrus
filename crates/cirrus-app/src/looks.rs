@@ -1,5 +1,6 @@
 //! Looks as stored data: Auto values, built-in presets and still render settings.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use cirrus_render::quality::{Look, LookMode, StillSettings, ToneMap};
@@ -302,9 +303,211 @@ impl RenderSettingsDto {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SavedLook {
+    pub name: String,
+    pub look: LookDto,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LooksFile {
+    version: u32,
+    presets: Vec<SavedLook>,
+}
+
+/// User presets, stored in `looks.json`.
+#[derive(Default)]
+pub struct SavedLooks {
+    pub presets: Vec<SavedLook>,
+    path: Option<PathBuf>,
+}
+
+/// `looks.json` in the per-user data folder.
+pub fn looks_path() -> Option<PathBuf> {
+    Some(crate::dev_log::data_dir().ok()?.join("looks.json"))
+}
+
+fn checked_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        Err("Name the look".to_owned())
+    } else if BUILT_INS.iter().any(|b| b.name == name) {
+        Err("A built-in look has that name".to_owned())
+    } else {
+        Ok(name)
+    }
+}
+
+impl SavedLooks {
+    /// NotFound gives an empty list. An unreadable, unparsable or newer file
+    /// is renamed to `looks.json.bad` and reported; if the rename fails the
+    /// path is dropped so the file is never overwritten.
+    pub fn load(path: Option<PathBuf>) -> (SavedLooks, Option<String>) {
+        let Some(file) = path.clone() else {
+            return (SavedLooks::default(), None);
+        };
+        let reason = match std::fs::read(&file) {
+            Ok(bytes) => match serde_json::from_slice::<LooksFile>(&bytes) {
+                Ok(parsed) if parsed.version == 1 => {
+                    return (
+                        SavedLooks {
+                            presets: parsed.presets,
+                            path,
+                        },
+                        None,
+                    );
+                }
+                Ok(parsed) => format!("unknown version {}", parsed.version),
+                Err(error) => error.to_string(),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return (
+                    SavedLooks {
+                        presets: vec![],
+                        path,
+                    },
+                    None,
+                );
+            }
+            Err(error) => error.to_string(),
+        };
+        let mut bad = file.clone().into_os_string();
+        bad.push(".bad");
+        let kept = std::fs::rename(&file, &bad).is_ok();
+        let message = format!("Saved looks reset: {reason}");
+        (
+            SavedLooks {
+                presets: vec![],
+                path: kept.then_some(path).flatten(),
+            },
+            Some(message),
+        )
+    }
+
+    fn write(&self) -> Result<(), String> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let file = LooksFile {
+            version: 1,
+            presets: self.presets.clone(),
+        };
+        let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+        crate::scene_file::write_atomic(path, &bytes)
+    }
+
+    /// Inserts or overwrites by name, then writes.
+    pub fn save(&mut self, name: &str, look: LookDto) -> Result<(), String> {
+        let name = checked_name(name)?;
+        match self.presets.iter_mut().find(|p| p.name == name) {
+            Some(existing) => existing.look = look,
+            None => self.presets.push(SavedLook {
+                name: name.to_owned(),
+                look,
+            }),
+        }
+        self.write()
+    }
+
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let to = checked_name(to)?;
+        if from != to && self.presets.iter().any(|p| p.name == to) {
+            return Err("A saved look has that name".to_owned());
+        }
+        let preset = self
+            .presets
+            .iter_mut()
+            .find(|p| p.name == from)
+            .ok_or("No such saved look")?;
+        preset.name = to.to_owned();
+        self.write()
+    }
+
+    pub fn delete(&mut self, name: &str) -> Result<(), String> {
+        self.presets.retain(|p| p.name != name);
+        self.write()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn saved_in(dir: &tempfile::TempDir) -> (SavedLooks, Option<String>) {
+        SavedLooks::load(Some(dir.path().join("looks.json")))
+    }
+
+    #[test]
+    fn saved_looks_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut saved, message) = saved_in(&dir);
+        assert!(message.is_none() && saved.presets.is_empty());
+        saved.save("Mine", builtin("Draft")).unwrap();
+        let (again, message) = saved_in(&dir);
+        assert!(message.is_none());
+        assert_eq!(
+            again.presets,
+            vec![SavedLook {
+                name: "Mine".into(),
+                look: builtin("Draft")
+            }]
+        );
+    }
+
+    #[test]
+    fn save_overwrites_by_name_and_rename_delete_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut saved, _) = saved_in(&dir);
+        saved.save(" A ", builtin("Draft")).unwrap();
+        saved.save("A", builtin("X-ray")).unwrap();
+        saved.save("B", builtin("Draft")).unwrap();
+        assert_eq!(saved.presets.len(), 2);
+        assert_eq!(saved.presets[0].look, builtin("X-ray"));
+        assert_eq!(
+            saved.rename("A", "B").unwrap_err(),
+            "A saved look has that name"
+        );
+        saved.rename("A", "C").unwrap();
+        saved.delete("B").unwrap();
+        let (again, _) = saved_in(&dir);
+        assert_eq!(again.presets.len(), 1);
+        assert_eq!(again.presets[0].name, "C");
+    }
+
+    #[test]
+    fn built_in_and_empty_names_are_refused() {
+        let mut saved = SavedLooks::default();
+        assert_eq!(
+            saved.save("Draft", builtin("Draft")).unwrap_err(),
+            "A built-in look has that name"
+        );
+        assert_eq!(
+            saved.save("  ", builtin("Draft")).unwrap_err(),
+            "Name the look"
+        );
+        assert!(saved.presets.is_empty());
+    }
+
+    #[test]
+    fn unreadable_file_is_kept_aside_once() {
+        for old in ["{\"version\": 2}", "{\"version\": 1, \"pres"] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("looks.json");
+            std::fs::write(&file, old).unwrap();
+            let (mut saved, message) = saved_in(&dir);
+            assert!(saved.presets.is_empty());
+            assert!(message.unwrap().starts_with("Saved looks reset:"));
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("looks.json.bad")).unwrap(),
+                old
+            );
+            assert!(!file.exists());
+            saved.save("Mine", builtin("Draft")).unwrap();
+            let (again, message) = saved_in(&dir);
+            assert!(message.is_none());
+            assert_eq!(again.presets.len(), 1);
+        }
+    }
 
     fn auto(visible_points: u64) -> AutoInputs {
         AutoInputs {
