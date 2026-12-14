@@ -62,7 +62,9 @@ struct TreeOut {
     /// A missing cloud's ID, and whether to relink (else remove) it.
     missing: Option<(u64, bool)>,
     focus: bool,
-    renaming: Option<(FolderId, String)>,
+    renaming: Option<(NodeRef, String)>,
+    /// A cloud's new name, typed in its row.
+    cloud_name: Option<(CloudKey, String)>,
     /// A dragged row released over a drop place.
     drop: Option<(NodeRef, DropAt)>,
 }
@@ -764,7 +766,7 @@ impl CirrusApp {
             self.cancel_job(job);
         }
         let mut out = TreeOut {
-            renaming: self.renaming_folder.take(),
+            renaming: self.renaming.take(),
             ..Default::default()
         };
         self.clouds_rect = ui.max_rect();
@@ -773,7 +775,13 @@ impl CirrusApp {
         let rest = egui::Rect::from_min_max(ui.cursor().min, ui.max_rect().max);
         let rest = ui.interact(rest, ui.id().with("tree end"), egui::Sense::hover());
         drop_target(ui, &rest, None, None, &mut out);
-        self.renaming_folder = out.renaming;
+        self.renaming = out.renaming;
+        if let Some((key, name)) = out.cloud_name {
+            if let Some(cloud) = self.scene.clouds.iter_mut().find(|c| c.key == key) {
+                cloud.name = name;
+                self.scene.mark_dirty();
+            }
+        }
         if let Some((node, to)) = out.drop {
             self.drop_rows(node, to);
         }
@@ -962,6 +970,27 @@ impl CirrusApp {
                         ui.with_layout(
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
+                                let node = NodeRef::Cloud(cloud.persistent_cloud_id);
+                                if let Some((_, name)) =
+                                    out.renaming.as_mut().filter(|(at, _)| *at == node)
+                                {
+                                    let field = ui.add(
+                                        egui::TextEdit::singleline(name)
+                                            .desired_width(ui.available_width()),
+                                    );
+                                    if field.lost_focus() {
+                                        let name = name.trim().to_owned();
+                                        out.renaming = None;
+                                        if !name.is_empty()
+                                            && !ui.input(|input| input.key_pressed(Key::Escape))
+                                        {
+                                            out.cloud_name = Some((key, name));
+                                        }
+                                    } else {
+                                        field.request_focus();
+                                    }
+                                    return;
+                                }
                                 let mut name = egui::RichText::new(&cloud.name)
                                     .color(if shown { theme::INK } else { theme::MUTED });
                                 if selected {
@@ -1002,6 +1031,12 @@ impl CirrusApp {
                                         .clicked()
                                     {
                                         out.action = Some((key, RowAction::Fit));
+                                    }
+                                    if ui
+                                        .button(theme::icon_label(icons::PENCIL_SIMPLE, "Rename"))
+                                        .clicked()
+                                    {
+                                        out.renaming = Some((node, cloud.name.clone()));
                                     }
                                     if ui
                                         .button(theme::icon_label(icons::EYE, "Show only this"))
@@ -1170,7 +1205,7 @@ impl CirrusApp {
                         if eye.clicked() {
                             out.folder = Some((id, FolderAction::Eye));
                         }
-                        if let Some((_, name)) = out.renaming.as_mut().filter(|(at, _)| *at == id) {
+                        if let Some((_, name)) = out.renaming.as_mut().filter(|(at, _)| *at == NodeRef::Folder(id)) {
                             let field = ui.add(
                                 egui::TextEdit::singleline(name).desired_width(ui.available_width()),
                             );
@@ -1200,7 +1235,7 @@ impl CirrusApp {
                                 folder.name
                             ));
                         if row.double_clicked() {
-                            out.renaming = Some((id, folder.name.clone()));
+                            out.renaming = Some((NodeRef::Folder(id), folder.name.clone()));
                         } else if row.clicked() {
                             out.focus = true;
                             let modifiers = super::click_modifiers(ui.ctx());
@@ -1211,7 +1246,7 @@ impl CirrusApp {
                                 .button(theme::icon_label(icons::PENCIL_SIMPLE, "Rename"))
                                 .clicked()
                             {
-                                out.renaming = Some((id, folder.name.clone()));
+                                out.renaming = Some((NodeRef::Folder(id), folder.name.clone()));
                             }
                             if ui
                                 .button(theme::icon_label(icons::FOLDER_MINUS, "Remove folder"))
@@ -1314,7 +1349,7 @@ impl CirrusApp {
         containing.retain(|id| selected.contains(id));
         let id = self.scene.tree.new_folder("New folder", &containing);
         self.scene.mark_dirty();
-        self.renaming_folder = Some((id, "New folder".to_owned()));
+        self.renaming = Some((NodeRef::Folder(id), "New folder".to_owned()));
     }
 
     /// The selection's count and actions, shown in the floating bar.
@@ -2649,6 +2684,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cloud_renames_from_its_menu() {
+        let mut harness = rail_harness(true);
+        let rename = |harness: &mut AppHarness| {
+            harness
+                .get_all_by_label("cloud 1")
+                .next()
+                .unwrap()
+                .click_secondary();
+            harness.run();
+            harness.get_by_label_contains("Rename").click();
+            harness.run();
+        };
+        rename(&mut harness);
+        harness.event(egui::Event::Text(" north".into()));
+        harness.key_press(Key::Enter);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.scene.clouds[0].name, "cloud 1 north");
+        assert_eq!(app.renaming, None);
+        assert!(app.scene.is_dirty());
+        // Escape keeps the name.
+        let mut harness = rail_harness(true);
+        rename(&mut harness);
+        harness.event(egui::Event::Text("x".into()));
+        harness.key_press(Key::Escape);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.scene.clouds[0].name, "cloud 1");
+        assert!(!app.scene.is_dirty());
+    }
+
+    #[test]
     fn delete_after_a_row_click_asks_to_remove_clouds() {
         let mut harness = rail_harness(true);
         let key = harness.state().scene.clouds[0].key;
@@ -2759,8 +2826,8 @@ mod tests {
         assert_eq!(created.name, "New folder");
         assert_eq!(created.children, [TreeNode::Cloud(2)]);
         assert_eq!(
-            app.renaming_folder,
-            Some((created.id, "New folder".to_owned()))
+            app.renaming,
+            Some((NodeRef::Folder(created.id), "New folder".to_owned()))
         );
         assert!(app.scene.is_dirty());
         assert!(harness
@@ -2849,15 +2916,15 @@ mod tests {
         }
         harness.run();
         assert_eq!(
-            harness.state().renaming_folder,
-            Some((id, "Pair".to_owned()))
+            harness.state().renaming,
+            Some((NodeRef::Folder(id), "Pair".to_owned()))
         );
         harness.event(egui::Event::Text(" 2".into()));
         harness.key_press(Key::Enter);
         harness.run();
         let app = harness.state();
         assert_eq!(folder(app, id).name, "Pair 2");
-        assert_eq!(app.renaming_folder, None);
+        assert_eq!(app.renaming, None);
         assert!(app.scene.is_dirty());
         harness.get_by_label("Pair 2").click_secondary();
         harness.run();
@@ -2868,7 +2935,7 @@ mod tests {
         harness.run();
         let app = harness.state();
         assert_eq!(folder(app, id).name, "Pair 2");
-        assert_eq!(app.renaming_folder, None);
+        assert_eq!(app.renaming, None);
     }
 
     #[test]
@@ -2901,7 +2968,7 @@ mod tests {
         click(&mut harness, 2);
         let app = harness.state();
         assert_ne!(app.scene.camera.target, before.target);
-        assert_eq!(app.renaming_folder, None);
+        assert_eq!(app.renaming, None);
         assert_eq!(folder(app, id).name, "Pair");
     }
 

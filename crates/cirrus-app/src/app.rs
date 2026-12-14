@@ -282,8 +282,8 @@ pub struct CirrusApp {
     /// Delete and Backspace remove clouds, not points, after a click in the Clouds panel.
     clouds_focus: bool,
     clouds_rect: egui::Rect,
-    /// The folder whose name is being edited, with the edited text.
-    renaming_folder: Option<(crate::cloud_tree::FolderId, String)>,
+    /// The row whose name is being edited, with the edited text.
+    renaming: Option<(crate::cloud_tree::NodeRef, String)>,
     /// The folder clicked last; an empty one highlights while it is set.
     last_folder: Option<crate::cloud_tree::FolderId>,
     filter_dialog: filter_dialog::FilterDialog,
@@ -521,7 +521,7 @@ impl CirrusApp {
             remove_prompt: None,
             clouds_focus: false,
             clouds_rect: egui::Rect::NOTHING,
-            renaming_folder: None,
+            renaming: None,
             last_folder: None,
             filter_dialog: Default::default(),
             export_dialog: Default::default(),
@@ -2148,7 +2148,7 @@ impl CirrusApp {
         self.awaiting_first_draw.clear();
         self.last_open_error = None;
         self.failed_destination = None;
-        self.renaming_folder = None;
+        self.renaming = None;
         self.last_folder = None;
         self.clouds_focus = false;
     }

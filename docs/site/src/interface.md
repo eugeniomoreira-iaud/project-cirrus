@@ -129,8 +129,8 @@ selected, the new folder holds them and takes the place of the first one.
   Ctrl-click adds or removes them as a group. **F** fits the view to the
   selected clouds; double-clicking the empty part of a folder row does the
   same.
-- **Rename.** Double-click a folder's name, or right-click it and choose
-  **Rename**.
+- **Rename.** Double-click a folder's name, or right-click a folder or a
+  cloud and choose **Rename**. Enter keeps the new name; Escape cancels.
 - **Move.** Drag a row (a cloud or a folder) onto the middle of a folder to
   move it inside, or onto the upper or lower third of any row to put it
   before or after that row. A folder cannot go inside itself. A line or an
