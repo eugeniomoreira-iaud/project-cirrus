@@ -1413,6 +1413,13 @@ impl CirrusApp {
     /// step the selection is the region, kept as drawn: Ctrl+Z undoes the
     /// last scene edit, such as an Apply.
     pub(super) fn undo(&mut self) {
+        // A clip draft's steps go first, down to its start and no further.
+        if self.clip_edit.draft.is_some() {
+            if self.scene.undo() {
+                self.refresh_pending();
+            }
+            return;
+        }
         if self.undo_session() {
             return;
         }
@@ -1437,6 +1444,7 @@ impl CirrusApp {
     /// session is active, or it is in the Region step.
     fn undo_pops_selection(&self) -> bool {
         self.scene.selection.is_some()
+            && self.clip_edit.draft.is_none()
             && self
                 .session()
                 .is_none_or(|s| s.step == crate::register_tool::Step::Region)
@@ -1582,6 +1590,10 @@ impl CirrusApp {
         if close_requested && self.shutdown.is_none() {
             // Unsaved changes decide first; Cancel leaves every job untouched.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // Closing throws an open clip draft away.
+            if self.tool == Tool::Clip {
+                self.set_tool(Tool::Navigate);
+            }
             let hung = self
                 .scene_save
                 .as_ref()
@@ -1640,6 +1652,9 @@ impl CirrusApp {
                 if self.scene_busy() =>
             {
                 Err(BUSY)
+            }
+            Command::SaveScene | Command::SaveSceneAs if self.clip_edit.draft.is_some() => {
+                Err("Save or cancel the clip box first")
             }
             Command::Tool(Tool::AlignPairs) if self.scene.clouds.len() < 2 => {
                 Err("Align by pairs needs two clouds")
@@ -2132,6 +2147,11 @@ impl CirrusApp {
         self.edit_jobs.cancel_all();
         self.edit_tool.progress = None;
         self.scene = scene;
+        // The old scene's draft went with it.
+        self.clip_edit.draft = None;
+        if self.tool == Tool::Clip {
+            self.set_tool(Tool::Navigate);
+        }
         if !file.layer_errors.is_empty() {
             self.transient_error = Some(file.layer_errors.join(" "));
         }
@@ -2530,7 +2550,8 @@ impl eframe::App for CirrusApp {
             && self.scene.preview.is_none()
             && self.filter_dialog.kind.is_none()
             && self.matrix.is_none()
-            && self.handles.drag.is_none();
+            && self.handles.drag.is_none()
+            && !self.clip_edit.dragging();
         self.clouds_keys(ctx, text_focus, modal);
         if !modal && self.handles.drag.is_none() {
             self.handle_shortcuts(ctx, text_focus);
@@ -2594,6 +2615,11 @@ impl eframe::App for CirrusApp {
             // With nothing to clear, Escape leaves the tool.
             if matches!(self.tool, Tool::AlignPairs | Tool::Register) {
                 self.register_escape();
+            } else if self.tool == Tool::Clip {
+                // Esc drops the wall pick first, then the draft.
+                if self.clip_edit.align.take().is_none() {
+                    self.set_tool(Tool::Navigate);
+                }
             } else if self.command_state(Command::ClearSelection).is_ok() {
                 self.run_command(ctx, Command::ClearSelection);
             } else {

@@ -29,6 +29,35 @@ pub(crate) struct ClipEdit {
     save_name: String,
     /// The saved box being renamed and its new name.
     renaming: Option<(usize, String)>,
+    /// The open draft, while the Clip tool is.
+    pub draft: Option<ClipDraft>,
+}
+
+/// A clip box edit that Save keeps and every other exit throws away.
+pub(crate) struct ClipDraft {
+    /// The Boxes row an Edit opened, overwritten by Save.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the Clip window's Save comes next")
+    )]
+    pub saved: Option<usize>,
+    /// Draft steps the opening made (Fit, recall, showing the outline).
+    opening: usize,
+}
+
+impl ClipEdit {
+    /// A handle drag is in progress.
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+}
+
+/// `Box N` with the lowest N >= 1 no saved row uses.
+pub(crate) fn next_box_name(saved: &[crate::scene::SavedBox]) -> String {
+    (1..)
+        .map(|n| format!("Box {n}"))
+        .find(|name| saved.iter().all(|row| row.name != *name))
+        .expect("unbounded")
 }
 
 impl Default for ClipEdit {
@@ -43,6 +72,7 @@ impl Default for ClipEdit {
             align: None,
             save_name: String::new(),
             renaming: None,
+            draft: None,
         }
     }
 }
@@ -257,6 +287,111 @@ impl CirrusApp {
 }
 
 impl CirrusApp {
+    /// Opens a draft on `clip_edit.target`: recalls row `saved` (Active and
+    /// Shown on), or fits a box when the target has none, or shows a hidden
+    /// outline.
+    pub(super) fn begin_clip_draft(&mut self, saved: Option<usize>) {
+        self.scene.begin_draft();
+        let target = self.clip_edit.target;
+        let clip = match saved {
+            Some(index) => Some(ClipBox {
+                active: true,
+                shown: true,
+                ..self.scene.saved_boxes[index].clip
+            }),
+            None => match self.scene.clip_box(target) {
+                None => self.fitted(target),
+                Some(clip) if !clip.shown => Some(ClipBox {
+                    shown: true,
+                    ..clip
+                }),
+                Some(_) => None,
+            },
+        };
+        if let Some(Err(error)) = clip.map(|clip| self.scene.set_box(target, Some(clip))) {
+            self.transient_error = Some(error);
+        }
+        let opening = self.scene.history.draft_len().unwrap_or(0);
+        if saved.is_none() {
+            self.clip_edit.save_name = next_box_name(&self.scene.saved_boxes);
+        }
+        self.clip_edit.draft = Some(ClipDraft { saved, opening });
+    }
+
+    /// The draft has steps beyond its opening ones or a pending preview.
+    pub(super) fn clip_draft_changed(&self) -> bool {
+        let steps = self.scene.history.draft_len().unwrap_or(0);
+        self.clip_edit
+            .draft
+            .as_ref()
+            .is_some_and(|draft| steps > draft.opening)
+            || self.scene.preview.is_some()
+    }
+
+    /// Throws the draft away, restoring the box it opened on.
+    pub(super) fn discard_clip_draft(&mut self) {
+        if self.clip_edit.draft.take().is_none() {
+            return;
+        }
+        self.clip_edit.drag = None;
+        self.clip_edit.align = None;
+        self.scene.discard_draft();
+    }
+
+    /// Keeps the draft as one undo step and stores the box in its row.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the Clip window's Save comes next")
+    )]
+    pub(super) fn save_clip_draft(&mut self) {
+        let target = self.clip_edit.target;
+        let Some(clip) = self.scene.clip_box(target) else {
+            return;
+        };
+        let clip = ClipBox {
+            active: true,
+            shown: false,
+            ..clip
+        };
+        if let Err(error) = self.scene.set_box(target, Some(clip)) {
+            self.transient_error = Some(error);
+        }
+        self.scene.save_draft();
+        let saved = self.clip_edit.draft.take().and_then(|draft| draft.saved);
+        match saved {
+            Some(index) => self.scene.saved_boxes[index].clip = clip,
+            None => {
+                let cloud = match target {
+                    ClipTarget::Scene => None,
+                    ClipTarget::Cloud(key) => self
+                        .scene
+                        .clouds
+                        .iter()
+                        .find(|cloud| cloud.key == key)
+                        .map(|cloud| cloud.persistent_cloud_id),
+                };
+                self.scene.saved_boxes.push(crate::scene::SavedBox {
+                    name: self.clip_edit.save_name.trim().to_owned(),
+                    cloud,
+                    clip,
+                });
+            }
+        }
+        self.scene.mark_dirty();
+        self.set_tool(Tool::Navigate);
+    }
+
+    /// Moves an unchanged draft to `target`; refused while it has changes.
+    pub(super) fn move_clip_draft(&mut self, target: ClipTarget, saved: Option<usize>) -> bool {
+        if self.clip_draft_changed() {
+            return false;
+        }
+        self.discard_clip_draft();
+        self.clip_edit.target = target;
+        self.begin_clip_draft(saved);
+        true
+    }
+
     /// The box `target` would get from Fit: around the visible clouds for the
     /// scene, around the cloud's points for a cloud.
     fn fitted(&self, target: ClipTarget) -> Option<ClipBox> {
@@ -332,11 +467,18 @@ impl CirrusApp {
             self.clip_edit.align = None;
             return;
         }
+        // The draft's cloud was closed: nothing is left to restore.
+        if self.clip_edit.draft.is_some() && self.clip_frame(self.clip_edit.target).is_none() {
+            self.scene.history.end_draft();
+            self.clip_edit.draft = None;
+            self.set_tool(Tool::Navigate);
+            return;
+        }
         // A cloud's box follows the selection; without one cloud, the scene's.
         let selected = self.scene.selected().map(|cloud| cloud.key);
         if let ClipTarget::Cloud(key) = self.clip_edit.target {
             if selected != Some(key) {
-                self.clip_edit.target = selected.map_or(ClipTarget::Scene, ClipTarget::Cloud);
+                self.move_clip_draft(selected.map_or(ClipTarget::Scene, ClipTarget::Cloud), None);
             }
         }
         let mut target = self.clip_edit.target;
@@ -534,8 +676,7 @@ impl CirrusApp {
             };
         }
         if target != self.clip_edit.target {
-            self.scene.commit_preview();
-            self.clip_edit.target = target;
+            self.move_clip_draft(target, None);
             return;
         }
         let result = match (set, preview) {
@@ -763,9 +904,7 @@ mod tests {
             app.set_tool(Tool::Clip);
         }
         harness.run();
-        harness.get_by_label("Create around the clouds").click();
-        harness.run();
-        let created = harness.state().scene.scene_clip.expect("created");
+        let created = harness.state().scene.scene_clip.expect("fitted on opening");
         // The first +X is Move's; Resize has one too.
         harness.get_all_by_label("+X").next().unwrap().click();
         harness.run();
@@ -802,6 +941,258 @@ mod tests {
         harness.get_by_label("Nave").click();
         harness.run();
         assert_eq!(harness.state().scene.scene_clip, Some(saved));
+    }
+
+    use cirrus_core::Aabb;
+    use cirrus_render::ClipBox;
+    use eframe::egui;
+
+    use super::next_box_name;
+    use crate::commands::Command;
+    use crate::scene::SavedBox;
+    use crate::undo::ClipTarget;
+
+    type Harness = egui_kittest::Harness<'static, crate::app::CirrusApp>;
+
+    /// A harness on two unselected clouds, neither with a box.
+    fn draft_harness() -> Harness {
+        let mut harness = app_harness();
+        harness.state_mut().scene = crate::scene::tests::two_cloud_scene();
+        harness.run();
+        harness
+    }
+
+    fn unit_box(min: f64) -> ClipBox {
+        ClipBox::new(Aabb::new([min; 3], [min + 1.0; 3]), true)
+    }
+
+    fn row(name: &str) -> SavedBox {
+        SavedBox {
+            name: name.to_owned(),
+            cloud: None,
+            clip: unit_box(0.0),
+        }
+    }
+
+    #[test]
+    fn next_box_name_takes_the_lowest_free_number() {
+        assert_eq!(
+            next_box_name(&[row("Box 1"), row("Box 3"), row("Nave")]),
+            "Box 2"
+        );
+        assert_eq!(next_box_name(&[]), "Box 1");
+    }
+
+    #[test]
+    fn opening_fits_a_scene_box_and_leaving_removes_it() {
+        let mut harness = draft_harness();
+        let app = harness.state_mut();
+        app.set_tool(Tool::Clip);
+        assert!(app.scene.scene_clip.is_some());
+        assert_eq!(app.clip_edit.target, ClipTarget::Scene);
+        assert_eq!(app.clip_edit.save_name, "Box 1");
+        app.set_tool(Tool::Navigate);
+        assert_eq!(app.scene.scene_clip, None);
+        assert_eq!(app.scene.history.undo_len(), 0);
+    }
+
+    #[test]
+    fn one_selected_cloud_opens_its_box() {
+        let mut harness = draft_harness();
+        let app = harness.state_mut();
+        let k1 = app.scene.clouds[0].key;
+        app.scene.select_only(k1);
+        app.set_tool(Tool::Clip);
+        assert_eq!(app.clip_edit.target, ClipTarget::Cloud(k1));
+        assert!(app.scene.clouds[0].view.clip.is_some());
+    }
+
+    #[test]
+    fn save_adds_one_row_and_one_undo_step() {
+        let mut harness = draft_harness();
+        let app = harness.state_mut();
+        app.set_tool(Tool::Clip);
+        app.scene
+            .set_box(ClipTarget::Scene, Some(unit_box(5.0)))
+            .unwrap();
+        app.save_clip_draft();
+        let live = app.scene.scene_clip.unwrap();
+        assert_eq!(app.scene.saved_boxes.len(), 1);
+        assert_eq!(app.scene.saved_boxes[0].name, "Box 1");
+        assert_eq!(app.scene.saved_boxes[0].clip.bounds, live.bounds);
+        assert!(live.active && !live.shown);
+        assert_eq!(app.tool, Tool::Navigate);
+        assert_eq!(app.scene.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.scene.scene_clip, None);
+        assert_eq!(app.scene.saved_boxes.len(), 1);
+    }
+
+    #[test]
+    fn every_exit_restores_the_earlier_box() {
+        let mut harness = draft_harness();
+        let b0 = unit_box(0.0);
+        let b1 = unit_box(5.0);
+        harness
+            .state_mut()
+            .scene
+            .set_box(ClipTarget::Scene, Some(b0))
+            .unwrap();
+        let undo_len = harness.state().scene.history.undo_len();
+        let can_redo = harness.state().scene.history.can_redo();
+        assert_eq!(undo_len, 1);
+        for exit in 0..3 {
+            if exit == 2 {
+                // Clean at open, so closing must not ask.
+                let scene = &mut harness.state_mut().scene;
+                scene.saved_revision = scene.revision;
+            }
+            {
+                let app = harness.state_mut();
+                app.set_tool(Tool::Clip);
+                app.scene.set_box(ClipTarget::Scene, Some(b1)).unwrap();
+            }
+            harness.run();
+            match exit {
+                0 => harness.state_mut().set_tool(Tool::Measure),
+                1 => {
+                    harness.key_press(egui::Key::Escape);
+                    harness.run();
+                }
+                _ => {
+                    harness
+                        .input_mut()
+                        .viewports
+                        .entry(egui::ViewportId::ROOT)
+                        .or_default()
+                        .events
+                        .push(egui::ViewportEvent::Close);
+                    harness.step();
+                }
+            }
+            let app = harness.state();
+            assert_eq!(app.scene.scene_clip, Some(b0), "exit {exit}");
+            assert_eq!(app.scene.history.undo_len(), 1, "exit {exit}");
+            assert_eq!(app.scene.history.can_redo(), can_redo, "exit {exit}");
+            assert_ne!(app.tool, Tool::Clip, "exit {exit}");
+        }
+        assert!(harness.state().unsaved_prompt.is_none());
+    }
+
+    #[test]
+    fn escape_cancels_the_align_pick_before_the_draft() {
+        let mut harness = draft_harness();
+        harness.state_mut().set_tool(Tool::Clip);
+        harness.run();
+        harness.state_mut().clip_edit.align = Some(vec![]);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().clip_edit.align, None);
+        assert_eq!(harness.state().tool, Tool::Clip);
+        assert!(harness.state().scene.scene_clip.is_some());
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Navigate);
+        assert_eq!(harness.state().scene.scene_clip, None);
+    }
+
+    #[test]
+    fn undo_stops_at_the_draft_start() {
+        use cirrus_core::edits::{LayerKind, PlaneGeometry, SelectOp};
+        let mut harness = draft_harness();
+        let app = harness.state_mut();
+        let k1 = app.scene.clouds[0].key;
+        app.scene.select_only(k1);
+        let plane = PlaneGeometry {
+            point: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            tolerance: 0.01,
+        };
+        app.scene
+            .select(k1, SelectOp::Add(LayerKind::Plane(plane)), true)
+            .unwrap();
+        let id = app.scene.selection.unwrap();
+        let ops = app.scene.edits.spec(id).unwrap().1.ops.len();
+        let s0 = unit_box(-3.0);
+        app.scene.set_box(ClipTarget::Scene, Some(s0)).unwrap();
+        app.set_tool(Tool::Clip);
+        assert_eq!(app.clip_edit.target, ClipTarget::Cloud(k1));
+        app.scene
+            .set_box(ClipTarget::Cloud(k1), Some(unit_box(0.0)))
+            .unwrap();
+        for _ in 0..3 {
+            app.undo();
+        }
+        assert_eq!(app.scene.clouds[0].view.clip, None);
+        assert_eq!(app.scene.scene_clip, Some(s0));
+        assert_eq!(app.scene.edits.spec(id).unwrap().1.ops.len(), ops);
+        assert_eq!(app.command_state(Command::Undo), Err("Nothing to undo"));
+    }
+
+    #[test]
+    fn switching_target_with_changes_is_refused() {
+        let mut harness = draft_harness();
+        let app = harness.state_mut();
+        let (k1, k2) = (app.scene.clouds[0].key, app.scene.clouds[1].key);
+        app.set_tool(Tool::Clip);
+        let b1 = unit_box(5.0);
+        app.scene.set_box(ClipTarget::Scene, Some(b1)).unwrap();
+        assert!(!app.move_clip_draft(ClipTarget::Cloud(k1), None));
+        assert_eq!(app.clip_edit.target, ClipTarget::Scene);
+        assert_eq!(app.scene.scene_clip, Some(b1));
+        app.set_tool(Tool::Navigate);
+        app.scene.select_only(k1);
+        app.set_tool(Tool::Clip);
+        app.scene.select_only(k2);
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.clip_edit.target, ClipTarget::Cloud(k2));
+        assert_eq!(app.scene.clouds[0].view.clip, None);
+        assert!(app.scene.clouds[1].view.clip.is_some());
+    }
+
+    #[test]
+    fn scene_save_is_refused_during_a_draft() {
+        let mut harness = draft_harness();
+        harness.state_mut().set_tool(Tool::Clip);
+        assert_eq!(
+            harness.state().command_state(Command::SaveScene),
+            Err("Save or cancel the clip box first")
+        );
+    }
+
+    #[test]
+    fn removing_the_drafts_cloud_drops_the_draft() {
+        let mut harness = draft_harness();
+        {
+            let app = harness.state_mut();
+            let k1 = app.scene.clouds[0].key;
+            app.scene.select_only(k1);
+            app.set_tool(Tool::Clip);
+            app.scene.remove_cloud(k1);
+        }
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.tool, Tool::Navigate);
+        assert!(app.clip_edit.draft.is_none());
+        assert_eq!(app.scene.history.draft_len(), None);
+    }
+
+    #[test]
+    fn a_pending_typed_value_is_saved_or_cancelled() {
+        let mut harness = draft_harness();
+        let app = harness.state_mut();
+        let b1 = unit_box(5.0);
+        app.set_tool(Tool::Clip);
+        app.scene.preview_box(ClipTarget::Scene, Some(b1)).unwrap();
+        app.save_clip_draft();
+        assert_eq!(app.scene.saved_boxes[0].clip.bounds, b1.bounds);
+        assert_eq!(app.scene.history.undo_len(), 1);
+        app.undo();
+        app.set_tool(Tool::Clip);
+        app.scene.preview_box(ClipTarget::Scene, Some(b1)).unwrap();
+        app.set_tool(Tool::Navigate);
+        assert_eq!(app.scene.scene_clip, None);
     }
 
     #[test]

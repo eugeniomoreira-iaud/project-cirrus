@@ -159,8 +159,20 @@ File: [07-clip-box-drafts.md](07-clip-box-drafts.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Cloud box yaw in selections, filters and registration | done | d951db2 |
-| 2 | Draft steps in the undo history | done | |
-| 3 | Clip draft lifecycle | todo | |
+| 2 | Draft steps in the undo history | done | e450de8 |
+| 3 | Clip draft lifecycle | done | |
 | 4 | Clip window: Save, Cancel and cloud box turning | todo | |
 | 5 | Boxes panel: applied and unsaved boxes | todo | |
 | 6 | Docs and snapshots | todo | |
+
+## Plan 08 — Measures: polyline, area, height
+
+File: [08-measures.md](08-measures.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Measurement model and scene file compatibility | todo | |
+| 2 | Length, area and height maths and labels | todo | |
+| 3 | Measure modes, commands and picking | todo | |
+| 4 | Viewport paths, labels and Measures rows | todo | |
+| 5 | Design system, divergence, manual and snapshots | todo | |

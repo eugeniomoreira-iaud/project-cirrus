@@ -130,6 +130,9 @@ fn drop_target(
 impl CirrusApp {
     pub(super) fn set_tool(&mut self, tool: Tool) {
         if tool != self.tool {
+            if self.tool == Tool::Clip {
+                self.discard_clip_draft();
+            }
             // A pending clip or transform edit ends when the tool changes.
             self.scene.commit_preview();
             self.edit_cancelled = false;
@@ -143,6 +146,15 @@ impl CirrusApp {
             self.tool_changed = true;
             if tool == Tool::Measure {
                 self.panel_focus = Some(Panel::Measures);
+            }
+            if tool == Tool::Clip {
+                self.clip_edit.target = self
+                    .scene
+                    .selected()
+                    .map_or(crate::undo::ClipTarget::Scene, |cloud| {
+                        crate::undo::ClipTarget::Cloud(cloud.key)
+                    });
+                self.begin_clip_draft(None);
             }
         }
         match tool {
