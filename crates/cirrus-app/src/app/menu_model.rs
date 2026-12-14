@@ -77,9 +77,12 @@ impl CirrusApp {
         if self.modal_open() && !sheet {
             return;
         }
-        if ctx.wants_keyboard_input() && !sheet {
-            // A text field owns the keys: hand it the equivalent next frame.
-            if let Some(shortcut) = native_shortcut(command).or(command.shortcut()) {
+        // A text field owns the edit keys: hand it the equivalent next frame. Any other
+        // click runs as usual, since a native click looks the same as a key equivalent.
+        if ctx.wants_keyboard_input()
+            && matches!(command, Command::Undo | Command::Redo | Command::SelectAll)
+        {
+            if let Some(shortcut) = native_shortcut(command) {
                 for pressed in [true, false] {
                     self.pending_keys.push(egui::Event::Key {
                         key: shortcut.logical_key,
@@ -395,6 +398,19 @@ mod tests {
         harness.input_mut().events.extend(raw.events);
         harness.run();
         assert_eq!(harness.state().scene.history.undo_len(), before);
+    }
+
+    #[test]
+    fn native_clicks_run_while_a_text_field_has_focus() {
+        let mut harness = text_focus_app();
+        harness.state_mut().native_menus = true;
+        let ctx = harness.ctx.clone();
+        assert!(!harness.state().dock_icons);
+        harness
+            .state_mut()
+            .native_menu_event(&ctx, Command::TogglePanelIcons);
+        assert!(harness.state().dock_icons);
+        assert!(harness.state().pending_keys.is_empty());
     }
 
     #[test]
