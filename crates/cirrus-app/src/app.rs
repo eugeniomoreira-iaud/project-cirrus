@@ -2149,6 +2149,7 @@ impl CirrusApp {
         self.scene = scene;
         // The old scene's draft went with it.
         self.clip_edit.draft = None;
+        self.clip_edit.drag = None;
         if self.tool == Tool::Clip {
             self.set_tool(Tool::Navigate);
         }

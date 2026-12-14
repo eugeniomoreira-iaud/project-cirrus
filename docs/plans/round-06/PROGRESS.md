@@ -160,8 +160,8 @@ File: [07-clip-box-drafts.md](07-clip-box-drafts.md)
 |---|---|---|---|
 | 1 | Cloud box yaw in selections, filters and registration | done | d951db2 |
 | 2 | Draft steps in the undo history | done | e450de8 |
-| 3 | Clip draft lifecycle | done | |
-| 4 | Clip window: Save, Cancel and cloud box turning | todo | |
+| 3 | Clip draft lifecycle | done | d2ca2df |
+| 4 | Clip window: Save, Cancel and cloud box turning | done | |
 | 5 | Boxes panel: applied and unsaved boxes | todo | |
 | 6 | Docs and snapshots | todo | |
 

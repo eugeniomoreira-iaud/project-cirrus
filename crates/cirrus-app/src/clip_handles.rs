@@ -144,8 +144,8 @@ fn face_at(
     })
 }
 
-/// The grip under `pixel`: a vertical edge within `radius` pixels when
-/// `turnable`, else the front face (`back`: the back face).
+/// The grip under `pixel`: a vertical edge within `radius` pixels, else
+/// the front face (`back`: the back face).
 #[allow(clippy::too_many_arguments)]
 pub fn grip_at(
     clip: &ClipBox,
@@ -154,23 +154,20 @@ pub fn grip_at(
     viewport: [u32; 2],
     pixel: DVec2,
     back: bool,
-    turnable: bool,
     radius: f64,
 ) -> Option<Grip> {
     let matrix = box_matrix(clip, frame_to_world);
-    if turnable {
-        let edge = (0..4)
-            .filter_map(|index| {
-                let bottom = matrix.transform_point3(corner(index));
-                let top = matrix.transform_point3(corner(index | 4));
-                let [a, b] = project_segment(camera, viewport, bottom, top)?;
-                Some((index, segment_distance(pixel, [a, b])))
-            })
-            .filter(|(_, distance)| *distance <= radius)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((index, _)) = edge {
-            return Some(Grip::Edge(index));
-        }
+    let edge = (0..4)
+        .filter_map(|index| {
+            let bottom = matrix.transform_point3(corner(index));
+            let top = matrix.transform_point3(corner(index | 4));
+            let [a, b] = project_segment(camera, viewport, bottom, top)?;
+            Some((index, segment_distance(pixel, [a, b])))
+        })
+        .filter(|(_, distance)| *distance <= radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((index, _)) = edge {
+        return Some(Grip::Edge(index));
     }
     face_at(matrix, camera, viewport, pixel, back)
 }
@@ -288,18 +285,7 @@ mod tests {
     fn from_above_the_front_face_is_the_top_and_the_back_the_bottom() {
         let camera = top();
         let pixel = px(&camera, DVec3::new(0.2, 0.3, 1.0));
-        let grip = |back| {
-            grip_at(
-                &unit_box(),
-                DMat4::IDENTITY,
-                &camera,
-                VP,
-                pixel,
-                back,
-                false,
-                6.0,
-            )
-        };
+        let grip = |back| grip_at(&unit_box(), DMat4::IDENTITY, &camera, VP, pixel, back, 6.0);
         assert_eq!(
             grip(false),
             Some(Grip::Face {
@@ -323,7 +309,6 @@ mod tests {
                 VP,
                 outside,
                 false,
-                false,
                 6.0
             ),
             None
@@ -331,19 +316,21 @@ mod tests {
     }
 
     #[test]
-    fn a_vertical_edge_wins_near_a_corner_when_turnable() {
+    fn a_vertical_edge_wins_near_a_corner() {
         let camera = top();
         let pixel = px(&camera, DVec3::new(1.0, 1.0, 1.0));
-        let grip = grip_at(
-            &unit_box(),
-            DMat4::IDENTITY,
-            &camera,
-            VP,
-            pixel,
-            false,
-            true,
-            6.0,
-        );
+        let grip = grip_at(&unit_box(), DMat4::IDENTITY, &camera, VP, pixel, false, 6.0);
+        assert_eq!(grip, Some(Grip::Edge(3)));
+    }
+
+    #[test]
+    fn an_edge_of_a_moved_box_is_grabbed() {
+        let mut camera = top();
+        // Centred over the moved box, so its corner is on screen.
+        camera.target.x += 10.0;
+        let pixel = px(&camera, DVec3::new(11.0, 1.0, 1.0));
+        let frame = DMat4::from_translation(DVec3::new(10.0, 0.0, 0.0));
+        let grip = grip_at(&unit_box(), frame, &camera, VP, pixel, false, 6.0);
         assert_eq!(grip, Some(Grip::Edge(3)));
     }
 

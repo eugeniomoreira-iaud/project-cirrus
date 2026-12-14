@@ -117,6 +117,11 @@ impl UndoStack {
         self.draft.as_ref().map(|d| d.commands.len())
     }
 
+    /// Pushes, undos and redos the open draft saw, `None` without one.
+    pub fn draft_ops(&self) -> Option<u64> {
+        self.draft.as_ref().map(|d| d.ops)
+    }
+
     /// Closes the draft; redo is cleared when it saw any op.
     pub fn end_draft(&mut self) -> Option<Draft> {
         let draft = self.draft.take()?;
