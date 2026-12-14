@@ -24,6 +24,7 @@
 | 06 | [macos-menus.md](specs/round-06/macos-menus.md) | Native menus on macOS | implemented | round 06 plan 04 |
 | 06 | [cloud-tree.md](specs/round-06/cloud-tree.md) | Quick cloud remove and folders | implemented | round 06 plan 05 |
 | 06 | [pairs-side-by-side.md](specs/round-06/pairs-side-by-side.md) | Align by pairs: two clouds side by side | draft | round 06 plan 06 |
+| 07 | [render-and-camera-path.md](specs/round-07/render-and-camera-path.md) | Quality render, looks and camera path | approved 2026-12-14 | none yet |
 
 ## Plans
 

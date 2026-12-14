@@ -286,6 +286,8 @@ Why this order:
 - **07 before 08 and 09** because normals, planes and the scalar-field layer are the building blocks of classification, segmentation and change detection.
 - **10 is demand-driven**: each item has a heavy dependency or an open research question (meshing quality, non-rigid fits, ML runtimes) and none blocks the core workflow; E57 and LAS export already hand data to tools that mesh.
 
+**Update, December 2026:** round 07 became the quality render, looks and camera path ([render-and-camera-path.md](../round-07/render-and-camera-path.md)), which also delivers the normals pass in the converter. Analyse moves to round 08, classify to 09, and monitor and interchange to 10.
+
 A release readiness plan (licence, updater, release workflow, wider GPU testing) can be inserted between any two rounds; it is not tied to an operation.
 
 ### 5.1 Decisions for the owner
