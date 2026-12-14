@@ -194,7 +194,9 @@ File: [08-measures.md](08-measures.md)
 | 2 | Length, area and height maths and labels | done | `7ea2980` |
 | 3 | Measure modes, commands and picking | done | `990bf22` |
 | 4 | Viewport paths, labels and Measures rows | done | `db13a60` |
-| 5 | Design system, divergence, manual and snapshots | done | |
+| 5 | Design system, divergence, manual and snapshots | done | `360d68b` |
+
+GPU and fixture tests (`--ignored`) ran on a real adapter; only the known failures remain (`performance_popover`, two Potree tests needing `lion.octree`, `real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`). Owner real-app check pending: floor area by corners and double-click, storey Height, Polyline with Backspace and Enter; save, reopen, all three listed.
 
 ### Plan 08 rulings
 
@@ -203,3 +205,5 @@ File: [08-measures.md](08-measures.md)
 - Ruling: Enter finishes a measure only while vertices are pending, checked before the keyed commands — Enter is also bound to Assign last class; with vertices pending in Distance or Height it does nothing and is not passed on — a swallowed Assign last class mid-measure.
 - Ruling: switching Measure mode also clears the "No displayed point there" hint — a stale hint stayed after a mode switch — none.
 - Ruling: parked minors — `validate`'s Polyline ≥ 2 arm is always true; no test for a Height/Distance with extra `more` vertices; `paint_measurements`' leg and label-midpoint logic has no unit test; the Measures rows test has no Distance row asserting the Δx line — judged not merge-blocking — small follow-ups.
+- Ruling: design-system §13 lists Enter for Measure but not Backspace — the conformance test `keyboard_map_is_bound_or_logged` needs every §13 key bound in `commands.rs`, and Backspace is handled in `handle_shortcuts`; §9 and the manual document it — a keyboard-map gap.
+- Ruling: `world_distance` now measures first to last vertex (a chord for Polyline and Area) and only tests call it — kept per the plan's interface — misleading if reused.
