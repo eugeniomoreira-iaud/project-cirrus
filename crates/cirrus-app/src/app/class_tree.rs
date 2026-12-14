@@ -284,6 +284,7 @@ impl CirrusApp {
                 },
                 primary_state: reason.as_deref().map_or(Ok(()), Err),
                 primary_hint: None,
+                destructive: false,
             },
             |ui| {
                 egui::Grid::new("new_class_fields")

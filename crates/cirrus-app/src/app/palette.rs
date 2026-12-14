@@ -256,6 +256,7 @@ impl CirrusApp {
                 primary: "Done",
                 primary_state: Ok(()),
                 primary_hint: None,
+                destructive: false,
             },
             |ui| {
                 egui::ScrollArea::vertical()

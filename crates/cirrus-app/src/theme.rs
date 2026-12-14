@@ -291,6 +291,11 @@ pub fn primary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(egui::RichText::new(text).color(SURFACE)).fill(ACCENT_TEXT)
 }
 
+/// A destructive dialog action: `ERROR` fill, `SURFACE` text.
+pub fn danger_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(text).color(SURFACE)).fill(ERROR)
+}
+
 /// Section label: 11 px semibold caps in `INK_3`.
 pub fn label_caps(text: &str) -> egui::RichText {
     egui::RichText::new(text.to_uppercase())

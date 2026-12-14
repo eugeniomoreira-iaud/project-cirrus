@@ -278,6 +278,7 @@ pub struct CirrusApp {
     /// Open job to the saved cloud ID it reopens or relinks.
     scene_opens: HashMap<u64, u64>,
     unsaved_prompt: Option<Proceed>,
+    remove_prompt: Option<dialogs::RemoveTarget>,
     filter_dialog: filter_dialog::FilterDialog,
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
@@ -509,6 +510,7 @@ impl CirrusApp {
             scene_queue: VecDeque::new(),
             scene_opens: HashMap::new(),
             unsaved_prompt: None,
+            remove_prompt: None,
             filter_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
@@ -1894,6 +1896,7 @@ impl CirrusApp {
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
     fn modal_open(&self) -> bool {
         self.unsaved_prompt.is_some()
+            || self.remove_prompt.is_some()
             || self.class_form.is_some()
             || self.open_dialog.is_some()
             || self.palette.is_some()
@@ -2554,6 +2557,7 @@ impl eframe::App for CirrusApp {
         self.sync_panels(ctx);
         self.save_layout(ctx);
         self.unsaved_dialog(ctx);
+        self.remove_dialog(ctx);
         self.class_dialog(ctx);
         self.open_dialog_ui(ctx);
         self.palette_ui(ctx);
@@ -3560,6 +3564,8 @@ mod tests {
         harness.get_by_label("north was moved or renamed");
         harness.get_by_label("Relink…");
         harness.get_by_label("Remove from scene").click();
+        harness.run();
+        harness.get_by_label("Remove").click();
         harness.run();
         assert!(harness.state().unresolved_clouds.is_empty());
     }

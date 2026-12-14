@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use cirrus_render::CloudKey;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
@@ -16,6 +17,14 @@ pub(super) struct OpenDialog {
 
 pub(super) fn open_label(count: usize) -> String {
     format!("Open {count} cloud{}", if count == 1 { "" } else { "s" })
+}
+
+/// What the remove confirmation will take out of the scene: open clouds and
+/// saved clouds that never opened (by persistent id).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RemoveTarget {
+    pub clouds: Vec<CloudKey>,
+    pub unresolved: Vec<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -35,6 +44,8 @@ pub(super) struct Footer<'a> {
     pub primary_state: Result<(), &'a str>,
     /// Hover text of the enabled primary.
     pub primary_hint: Option<&'a str>,
+    /// The primary is destructive: red instead of accent.
+    pub destructive: bool,
 }
 
 pub(super) fn dialog_title(ui: &mut egui::Ui, icon: &str, title: &str) {
@@ -64,7 +75,11 @@ pub(super) fn footer(ui: &mut egui::Ui, footer: &Footer) -> Option<DialogChoice>
             let mut primary = ui
                 .add_enabled(
                     footer.primary_state.is_ok(),
-                    theme::primary_button(footer.primary),
+                    if footer.destructive {
+                        theme::danger_button(footer.primary)
+                    } else {
+                        theme::primary_button(footer.primary)
+                    },
                 )
                 .on_disabled_hover_text(footer.primary_state.err().unwrap_or_default());
             if let Some(hint) = footer.primary_hint {
@@ -148,6 +163,7 @@ impl CirrusApp {
                 primary: "Save",
                 primary_state: Ok(()),
                 primary_hint: None,
+                destructive: false,
             },
             |ui| {
                 ui.label(loss);
@@ -171,6 +187,91 @@ impl CirrusApp {
 }
 
 impl CirrusApp {
+    /// Opens the remove confirmation; nothing to remove opens nothing.
+    pub(super) fn ask_remove(&mut self, target: RemoveTarget) {
+        if !target.clouds.is_empty() || !target.unresolved.is_empty() {
+            self.remove_prompt = Some(target);
+        }
+    }
+
+    /// Cancel / Remove before taking clouds out of the scene.
+    pub(super) fn remove_dialog(&mut self, ctx: &egui::Context) {
+        let Some(target) = &self.remove_prompt else {
+            return;
+        };
+        let count = target.clouds.len() + target.unresolved.len();
+        let (title, body) = if count == 1 {
+            let name = target
+                .clouds
+                .iter()
+                .filter_map(|key| self.scene.clouds.iter().find(|cloud| cloud.key == *key))
+                .map(|cloud| cloud.name.as_str())
+                .chain(target.unresolved.iter().filter_map(|id| {
+                    self.unresolved_clouds
+                        .iter()
+                        .find(|saved| saved.id == *id)
+                        .map(|saved| saved.name.as_str())
+                }))
+                .next()
+                .unwrap_or("this cloud");
+            (
+                format!("Remove \"{name}\" from the scene?"),
+                "The file on disk is kept. Its edits, measurements and undo history in this scene are lost.",
+            )
+        } else {
+            (
+                format!("Remove {count} clouds from the scene?"),
+                "The files on disk are kept. Their edits, measurements and undo history in this scene are lost.",
+            )
+        };
+        let choice = modal(
+            ctx,
+            "remove_clouds",
+            theme::DIALOG_NARROW,
+            icons::TRASH,
+            &title,
+            Footer {
+                note: None,
+                secondary: &[],
+                cancel: true,
+                primary: "Remove",
+                primary_state: Ok(()),
+                primary_hint: None,
+                destructive: true,
+            },
+            |ui| {
+                ui.label(body);
+            },
+        );
+        if let Some(choice) = choice {
+            let target = self.remove_prompt.take().unwrap_or_default();
+            if choice == DialogChoice::Primary {
+                self.apply_remove(target);
+            }
+        }
+    }
+
+    /// Closes the open clouds and drops the unresolved ones with their measurements.
+    pub(super) fn apply_remove(&mut self, target: RemoveTarget) {
+        for key in target.clouds {
+            self.open_manager.close_cloud(key);
+        }
+        if target.unresolved.is_empty() {
+            return;
+        }
+        self.unresolved_clouds
+            .retain(|saved| !target.unresolved.contains(&saved.id));
+        self.scene.measurements.retain(|measurement| {
+            !target
+                .unresolved
+                .contains(&measurement.first.persistent_cloud_id)
+                && !target
+                    .unresolved
+                    .contains(&measurement.second.persistent_cloud_id)
+        });
+        self.scene.mark_dirty();
+    }
+
     /// Opens the Open dialog, empty if nothing is queued, to reach the conversion settings.
     pub(super) fn open_conversion_settings(&mut self) {
         self.open_dialog.get_or_insert_with(Default::default);
@@ -206,6 +307,7 @@ impl CirrusApp {
                 primary: &label,
                 primary_state,
                 primary_hint: None,
+                destructive: false,
             },
             |ui| {
                 egui::ScrollArea::vertical()
@@ -462,6 +564,105 @@ mod tests {
         harness.run();
         assert!(harness.state().open_dialog.is_some());
         assert_eq!(harness.state().open_manager.submitted(), 0);
+    }
+
+    fn remove_harness() -> egui_kittest::Harness<'static, crate::app::CirrusApp> {
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn trash_button_asks_before_removing() {
+        let mut harness = remove_harness();
+        let (key, name) = {
+            let cloud = &harness.state().scene.clouds[0];
+            (cloud.key, cloud.name.clone())
+        };
+        harness.get_by_label(&name).hover();
+        harness.run();
+        harness.get_by_label("Remove from scene").click();
+        harness.run();
+        let app = harness.state();
+        assert_eq!(
+            app.remove_prompt,
+            Some(super::RemoveTarget {
+                clouds: vec![key],
+                unresolved: vec![]
+            })
+        );
+        assert_eq!(app.scene.clouds.len(), 2);
+        harness.get_by_label(&format!("Remove \"{name}\" from the scene?"));
+    }
+
+    #[test]
+    fn cancel_keeps_and_remove_closes() {
+        let mut harness = remove_harness();
+        let key = harness.state().scene.clouds[0].key;
+        let target = super::RemoveTarget {
+            clouds: vec![key],
+            unresolved: vec![],
+        };
+        harness.state_mut().ask_remove(target.clone());
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().remove_prompt, None);
+        assert!(harness
+            .state_mut()
+            .open_manager
+            .take_detach_requests()
+            .is_empty());
+        harness.state_mut().ask_remove(target);
+        harness.run();
+        harness.get_by_label("Remove").click();
+        harness.run();
+        assert_eq!(harness.state().remove_prompt, None);
+        assert!(harness
+            .state()
+            .scene
+            .clouds
+            .iter()
+            .all(|cloud| cloud.key != key));
+    }
+
+    #[test]
+    fn several_clouds_use_the_plural_copy() {
+        let mut harness = remove_harness();
+        let clouds = harness
+            .state()
+            .scene
+            .clouds
+            .iter()
+            .map(|cloud| cloud.key)
+            .collect();
+        harness.state_mut().ask_remove(super::RemoveTarget {
+            clouds,
+            unresolved: vec![],
+        });
+        harness.run();
+        harness.get_by_label("Remove 2 clouds from the scene?");
+        harness.get_by_label(
+            "The files on disk are kept. Their edits, measurements and undo history in this scene are lost.",
+        );
+    }
+
+    #[test]
+    fn remove_dialog_blocks_shortcuts() {
+        let mut harness = remove_harness();
+        let key = harness.state().scene.clouds[0].key;
+        harness.state_mut().ask_remove(super::RemoveTarget {
+            clouds: vec![key],
+            unresolved: vec![],
+        });
+        harness.run();
+        assert!(harness.state().modal_open());
+        harness.key_press(egui::Key::L);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Navigate);
     }
 
     /// Two clouds with real one-point octrees and classes 0 and 6; the trees

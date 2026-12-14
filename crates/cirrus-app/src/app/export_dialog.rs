@@ -166,6 +166,7 @@ impl CirrusApp {
                 primary: &primary,
                 primary_state,
                 primary_hint: None,
+                destructive: false,
             },
             |ui| {
                 egui::CollapsingHeader::new(header).show(ui, |ui| {

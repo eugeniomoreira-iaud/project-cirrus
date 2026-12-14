@@ -7,6 +7,7 @@ use eframe::egui::{self, Key, Modifiers, Popup};
 use egui_phosphor::regular as icons;
 use glam::DVec3;
 
+use super::dialogs::RemoveTarget;
 use super::menu_model::native_shortcut;
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
@@ -672,6 +673,19 @@ impl CirrusApp {
                             visibility.push((key, !visible));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.rect_contains_pointer(ui.max_rect()) {
+                                let trash = icon_button(ui, true, icons::TRASH, "Remove from scene");
+                                trash.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        true,
+                                        "Remove from scene",
+                                    )
+                                });
+                                if trash.clicked() {
+                                    action = Some((key, RowAction::Close));
+                                }
+                            }
                             let dim = if visible { theme::INK_3 } else { theme::MUTED };
                             ui.label(
                                 theme::mono(format_points(cloud.metadata.points), theme::COUNT_TEXT)
@@ -863,14 +877,10 @@ impl CirrusApp {
                 let ctx = ui.ctx().clone();
                 self.start_picker(&ctx, DialogKind::Relink { id });
             }
-            Some((id, false)) => {
-                self.unresolved_clouds.retain(|saved| saved.id != id);
-                self.scene.measurements.retain(|measurement| {
-                    measurement.first.persistent_cloud_id != id
-                        && measurement.second.persistent_cloud_id != id
-                });
-                self.scene.mark_dirty();
-            }
+            Some((id, false)) => self.ask_remove(RemoveTarget {
+                clouds: Vec::new(),
+                unresolved: vec![id],
+            }),
             None => {}
         }
         for (key, visible) in visibility {
@@ -882,7 +892,12 @@ impl CirrusApp {
             return;
         };
         match action {
-            RowAction::Close => return self.open_manager.close_cloud(key),
+            RowAction::Close => {
+                return self.ask_remove(RemoveTarget {
+                    clouds: vec![key],
+                    unresolved: Vec::new(),
+                })
+            }
             RowAction::Toggle => return self.scene.toggle_selected(key),
             _ => self.scene.select_only(key),
         }

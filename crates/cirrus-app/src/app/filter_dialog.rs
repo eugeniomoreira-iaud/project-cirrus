@@ -103,6 +103,7 @@ impl CirrusApp {
                                 .map(|_| ())
                                 .ok_or("Select one cloud first"),
                             primary_hint: Some("Shift adds, Alt subtracts"),
+                            destructive: false,
                         },
                     ) {
                         Some(DialogChoice::Primary) => {
