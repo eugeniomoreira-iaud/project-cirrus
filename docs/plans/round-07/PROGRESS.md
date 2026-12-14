@@ -71,7 +71,28 @@ Rulings (what — why — cost if wrong):
 
 ## Plan 02 — Looks and presets
 
-Not written.
+File: [02-looks-and-presets.md](02-looks-and-presets.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | LookDto, Auto values, render settings and built-in presets | pending | |
+| 2 | Looks and still settings in the scene file and the `--render` hook | pending | |
+| 3 | Saved presets in `looks.json` | pending | |
+| 4 | Engine preview output | pending | |
+| 5 | Render tool and Look panel | pending | |
+| 6 | Rendered preview and frame guide | pending | |
+
+### Plan 02 rulings (owner to review)
+
+- R37: Auto is `None` in `LookDto` (opacity, focus, aperture), no separate toggle fields — one field per parameter, presets keep Auto by construction — none.
+- R38: Auto see-through opacity is estimated on the CPU from visible points, point size and viewport area (`1 − 0.5^(1/n)`), not measured from the first sample's overlap — no GPU readback or extra pass — sparse or off-frame scenes get a rough opacity; measure overlap on the GPU if the owner sees empty or solid X-rays.
+- R39: Built-in presets in plan 02 carry no light (plan 03 adds it); Draft's "4 samples" is not stored, since samples are a render setting, not part of the look — none.
+- R40: Aperture gets an Auto value, 2 % of the target distance, used by Cinematic — the spec's "scene-scaled maximum" needs a scale that works in any scene — Cinematic blur may be too strong or weak; tune the factor.
+- R41: The Render tool has no shortcut — `R` is Register's — none.
+- R42: Only the still render settings are stored now (`render_still`); the path set arrives with plan 04 — nothing uses it before — none.
+- R43: When the output is wider than the viewport, the still narrows the vertical field of view so it shows exactly the frame guide — fixed vertical FOV would otherwise show more than the guide — none.
+- R44: An unreadable `looks.json` is renamed to `looks.json.bad` (replacing an older one) — the spec says "kept aside"; layout.json only reports — one older bad file is lost.
+- R45: The plan 01 settings modal is removed; the Look panel's Output section replaces it and File > Render still… opens the Render tool — spec section 8 — none.
 
 ## Plan 03 — Normals and light
 
