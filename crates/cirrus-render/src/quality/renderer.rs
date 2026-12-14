@@ -4,7 +4,7 @@ use crate::gpu::{
     create_uniform_bind_group, create_uniform_buffer, GpuState, Uniforms, POINT_ATTRIBUTES,
     POINT_BYTES,
 };
-use crate::quality::{sample_offsets, sample_view_projection, Look, ToneMap};
+use crate::quality::{sample_offsets, sample_view_projection, Look, LookMode, ToneMap};
 use crate::{Camera, CloudKey, CloudView, DrawNode, Projection};
 
 /// A finished still.
@@ -20,24 +20,29 @@ const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const NORMAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const MEAN: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// See-through `(Σα·colour, Σα)`; blendable in core wgpu.
+const SUM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-/// `Quality` in quality.wgsl: five vec4s.
-const PARAMS_BYTES: u64 = 80;
+/// `Quality` in quality.wgsl: seven vec4s.
+const PARAMS_BYTES: u64 = 112;
 
 /// Targets and pipelines of a still job, alive from its first sample until
 /// `release_quality`.
 pub(crate) struct QualityState {
     pub(crate) size: [u32; 2],
-    gbuffer: wgpu::RenderPipeline,
-    shade: wgpu::RenderPipeline,
+    pub(crate) mode: LookMode,
+    /// Solid: G-buffer; see-through: additive sum.
+    points: wgpu::RenderPipeline,
+    /// Solid: shade; see-through: resolve.
+    combine: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
-    colour: wgpu::TextureView,
-    normal: wgpu::TextureView,
-    depth: wgpu::TextureView,
-    depth_test: wgpu::TextureView,
+    /// Point-pass colour targets and their clear values.
+    targets: Vec<(wgpu::TextureView, wgpu::Color)>,
+    /// Solid only.
+    depth_test: Option<wgpu::TextureView>,
     means: [wgpu::TextureView; 2],
     /// `[i]` writes `means[i]` and reads the other.
-    shade_groups: [wgpu::BindGroup; 2],
+    combine_groups: [wgpu::BindGroup; 2],
     /// `[i]` reads `means[i]`.
     finish_groups: [wgpu::BindGroup; 2],
     output: wgpu::Texture,
@@ -48,7 +53,13 @@ pub(crate) struct QualityState {
 }
 
 impl QualityState {
-    pub(crate) fn new(device: &wgpu::Device, gpu: &GpuState, size: [u32; 2]) -> Self {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        gpu: &GpuState,
+        size: [u32; 2],
+        mode: LookMode,
+    ) -> Self {
+        let solid = mode == LookMode::Solid;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cirrus quality"),
             source: wgpu::ShaderSource::Wgsl(
@@ -66,8 +77,26 @@ impl QualityState {
                 write_mask: wgpu::ColorWrites::ALL,
             })
         };
-        let gbuffer = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cirrus quality G-buffer"),
+        // Weighted by the opacity, set as the blend constant.
+        let additive = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Constant,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let point_targets = if solid {
+            vec![target(COLOUR), target(NORMAL), target(DEPTH)]
+        } else {
+            vec![Some(wgpu::ColorTargetState {
+                format: SUM,
+                blend: Some(wgpu::BlendState {
+                    color: additive,
+                    alpha: additive,
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })]
+        };
+        let points = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("cirrus quality points"),
             layout: Some(
                 &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: None,
@@ -90,7 +119,7 @@ impl QualityState {
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
+            depth_stencil: solid.then(|| wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: true,
                 depth_compare: wgpu::CompareFunction::Less,
@@ -100,9 +129,13 @@ impl QualityState {
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fragment_gbuffer"),
+                entry_point: Some(if solid {
+                    "fragment_gbuffer"
+                } else {
+                    "fragment_see_through"
+                }),
                 compilation_options: Default::default(),
-                targets: &[target(COLOUR), target(NORMAL), target(DEPTH)],
+                targets: &point_targets,
             }),
             multiview: None,
             cache: None,
@@ -128,15 +161,13 @@ impl QualityState {
             },
             count: None,
         };
-        let shade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("cirrus quality shade layout"),
-            entries: &[
-                params_entry,
-                texture_entry(3),
-                texture_entry(4),
-                texture_entry(5),
-                texture_entry(6),
-            ],
+        // Solid reads the G-buffer, see-through the sum; both the previous mean (6).
+        let reads: &[u32] = if solid { &[3, 4, 5] } else { &[8] };
+        let mut combine_entries = vec![params_entry, texture_entry(6)];
+        combine_entries.extend(reads.iter().map(|binding| texture_entry(*binding)));
+        let combine_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cirrus quality combine layout"),
+            entries: &combine_entries,
         });
         let finish_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cirrus quality finish layout"),
@@ -171,10 +202,14 @@ impl QualityState {
                 cache: None,
             })
         };
-        let shade = full_screen(
-            "cirrus quality shade",
-            &shade_layout,
-            "fragment_shade",
+        let combine = full_screen(
+            "cirrus quality combine",
+            &combine_layout,
+            if solid {
+                "fragment_shade"
+            } else {
+                "fragment_resolve"
+            },
             MEAN,
         );
         let finish = full_screen(
@@ -202,14 +237,30 @@ impl QualityState {
         };
         let view = |texture: wgpu::Texture| texture.create_view(&Default::default());
         let read = wgpu::TextureUsages::TEXTURE_BINDING;
-        let colour = view(texture("cirrus quality colour", COLOUR, read));
-        let normal = view(texture("cirrus quality normal", NORMAL, read));
-        let depth = view(texture("cirrus quality depth", DEPTH, read));
-        let depth_test = view(texture(
-            "cirrus quality depth test",
-            wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::empty(),
-        ));
+        let clear = wgpu::Color::TRANSPARENT;
+        let (targets, depth_test) = if solid {
+            let far_depth = wgpu::Color { r: 1.0, ..clear };
+            (
+                vec![
+                    (view(texture("cirrus quality colour", COLOUR, read)), clear),
+                    (view(texture("cirrus quality normal", NORMAL, read)), clear),
+                    (
+                        view(texture("cirrus quality depth", DEPTH, read)),
+                        far_depth,
+                    ),
+                ],
+                Some(view(texture(
+                    "cirrus quality depth test",
+                    wgpu::TextureFormat::Depth32Float,
+                    wgpu::TextureUsages::empty(),
+                ))),
+            )
+        } else {
+            (
+                vec![(view(texture("cirrus quality sum", SUM, read)), clear)],
+                None,
+            )
+        };
         let means = [0, 1].map(|_| view(texture("cirrus quality mean", MEAN, read)));
         let output = texture(
             "cirrus quality output",
@@ -237,24 +288,22 @@ impl QualityState {
                 entries: &all,
             })
         };
-        let shade_groups = [0, 1].map(|i| {
-            bind(
-                &shade_layout,
-                &[(3, &colour), (4, &normal), (5, &depth), (6, &means[1 - i])],
-            )
+        let combine_groups = [0, 1].map(|i| {
+            let mut entries = vec![(6, &means[1 - i])];
+            entries.extend(reads.iter().zip(&targets).map(|(b, (view, _))| (*b, view)));
+            bind(&combine_layout, &entries)
         });
         let finish_groups = [0, 1].map(|i| bind(&finish_layout, &[(7, &means[i])]));
         Self {
             size,
-            gbuffer,
-            shade,
+            mode,
+            points,
+            combine,
             finish,
-            colour,
-            normal,
-            depth,
+            targets,
             depth_test,
             means,
-            shade_groups,
+            combine_groups,
             finish_groups,
             output,
             params,
@@ -321,7 +370,7 @@ impl QualityState {
         queue.write_buffer(&self.uniforms, 0, &bytes);
 
         let (near, far) = camera.depth_range();
-        let params: [f32; 20] = [
+        let params: [f32; 28] = [
             look.background[0],
             look.background[1],
             look.background[2],
@@ -340,12 +389,21 @@ impl QualityState {
             f32::from(u8::from(look.tone_map == ToneMap::Filmic)),
             f32::from(u8::from(camera.projection == Projection::Orthographic)),
             0.0,
+            look.density,
+            0.0,
+            look.edge_colour[0],
+            look.edge_colour[1],
+            look.edge_colour[2],
+            look.edge_strength,
+            look.edge_thickness,
+            // Sensitivity 0..1 maps to a log2 depth step of 0.1..0.005.
+            0.1 - 0.095 * look.edge_sensitivity,
             0.0,
             0.0,
         ];
         queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&params));
 
-        let attachment = |view, clear| {
+        let attachment = |view, clear: wgpu::Color| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
                 resolve_target: None,
@@ -357,24 +415,23 @@ impl QualityState {
             })
         };
         {
-            let far_depth = wgpu::Color {
-                r: 1.0,
-                ..wgpu::Color::TRANSPARENT
-            };
+            let color_attachments = self
+                .targets
+                .iter()
+                .map(|(view, clear)| attachment(view, *clear))
+                .collect::<Vec<_>>();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cirrus quality G-buffer pass"),
-                color_attachments: &[
-                    attachment(&self.colour, wgpu::Color::TRANSPARENT),
-                    attachment(&self.normal, wgpu::Color::TRANSPARENT),
-                    attachment(&self.depth, far_depth),
-                ],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_test,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
+                label: Some("cirrus quality point pass"),
+                color_attachments: &color_attachments,
+                depth_stencil_attachment: self.depth_test.as_ref().map(|view| {
+                    wgpu::RenderPassDepthStencilAttachment {
+                        view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
@@ -386,20 +443,27 @@ impl QualityState {
                     &self.uniforms,
                     &gpu.palette_buffer,
                 );
-                pass.set_pipeline(&self.gbuffer);
+                pass.set_pipeline(&self.points);
+                let opacity = f64::from(look.opacity);
+                pass.set_blend_constant(wgpu::Color {
+                    r: opacity,
+                    g: opacity,
+                    b: opacity,
+                    a: opacity,
+                });
                 gpu.encode_points(&mut pass, &bind_group, stride as u32, &commands);
             }
         }
         let target = if accumulated == 0 { 0 } else { 1 - self.front };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("cirrus quality shade pass"),
+            label: Some("cirrus quality combine pass"),
             color_attachments: &[attachment(&self.means[target], wgpu::Color::TRANSPARENT)],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_pipeline(&self.shade);
-        pass.set_bind_group(0, &self.shade_groups[target], &[]);
+        pass.set_pipeline(&self.combine);
+        pass.set_bind_group(0, &self.combine_groups[target], &[]);
         pass.draw(0..3, 0..1);
         self.front = target;
     }

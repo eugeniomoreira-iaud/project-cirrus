@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use cirrus_core::Aabb;
-use cirrus_render::quality::{Look, RenderedImage, ToneMap};
+use cirrus_render::quality::{Look, LookMode, RenderedImage, ToneMap};
 use cirrus_render::{
     Camera, CloudView, ColorMode, Projection, RenderLimits, SelectionStatus, ViewerEngine,
 };
@@ -136,6 +136,10 @@ struct Job {
 
 impl Job {
     fn new(points: &[[f64; 3]], size: [u32; 2]) -> Result<Self, String> {
+        Self::coloured(points, size, COLOUR)
+    }
+
+    fn coloured(points: &[[f64; 3]], size: [u32; 2], colour: [f32; 3]) -> Result<Self, String> {
         let (_, device, queue) = real_device()?;
         let fixture = point_octree(points);
         let mut engine = ViewerEngine::new(
@@ -145,7 +149,7 @@ impl Job {
             RenderLimits::default(),
         );
         let cloud = CloudView {
-            color: ColorMode::Uniform(COLOUR),
+            color: ColorMode::Uniform(colour),
             ..view(1)
         };
         engine.attach(cloud.key, Arc::clone(&fixture.octree));
@@ -379,5 +383,122 @@ fn real_adapter_edl_keeps_an_isolated_point_colour() -> Result<(), String> {
     assert_eq!(look.edl_strength, 1.0);
     let image = job.still(&look, 1, false)?;
     assert_near(pixel(&image, 32, 32), COLOUR.map(f64::from), 2);
+    Ok(())
+}
+
+const WHITE: [f32; 3] = [1.0; 3];
+
+/// A square grid at height `z`, `half` metres either side of the origin.
+fn square(half: f64, spacing: f64, z: f64) -> Vec<[f64; 3]> {
+    let steps = (half / spacing).round() as i32;
+    (-steps..=steps)
+        .flat_map(|x| {
+            (-steps..=steps).map(move |y| [f64::from(x) * spacing, f64::from(y) * spacing, z])
+        })
+        .collect()
+}
+
+fn luminance(pixel: [u8; 4]) -> f64 {
+    let [r, g, b, _] = pixel.map(|c| decode(f64::from(c) / 255.0));
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_see_through_brightens_with_overlap() -> Result<(), String> {
+    let look = Look {
+        mode: LookMode::SeeThrough,
+        opacity: 0.1,
+        density: 1.0,
+        point_size: 1.0,
+        ..Look::default()
+    };
+    let one = square(1.0, 0.02, 0.0);
+    let two = [one.clone(), square(1.0, 0.02, -0.1)].concat();
+    let single = Job::coloured(&one, [64, 64], WHITE)?.still(&look, 16, false)?;
+    let double = Job::coloured(&two, [64, 64], WHITE)?.still(&look, 16, false)?;
+    let (a, b) = (
+        luminance(pixel(&single, 32, 32)),
+        luminance(pixel(&double, 32, 32)),
+    );
+    assert!(a > 0.0 && a < b && b < 1.0, "one grid {a}, two grids {b}");
+    assert_eq!(pixel(&double, 2, 2), [0, 0, 0, 255]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_edges_skip_small_holes_and_draw_silhouettes() -> Result<(), String> {
+    let points = square(1.0, 0.05, 0.0)
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| i % 7 != 3)
+        .map(|(_, point)| point)
+        .collect::<Vec<_>>();
+    let mut job = Job::coloured(&points, [128, 128], WHITE)?;
+    let look = Look {
+        point_size: 4.0,
+        edl_strength: 0.0,
+        edge_strength: 1.0,
+        edge_colour: [1.0, 0.0, 0.0],
+        ..Look::default()
+    };
+    let image = job.still(&look, 4, false)?;
+    let red = |x, y| {
+        let [r, g, b, _] = pixel(&image, x, y);
+        r >= 128 && g < 128 && b < 128
+    };
+    let lit = |x, y| pixel(&image, x, y) != [0, 0, 0, 255];
+    let left = (0..128).find(|x| lit(*x, 64)).ok_or("empty row")?;
+    let right = (0..128).rev().find(|x| lit(*x, 64)).ok_or("empty row")?;
+    let top = (0..128).find(|y| lit(64, *y)).ok_or("empty column")?;
+    let bottom = (0..128).rev().find(|y| lit(64, *y)).ok_or("empty column")?;
+    for (x, y) in [(left, 64), (right, 64), (64, top), (64, bottom)] {
+        assert!(
+            red(x, y),
+            "border pixel {x},{y} is {:?}",
+            pixel(&image, x, y)
+        );
+    }
+    for y in top + 5..bottom - 4 {
+        for x in left + 5..right - 4 {
+            assert!(!red(x, y), "inner pixel {x},{y} is red");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_depth_of_field_blurs_off_focus_only() -> Result<(), String> {
+    // The camera is 4 m above the origin: near quad in focus, far quad at 8 m.
+    let near = square(0.3, 0.01, 0.0)
+        .into_iter()
+        .map(|[x, y, z]| [x - 0.7, y, z]);
+    let far = square(0.6, 0.02, -4.0)
+        .into_iter()
+        .map(|[x, y, z]| [x + 1.4, y, z]);
+    let points = near.chain(far).collect::<Vec<_>>();
+    let mut job = Job::coloured(&points, [128, 128], WHITE)?;
+    let look = Look {
+        point_size: 2.0,
+        edl_strength: 0.0,
+        ..Look::default()
+    };
+    let sharp = job.still(&look, 32, false)?;
+    let blurred = job.still(
+        &Look {
+            aperture: 0.2,
+            ..look
+        },
+        32,
+        false,
+    )?;
+    let difference =
+        |x| i32::from(pixel(&sharp, x, 64)[0]).abs_diff(i32::from(pixel(&blurred, x, 64)[0]));
+    let focused = (0..64).map(difference).max().unwrap_or(0);
+    let off = (64..128).map(difference).max().unwrap_or(0);
+    assert!(focused <= 10, "focused quad changed by {focused}");
+    assert!(off > 30, "far quad changed by only {off}");
     Ok(())
 }

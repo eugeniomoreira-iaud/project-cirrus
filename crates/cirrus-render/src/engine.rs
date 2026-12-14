@@ -797,9 +797,9 @@ impl ViewerEngine {
         if self
             .quality
             .as_ref()
-            .is_none_or(|quality| quality.size != viewport)
+            .is_none_or(|quality| quality.size != viewport || quality.mode != look.mode)
         {
-            self.quality = Some(QualityState::new(device, gpu, viewport));
+            self.quality = Some(QualityState::new(device, gpu, viewport, look.mode));
             // New targets hold no mean to fold into.
             accumulated = 0;
         }
