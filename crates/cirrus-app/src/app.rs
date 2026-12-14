@@ -1770,6 +1770,8 @@ impl CirrusApp {
         if self.command_state(command).is_err() {
             return;
         }
+        // The last render's report stays until the next command.
+        self.render_message = None;
         let key = self.scene.selected().map(|cloud| cloud.key);
         let mut edit = Ok(());
         match command {
@@ -2459,9 +2461,6 @@ impl CirrusApp {
         if let Some(acceptance) = &self.acceptance {
             return acceptance.status();
         }
-        if let Some(message) = &self.render_message {
-            return message.clone();
-        }
         if let Some(message) = &self.edit_tool.message {
             return message.clone();
         }
@@ -2476,6 +2475,9 @@ impl CirrusApp {
                 "Applying edit — {:.0}%",
                 done as f64 * 100.0 / total.max(1) as f64
             );
+        }
+        if let Some(message) = &self.render_message {
+            return message.clone();
         }
         // The other tools' hints live in the options bar only.
         if matches!(self.tool, Tool::Lasso | Tool::Plane | Tool::Measure) {

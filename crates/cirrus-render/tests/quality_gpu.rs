@@ -356,6 +356,8 @@ fn real_adapter_readback_unpads_odd_widths() -> Result<(), String> {
     let image = job.still(&flat(Look::default()), 1, false)?;
     assert_eq!(image.size, [1001, 7]);
     assert_eq!(image.rgba.len(), 1001 * 7 * 4);
+    // A skewed readback would move the centre point off its pixel.
+    assert_near(pixel(&image, 500, 3), COLOUR.map(f64::from), 2);
     assert_near(
         pixel(&image, 1000, 0),
         BACKGROUND.map(|c| encode(f64::from(c))),

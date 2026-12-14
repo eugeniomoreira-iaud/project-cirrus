@@ -9,7 +9,7 @@ fn report_startup_error(message: &str) {
     eprintln!("{message}");
     if std::env::args_os().any(|arg| {
         let arg = arg.to_string_lossy();
-        arg.starts_with("--screenshot") || arg == "--render"
+        arg.starts_with("--screenshot") || arg.starts_with("--render")
     }) {
         return;
     }

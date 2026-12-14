@@ -62,6 +62,8 @@ Rulings (what — why — cost if wrong):
 - R32: The hook also waits for the engine and requests a repaint every second while waiting — an idle window would otherwise never reach the 120 s exit — none.
 - R33: After a job the app restores the budget with `set_point_budget(scene.limits.point_budget)`, not `sync_budget()`, and skips the per-frame draw cap, adaptive size and background writes while a job runs — `sync_budget()` does not see the job's change; the per-frame writes would overwrite the job — one frame of stale live settings after a job.
 - R34: The ignored `performance_popover` UI snapshot differs on this machine only in host memory figures and is left as is; `menu_file_open` is re-recorded for `Render still…` — the round does not touch the popover — none.
+- R35: The render report line sits below edit and selection messages in the status line and clears on the next command — it otherwise stayed for the whole session — none.
+- R36: While a job loads, the live viewport targets take the output size, so peak memory is live plus quality targets — loading reuses `prepare_frame` — a custom size near the GPU limit may run out of memory; plan 02 can load without the live draw.
 
 ### Plan 01 parked items
 
