@@ -234,6 +234,8 @@ pub struct CirrusApp {
     panel_focus: Option<Panel>,
     /// The platform draws the menus; the in-window bar leaves them out.
     native_menus: bool,
+    #[cfg(target_os = "macos")]
+    native_bar: Option<crate::macos_menu::NativeMenuBar>,
     /// Key events a native menu click hands to a focused text field next frame.
     pending_keys: Vec<egui::Event>,
     /// The dock column is an icon strip.
@@ -480,6 +482,8 @@ impl CirrusApp {
             dock_rect: egui::Rect::NOTHING,
             panel_focus: None,
             native_menus: false,
+            #[cfg(target_os = "macos")]
+            native_bar: None,
             pending_keys: Vec::new(),
             dock_icons: false,
             reset_width: false,
@@ -563,6 +567,14 @@ impl CirrusApp {
         app.log_startup();
         if app.screenshot.is_none() {
             app.load_layout();
+            #[cfg(target_os = "macos")]
+            match crate::macos_menu::NativeMenuBar::new(&cc.egui_ctx, &app.menu_model()) {
+                Ok(bar) => {
+                    app.native_bar = Some(bar);
+                    app.native_menus = true;
+                }
+                Err(error) => eprintln!("native menu bar unavailable: {error}"),
+            }
         }
         // The acceptance bar is defined for the High tier only.
         let forced = options
@@ -1855,6 +1867,24 @@ impl CirrusApp {
         self.failed_destination = None;
     }
 
+    /// Mirrors the menu state into the macOS menu bar and runs its clicks.
+    #[cfg(target_os = "macos")]
+    fn sync_native_menus(&mut self, ctx: &egui::Context) {
+        let Some(mut bar) = self.native_bar.take() else {
+            return;
+        };
+        bar.sync(&self.menu_model());
+        let commands = bar.drain();
+        self.native_bar = Some(bar);
+        // The next frame syncs the menus to what the commands changed.
+        if !commands.is_empty() {
+            ctx.request_repaint();
+        }
+        for command in commands {
+            self.native_menu_event(ctx, command);
+        }
+    }
+
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
     fn modal_open(&self) -> bool {
         self.unsaved_prompt.is_some()
@@ -2436,6 +2466,8 @@ impl eframe::App for CirrusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_begin = Instant::now();
         self.poll_screenshot(ctx);
+        #[cfg(target_os = "macos")]
+        self.sync_native_menus(ctx);
         if let Some(acceptance) = &mut self.acceptance {
             acceptance.begin_frame(Instant::now(), &mut self.scene.camera);
         }

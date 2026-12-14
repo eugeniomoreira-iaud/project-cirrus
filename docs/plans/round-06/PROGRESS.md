@@ -135,5 +135,5 @@ File: [04-macos-menus.md](04-macos-menus.md)
 |---|---|---|---|
 | 1 | Menu model | done | |
 | 2 | Native events, shortcut routing, in-window bar | done | |
-| 3 | macOS menu bar with muda | todo | |
+| 3 | macOS menu bar with muda | done; real-app checks pending | |
 | 4 | Docs | todo | |

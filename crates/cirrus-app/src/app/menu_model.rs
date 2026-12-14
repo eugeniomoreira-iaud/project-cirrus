@@ -1,9 +1,6 @@
 //! The platform-neutral menu model: `MENUS` with its dynamic entries expanded and the
 //! enabled and checked state resolved, for a native menu bar to mirror.
 
-// Nothing consumes the model until the macOS menu bar lands; Task 3 removes this.
-#![allow(dead_code)]
-
 use eframe::egui;
 
 use super::CirrusApp;

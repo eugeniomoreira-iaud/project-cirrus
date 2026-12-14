@@ -12,6 +12,8 @@ pub mod health;
 pub mod icons;
 pub mod input;
 pub mod layout;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 pub mod measurements;
 pub mod open_jobs;
 pub mod performance;
