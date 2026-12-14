@@ -147,6 +147,7 @@ Column values:
 | D-127 | 06 | 10 Toolbars, dock | A Results panel (`LIST_CHECKS`) is a dock tab and a Window menu row. | No Results panel; the Window menu lists Scene, Classes, Measures, Inspector, History and Charts. | missing feature | defer | |
 | D-128 | 06 | Transform tool (design-system section 9) | One undo step per handle drag. | Drags and typed values preview inside a "Move and rotate" dialog session (Move/Rotate switch, X/Y/Z move and rotate fields, Undo, Reset, Cancel, Apply); Apply records one undo step and one `Transform` history step. Leaving the tool or changing the selection keeps the pending change. | behaviour | revise design | |
 | D-129 | 06 | Clip box tool (design-system section 7) | One clip box per cloud, edited in the Inspector. | Two boxes: a world-space scene box with yaw that clips every cloud, and the cloud box. Each is Shown and Active on its own. A Clip box window types centre, size, yaw and steps, and aligns the scene box to a wall from two picks. Named boxes live in a Boxes dock tab. Box outlines are drawn without depth testing. | behaviour | revise design | |
+| D-130 | 06 | Measure modes and labels (design-system section 9) | Labels "#3 · 8.412 m"; each finished measure is one undo step. | Labels carry no unit suffix (source units, D-065) and sit at the midpoint of the last drawn segment. A finished measure is not an undo step; delete is the row's trash button, as for Distance. | behaviour | revise design (agent, owner to confirm) | |
 
 ## Plan 03 rulings
 
@@ -256,6 +257,8 @@ Ruling: D-063 — wording only — "App does" now names the Move and Rotate hand
 Ruling: D-118 — defer — world axes cover the registration and site work the handles were asked for. Controller, 2026-12-13; owner review pending.
 Ruling: D-119 — revise design — Ctrl snap with 0.1 and 5° replaces the 0.01 m checkbox. Controller, 2026-12-13; owner review pending.
 Ruling: D-120 — revise design — the selection box and multi-cloud summary are in design-system sections 6 and 9. Controller, 2026-12-13; owner review pending.
+
+Ruling: D-130 — revise design (agent, owner to confirm) — Measure modes, labels without unit suffix at the last segment's midpoint, and no undo step per measure are in design-system section 9. Plan 08.
 
 ## Owner real-app checklist
 

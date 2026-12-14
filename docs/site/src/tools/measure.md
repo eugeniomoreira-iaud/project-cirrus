@@ -1,24 +1,40 @@
 # Measure and inspect
 
-## Measure distances (M)
+## Measure (M)
 
-1. Press **M**.
-2. Click the first point, then the second. Press Esc to drop a first point.
+Press **M** to open the Measure tool; it keeps the mode you used last. Pick a
+mode from the Measure group's flyout, or press Shift M to cycle Distance,
+Polyline, Area, Height and Inspect point.
 
-The viewport labels the measurement "#n · length". The two points may lie on
-different clouds. Distances are in source units, measured in scene space, so
-they follow the clouds when you move them.
+- **Distance:** click the first point, then the second.
+- **Polyline:** click each vertex in turn. Double-click the last one (or press
+  Enter) to finish; the measure is the total length of its legs.
+- **Area:** click the corners in turn, at least three. Double-click the last
+  (or press Enter) to finish; the outline is drawn closed. The area is taken on
+  the best-fit plane of the corners.
+- **Height:** click two points. Cirrus draws a vertical line and a horizontal
+  line between them and reports the height difference (Δz).
+
+While vertices are pending, Backspace removes the last one and Esc drops the
+unfinished measure. Switching mode also drops it. Enter finishes only while
+vertices are pending; otherwise it keeps its usual job, Assign last class.
+
+The viewport labels each measurement "#n · value", at the middle of the last
+segment drawn. The points may lie on different clouds. Values are in source
+units (areas in square source units), measured in scene space, so they follow
+the clouds when you move them.
 
 You can only click points that are drawn. Zoom in before clicking for a
 precise pick.
 
-The **Measures** panel lists every distance. Click a row to highlight it in the
-viewport; the row then shows its components (Δx, Δy, Δz). The bin button
-deletes it. Measurements are saved with the scene.
+The **Measures** panel lists every measurement, for example "#1 3.210",
+"#4 23.418 · 5 legs", "#5 41.206 · perimeter 27.100" and
+"#6 Δz 3.204 · horizontal 1.250". Click a row to highlight it in the viewport;
+a distance row then shows its components (Δx, Δy, Δz). The bin button deletes
+it. Measurements are saved with the scene. A finished measure is not an undo
+step; delete it from the list.
 
 ![The Measure group's flyout](../images/rail_flyout_measure.png)
-
-Cirrus measures point-to-point distances only.
 
 If a measured cloud is missing, or its source changed since the measurement
 was taken, the measurement is shown as unavailable.

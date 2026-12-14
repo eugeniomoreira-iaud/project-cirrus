@@ -64,6 +64,7 @@ Each round has a `PROGRESS.md` with task rows and short SHAs.
 | 06 | [02-dock-and-grouped-tools](plans/round-06/02-dock-and-grouped-tools.md) | Dock, grouped tool rail, icons | done | `d91e9f7`..`4573aa8` |
 | 06 | [04-macos-menus](plans/round-06/04-macos-menus.md) | Native menus on macOS | done | `75154c0`..`9f7517d` and docs |
 | 06 | [05-cloud-tree](plans/round-06/05-cloud-tree.md) | Quick cloud remove and folders | done | `cccd7bf`..`6ef5ece` |
+| 06 | [08-measures](plans/round-06/08-measures.md) | Measures: polyline, area, height | done | `7034d84`..`db13a60` and docs |
 | 06 | [07-clip-box-drafts](plans/round-06/07-clip-box-drafts.md) | Clip box drafts, cloud box yaw | done | `d951db2`..`38ff58d` and docs |
 
 Progress trackers: [round 02](plans/round-02/PROGRESS.md), [03](plans/round-03/PROGRESS.md), [04](plans/round-04/PROGRESS.md), [05](plans/round-05/PROGRESS.md), [06](plans/round-06/PROGRESS.md).

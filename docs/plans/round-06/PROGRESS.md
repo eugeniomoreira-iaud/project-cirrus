@@ -193,5 +193,13 @@ File: [08-measures.md](08-measures.md)
 | 1 | Measurement model and scene file compatibility | done | `7034d84` |
 | 2 | Length, area and height maths and labels | done | `7ea2980` |
 | 3 | Measure modes, commands and picking | done | `990bf22` |
-| 4 | Viewport paths, labels and Measures rows | done | |
-| 5 | Design system, divergence, manual and snapshots | todo | |
+| 4 | Viewport paths, labels and Measures rows | done | `db13a60` |
+| 5 | Design system, divergence, manual and snapshots | done | |
+
+### Plan 08 rulings
+
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 5's in a final docs commit — a commit cannot hold its own SHA — none.
+- Ruling: a scene saved here always writes `kind` and `"more": []`, even for plain distances — older readers ignore unknown fields (no `deny_unknown_fields`), and skipping them adds serde attributes for no reader — slightly larger files.
+- Ruling: Enter finishes a measure only while vertices are pending, checked before the keyed commands — Enter is also bound to Assign last class; with vertices pending in Distance or Height it does nothing and is not passed on — a swallowed Assign last class mid-measure.
+- Ruling: switching Measure mode also clears the "No displayed point there" hint — a stale hint stayed after a mode switch — none.
+- Ruling: parked minors — `validate`'s Polyline ≥ 2 arm is always true; no test for a Height/Distance with extra `more` vertices; `paint_measurements`' leg and label-midpoint logic has no unit test; the Measures rows test has no Distance row asserting the Δx line — judged not merge-blocking — small follow-ups.

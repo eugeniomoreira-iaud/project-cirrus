@@ -199,7 +199,10 @@ Constants are `egui_phosphor::regular::NAME` (egui-phosphor 0.11). Every name be
 | `plane` | Plane | `egui_phosphor::regular::PARALLELOGRAM` | P | A plane in perspective; the board glyph is a slab (parallelogram with two posts). |
 | `move` | Transform | `egui_phosphor::regular::ARROWS_OUT_CARDINAL` | T | |
 | `box` | Clip box | `egui_phosphor::regular::CUBE_TRANSPARENT` | C | A 3D box, not a 2D frame. |
-| `ruler` | Measure | `egui_phosphor::regular::RULER` | M | |
+| `ruler` | Measure, Distance | `egui_phosphor::regular::RULER` | M | |
+| `polyline` | Polyline | `egui_phosphor::regular::LINE_SEGMENTS` | Shift M | Member of the Measure group; no own key. |
+| `area` | Area | `egui_phosphor::regular::POLYGON` | Shift M | Member of the Measure group; no own key. |
+| `height` | Height | `egui_phosphor::regular::ARROWS_VERTICAL` | Shift M | Member of the Measure group; no own key. |
 | `info` | Inspect | `egui_phosphor::regular::INFO` | I | Board glyph is an info circle. |
 | `pairs` | Align by pairs | `egui_phosphor::regular::CROSSHAIR` | R | A crosshair: picking matching points. |
 | `reg` | Fine align (ICP) | `egui_phosphor::regular::MAGNET` | Shift R (next Register tool) | ICP pulls the moving cloud onto the reference; the Fine align panel uses the same glyph. |
@@ -432,12 +435,12 @@ Per tool (options bar contents, on-canvas behaviour):
 | Plane | "N of 3 points", thickness ± (field, "0.05 m"). | Numbered picks, live dashed preview line, then the slab. Hint: "Click a third point off this line". Picks in a straight line are refused with the reason in the status line. |
 | Transform | Move / Rotate segmented control, Space (World, Cloud). | Axis gizmo with letters. Delta label ("Δx +0.250 m"). Drags preview inside the "Move and rotate" dialog session; Apply records one undo step and one `Transform` history step (D-128). Typed values in the Inspector are the same transform. As built (round 06 plan 01, see D-063, D-118, D-119): Move shows three arrows (90 px) and Rotate three rings (radius 70 px), in `AXIS_X`, `AXIS_Y`, `AXIS_Z` with the letters X, Y, Z; 2 px wide, 4 px when hovered or dragged (width, not colour, changes); hit radius 6 px; an arrow pointing nearly at the eye (projected length under 20 % of 90 px) is neither drawn nor hit. Delta label: Move `Δx +0.250`, `Δy −1.300` (three decimals); Rotate `Rz +12.5°` (one decimal); zero prints `+0.000` / `+0.0°`. Ctrl held snaps the drag amount to 0.1 or 5°; Esc cancels. Hints: "Drag an arrow to move · Ctrl snaps to 0.1 · Esc cancels", "Drag a ring to rotate · Ctrl snaps to 5° · Esc cancels", with no visible selected cloud "Select a cloud first to transform it". With several clouds selected a drag moves or rotates every visible selected cloud as a group about the mean of their pivots (one undo step, one history step per cloud); hidden selected clouds stay out. The `SKY` pivot cross marks that group centre. |
 | Clip box | Keep inside / Keep outside, Fit to selection, Reset. | Face handles. Drag a face to move it. Label "+X face · 0.84 m". Clipped points dim instead of vanishing while the tool is open. Min and Max fields in the Inspector. |
-| Measure | Snap to (Nearest point, Plane), "Esc cancels". | Picks and lines in `MEASURE`. Live length follows the cursor (dashed). Labels "#3 · 8.412 m"; the "Δx · Δy · Δz" line shows only under the highlighted measure. Click a row in Measures to select and frame that measure. Delete removes it. |
+| Measure | Snap to (Nearest point, Plane), "Esc cancels". | Picks and lines in `MEASURE`. Live length follows the cursor (dashed). Modes Distance, Polyline, Area, Height. Polyline and Area: a click adds a vertex; a double-click or Enter finishes; Backspace removes the last vertex; Esc drops the unfinished measure. Area needs three vertices and is drawn closed. Height: two clicks, drawn as a vertical and a horizontal elbow. Labels "#3 · 8.412" (Height "#6 · Δz 3.204"), in source units, at the midpoint of the last drawn segment; the "Δx · Δy · Δz" line shows only under the highlighted Distance measure. Click a row in Measures to select and frame that measure. Delete removes it. |
 | Inspect | | Inspect card: X Y Z, RGB, Intensity, Class, Cloud, then Normal and any other attribute the hit has, a footer "Node r0 record 7" and a note that picks use the loaded detail. Pin button. |
 | Align by pairs | Tool icon (`CROSSHAIR`), name, hint (section 15). | Pair markers, Show control, the Point pairs dialog at the top left. |
 | Fine align (ICP) | Tool icon (`INTERSECT`), name, step bar, hint (section 15). | Pair markers (anchors), Show control, lasso in Region, residual legend in Review. |
 
-Measures list (Measures dock tab): rows "#1 3.210 m", mono. Footer links "Copy as CSV" and "Delete all".
+Measures list (Measures dock tab): rows "#1 3.210", "#4 23.418 · 5 legs", "#5 41.206 · perimeter 27.100", "#6 Δz 3.204 · horizontal 1.250", mono. Footer links "Copy as CSV" and "Delete all".
 
 Display options states: Uniform colour shows a swatch row and a hex field. Adaptive size off shows a fixed size slider. Both popovers end with "Save as default for new scenes".
 
@@ -536,6 +539,7 @@ Board: Icons (Keyboard map).
 | Invert selection | Ctrl I |
 | Delete selection | Del |
 | Assign last class | Enter |
+| Finish polyline or area (Measure, vertices pending) | Enter |
 
 Rules:
 
@@ -730,12 +734,12 @@ Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/r
 
 ### Grouped tool rail
 
-- One 32 × 32 button per group, radius 6, icon 20, shown member's icon. Tool groups: Navigate, Select (Lasso select, Plane), Clip (Clip box), Transform (Move, Rotate), Measure (Distance, Inspect point), Register (Align by pairs, Fine align). One divider, then command groups: Filters, Classify, Export (Analyse joins when its first command ships). A group with one member is a plain button.
+- One 32 × 32 button per group, radius 6, icon 20, shown member's icon. Tool groups: Navigate, Select (Lasso select, Plane), Clip (Clip box), Transform (Move, Rotate), Measure (Distance, Polyline, Area, Height, Inspect point), Register (Align by pairs, Fine align). One divider, then command groups: Filters, Classify, Export (Analyse joins when its first command ships). A group with one member is a plain button.
 - A filled corner triangle (legs 4, 3 px in from the bottom-right corner, `INK_2`; `MUTED` when disabled, `ACCENT_TEXT` when selected) marks a group with two or more members. Selected (`SELECTED` fill, `ACCENT_TEXT`) when the active tool belongs to the group; command groups never show selected.
 - Click runs the shown member. Press and hold 300 ms, right-click, or click the corner zone opens the flyout; a held press that opens it does not also run the member. A disabled shown member still opens the flyout.
 - Tooltip: "Name  Key", the disabled reason on line 2 when there is one, and for groups "Hold or right-click for N more" in `MUTED`.
 - Flyout: popover to the right of the button, 4 px gap, radius 8, `SURFACE`, 6 px padding, at least 220 wide. One menu row per member: a 6 px `ACCENT` dot for the shown member, icon 16, label, key cap. Clicking a row runs it, makes it the shown member and closes the flyout; Esc or an outside click closes it.
-- Keys: a tool's own key selects it and makes it shown. Shift plus the key of any tool of a group runs the next member after the shown one, wrapping, skipping disabled ones: Shift L (Select), Shift T (Transform), Shift M (Measure and Inspect), Shift R (Register; right after Align by pairs it lands on Fine align). Command groups have no cycling keys.
+- Keys: a tool's own key selects it and makes it shown. Shift plus the key of any tool of a group runs the next member after the shown one, wrapping, skipping disabled ones: Shift L (Select), Shift T (Transform), Shift M (Measure modes and Inspect), Shift R (Register; right after Align by pairs it lands on Fine align). Command groups have no cycling keys.
 - Below 560 px of height the rail scrolls with no visible scrollbar.
 
 ### Dock
