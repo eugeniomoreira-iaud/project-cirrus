@@ -44,6 +44,17 @@ pub enum EditCommand {
 pub struct UndoStack {
     undo: Vec<EditCommand>,
     redo: Vec<EditCommand>,
+    draft: Option<Draft>,
+}
+
+/// What a closed draft leaves.
+pub struct Draft {
+    /// Commands recorded since the start, oldest first.
+    pub commands: Vec<EditCommand>,
+    /// Scene revision when the draft began.
+    pub revision: u64,
+    /// Pushes, undos and redos the draft saw.
+    pub ops: u64,
 }
 
 const MAX_COMMANDS: usize = 128;
@@ -67,6 +78,11 @@ impl UndoStack {
     /// beyond the bound.
     pub fn push(&mut self, command: EditCommand) {
         self.redo.clear();
+        if let Some(draft) = &mut self.draft {
+            draft.ops += 1;
+            draft.commands.push(command);
+            return;
+        }
         self.undo.push(command);
         if self.undo.len() > MAX_COMMANDS {
             self.undo.remove(0);
@@ -79,7 +95,35 @@ impl UndoStack {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.list().is_empty()
+    }
+
+    fn list(&self) -> &Vec<EditCommand> {
+        self.draft.as_ref().map_or(&self.undo, |d| &d.commands)
+    }
+
+    /// Opens a draft: its commands stay above the normal history, which undo
+    /// cannot reach until the draft ends. No-op while one is open.
+    pub fn begin_draft(&mut self, revision: u64) {
+        self.draft.get_or_insert(Draft {
+            commands: Vec::new(),
+            revision,
+            ops: 0,
+        });
+    }
+
+    /// Commands in the open draft, `None` without one.
+    pub fn draft_len(&self) -> Option<usize> {
+        self.draft.as_ref().map(|d| d.commands.len())
+    }
+
+    /// Closes the draft; redo is cleared when it saw any op.
+    pub fn end_draft(&mut self) -> Option<Draft> {
+        let draft = self.draft.take()?;
+        if draft.ops > 0 {
+            self.redo.clear();
+        }
+        Some(draft)
     }
 
     pub fn can_redo(&self) -> bool {
@@ -87,14 +131,27 @@ impl UndoStack {
     }
 
     pub fn undo(&mut self) -> Option<EditCommand> {
-        let command = self.undo.pop()?;
+        let command = match &mut self.draft {
+            Some(draft) => {
+                let command = draft.commands.pop()?;
+                draft.ops += 1;
+                command
+            }
+            None => self.undo.pop()?,
+        };
         self.redo.push(command.clone());
         Some(command)
     }
 
     pub fn redo(&mut self) -> Option<EditCommand> {
         let command = self.redo.pop()?;
-        self.undo.push(command.clone());
+        match &mut self.draft {
+            Some(draft) => {
+                draft.ops += 1;
+                draft.commands.push(command.clone());
+            }
+            None => self.undo.push(command.clone()),
+        }
         Some(command)
     }
 
@@ -106,12 +163,18 @@ impl UndoStack {
         };
         self.undo.retain(other);
         self.redo.retain(other);
+        if let Some(draft) = &mut self.draft {
+            draft.commands.retain(other);
+        }
     }
 
     /// Drops every command of a closed or replaced cloud generation.
     pub fn remove_cloud(&mut self, key: CloudKey) {
         self.undo.retain(|command| !command.touches(key));
         self.redo.retain(|command| !command.touches(key));
+        if let Some(draft) = &mut self.draft {
+            draft.commands.retain(|command| !command.touches(key));
+        }
     }
 }
 
@@ -168,5 +231,62 @@ mod tests {
         history.remove_cloud(old);
         assert_eq!(history.undo.len(), 64);
         assert!(history.undo.iter().all(|command| command.touches(new)));
+    }
+
+    fn clip(target: ClipTarget) -> EditCommand {
+        EditCommand::Clip {
+            target,
+            before: None,
+            after: None,
+        }
+    }
+
+    #[test]
+    fn draft_undo_stops_at_the_floor() {
+        let mut history = UndoStack::default();
+        history.push(clip(ClipTarget::Scene));
+        history.begin_draft(0);
+        history.push(clip(ClipTarget::Scene));
+        history.push(clip(ClipTarget::Scene));
+        assert!(history.undo().is_some());
+        assert!(history.undo().is_some());
+        assert!(history.undo().is_none());
+        assert!(!history.can_undo());
+        let draft = history.end_draft().unwrap();
+        assert!(draft.commands.is_empty());
+        assert_eq!(draft.ops, 4);
+        assert!(!history.can_redo());
+        assert!(history.undo().is_some());
+    }
+
+    #[test]
+    fn draft_survives_the_bound_and_cloud_removal() {
+        let mut history = UndoStack::default();
+        let old = CloudKey {
+            id: 1,
+            generation: 1,
+        };
+        for _ in 0..127 {
+            history.push(clip(ClipTarget::Cloud(old)));
+        }
+        history.begin_draft(0);
+        for _ in 0..130 {
+            history.push(clip(ClipTarget::Scene));
+        }
+        assert_eq!(history.draft_len(), Some(130));
+        assert_eq!(history.undo.len(), 127);
+        history.remove_cloud(old);
+        assert_eq!(history.undo.len(), 0);
+        assert_eq!(history.draft_len(), Some(130));
+    }
+
+    #[test]
+    fn an_untouched_draft_keeps_redo() {
+        let mut history = UndoStack::default();
+        history.push(clip(ClipTarget::Scene));
+        history.undo();
+        history.begin_draft(0);
+        assert_eq!(history.end_draft().unwrap().ops, 0);
+        assert!(history.can_redo());
     }
 }
