@@ -25,6 +25,7 @@
 | 06 | [cloud-tree.md](specs/round-06/cloud-tree.md) | Quick cloud remove and folders | implemented | round 06 plan 05 |
 | 06 | [clip-box-drafts.md](specs/round-06/clip-box-drafts.md) | Clip box drafts with Save, cloud box yaw | approved 2026-12-14 | round 06 plan 07 |
 | 06 | [pairs-side-by-side.md](specs/round-06/pairs-side-by-side.md) | Align by pairs: two clouds side by side | draft | round 06 plan 06 |
+| 06 | [extract-and-document.md](specs/round-06/extract-and-document.md) | Extract and document: measures, Results, sections, DXF, orthophoto, georeference | draft | round 06 plans 08 to 12 |
 | 07 | [render-and-camera-path.md](specs/round-07/render-and-camera-path.md) | Quality render, looks and camera path | approved 2026-12-14 | none yet |
 
 ## Plans
