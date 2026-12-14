@@ -60,7 +60,7 @@ run a single command.
 | Select | Lasso select, Plane | L, P |
 | Clip | Clip box | C |
 | Transform | Move, Rotate | T |
-| Measure | Measure, Inspect | M, I |
+| Measure | Distance, Polyline, Area, Height, Inspect | M, I |
 | Register | Align by pairs, Fine align (ICP) | R |
 | Filters | Statistical, radius and small-cluster outlier removal | |
 | Classify | Assign last class, Restore all deleted | Enter |
@@ -78,7 +78,7 @@ the button shows.
 
 **Shift cycling.** Hold Shift and press a group's key to run the next member
 of that group: Shift L or Shift P for Select, Shift T for Transform, Shift M
-or Shift I for Measure, Shift R for Register.
+or Shift I for Measure (Distance, Polyline, Area, Height, Inspect), Shift R for Register.
 
 Hover a button to see its name and key. A greyed button explains why it is
 unavailable, for example "Select one cloud first".
@@ -95,7 +95,7 @@ The dock on the right holds these panels:
 |---|---|
 | Scene | The list of clouds: visibility, selection, the cloud menu |
 | Classes | Point classes and deleted layers |
-| Measures | Distance measurements |
+| Measures | Distance, polyline, area and height measurements |
 | Inspector | The selected cloud: info, transform, clip box, registration |
 | History | The selected cloud's transform history |
 | Charts | Registration charts (floating, opens from Fine align) |

@@ -53,10 +53,11 @@ pub fn push_lasso_point(polygon: &mut Vec<[f64; 2]>, pixel: [f64; 2]) {
     }
 }
 
-/// A measurement drawn over the viewport: world endpoints, distance label
-/// (empty for a lone pending endpoint) and whether it is highlighted.
+/// A measurement drawn over the viewport: world path (`closed` adds the
+/// last-to-first edge), label (empty while pending) and whether it is highlighted.
 pub struct MeasureMark {
-    pub ends: [DVec3; 2],
+    pub path: Vec<DVec3>,
+    pub closed: bool,
     pub label: String,
     pub selected: bool,
 }
@@ -668,7 +669,7 @@ fn screen_mapper(rect: egui::Rect, viewport: [u32; 2]) -> impl Fn(glam::DVec2) -
     move |pixel| rect.min + egui::vec2(pixel.x as f32, pixel.y as f32) * scale
 }
 
-/// Draws each measurement's segment, endpoint markers and distance label.
+/// Draws each measurement's path, vertex rings and label.
 fn paint_measurements(
     painter: egui::Painter,
     camera: &Camera,
@@ -686,14 +687,26 @@ fn paint_measurements(
             crate::theme::MEASURE
         };
         let stroke = egui::Stroke::new(2.0_f32, color);
-        let [start, end] = mark.ends;
-        if let Some([a, b]) = project_segment(camera, viewport, start, end) {
-            painter.line_segment([to_screen(a), to_screen(b)], stroke);
+        let mut legs: Vec<[DVec3; 2]> = mark.path.windows(2).map(|w| [w[0], w[1]]).collect();
+        if let (true, Some(&last), Some(&first)) = (
+            mark.closed && mark.path.len() > 2,
+            mark.path.last(),
+            mark.path.first(),
+        ) {
+            legs.push([last, first]);
         }
-        for point in mark.ends.into_iter().filter_map(project) {
+        for [start, end] in &legs {
+            if let Some([a, b]) = project_segment(camera, viewport, *start, *end) {
+                painter.line_segment([to_screen(a), to_screen(b)], stroke);
+            }
+        }
+        for point in mark.path.iter().copied().filter_map(project) {
             painter.circle_stroke(point, 4.0, stroke);
         }
-        if let Some(middle) = project((start + end) * 0.5).filter(|_| !mark.label.is_empty()) {
+        let middle = legs
+            .last()
+            .and_then(|[start, end]| project((*start + *end) * 0.5));
+        if let Some(middle) = middle.filter(|_| !mark.label.is_empty()) {
             let at = middle - egui::vec2(0.0, crate::theme::LABEL_GAP);
             paint_label(&painter, egui::Align2::CENTER_BOTTOM, at, &mark.label);
         }

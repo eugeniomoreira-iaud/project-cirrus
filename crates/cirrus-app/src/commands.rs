@@ -8,6 +8,7 @@ use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::app::{Panel, Tool};
 use crate::handles::TransformMode;
+use crate::measurements::MeasureKind;
 
 /// Menu index into `FILTERS`.
 pub type FilterKind = usize;
@@ -54,6 +55,8 @@ pub enum Command {
     Tool(Tool),
     /// Opens the Transform tool with its arrows or rings.
     TransformMode(TransformMode),
+    /// Opens the Measure tool in one of its modes.
+    MeasureMode(MeasureKind),
     ToggleDebugMode,
     OpenLogFolder,
     /// Closes an open panel, else opens it.
@@ -122,6 +125,10 @@ impl Command {
             .into(),
             Self::TransformMode(TransformMode::Move) => "Move".into(),
             Self::TransformMode(TransformMode::Rotate) => "Rotate".into(),
+            Self::MeasureMode(MeasureKind::Distance) => "Distance".into(),
+            Self::MeasureMode(MeasureKind::Polyline) => "Polyline".into(),
+            Self::MeasureMode(MeasureKind::Area) => "Area".into(),
+            Self::MeasureMode(MeasureKind::Height) => "Height".into(),
             Self::ToggleDebugMode => "Debug mode".into(),
             Self::OpenLogFolder => "Open log folder".into(),
             // The palette says Show or Hide.
@@ -221,6 +228,10 @@ impl Command {
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Move) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Rotate) => icons::ARROW_CLOCKWISE,
+            Self::MeasureMode(MeasureKind::Distance) => icons::RULER,
+            Self::MeasureMode(MeasureKind::Polyline) => icons::LINE_SEGMENTS,
+            Self::MeasureMode(MeasureKind::Area) => icons::POLYGON,
+            Self::MeasureMode(MeasureKind::Height) => icons::ARROWS_VERTICAL,
             Self::Tool(Tool::Clip) => icons::CUBE_TRANSPARENT,
             Self::Tool(Tool::Inspect) => icons::INFO,
             Self::Tool(Tool::Measure) => icons::RULER,
@@ -380,6 +391,10 @@ pub const MENUS: &[Menu] = &[
             I(C::TransformMode(TransformMode::Rotate)),
             S,
             I(C::Tool(Tool::Measure)),
+            I(C::MeasureMode(MeasureKind::Distance)),
+            I(C::MeasureMode(MeasureKind::Polyline)),
+            I(C::MeasureMode(MeasureKind::Area)),
+            I(C::MeasureMode(MeasureKind::Height)),
             I(C::Tool(Tool::Inspect)),
             S,
             I(C::Tool(Tool::AlignPairs)),
@@ -503,7 +518,13 @@ pub const RAIL_GROUPS: &[(RailGroup, &[Command])] = &[
     ),
     (
         RailGroup::Measure,
-        &[C::Tool(Tool::Measure), C::Tool(Tool::Inspect)],
+        &[
+            C::MeasureMode(MeasureKind::Distance),
+            C::MeasureMode(MeasureKind::Polyline),
+            C::MeasureMode(MeasureKind::Area),
+            C::MeasureMode(MeasureKind::Height),
+            C::Tool(Tool::Inspect),
+        ],
     ),
     (
         RailGroup::Register,
@@ -537,7 +558,10 @@ pub fn member_id(command: Command) -> Option<&'static str> {
         C::Tool(Tool::Clip) => "clip_box",
         C::TransformMode(TransformMode::Move) => "move",
         C::TransformMode(TransformMode::Rotate) => "rotate",
-        C::Tool(Tool::Measure) => "distance",
+        C::MeasureMode(MeasureKind::Distance) => "distance",
+        C::MeasureMode(MeasureKind::Polyline) => "polyline",
+        C::MeasureMode(MeasureKind::Area) => "area",
+        C::MeasureMode(MeasureKind::Height) => "height",
         C::Tool(Tool::Inspect) => "inspect_point",
         C::Tool(Tool::AlignPairs) => "align_pairs",
         C::Tool(Tool::Register) => "fine_align",
@@ -665,6 +689,7 @@ mod tests {
             C::ExportReport => 35,
             C::RenderStill => 40,
             C::TransformMode(_) => 36,
+            C::MeasureMode(_) => 40,
             C::TogglePanel(_) => 37,
             C::TogglePanelIcons => 38,
             C::ResetLayout => 39,
@@ -712,6 +737,7 @@ mod tests {
             C::OpenLogFolder,
             C::TransformMode(TransformMode::Move),
             C::TransformMode(TransformMode::Rotate),
+            C::MeasureMode(MeasureKind::Area),
             C::TogglePanel(Panel::History),
             C::TogglePanelIcons,
             C::ResetLayout,
@@ -780,6 +806,10 @@ mod tests {
             C::Tool(Tool::Clip),
             C::Tool(Tool::Inspect),
             C::Tool(Tool::Measure),
+            C::MeasureMode(MeasureKind::Distance),
+            C::MeasureMode(MeasureKind::Polyline),
+            C::MeasureMode(MeasureKind::Area),
+            C::MeasureMode(MeasureKind::Height),
             C::Tool(Tool::Lasso),
             C::Tool(Tool::Plane),
             C::Tool(Tool::AlignPairs),

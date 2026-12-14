@@ -72,7 +72,9 @@ Single-letter keys do nothing while the cursor is in a text field.
 | Lasso, Plane, filters | Shift / Alt | Add to / subtract from the selection |
 | Transform | Ctrl while dragging | Snap to 0.1 units or 5° |
 | Transform | Esc while dragging | Cancel the drag |
-| Measure | Esc | Drop the first point |
+| Measure | Esc | Drop the unfinished measure |
+| Measure (Polyline, Area) | Enter | Finish the measure (needs 2 / 3 vertices) |
+| Measure | Backspace | Remove the last vertex; with none pending, delete the selected points |
 | Align by pairs, Fine align | Tab | Cycle Show: Both, Target, Moving |
 | Align by pairs | Del | Remove the selected pair |
 | Align by pairs | Esc | Cancel the pick in progress, else leave the tool |

@@ -280,12 +280,10 @@ impl CirrusApp {
             self.scene.tree.remove_cloud(id);
         }
         self.scene.measurements.retain(|measurement| {
-            !target
-                .unresolved
-                .contains(&measurement.first.persistent_cloud_id)
-                && !target
-                    .unresolved
-                    .contains(&measurement.second.persistent_cloud_id)
+            !measurement
+                .points
+                .iter()
+                .any(|end| target.unresolved.contains(&end.persistent_cloud_id))
         });
         self.scene.mark_dirty();
     }

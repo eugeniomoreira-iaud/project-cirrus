@@ -442,8 +442,10 @@ impl Scene {
             .map(|cloud| cloud.persistent_cloud_id)
         {
             self.measurements.retain(|measurement| {
-                measurement.first.persistent_cloud_id != id
-                    && measurement.second.persistent_cloud_id != id
+                measurement
+                    .points
+                    .iter()
+                    .all(|end| end.persistent_cloud_id != id)
             });
             if self
                 .selection
@@ -857,6 +859,40 @@ impl Scene {
         self.apply(&command, false);
         self.mark_dirty();
         true
+    }
+
+    /// Opens a clip draft: undo cannot go below this point until it ends.
+    pub fn begin_draft(&mut self) {
+        self.commit_preview();
+        self.history.begin_draft(self.revision);
+    }
+
+    /// Ends the draft and undoes everything it recorded. The scene is clean
+    /// again when nothing outside the draft changed it meanwhile.
+    pub fn discard_draft(&mut self) {
+        self.cancel_preview();
+        let Some(draft) = self.history.end_draft() else {
+            return;
+        };
+        for command in draft.commands.iter().rev() {
+            self.apply(command, true);
+        }
+        if self.revision == draft.revision + draft.ops {
+            self.revision = draft.revision;
+        } else if !draft.commands.is_empty() {
+            self.mark_dirty();
+        }
+    }
+
+    /// Ends the draft, keeping its steps as one undo step.
+    pub fn save_draft(&mut self) {
+        self.commit_preview();
+        let Some(draft) = self.history.end_draft() else {
+            return;
+        };
+        if !draft.commands.is_empty() {
+            self.history.push(EditCommand::Group(draft.commands));
+        }
     }
 
     fn apply(&mut self, command: &EditCommand, undo: bool) {
@@ -1518,7 +1554,7 @@ pub(crate) mod tests {
         project_segment, rebuild_source, rebuilds_from_las, rotation_degrees,
         rotation_from_degrees, transformed_bounds, CloudState, Scene, SourceIdentity,
     };
-    use crate::undo::UndoStack;
+    use crate::undo::{ClipTarget, UndoStack};
 
     pub(crate) fn cloud(id: u64, min: f64, max: f64, attributes: Vec<Attribute>) -> CloudState {
         let key = CloudKey { id, generation: 0 };
@@ -2600,6 +2636,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn closing_a_cloud_drops_a_polyline_through_it() {
+        use crate::measurements::{endpoint, MeasureKind, Measurement};
+        let mut scene = two_cloud_scene();
+        let at = |scene: &Scene, i: usize| {
+            endpoint(
+                scene,
+                &cirrus_render::PointRef {
+                    cloud: scene.clouds[i].key,
+                    node_name: "r0".to_owned(),
+                    record_index: 0,
+                    local_position: DVec3::ZERO,
+                },
+            )
+            .unwrap()
+        };
+        let points = vec![at(&scene, 0), at(&scene, 1), at(&scene, 0)];
+        scene.add_measurement(Measurement {
+            id: 0,
+            kind: MeasureKind::Polyline,
+            points,
+        });
+        scene.remove_cloud(scene.clouds[1].key);
+        assert!(scene.measurements.is_empty());
+    }
+
+    #[test]
     fn remove_folder_keeps_selection() {
         let (mut scene, g) = foldered();
         let group: Vec<_> = scene.tree.clouds_in(g).into_iter().map(key).collect();
@@ -2617,5 +2679,92 @@ pub(crate) mod tests {
         scene.remove_cloud(key(1));
         assert_eq!(scene.tree.order(), [2, 3]);
         assert_eq!(CloudTree::default().order(), Vec::<u64>::new());
+    }
+
+    fn bx(n: f64) -> ClipBox {
+        ClipBox {
+            bounds: cirrus_core::Aabb::new([0.0; 3], [n; 3]),
+            yaw: 0.0,
+            keep_inside: true,
+            active: true,
+            shown: true,
+        }
+    }
+
+    #[test]
+    fn discard_draft_restores_the_box_and_the_clean_state() {
+        let mut scene = two_cloud_scene();
+        scene.saved_revision = scene.revision;
+        scene.begin_draft();
+        scene.set_box(ClipTarget::Scene, Some(bx(1.0))).unwrap();
+        scene.set_box(ClipTarget::Scene, Some(bx(2.0))).unwrap();
+        scene.undo();
+        scene.redo();
+        scene.discard_draft();
+        assert_eq!(scene.scene_clip, None);
+        assert!(!scene.is_dirty());
+        assert!(!scene.history.can_undo());
+    }
+
+    #[test]
+    fn outside_changes_keep_the_scene_dirty_after_a_discard() {
+        let mut scene = two_cloud_scene();
+        scene.begin_draft();
+        scene.set_box(ClipTarget::Scene, Some(bx(1.0))).unwrap();
+        scene.mark_dirty();
+        scene.discard_draft();
+        assert_eq!(scene.scene_clip, None);
+        assert!(scene.is_dirty());
+    }
+
+    #[test]
+    fn a_long_draft_discards_exactly() {
+        let mut scene = two_cloud_scene();
+        scene.set_box(ClipTarget::Scene, Some(bx(0.5))).unwrap();
+        scene.begin_draft();
+        for i in 1..=140 {
+            scene
+                .set_box(ClipTarget::Scene, Some(bx(i as f64)))
+                .unwrap();
+        }
+        scene.discard_draft();
+        assert_eq!(scene.scene_clip, Some(bx(0.5)));
+        assert_eq!(scene.history.undo_len(), 1);
+    }
+
+    #[test]
+    fn save_draft_leaves_one_undo_step() {
+        let mut scene = two_cloud_scene();
+        scene.begin_draft();
+        for i in 1..=3 {
+            scene
+                .set_box(ClipTarget::Scene, Some(bx(i as f64)))
+                .unwrap();
+        }
+        scene.save_draft();
+        assert_eq!(scene.history.undo_len(), 1);
+        assert!(scene.undo());
+        assert_eq!(scene.scene_clip, None);
+        assert!(scene.redo());
+        assert_eq!(scene.scene_clip, Some(bx(3.0)));
+    }
+
+    #[test]
+    fn save_with_no_steps_pushes_nothing() {
+        let mut scene = two_cloud_scene();
+        scene.set_box(ClipTarget::Scene, Some(bx(0.5))).unwrap();
+        scene.begin_draft();
+        scene.save_draft();
+        assert_eq!(scene.history.undo_len(), 1);
+    }
+
+    #[test]
+    fn discard_cancels_a_pending_preview() {
+        let mut scene = two_cloud_scene();
+        scene.begin_draft();
+        scene.preview_box(ClipTarget::Scene, Some(bx(1.0))).unwrap();
+        scene.discard_draft();
+        assert_eq!(scene.scene_clip, None);
+        assert_eq!(scene.history.undo_len(), 0);
     }
 }

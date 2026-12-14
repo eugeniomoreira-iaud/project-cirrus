@@ -17,22 +17,35 @@ A point shows only when both boxes keep it.
 
 ## Editing a box
 
+Pressing **C** opens the **Clip box** window and starts a *draft*. The box
+changes live as you edit it; only **Save** keeps it.
+
 1. Press **C**. The **Clip box** window opens.
 2. Choose **Scene** or **Cloud** (Cloud edits the selected cloud's box).
-3. With no box yet, click **Create around the clouds**.
+3. With no box yet, the draft starts as a box fitted around the clouds. With
+   no cloud shown there is nothing to fit.
 4. In the viewport:
    - Drag a face to push or pull it. The hovered face is filled lightly.
    - Hold **Shift** to grab the back face instead of the front one, so a box
      can be shrunk from behind. From inside the box only Shift works, so a
      plain click there still orbits.
-   - Drag a vertical edge of the scene box to turn it.
+   - Drag a vertical edge to turn the box about the vertical axis.
 5. Or type values in the window:
-   - **Centre** and **Size** set the box directly; **Yaw °** turns the scene box.
+   - **Centre** and **Size** set the box directly; **Yaw °** turns the box.
    - **Move** and **Resize** add or remove the **Step** along X, Y or Z.
-   - **Turn** turns the scene box by the given angle.
-   - **Align to wall**: click two points along a wall. The scene box turns so
-     its X axis runs along the wall.
+   - **Turn** turns the box by the given angle.
+   - **Align to wall**: click two points along a wall. The box turns so its X
+     axis runs along the wall. This works for the scene box and the cloud box.
    - **Fit** resets the box around the clouds; **Remove** deletes it.
+6. Click **Save** to apply the draft, or **Cancel** to throw it away. When the
+   draft is a new box, type its name next to **Save** (it starts as `Box 1`,
+   `Box 2` and so on). A draft opened from a row with **Edit** keeps the row's
+   name and updates that row.
+
+Leaving the tool any other way (another tool, closing the window) discards the
+draft. **Esc** steps back one thing at a time: first an edge or face drag in
+progress, then an Align to wall pick, then the draft itself. While a draft has
+unsaved changes, **Edit** on the rows is disabled.
 
 Faces and edges can only be grabbed while the Clip box tool is active. In the
 other tools clicks pass through the box.
@@ -50,12 +63,15 @@ clips nothing.
 The **Boxes** tab, next to Classes and Measures, keeps named boxes with the
 scene.
 
-- **Save current** stores the box the Clip box window edits under the typed
-  name.
-- Click a row to recall it. The recalled box becomes active and shown.
-- The row buttons are **Edit** (recall it and open the Clip box tool),
-  **Update** (store the current box of that kind in the row), **Rename** and
-  **Delete**.
+- Click a row to apply that box. Click it again to remove it from the view.
+  Applied rows are highlighted.
+- The eye on a row shows or hides the box outline without changing the
+  clipping. **Save** hides the outline; applying a row shows it.
+- A box that clips but matches no saved row (an Inspector edit, an older
+  scene, an undone Save) appears as an **Unsaved box** row, with **Remove**
+  and **Save** buttons.
+- The row buttons are **Edit** (open the box as a draft in the Clip box tool),
+  **Rename** and **Delete**.
 
 ## Notes
 

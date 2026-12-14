@@ -1438,6 +1438,13 @@ impl CirrusApp {
     /// step the selection is the region, kept as drawn: Ctrl+Z undoes the
     /// last scene edit, such as an Apply.
     pub(super) fn undo(&mut self) {
+        // A clip draft's steps go first, down to its start and no further.
+        if self.clip_edit.draft.is_some() {
+            if self.scene.undo() {
+                self.refresh_pending();
+            }
+            return;
+        }
         if self.undo_session() {
             return;
         }
@@ -1462,6 +1469,7 @@ impl CirrusApp {
     /// session is active, or it is in the Region step.
     fn undo_pops_selection(&self) -> bool {
         self.scene.selection.is_some()
+            && self.clip_edit.draft.is_none()
             && self
                 .session()
                 .is_none_or(|s| s.step == crate::register_tool::Step::Region)
@@ -1597,6 +1605,13 @@ impl CirrusApp {
         }
     }
 
+    /// Finishes the unfinished Polyline or Area; too few vertices keep waiting.
+    fn measure_finish(&mut self) {
+        if let Some(measurement) = self.measure.finish() {
+            self.scene.add_measurement(measurement);
+        }
+    }
+
     /// Runs the nonblocking close protocol once the window asks to close.
     ///
     /// Native close is cancelled until every opening worker is joined, every
@@ -1607,6 +1622,10 @@ impl CirrusApp {
         if close_requested && self.shutdown.is_none() {
             // Unsaved changes decide first; Cancel leaves every job untouched.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // Closing throws an open clip draft away.
+            if self.tool == Tool::Clip {
+                self.set_tool(Tool::Navigate);
+            }
             let hung = self
                 .scene_save
                 .as_ref()
@@ -1666,6 +1685,9 @@ impl CirrusApp {
             {
                 Err(BUSY)
             }
+            Command::SaveScene | Command::SaveSceneAs if self.clip_edit.draft.is_some() => {
+                Err("Save or cancel the clip box first")
+            }
             Command::Tool(Tool::AlignPairs) if self.scene.clouds.len() < 2 => {
                 Err("Align by pairs needs two clouds")
             }
@@ -1723,7 +1745,7 @@ impl CirrusApp {
             }
             Command::Redo if !self.scene.history.can_redo() => Err("Nothing to redo"),
             Command::ClearSelection
-                if self.measure.pending.is_none()
+                if self.measure.pending.is_empty()
                     && self.scene.selection.is_none()
                     && !(self.tool == Tool::Plane && !self.edit_tool.picks.is_empty()) =>
             {
@@ -1833,7 +1855,7 @@ impl CirrusApp {
             }
             Command::InvertSelection => self.select(cirrus_core::edits::SelectOp::Invert, false),
             Command::ClearSelection => {
-                if self.measure.pending.is_some() {
+                if !self.measure.pending.is_empty() {
                     self.measure.cancel();
                     self.measure_missed = false;
                 } else if self.scene.selection.is_some() {
@@ -1869,6 +1891,11 @@ impl CirrusApp {
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
+            Command::MeasureMode(kind) => {
+                self.measure.set_kind(kind);
+                self.measure_missed = false;
+                self.set_tool(Tool::Measure);
+            }
             Command::TransformMode(mode) => {
                 self.handles.mode = mode;
                 self.set_tool(Tool::Transform);
@@ -2172,6 +2199,12 @@ impl CirrusApp {
         self.edit_jobs.cancel_all();
         self.edit_tool.progress = None;
         self.scene = scene;
+        // The old scene's draft went with it.
+        self.clip_edit.draft = None;
+        self.clip_edit.drag = None;
+        if self.tool == Tool::Clip {
+            self.set_tool(Tool::Navigate);
+        }
         if !file.layer_errors.is_empty() {
             self.transient_error = Some(file.layer_errors.join(" "));
         }
@@ -2410,10 +2443,19 @@ impl CirrusApp {
             }
             .to_owned(),
             Tool::Clip => "Drag the box faces, or type values in the Clip box window".to_owned(),
-            Tool::Measure => match (self.measure_missed, self.measure.pending.is_some()) {
-                (true, _) => "No displayed point there · click again",
-                (false, false) => "Click the first point",
-                (false, true) => "Click the second point · Esc cancels",
+            Tool::Measure => match (
+                self.measure_missed,
+                self.measure.pending.is_empty(),
+                self.measure.kind,
+            ) {
+                (true, ..) => "No displayed point there · click again",
+                (false, true, _) => "Click the first point",
+                (false, false, crate::measurements::MeasureKind::Distance | crate::measurements::MeasureKind::Height) => {
+                    "Click the second point · Esc cancels"
+                }
+                (false, false, _) => {
+                    "Click the next point · Enter finishes · Backspace removes the last · Esc cancels"
+                }
             }
             .to_owned(),
             Tool::Inspect => "Click a displayed point".to_owned(),
@@ -2580,7 +2622,8 @@ impl eframe::App for CirrusApp {
             && self.scene.preview.is_none()
             && self.filter_dialog.kind.is_none()
             && self.matrix.is_none()
-            && self.handles.drag.is_none();
+            && self.handles.drag.is_none()
+            && !self.clip_edit.dragging();
         self.clouds_keys(ctx, text_focus, modal);
         if !modal && self.handles.drag.is_none() {
             self.handle_shortcuts(ctx, text_focus);
@@ -2645,6 +2688,11 @@ impl eframe::App for CirrusApp {
             // With nothing to clear, Escape leaves the tool.
             if matches!(self.tool, Tool::AlignPairs | Tool::Register) {
                 self.register_escape();
+            } else if self.tool == Tool::Clip {
+                // Esc drops the wall pick first, then the draft.
+                if self.clip_edit.align.take().is_none() {
+                    self.set_tool(Tool::Navigate);
+                }
             } else if self.command_state(Command::ClearSelection).is_ok() {
                 self.run_command(ctx, Command::ClearSelection);
             } else {
@@ -2716,13 +2764,14 @@ impl eframe::App for CirrusApp {
                 })
                 .map(|cloud| (pivot_world(cloud), clip_edges(cloud)))
         };
-        // A pending endpoint never outlives its cloud.
+        // A pending chain never outlives any of its clouds.
         let pending = self
             .measure
             .pending
-            .as_ref()
-            .map(|endpoint| endpoint.world(&self.scene));
-        if pending == Some(None) {
+            .iter()
+            .map(|endpoint| endpoint.world(&self.scene))
+            .collect::<Option<Vec<_>>>();
+        if pending.is_none() {
             self.measure.cancel();
         }
         // Closing or rebuilding a cloud drops its measurements; so does the highlight.
@@ -2741,21 +2790,33 @@ impl eframe::App for CirrusApp {
             .iter()
             .enumerate()
             .filter_map(|(index, measurement)| {
-                let ends = measurement.world_ends(&self.scene)?;
+                let points = measurement.world_points(&self.scene)?;
                 let selected = self.selected_measurement == Some(measurement.id);
+                let (path, closed) = crate::measurements::mark_path(measurement.kind, &points);
                 Some(crate::viewport::MeasureMark {
-                    ends,
-                    label: crate::measurements::measure_label(index + 1, ends, selected),
+                    path,
+                    closed,
+                    label: crate::measurements::measure_label(
+                        index + 1,
+                        measurement.kind,
+                        &points,
+                        selected,
+                    ),
                     selected,
                 })
             })
             .collect::<Vec<_>>();
-        // The pending first endpoint is a marker without a segment or label.
-        marks.extend(pending.flatten().map(|point| crate::viewport::MeasureMark {
-            ends: [point; 2],
-            label: String::new(),
-            selected: false,
-        }));
+        // Unfinished vertices draw as one open, unlabelled mark.
+        marks.extend(
+            pending
+                .filter(|p| !p.is_empty())
+                .map(|path| crate::viewport::MeasureMark {
+                    path,
+                    closed: false,
+                    label: String::new(),
+                    selected: false,
+                }),
+        );
         let selection_edges = if matches!(self.tool, Tool::Navigate | Tool::Transform) {
             self.scene
                 .selected_states()
@@ -3234,26 +3295,87 @@ mod tests {
         let ctx = harness.ctx.clone();
         let app = harness.state_mut();
         app.set_tool(Tool::Measure);
-        app.measure.pending = Some(crate::measurements::MeasurementEndpoint {
-            persistent_cloud_id: 1,
-            source_identity: crate::scene::SourceIdentity { files: Vec::new() },
-            node_name: String::new(),
-            record_index: 0,
-            local_position: glam::DVec3::ZERO,
-        });
+        app.measure.pending = vec![test_endpoint(0)];
         app.viewport_action(&ctx, Command::Tool(Tool::Measure), Some([10, 10]));
-        assert!(app.measure.pending.is_none());
+        assert!(app.measure.pending.is_empty());
         assert_eq!(app.tool, Tool::Measure);
         // The menu's Clear selection drops the selection, not a pending endpoint.
-        app.measure.pending = Some(crate::measurements::MeasurementEndpoint {
+        app.measure.pending = vec![test_endpoint(0)];
+        app.viewport_action(&ctx, Command::ClearSelection, None);
+        assert!(!app.measure.pending.is_empty());
+    }
+
+    fn test_endpoint(record_index: u32) -> crate::measurements::MeasurementEndpoint {
+        crate::measurements::MeasurementEndpoint {
             persistent_cloud_id: 1,
             source_identity: crate::scene::SourceIdentity { files: Vec::new() },
             node_name: String::new(),
-            record_index: 0,
+            record_index,
             local_position: glam::DVec3::ZERO,
-        });
-        app.viewport_action(&ctx, Command::ClearSelection, None);
-        assert!(app.measure.pending.is_some());
+        }
+    }
+
+    fn chain_harness(
+        kind: crate::measurements::MeasureKind,
+        n: u32,
+    ) -> egui_kittest::Harness<'static, super::CirrusApp> {
+        use crate::commands::Command;
+        use cirrus_render::PointRef;
+        let mut harness = app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.scene = crate::scene::tests::two_cloud_scene();
+        app.run_command(&ctx, Command::MeasureMode(kind));
+        app.measure.pending = (0..n)
+            .map(|i| {
+                let point = PointRef {
+                    cloud: app.scene.clouds[0].key,
+                    node_name: "r0".to_owned(),
+                    record_index: i,
+                    local_position: glam::DVec3::X * f64::from(i),
+                };
+                crate::measurements::endpoint(&app.scene, &point).unwrap()
+            })
+            .collect();
+        harness
+    }
+
+    #[test]
+    fn backspace_and_enter_edit_the_unfinished_measure() {
+        use crate::measurements::MeasureKind;
+        let mut harness = chain_harness(MeasureKind::Polyline, 3);
+        harness.key_press(egui::Key::Backspace);
+        harness.run();
+        assert_eq!(harness.state().measure.pending.len(), 2);
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        let app = harness.state();
+        assert!(app.measure.pending.is_empty());
+        assert_eq!(app.scene.measurements.len(), 1);
+        assert_eq!(app.scene.measurements[0].kind, MeasureKind::Polyline);
+        assert_eq!(app.scene.measurements[0].points.len(), 2);
+
+        // With nothing pending Backspace deletes the point selection.
+        let key = harness.state().scene.clouds[0].key;
+        let app = harness.state_mut();
+        app.scene
+            .select(key, cirrus_core::edits::SelectOp::Invert, false)
+            .unwrap();
+        assert!(app.scene.selection.is_some());
+        harness.key_press(egui::Key::Backspace);
+        harness.run();
+        assert!(harness.state().scene.selection.is_none());
+    }
+
+    #[test]
+    fn escape_drops_the_whole_chain() {
+        use crate::commands::Command;
+        let mut harness = chain_harness(crate::measurements::MeasureKind::Polyline, 3);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.run_command(&ctx, Command::ClearSelection);
+        assert!(app.measure.pending.is_empty());
+        assert!(app.scene.measurements.is_empty());
     }
 
     #[test]

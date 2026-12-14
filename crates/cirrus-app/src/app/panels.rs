@@ -19,6 +19,7 @@ use crate::commands::{
 };
 use crate::handles::TransformMode;
 use crate::health::Health;
+use crate::measurements::MeasureKind;
 use crate::performance::{Choice, Performance, Tier, MIN_BUDGET};
 use crate::scene::{
     color_availability, default_clip, move_pivot, ppm_text, rebuild_source, rebuilds_from_las,
@@ -130,6 +131,9 @@ fn drop_target(
 impl CirrusApp {
     pub(super) fn set_tool(&mut self, tool: Tool) {
         if tool != self.tool {
+            if self.tool == Tool::Clip {
+                self.discard_clip_draft();
+            }
             // A pending clip or transform edit ends when the tool changes.
             self.scene.commit_preview();
             self.edit_cancelled = false;
@@ -143,6 +147,15 @@ impl CirrusApp {
             self.tool_changed = true;
             if tool == Tool::Measure {
                 self.panel_focus = Some(Panel::Measures);
+            }
+            if tool == Tool::Clip {
+                self.clip_edit.target = self
+                    .scene
+                    .selected()
+                    .map_or(crate::undo::ClipTarget::Scene, |cloud| {
+                        crate::undo::ClipTarget::Cloud(cloud.key)
+                    });
+                self.begin_clip_draft(None);
             }
         }
         match tool {
@@ -249,6 +262,10 @@ impl CirrusApp {
                 input.modifiers.matches_exact(modifiers) && input.consume_key(modifiers, key)
             })
         };
+        // Before KEYED, where Enter assigns the last class; unfinished vertices own it.
+        if !text_focus && !self.measure.pending.is_empty() && pressed(Modifiers::NONE, Key::Enter) {
+            self.measure_finish();
+        }
         for &command in KEYED {
             if text_focus
                 && !matches!(
@@ -300,7 +317,9 @@ impl CirrusApp {
         if !self.native_menus && pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
             self.run_command(ctx, Command::Redo);
         }
-        if pressed(Modifiers::NONE, Key::Backspace) {
+        if pressed(Modifiers::NONE, Key::Backspace)
+            && !(self.tool == Tool::Measure && self.measure.pop())
+        {
             self.run_command(ctx, Command::DeleteSelection);
         }
         if matches!(self.tool, Tool::AlignPairs | Tool::Register)
@@ -511,6 +530,7 @@ impl CirrusApp {
     pub(super) fn tool_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let active = match self.tool {
             Tool::Transform => Command::TransformMode(self.handles.mode),
+            Tool::Measure => Command::MeasureMode(self.measure.kind),
             tool => Command::Tool(tool),
         };
         let active_group = group_of(active);
@@ -714,6 +734,18 @@ impl CirrusApp {
                 for mode in [TransformMode::Move, TransformMode::Rotate] {
                     let name = Command::TransformMode(mode).label();
                     ui.selectable_value(&mut self.handles.mode, mode, name);
+                }
+            }
+            if self.tool == Tool::Measure {
+                ui.separator();
+                for kind in MeasureKind::ALL {
+                    let command = Command::MeasureMode(kind);
+                    if ui
+                        .selectable_label(self.measure.kind == kind, command.label())
+                        .clicked()
+                    {
+                        self.run_command(&ui.ctx().clone(), command);
+                    }
                 }
             }
             if self.tool == Tool::Plane {
@@ -954,7 +986,7 @@ impl CirrusApp {
                             .scene
                             .measurements
                             .iter()
-                            .flat_map(|measurement| [&measurement.first, &measurement.second])
+                            .flat_map(|measurement| &measurement.points)
                             .any(|end| {
                                 end.persistent_cloud_id == cloud.persistent_cloud_id
                                     && !end
@@ -1682,12 +1714,16 @@ impl CirrusApp {
     pub(super) fn measurements_section(&mut self, ui: &mut egui::Ui) {
         let mut measure_action = None;
         {
-            ui.small("Distances in source units. Measure tool (M): click two displayed points.");
+            ui.small(
+                "Measure tool (M): Distance, Polyline, Area or Height. Values in source units.",
+            );
             for (index, measurement) in self.scene.measurements.iter().enumerate() {
-                let ends = measurement.world_ends(&self.scene);
+                let points = measurement.world_points(&self.scene);
                 ui.horizontal(|ui| {
-                    let label = match ends {
-                        Some([a, b]) => format!("#{} {:.3}", index + 1, a.distance(b)),
+                    let label = match &points {
+                        Some(points) => {
+                            crate::measurements::measure_row(index + 1, measurement.kind, points)
+                        }
                         None => format!("#{} unavailable", index + 1),
                     };
                     if ui
@@ -1704,13 +1740,18 @@ impl CirrusApp {
                         measure_action = Some((index, measurement.id, true));
                     }
                 });
-                match ends {
-                    Some([a, b]) => ui.label(theme::mono(
-                        crate::measurements::delta_text(b - a),
-                        theme::COUNT_TEXT,
-                    )),
-                    None => ui.small("A measured cloud is missing or its source changed."),
-                };
+                match &points {
+                    Some(points) if measurement.kind == MeasureKind::Distance => {
+                        ui.label(theme::mono(
+                            crate::measurements::delta_text(points[1] - points[0]),
+                            theme::COUNT_TEXT,
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        ui.small("A measured cloud is missing or its source changed.");
+                    }
+                }
             }
         }
 
@@ -2060,6 +2101,7 @@ pub(super) fn command_tooltip(command: Command, state: Result<(), &str>, more: u
     // Move and Rotate have no key of their own; T starts the Transform tool.
     let keyed = match command {
         Command::TransformMode(_) => Command::Tool(Tool::Transform),
+        Command::MeasureMode(_) => Command::Tool(Tool::Measure),
         command => command,
     };
     if let Some(key) = keyed.shortcut_text() {
@@ -2377,6 +2419,39 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     #[test]
+    fn measures_rows_name_their_kind() {
+        use crate::measurements::{endpoint, Measurement};
+        let mut harness = super::super::tests::app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        for (kind, n) in [(MeasureKind::Polyline, 3), (MeasureKind::Height, 2)] {
+            let points = (0..n)
+                .map(|i| {
+                    let point = cirrus_render::PointRef {
+                        cloud: app.scene.clouds[0].key,
+                        node_name: "r0".to_owned(),
+                        record_index: i,
+                        local_position: DVec3::new(i as f64, 0.0, 0.0),
+                    };
+                    endpoint(&app.scene, &point).unwrap()
+                })
+                .collect();
+            app.scene.add_measurement(Measurement {
+                id: 0,
+                kind,
+                points,
+            });
+        }
+        app.run_command(&ctx, Command::Tool(Tool::Measure));
+        harness.run();
+        harness.get_by_label_contains("· 2 legs");
+        harness.get_by_label_contains("#2 Δz ");
+        assert!(harness.query_by_label_contains("Δx").is_none());
+    }
+
+    #[test]
     fn display_controls_without_cloud() {
         let mut edl = EdlSettings {
             enabled: false,
@@ -2631,6 +2706,25 @@ mod tests {
         harness.key_press_modifiers(Modifiers::SHIFT, Key::R);
         harness.run();
         assert_eq!(harness.state().tool, Tool::Register);
+    }
+
+    #[test]
+    fn shift_m_cycles_measure_modes() {
+        use crate::measurements::MeasureKind;
+        let mut harness = rail_harness(false);
+        for kind in [
+            MeasureKind::Polyline,
+            MeasureKind::Area,
+            MeasureKind::Height,
+        ] {
+            harness.key_press_modifiers(Modifiers::SHIFT, Key::M);
+            harness.run();
+            assert_eq!(harness.state().tool, Tool::Measure);
+            assert_eq!(harness.state().measure.kind, kind);
+        }
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::M);
+        harness.run();
+        assert_eq!(harness.state().tool, Tool::Inspect);
     }
 
     #[test]
