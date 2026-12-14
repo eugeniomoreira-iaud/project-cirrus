@@ -7,7 +7,10 @@ use clap::Parser;
 /// dialog nobody will close.
 fn report_startup_error(message: &str) {
     eprintln!("{message}");
-    if std::env::args_os().any(|arg| arg.to_string_lossy().starts_with("--screenshot")) {
+    if std::env::args_os().any(|arg| {
+        let arg = arg.to_string_lossy();
+        arg.starts_with("--screenshot") || arg == "--render"
+    }) {
         return;
     }
     rfd::MessageDialog::new()
@@ -26,6 +29,10 @@ fn main() {
             std::process::exit(error.exit_code());
         }
     };
+    if let Some(error) = cirrus_app::diagnostics::render_options_error(&launch) {
+        report_startup_error(&error);
+        std::process::exit(1);
+    }
     let mut viewport = eframe::egui::ViewportBuilder::default();
     if launch.screenshot.is_some() {
         // A fixed, realistic window so captures compare across runs.

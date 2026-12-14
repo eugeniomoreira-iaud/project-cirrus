@@ -17,8 +17,10 @@ File: [01-render-core.md](01-render-core.md)
 | 3 | Quality renderer — solid flat, EDL, fog, image controls, readback | done | 3faf8f7 |
 | 4 | See-through mode, edge lines and depth of field | done | 6e12c3b |
 | 5 | Still job | done | 672f65c |
-| 6 | `--render` launch hook and the app job driver | todo | |
+| 6 | `--render` launch hook and the app job driver | done | |
 | 7 | Render still dialog and progress | todo | |
+
+Task 6 real-app check pending: no octree or scene file in the repo; run `cargo run -p cirrus-app --release -- --open <octree> --render .shots/r01.png` on a desktop session and record the time.
 
 ### Plan 01 rulings (owner to review)
 

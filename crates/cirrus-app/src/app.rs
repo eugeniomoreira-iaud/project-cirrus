@@ -41,6 +41,7 @@ pub(crate) mod menu_model;
 mod palette;
 mod panels;
 mod register_panel;
+mod render_job;
 mod select_dialog;
 mod split;
 mod states;
@@ -299,6 +300,14 @@ pub struct CirrusApp {
     /// Set only by `--screenshot`: output path, when to capture, and
     /// when the capture was last requested.
     screenshot: Option<(PathBuf, Instant, Option<Instant>)>,
+    /// The running still render.
+    render_job: Option<render_job::RenderRun>,
+    /// Set only by `--render`: output path and launch time.
+    render_hook: Option<(PathBuf, Instant)>,
+    /// Scene file `--open-scene` opens on the first frame.
+    open_scene: Option<PathBuf>,
+    /// The last render's report line.
+    render_message: Option<String>,
     performance: Performance,
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
@@ -530,6 +539,10 @@ impl CirrusApp {
             after_save: None,
             acceptance: None,
             screenshot: None,
+            render_job: None,
+            render_hook: None,
+            open_scene: None,
+            render_message: None,
             performance,
             dev_log: None,
             edit_tool: EditTool::default(),
@@ -567,6 +580,8 @@ impl CirrusApp {
             let at = Instant::now() + std::time::Duration::from_secs(options.screenshot_after);
             (path, at, None)
         });
+        app.render_hook = options.render.map(|path| (path, Instant::now()));
+        app.open_scene = options.open_scene;
         if let Some(path) = &options.dev_log {
             match DevLog::create(path) {
                 Ok(log) => app.dev_log = Some(log),
@@ -2407,6 +2422,9 @@ impl CirrusApp {
         if self.scene_load.is_some() || self.replacing.is_some() {
             return "Opening scene".to_owned();
         }
+        if let Some(run) = &self.render_job {
+            return run.status();
+        }
         if let Some((_, status)) = self.jobs.iter().next() {
             return match status.fraction {
                 Some(fraction) => {
@@ -2417,6 +2435,9 @@ impl CirrusApp {
         }
         if let Some(acceptance) = &self.acceptance {
             return acceptance.status();
+        }
+        if let Some(message) = &self.render_message {
+            return message.clone();
         }
         if let Some(message) = &self.edit_tool.message {
             return message.clone();
@@ -2506,6 +2527,10 @@ impl eframe::App for CirrusApp {
         self.poll_export();
         self.poll_register();
         self.poll_engine_events();
+        if let Some(path) = self.open_scene.take() {
+            self.start_scene_load(ctx, path);
+        }
+        self.poll_render(ctx);
         self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
         // covers table edits, scene replacement and engine rebuilds.
@@ -2627,7 +2652,7 @@ impl eframe::App for CirrusApp {
         self.sync_budget();
         let edl_after_tier = self.edl.enabled;
         let (draw_cap, coarse_for) = self.performance.draw_cap(frame_begin);
-        if let Some(engine) = &mut self.engine {
+        if let Some(engine) = self.engine.as_mut().filter(|_| self.render_job.is_none()) {
             engine.set_draw_cap(draw_cap);
         }
         if let Some(wait) = coarse_for {
@@ -2763,8 +2788,10 @@ impl eframe::App for CirrusApp {
             if let Err(error) = engine.set_edl(self.edl) {
                 self.transient_error = Some(error);
             }
-            engine.set_adaptive_points(self.performance.adaptive_points);
-            engine.set_background(crate::theme::viewport_clear());
+            if self.render_job.is_none() {
+                engine.set_adaptive_points(self.performance.adaptive_points);
+                engine.set_background(crate::theme::viewport_clear());
+            }
         }
         let viewport_frame = crate::viewport::show(
             ctx,
@@ -2773,7 +2800,7 @@ impl eframe::App for CirrusApp {
             &cloud_views,
             overlay,
             &marks,
-            self.engine.as_mut(),
+            self.engine.as_mut().filter(|_| self.render_job.is_none()),
             self.render_state.as_ref(),
             &mut self.viewport_texture,
             self.performance.moving_cap(),
