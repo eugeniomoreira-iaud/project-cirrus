@@ -1,11 +1,14 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use cirrus_core::Aabb;
-use cirrus_render::quality::{Look, LookMode, RenderedImage, ToneMap};
+use cirrus_render::quality::{
+    JobStep, Look, LookMode, RenderedImage, StillJob, StillSettings, ToneMap,
+};
 use cirrus_render::{
     Camera, CloudView, ColorMode, Projection, RenderLimits, SelectionStatus, ViewerEngine,
 };
@@ -500,5 +503,144 @@ fn real_adapter_depth_of_field_blurs_off_focus_only() -> Result<(), String> {
     let off = (64..128).map(difference).max().unwrap_or(0);
     assert!(focused <= 10, "focused quad changed by {focused}");
     assert!(off > 30, "far quad changed by only {off}");
+    Ok(())
+}
+
+struct Still {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    engine: ViewerEngine,
+    _fixture: TestOctree,
+}
+
+impl Still {
+    fn new(limits: RenderLimits) -> Result<Self, String> {
+        let (_, device, queue) = real_device()?;
+        let fixture = test_octree(1000, &[1000, 1000]);
+        let mut engine =
+            ViewerEngine::new(&device, &queue, wgpu::TextureFormat::Bgra8UnormSrgb, limits);
+        engine.attach(view(1).key, Arc::clone(&fixture.octree));
+        Ok(Self {
+            device,
+            queue,
+            engine,
+            _fixture: fixture,
+        })
+    }
+
+    fn job(&self, visible: bool, samples: u32) -> Result<StillJob, String> {
+        StillJob::new(
+            Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0),
+            vec![CloudView { visible, ..view(1) }],
+            Look {
+                background: BACKGROUND,
+                ..Look::default()
+            },
+            StillSettings {
+                size: [320, 200],
+                samples,
+                detail: 2,
+                point_budget: 1_000_000,
+                load_timeout: Duration::from_secs(60),
+                transparent: false,
+            },
+            self.device.limits().max_texture_dimension_2d,
+        )
+    }
+
+    /// Steps `job` up to `max` times. Returns the step count, the image if
+    /// done, and the viewport bytes after the last loading step.
+    fn run(
+        &mut self,
+        job: &mut StillJob,
+        max: u32,
+    ) -> Result<(u32, Option<RenderedImage>, u64), String> {
+        let mut before = 0;
+        for count in 1..=max {
+            match job.step(&mut self.engine, &self.device, &self.queue, Instant::now())? {
+                JobStep::Loading => before = self.engine.stats().viewport_bytes,
+                JobStep::Sampled(_) => assert_ne!(
+                    self.engine.selection_status(),
+                    SelectionStatus::Loading,
+                    "sampled before the selection completed"
+                ),
+                JobStep::Done(image) => return Ok((count, Some(image), before)),
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok((max, None, before))
+    }
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_still_job_waits_then_samples() -> Result<(), String> {
+    let mut still = Still::new(RenderLimits::default())?;
+    let mut job = still.job(true, 8)?;
+    let (_, image, before) = still.run(&mut job, 2000)?;
+    let image = image.ok_or("job did not finish")?;
+    assert_eq!(image.size, [320, 200]);
+    let report = job.report();
+    assert_eq!(report.samples, 8);
+    assert!(!report.timed_out && !report.budget_limited);
+    assert_eq!(still.engine.stats().viewport_bytes, before);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_still_job_finishes_budget_limited() -> Result<(), String> {
+    let mut still = Still::new(RenderLimits {
+        gpu_bytes: 1000 * 36 + 64 * 1024,
+        ..Default::default()
+    })?;
+    let mut job = still.job(true, 2)?;
+    let (_, image, _) = still.run(&mut job, 1000)?;
+    assert!(image.is_some(), "job did not finish");
+    assert!(job.report().budget_limited);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_still_job_on_hidden_clouds_is_background() -> Result<(), String> {
+    let mut still = Still::new(RenderLimits::default())?;
+    let mut job = still.job(false, 2)?;
+    let (_, image, _) = still.run(&mut job, 100)?;
+    let image = image.ok_or("job did not finish")?;
+    for y in 0..200 {
+        for x in 0..320 {
+            assert_near(
+                pixel(&image, x, y),
+                BACKGROUND.map(|c| encode(f64::from(c))),
+                1,
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_cancel_releases_quality() -> Result<(), String> {
+    let mut still = Still::new(RenderLimits::default())?;
+    let mut job = still.job(true, 8)?;
+    let mut before = 0;
+    let mut sampled = 0;
+    while sampled < 2 {
+        match job.step(
+            &mut still.engine,
+            &still.device,
+            &still.queue,
+            Instant::now(),
+        )? {
+            JobStep::Loading => before = still.engine.stats().viewport_bytes,
+            JobStep::Sampled(_) => sampled += 1,
+            JobStep::Done(_) => return Err("finished early".to_owned()),
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    job.cancel(&mut still.engine);
+    assert_eq!(still.engine.stats().viewport_bytes, before);
     Ok(())
 }
