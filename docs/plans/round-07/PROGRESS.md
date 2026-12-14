@@ -61,6 +61,7 @@ Rulings (what — why — cost if wrong):
 - R31: Quality release is proven with `ViewerEngine::quality_resident()`, not `stats().viewport_bytes` — the stat counts only the live viewport targets — none.
 - R32: The hook also waits for the engine and requests a repaint every second while waiting — an idle window would otherwise never reach the 120 s exit — none.
 - R33: After a job the app restores the budget with `set_point_budget(scene.limits.point_budget)`, not `sync_budget()`, and skips the per-frame draw cap, adaptive size and background writes while a job runs — `sync_budget()` does not see the job's change; the per-frame writes would overwrite the job — one frame of stale live settings after a job.
+- R34: The ignored `performance_popover` UI snapshot differs on this machine only in host memory figures and is left as is; `menu_file_open` is re-recorded for `Render still…` — the round does not touch the popover — none.
 
 ### Plan 01 parked items
 
