@@ -1873,8 +1873,10 @@ impl CirrusApp {
         let Some(mut bar) = self.native_bar.take() else {
             return;
         };
-        bar.sync(&self.menu_model());
+        // Drain first: a click resolves against the ids it was built from, before a
+        // rebuild reuses them.
         let commands = bar.drain();
+        bar.sync(&self.menu_model());
         self.native_bar = Some(bar);
         // The next frame syncs the menus to what the commands changed.
         if !commands.is_empty() {

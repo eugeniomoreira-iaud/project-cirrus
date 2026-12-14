@@ -54,9 +54,9 @@ impl NativeMenuBar {
             Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
         );
         app.append_items(&[
-            &PredefinedMenuItem::about(None, Some(about)),
+            &PredefinedMenuItem::about(Some("About Cirrus"), Some(about)),
             &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::hide(None),
+            &PredefinedMenuItem::hide(Some("Hide Cirrus")),
             &PredefinedMenuItem::hide_others(None),
             &PredefinedMenuItem::show_all(None),
             &PredefinedMenuItem::separator(),
