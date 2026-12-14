@@ -67,35 +67,56 @@ struct TreeOut {
     drop: Option<(NodeRef, DropAt)>,
 }
 
+/// Where a row dropped at height `y` over `rect` lands: the upper third
+/// before it, the middle of a folder inside it, else after it, or, below an
+/// open folder, before its `first_child`, where the line is drawn. `None` is
+/// the space below the last row.
+fn drop_at(
+    node: Option<NodeRef>,
+    first_child: Option<NodeRef>,
+    rect: egui::Rect,
+    y: f32,
+) -> DropAt {
+    let third = rect.height() / 3.0;
+    match node {
+        None => DropAt::End,
+        Some(node) if y < rect.top() + third => DropAt::Before(node),
+        Some(NodeRef::Folder(folder)) if y <= rect.bottom() - third => DropAt::Into(folder),
+        Some(node) => first_child.map_or(DropAt::After(node), DropAt::Before),
+    }
+}
+
 /// While a dragged row hovers `response`, marks where it would land and
-/// records the drop on release. The upper third of a row drops before it,
-/// the lower third after it, and the middle of a folder inside it; `None`
-/// is the space below the last row.
-fn drop_target(ui: &egui::Ui, response: &egui::Response, node: Option<NodeRef>, out: &mut TreeOut) {
+/// records the drop on release.
+fn drop_target(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    node: Option<NodeRef>,
+    first_child: Option<NodeRef>,
+    out: &mut TreeOut,
+) {
     let dragged = response.dnd_hover_payload::<NodeRef>();
-    let (Some(_), Some(pos)) = (
+    let (Some(dragged), Some(pos)) = (
         dragged.filter(|dragged| Some(**dragged) != node),
         ui.ctx().pointer_hover_pos(),
     ) else {
         return;
     };
     let rect = response.rect;
-    let third = rect.height() / 3.0;
-    let to = match node {
-        None => DropAt::End,
-        Some(node) if pos.y < rect.top() + third => DropAt::Before(node),
-        Some(NodeRef::Folder(folder)) if pos.y <= rect.bottom() - third => DropAt::Into(folder),
-        Some(node) => DropAt::After(node),
-    };
+    let to = drop_at(node, first_child, rect, pos.y);
+    // Already there.
+    if to == DropAt::Before(*dragged) {
+        return;
+    }
     let stroke = egui::Stroke::new(2.0_f32, theme::ACCENT);
     if let DropAt::Into(_) = to {
         ui.painter()
             .rect_stroke(rect, theme::ROW_RADIUS, stroke, egui::StrokeKind::Inside);
     } else {
-        let y = if let DropAt::After(_) = to {
-            rect.bottom()
-        } else {
+        let y = if to == DropAt::End || Some(to) == node.map(DropAt::Before) {
             rect.top()
+        } else {
+            rect.bottom()
         };
         ui.painter().hline(rect.x_range(), y, stroke);
     }
@@ -750,7 +771,7 @@ impl CirrusApp {
         // The empty space below the last row drops at the end of the top level.
         let rest = egui::Rect::from_min_max(ui.cursor().min, ui.max_rect().max);
         let rest = ui.interact(rest, ui.id().with("tree end"), egui::Sense::hover());
-        drop_target(ui, &rest, None, &mut out);
+        drop_target(ui, &rest, None, None, &mut out);
         self.renaming_folder = out.renaming;
         if let Some((node, to)) = out.drop {
             self.drop_rows(node, to);
@@ -842,7 +863,13 @@ impl CirrusApp {
             if row.dragged() {
                 egui::DragAndDrop::set_payload(ui.ctx(), node_ref);
             }
-            drop_target(ui, &row, Some(node_ref), out);
+            let first_child = match node {
+                TreeNode::Folder(folder) if folder.open => {
+                    folder.children.first().map(TreeNode::node_ref)
+                }
+                _ => None,
+            };
+            drop_target(ui, &row, Some(node_ref), first_child, out);
             if let TreeNode::Folder(folder) = node {
                 if folder.open {
                     self.tree_rows(ui, &folder.children, depth + 1, out);
@@ -2855,6 +2882,29 @@ mod tests {
         assert_eq!(
             app.transient_error.as_deref(),
             Some("A folder cannot go inside itself")
+        );
+    }
+
+    #[test]
+    fn dropping_below_an_open_folder_lands_in_its_first_place() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 30.0));
+        let folder = NodeRef::Folder(FolderId(0));
+        let first = NodeRef::Cloud(1);
+        assert_eq!(
+            drop_at(Some(folder), Some(first), rect, 25.0),
+            DropAt::Before(first)
+        );
+        assert_eq!(
+            drop_at(Some(folder), None, rect, 25.0),
+            DropAt::After(folder)
+        );
+        assert_eq!(
+            drop_at(Some(folder), Some(first), rect, 15.0),
+            DropAt::Into(FolderId(0))
+        );
+        assert_eq!(
+            drop_at(Some(folder), Some(first), rect, 5.0),
+            DropAt::Before(folder)
         );
     }
 
