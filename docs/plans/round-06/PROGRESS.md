@@ -162,8 +162,8 @@ File: [07-clip-box-drafts.md](07-clip-box-drafts.md)
 | 2 | Draft steps in the undo history | done | e450de8 |
 | 3 | Clip draft lifecycle | done | d2ca2df |
 | 4 | Clip window: Save, Cancel and cloud box turning | done | 51a7850 |
-| 5 | Boxes panel: applied and unsaved boxes | done | |
-| 6 | Docs and snapshots | todo | |
+| 5 | Boxes panel: applied and unsaved boxes | done | 38ff58d |
+| 6 | Docs and snapshots | done | |
 
 ## Plan 08 — Measures: polyline, area, height
 
