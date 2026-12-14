@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
 use cirrus_render::{
-    Camera, CloudKey, CloudView, EdlSettings, PickHit, RenderEvent, RenderLimits, ViewerEngine,
+    Camera, CloudKey, EdlSettings, PickHit, RenderEvent, RenderLimits, ViewerEngine,
 };
 use eframe::egui;
 
@@ -453,6 +453,7 @@ impl CirrusApp {
                 registrations: Vec::new(),
                 reference: None,
                 transform_steps: Vec::new(),
+                tree: Default::default(),
             },
             startup_error,
             engine,
@@ -2622,15 +2623,7 @@ impl eframe::App for CirrusApp {
 
         // With the views below, so no frame draws Scalar without its values.
         self.sync_residual_map();
-        let mut cloud_views = self
-            .scene
-            .clouds
-            .iter()
-            .map(|cloud| CloudView {
-                scene_clip: self.scene.scene_clip,
-                ..cloud.view.clone()
-            })
-            .collect::<Vec<_>>();
+        let mut cloud_views = self.scene.cloud_views();
         let (register_step, pair_marks) = match self.session() {
             Some(session) => {
                 session.display(&self.scene, &mut cloud_views);
@@ -2651,7 +2644,11 @@ impl eframe::App for CirrusApp {
             group
                 .first()
                 .copied()
-                .or_else(|| self.scene.selected().filter(|cloud| cloud.view.visible))
+                .or_else(|| {
+                    self.scene
+                        .selected()
+                        .filter(|cloud| self.scene.shown(cloud))
+                })
                 .map(|cloud| (pivot_world(cloud), clip_edges(cloud)))
         };
         // A pending endpoint never outlives its cloud.
@@ -2698,7 +2695,7 @@ impl eframe::App for CirrusApp {
             self.scene
                 .selected_states()
                 .into_iter()
-                .filter(|cloud| cloud.view.visible)
+                .filter(|cloud| self.scene.shown(cloud))
                 .flat_map(|cloud| {
                     let bounds = self
                         .octrees
@@ -2874,7 +2871,7 @@ impl eframe::App for CirrusApp {
             .filter(|cloud| {
                 !still_awaiting_first_draw(
                     true,
-                    cloud.view.visible,
+                    self.scene.shown(cloud),
                     self.cloud_errors.contains_key(&cloud.key),
                     viewport_frame.interacting,
                     stats.visible_points,

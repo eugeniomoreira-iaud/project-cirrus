@@ -268,7 +268,12 @@ impl CirrusApp {
             ClipTarget::Scene => {
                 let mut min = DVec3::INFINITY;
                 let mut max = DVec3::NEG_INFINITY;
-                for cloud in self.scene.clouds.iter().filter(|cloud| cloud.view.visible) {
+                for cloud in self
+                    .scene
+                    .clouds
+                    .iter()
+                    .filter(|cloud| self.scene.shown(cloud))
+                {
                     let local = crate::scene::default_clip(&cloud.metadata);
                     let frame = cloud
                         .view

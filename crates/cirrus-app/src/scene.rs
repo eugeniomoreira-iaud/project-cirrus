@@ -14,6 +14,7 @@ use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimit
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
 use crate::classes::ClassTable;
+use crate::cloud_tree::CloudTree;
 use crate::edits::{EditStack, LayerState};
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
@@ -57,6 +58,8 @@ pub struct Scene {
     /// The box that clips every cloud, in world coordinates.
     pub scene_clip: Option<ClipBox>,
     pub saved_boxes: Vec<SavedBox>,
+    /// The Clouds panel's folders; a cloud shows only while they are all on.
+    pub tree: CloudTree,
 }
 
 /// A named clip box kept with the scene.
@@ -281,10 +284,10 @@ fn valid_clip(clip: ClipBox) -> Result<ClipBox, String> {
     }
 }
 
-/// The union of the visible clouds' transformed bounds.
-fn visible_union<'a>(clouds: impl Iterator<Item = &'a CloudState>) -> Option<Aabb> {
+/// The union of the shown clouds' transformed bounds.
+fn visible_union<'a>(scene: &Scene, clouds: impl Iterator<Item = &'a CloudState>) -> Option<Aabb> {
     clouds
-        .filter(|cloud| cloud.view.visible)
+        .filter(|cloud| scene.shown(cloud))
         .map(transformed_bounds)
         .reduce(|a, b| {
             Aabb::new(
@@ -317,6 +320,41 @@ impl Scene {
             .iter()
             .filter(|cloud| self.is_selected(cloud.key))
             .collect()
+    }
+
+    /// Whether the cloud draws, picks and fits: its own eye and every
+    /// enclosing folder's eye are on.
+    pub fn shown(&self, cloud: &CloudState) -> bool {
+        cloud.view.visible && !self.tree.hidden_by_folder(cloud.persistent_cloud_id)
+    }
+
+    /// The renderer's views: scene clip applied, folder-hidden clouds off.
+    pub fn cloud_views(&self) -> Vec<CloudView> {
+        self.clouds
+            .iter()
+            .map(|cloud| CloudView {
+                scene_clip: self.scene_clip,
+                visible: self.shown(cloud),
+                ..cloud.view.clone()
+            })
+            .collect()
+    }
+
+    /// Selects `keys`, or with `toggle` adds or removes them as a group:
+    /// removes them all when all are selected, else adds the missing ones.
+    pub fn select_clouds(&mut self, keys: &[CloudKey], toggle: bool) {
+        self.commit_preview();
+        if !toggle {
+            self.selected_clouds = keys.to_vec();
+        } else if keys.iter().all(|key| self.is_selected(*key)) {
+            self.selected_clouds.retain(|key| !keys.contains(key));
+        } else {
+            for key in keys {
+                if !self.is_selected(*key) {
+                    self.selected_clouds.push(*key);
+                }
+            }
+        }
     }
 
     /// Selects only `key`.
@@ -387,6 +425,7 @@ impl Scene {
         self.last_cloud_id = cloud.persistent_cloud_id;
         self.register_classes(&cloud.metadata);
         self.select_only(cloud.key);
+        self.tree.insert(cloud.persistent_cloud_id);
         self.clouds.push(cloud);
         self.mark_dirty();
         Ok(())
@@ -414,6 +453,7 @@ impl Scene {
                 self.clear_selection();
             }
             self.edits.remove_cloud(id);
+            self.tree.remove_cloud(id);
         }
         self.clouds.retain(|cloud| cloud.key != key);
         self.history.remove_cloud(key);
@@ -1143,14 +1183,14 @@ impl Scene {
     }
 
     pub fn fit_all(&mut self, viewport: [u32; 2]) {
-        if let Some(bounds) = visible_union(self.clouds.iter()) {
+        if let Some(bounds) = visible_union(self, self.clouds.iter()) {
             self.fit(bounds, viewport);
         }
     }
 
     /// Fits the union of the selected visible clouds.
     pub fn fit_selected(&mut self, viewport: [u32; 2]) {
-        if let Some(bounds) = visible_union(self.selected_states().into_iter()) {
+        if let Some(bounds) = visible_union(self, self.selected_states().into_iter()) {
             self.fit(bounds, viewport);
         }
     }
@@ -1470,6 +1510,7 @@ pub(crate) mod tests {
     };
     use glam::{DQuat, DVec3};
 
+    use crate::cloud_tree::{CloudTree, DropAt, FolderId, NodeRef, TreeNode};
     use crate::transform_steps::{cloud_matrix, StepSource};
 
     use super::{
@@ -1547,6 +1588,7 @@ pub(crate) mod tests {
             registrations: Vec::new(),
             reference: None,
             transform_steps: Vec::new(),
+            tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
     }
 
@@ -2479,5 +2521,86 @@ pub(crate) mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(names, ["hierarchy.bin", "metadata.json", "octree.bin"]);
+    }
+
+    /// Clouds 1 and 2 in folder F inside folder G; returns G.
+    fn foldered() -> (Scene, FolderId) {
+        let mut scene = two_cloud_scene();
+        let f = scene.tree.new_folder("F", &[1, 2]);
+        let g = scene.tree.new_folder("G", &[]);
+        scene
+            .tree
+            .move_node(NodeRef::Folder(f), DropAt::Into(g))
+            .unwrap();
+        (scene, g)
+    }
+
+    #[test]
+    fn folder_off_hides_descendants_and_on_restores_own_eyes() {
+        let (mut scene, g) = foldered();
+        scene.set_visible(key(1), false).unwrap();
+        scene.tree.folder_mut(g).unwrap().visible = false;
+        assert!(scene.tree.hidden_by_folder(1) && scene.tree.hidden_by_folder(2));
+        assert!(!scene.shown(&scene.clouds[0]) && !scene.shown(&scene.clouds[1]));
+        // The row eye keeps the cloud's own state.
+        assert!(scene.clouds[1].view.visible);
+        scene.tree.folder_mut(g).unwrap().visible = true;
+        assert!(!scene.shown(&scene.clouds[0]));
+        assert!(scene.shown(&scene.clouds[1]));
+    }
+
+    #[test]
+    fn select_folder_selects_descendants_and_toggles_as_a_group() {
+        let (mut scene, g) = foldered();
+        scene.clouds.push(cloud(3, 0.0, 1.0, Vec::new()));
+        scene.tree.insert(3);
+        let group: Vec<_> = scene.tree.clouds_in(g).into_iter().map(key).collect();
+        scene.select_clouds(&group, false);
+        assert_eq!(scene.selected_clouds, [key(1), key(2)]);
+        scene.select_clouds(&[key(3)], true);
+        assert_eq!(scene.selected_clouds, [key(1), key(2), key(3)]);
+        scene.select_clouds(&group, true);
+        assert_eq!(scene.selected_clouds, [key(3)]);
+        scene.selected_clouds = vec![key(2)];
+        scene.select_clouds(&group, true);
+        assert_eq!(scene.selected_clouds, [key(2), key(1)]);
+        scene.select_clouds(&[key(3)], false);
+        assert_eq!(scene.selected_clouds, [key(3)]);
+    }
+
+    #[test]
+    fn folder_hidden_cloud_is_not_fitted_or_drawn() {
+        let mut scene = two_cloud_scene();
+        let f = scene.tree.new_folder("F", &[2]);
+        scene.tree.folder_mut(f).unwrap().visible = false;
+        scene.selected_clouds = vec![key(1), key(2)];
+        scene.fit_selected([100, 100]);
+        let mut alone = two_cloud_scene();
+        alone.selected_clouds = vec![key(1)];
+        alone.fit_selected([100, 100]);
+        assert_eq!(scene.camera.target, alone.camera.target);
+        assert_eq!(scene.camera.distance, alone.camera.distance);
+        let views = scene.cloud_views();
+        assert!(views[0].visible && !views[1].visible);
+    }
+
+    #[test]
+    fn remove_folder_keeps_selection() {
+        let (mut scene, g) = foldered();
+        let group: Vec<_> = scene.tree.clouds_in(g).into_iter().map(key).collect();
+        scene.select_clouds(&group, false);
+        scene.tree.remove_folder(g);
+        assert_eq!(scene.selected_clouds, [key(1), key(2)]);
+        assert_eq!(scene.tree.order(), [1, 2]);
+    }
+
+    #[test]
+    fn adding_and_removing_clouds_keeps_the_tree_in_step() {
+        let mut scene = two_cloud_scene();
+        scene.add_cloud(cloud(7, 0.0, 1.0, Vec::new())).unwrap();
+        assert_eq!(scene.tree.order(), [1, 2, 3]);
+        scene.remove_cloud(key(1));
+        assert_eq!(scene.tree.order(), [2, 3]);
+        assert_eq!(CloudTree::default().order(), Vec::<u64>::new());
     }
 }

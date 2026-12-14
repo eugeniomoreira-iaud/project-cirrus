@@ -50,7 +50,7 @@ impl ExportDialog {
     /// Opens with the visible clouds checked and RGB on when any has colour;
     /// the folder is `default_folder` until one is chosen.
     pub fn open(&mut self, scene: &Scene, default_folder: Option<PathBuf>) {
-        let visible = || scene.clouds.iter().filter(|cloud| cloud.view.visible);
+        let visible = || scene.clouds.iter().filter(|cloud| scene.shown(cloud));
         self.clouds = visible().map(|cloud| cloud.persistent_cloud_id).collect();
         self.rgb = visible().any(|cloud| color_availability(&cloud.metadata.attributes).rgb);
         self.folder = self.folder.take().or(default_folder);

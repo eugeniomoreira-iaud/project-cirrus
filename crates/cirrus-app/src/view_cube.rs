@@ -389,6 +389,7 @@ mod tests {
                 registrations: Vec::new(),
                 reference: None,
                 transform_steps: Vec::new(),
+                tree: Default::default(),
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

@@ -1527,8 +1527,11 @@ impl CirrusApp {
                             {
                                 self.run_command(ctx, fit);
                             }
-                            let any_visible =
-                                self.scene.clouds.iter().any(|cloud| cloud.view.visible);
+                            let any_visible = self
+                                .scene
+                                .clouds
+                                .iter()
+                                .any(|cloud| self.scene.shown(cloud));
                             if view_bar_button(
                                 ui,
                                 any_visible,

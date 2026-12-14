@@ -34,7 +34,7 @@ impl CirrusApp {
         self.scene
             .selected_states()
             .into_iter()
-            .filter(|cloud| cloud.view.visible)
+            .filter(|cloud| self.scene.shown(cloud))
             .collect()
     }
 

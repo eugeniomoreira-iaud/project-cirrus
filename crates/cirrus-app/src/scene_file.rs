@@ -847,6 +847,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
                 clip: ClipBox::from(&saved.clip),
             })
             .collect(),
+        tree: Default::default(),
     }
 }
 
@@ -888,6 +889,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     if scene.selected_clouds.is_empty() {
         scene.selected_clouds.push(cloud.key);
     }
+    scene.tree.insert(saved.id);
     scene.clouds.push(cloud);
     if changed {
         scene.mark_dirty();
