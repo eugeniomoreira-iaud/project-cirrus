@@ -41,6 +41,7 @@ mod look_panel;
 pub(crate) mod menu_model;
 mod palette;
 mod panels;
+mod path_job;
 pub(crate) mod preview;
 mod register_panel;
 mod render_dialog;
@@ -333,6 +334,7 @@ pub struct CirrusApp {
     screenshot: Option<(PathBuf, Instant, Option<Instant>)>,
     /// The running still render.
     render_job: Option<render_job::RenderRun>,
+    path_run: Option<path_job::PathRun>,
     /// The Render tool's accumulating preview.
     preview: preview::PreviewState,
     look_panel: look_panel::LookPanel,
@@ -594,6 +596,7 @@ impl CirrusApp {
             acceptance: None,
             screenshot: None,
             render_job: None,
+            path_run: None,
             preview: Default::default(),
             look_panel: Default::default(),
             render_hook: None,
@@ -2022,6 +2025,10 @@ impl CirrusApp {
         }
     }
 
+    fn render_busy(&self) -> bool {
+        self.render_job.is_some() || self.path_run.is_some()
+    }
+
     fn scene_busy(&self) -> bool {
         self.scene_save.is_some()
             || self.scene_load.is_some()
@@ -2075,7 +2082,7 @@ impl CirrusApp {
             || self.palette.is_some()
             || self.shortcut_sheet
             || self.export_dialog.open
-            || self.render_job.is_some()
+            || self.render_busy()
     }
 
     /// The scene file's name, for the menu bar and dialogs.
@@ -2605,6 +2612,9 @@ impl CirrusApp {
         if let Some(run) = &self.render_job {
             return run.status();
         }
+        if let Some(run) = &self.path_run {
+            return run.status();
+        }
         if let Some((_, status)) = self.jobs.iter().next() {
             return match status.fraction {
                 Some(fraction) => {
@@ -2712,10 +2722,11 @@ impl eframe::App for CirrusApp {
             self.start_scene_load(ctx, path);
         }
         self.poll_render(ctx);
+        self.poll_path(ctx);
         self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
         // covers table edits, scene replacement and engine rebuilds.
-        if let Some(engine) = &mut self.engine {
+        if let Some(engine) = self.engine.as_mut().filter(|_| self.path_run.is_none()) {
             engine.set_class_styles(&self.scene.classes.styles());
         }
         self.poll_scene_files(ctx);
@@ -2847,7 +2858,11 @@ impl eframe::App for CirrusApp {
         self.sync_budget();
         let edl_after_tier = self.edl.enabled;
         let (draw_cap, coarse_for) = self.performance.draw_cap(frame_begin);
-        if let Some(engine) = self.engine.as_mut().filter(|_| self.render_job.is_none()) {
+        if let Some(engine) = self
+            .engine
+            .as_mut()
+            .filter(|_| self.render_job.is_none() && self.path_run.is_none())
+        {
             engine.set_draw_cap(draw_cap);
         }
         if let Some(wait) = coarse_for {
@@ -2997,12 +3012,12 @@ impl eframe::App for CirrusApp {
             if let Err(error) = engine.set_edl(self.edl) {
                 self.transient_error = Some(error);
             }
-            if self.render_job.is_none() {
+            if self.render_job.is_none() && self.path_run.is_none() {
                 engine.set_adaptive_points(self.performance.adaptive_points);
                 engine.set_background(crate::theme::viewport_clear());
             }
         }
-        let previewing = self.tool == Tool::Render && self.render_job.is_none();
+        let previewing = self.tool == Tool::Render && !self.render_busy();
         let preview_look = previewing.then(|| self.look.resolve(&self.auto_inputs()));
         let viewport_frame = crate::viewport::show(
             ctx,
@@ -3011,7 +3026,9 @@ impl eframe::App for CirrusApp {
             &cloud_views,
             overlay,
             &marks,
-            self.engine.as_mut().filter(|_| self.render_job.is_none()),
+            self.engine
+                .as_mut()
+                .filter(|_| self.render_job.is_none() && self.path_run.is_none()),
             self.render_state.as_ref(),
             &mut self.viewport_texture,
             self.performance.moving_cap(),

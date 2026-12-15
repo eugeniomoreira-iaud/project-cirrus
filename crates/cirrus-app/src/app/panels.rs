@@ -134,7 +134,7 @@ impl CirrusApp {
             if self.tool == Tool::Clip {
                 self.discard_clip_draft();
             }
-            if self.tool == Tool::Render && self.render_job.is_none() {
+            if self.tool == Tool::Render && !self.render_busy() {
                 if let Some(engine) = self.engine.as_mut() {
                     engine.release_quality();
                 }

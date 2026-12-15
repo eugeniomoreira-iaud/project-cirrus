@@ -185,8 +185,8 @@ File: [04-views-and-path.md](04-views-and-path.md)
 |---|---|---|---|---|
 | 1 | Views and folder ids in the scene file | sonnet | done | 7807a03 |
 | 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | done | 3c51329 |
-| 3 | Path interpolation | opus | done | |
-| 4 | Path render, resume and ffmpeg | sonnet | todo | |
+| 3 | Path interpolation | opus | done | ba1578c |
+| 4 | Path render, resume and ffmpeg | sonnet | done | |
 | 5 | Views panel and Render path… | sonnet | todo | |
 | 6 | Timeline strip, scrubbed preview, docs and round close | sonnet | todo | |
 
@@ -213,3 +213,6 @@ File: [04-views-and-path.md](04-views-and-path.md)
 - R130: `speed_is_constant_inside_a_moving_step` uses four keys, not three: with three keys and no holds each step touches an end key and eases, so only a four-key middle step is linear — the test checks what the plan meant — none.
 - R131: `PathFrames::new(views, auto)` drops the plan's `scene` argument (nothing reads it; `state` reads the live scene per frame for cloud, folder and class states) and exposes `timeline` as a public field for Tasks 4 and 6; a clip box present at one key only fades its strength in or out with the box of the other key; `Look` colours lerp directly (they are linear already) — smaller interface — a caller passing a scene must drop it.
 - R132: Camera yaw and pitch come from eye − target as the plan says; two near-vertical (top-down) keys with different yaw turn through the tiny horizontal offset of the interpolated direction, which can swing quickly mid-step — no special case — add a yaw lerp for near-pole keys if top-down paths look jerky.
+- R133: A path run is its own `PathRun` beside `render_job` (one `StillJob` at a time, two per cross-fade frame); the progress modal, status line, viewport gating and the per-frame class-style push all treat either as busy via `render_busy()` — the still driver stays untouched — two parallel run states to keep in step.
+- R134: `start_path_render` refuses with a transient error when there are no views (`PathFrames::state` panics on none), and the video command text always says `ffmpeg` — a path needs at least one view — none.
+- R135: Per-frame waits are appended to `name_report.txt` as `frame load_wait_s timed_out budget_limited` lines, and a resumed run appends to the existing file — plan wording left the format open — a stale file keeps old lines.

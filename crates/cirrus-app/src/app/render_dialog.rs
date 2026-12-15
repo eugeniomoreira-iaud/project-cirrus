@@ -9,9 +9,15 @@ use crate::theme;
 
 impl CirrusApp {
     pub(super) fn render_dialog_ui(&mut self, ctx: &egui::Context) {
-        if let Some(run) = &self.render_job {
-            let status = run.status();
-            let fraction = run.fraction();
+        let path = self
+            .path_run
+            .as_ref()
+            .map(|run| (run.status(), run.fraction()));
+        let still = self
+            .render_job
+            .as_ref()
+            .map(|run| (run.status(), run.fraction()));
+        if let Some((status, fraction)) = still.or(path.clone()) {
             let mut cancel = false;
             egui::Modal::new(egui::Id::new("render_progress"))
                 .frame(theme::dialog_frame())
@@ -21,7 +27,11 @@ impl CirrusApp {
                     dialog_title(
                         ui,
                         Command::RenderStill.icon().unwrap_or_default(),
-                        "Render still",
+                        if path.is_some() {
+                            "Render path"
+                        } else {
+                            "Render still"
+                        },
                     );
                     ui.label(status);
                     ui.add(egui::ProgressBar::new(fraction));
@@ -33,6 +43,7 @@ impl CirrusApp {
             // Esc cancels; a stray backdrop click must not end a long render.
             if cancel || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.cancel_render();
+                self.cancel_path();
             }
         }
     }
