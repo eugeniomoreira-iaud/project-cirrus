@@ -215,8 +215,8 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Point-level plane detection | done | dc400b5 |
-| 2 | Planes over an octree, plane selection clipped to a box | done | |
-| 3 | `ransac_planes` and `plane_fit` benches | pending | |
+| 2 | Planes over an octree, plane selection clipped to a box | done | 1c37f10 |
+| 3 | `ransac_planes` and `plane_fit` benches | done | |
 | 4 | The planes job: run, record, rows, report, selection and outlines | pending | |
 | 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | pending | |
 | 6 | Overlap thinning in core, `thin_overlaps` bench | pending | |
@@ -230,3 +230,12 @@ See the plan's Rulings section.
 
 - Ruling: `detect` makes `T` draw attempts per round and a skipped or rejected draw uses one up — the plan leaves open whether skips count — a round on a sparse remainder scores fewer than `T` candidates, lowering the 99 % seeding chance there.
 - Ruling: `keep_limits_the_scope` keeps world z < 0.1 rather than local z < 0.1 — the converter's offset is the min of a cube centred on the tight box, so local z < 0.1 holds no points — none.
+- Ruling: the snap bench picks the fixed point (0.02, 0.01, 0.015) of the corner, not the nearest sampled point; the flatness bench prints the run's phase seconds once — the plan names a pick 2 cm from the corner only — a pick on a sample shifts the time by noise.
+- Ruling: flatness on 10 M misses spec 14's 2 s (2.80 s) and is recorded, not optimised — the task says record a miss — the straightedge phase (1.96 s) dominates; plan 08's close needs a ruling or a fix.
+
+### Plan 06 measurements
+
+- Machine: QEMU Virtual CPU version 2.5+, 64 cores / 64 threads, 512 GB; no GPU; not the RTX 4050 laptop. Criterion medians, release.
+- Plane detection (room, 6 planes found at both sizes, defaults): 1 M points (sample 1.01 M) -> 1.53 s, 654 k pts/s; 10 M (sample 10.06 M) -> 15.2 s, 658 k pts/s. 10 M under 30 s: met. One 10 M run: read 0.22 s, normals (PCA, no octree normals) 10.5 s, detect 4.2 s.
+- Flatness on 10 M points (wall, Members of every point): 2.80 s, 3.6 M pts/s. Under 2 s: MISSED. Phases of one run: sums 0.11 s, residuals 0.69 s, straightedge 1.96 s (dominant).
+- Snap pick (gather radius 0.25 + Intersection snap, 750 k points, every node loaded): 22.5 ms. Under 50 ms: met. Corner found 0.8 mm from the origin.

@@ -35,6 +35,8 @@ fn corner_of_three_planes() {
     let s = snap(&pts, pick, SnapMode::Intersection, 0.25).unwrap();
     assert_eq!(s.kind, SnapKind::Corner);
     assert!(close(s.position, [0.0; 3]), "{:?}", s.position);
+    let miss = (0..3).map(|k| s.position[k].powi(2)).sum::<f64>().sqrt();
+    assert!(miss < 1e-3, "corner off by {miss} m");
     assert_eq!(s.planes.len(), 3);
 }
 

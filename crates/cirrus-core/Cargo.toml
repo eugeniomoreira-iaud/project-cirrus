@@ -64,3 +64,11 @@ harness = false
 [[bench]]
 name = "m3c2"
 harness = false
+
+[[bench]]
+name = "ransac_planes"
+harness = false
+
+[[bench]]
+name = "plane_fit"
+harness = false
