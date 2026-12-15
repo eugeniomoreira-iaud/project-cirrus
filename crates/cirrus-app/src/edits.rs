@@ -893,6 +893,7 @@ mod tests {
             point: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             tolerance: 10.0,
+            bounds: None,
         }))
     }
 

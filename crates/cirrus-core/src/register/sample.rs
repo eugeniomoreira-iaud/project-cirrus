@@ -236,6 +236,7 @@ mod tests {
             point,
             normal,
             tolerance,
+            bounds: None,
         })
     }
 

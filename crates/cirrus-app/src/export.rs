@@ -784,6 +784,7 @@ mod tests {
             point: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             tolerance: 0.05,
+            bounds: None,
         });
         let layers = [layer(1, plane, 2, LayerState::Active)];
         let plain = report("Site", &[&source], &layers, &classes(), None);

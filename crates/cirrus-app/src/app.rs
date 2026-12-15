@@ -3608,6 +3608,7 @@ mod tests {
             point: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             tolerance: 0.01,
+            bounds: None,
         });
         let add = || SelectOp::Add(kind.clone());
         let subtract = || SelectOp::Subtract(kind.clone());
@@ -3640,6 +3641,7 @@ mod tests {
             point: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             tolerance: 0.05,
+            bounds: None,
         };
         app.scene
             .select(key, SelectOp::Add(LayerKind::Plane(plane)), true)

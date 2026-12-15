@@ -1184,6 +1184,7 @@ mod tests {
             point: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             tolerance: 0.01,
+            bounds: None,
         };
         app.scene
             .select(k1, SelectOp::Add(LayerKind::Plane(plane)), true)

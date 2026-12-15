@@ -1,15 +1,20 @@
 //! Plane detection by efficient RANSAC: candidates seeded from local cells,
 //! scored on a subset, kept as the largest connected patch of their inliers.
 
+use crate::c2c::{world_normal, C2cCloud};
+use crate::convert::normals::pca_normal;
 use crate::convert::CancelToken;
+use crate::edits::filter::k_nearest;
 use crate::grid::{build_grid, key};
-use crate::plane::{fit_points, Plane, Vec3};
-use crate::register::linalg::SplitMix64;
+use crate::m3c2::core_level;
+use crate::plane::{fit_points, node_ids, Plane, Vec3};
+use crate::register::linalg::{transform_point, SplitMix64};
 use crate::{Error, Result};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 const SEED: u64 = 0x9a9e;
 const SUBSET: usize = 20_000;
@@ -46,6 +51,129 @@ pub struct DetectedPlane {
     pub half: [f64; 3],
     /// m², occupied cells × g².
     pub area: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlaneStats {
+    pub level: u32,
+    /// Sample spacing `s`, m.
+    pub spacing: f64,
+    pub sample: u64,
+    /// Seconds.
+    pub read: f64,
+    pub normals: f64,
+    pub detect: f64,
+}
+
+/// Unoriented PCA normal over each point's `k` nearest (grid cell 2·spacing).
+pub fn pca_normals(points: &[Vec3], k: usize, spacing: f64) -> Vec<Vec3> {
+    let cell = 2.0 * spacing;
+    let grid = build_grid(points, cell);
+    (0..points.len())
+        .into_par_iter()
+        .map(|i| {
+            let near: Vec<Vec3> = std::iter::once(points[i])
+                .chain(
+                    k_nearest(
+                        |j| points[j],
+                        points.len(),
+                        &grid,
+                        cell,
+                        i,
+                        k.saturating_sub(1),
+                    )
+                    .into_iter()
+                    .map(|(_, j)| points[j]),
+                )
+                .collect();
+            pca_normal(&near).map(f64::from)
+        })
+        .collect()
+}
+
+/// Median nearest-neighbour distance over at most 10,000 points taken at a
+/// fixed stride; `cell` sizes the search grid.
+fn median_spacing(points: &[Vec3], cell: f64) -> f64 {
+    let grid = build_grid(points, cell);
+    let stride = points.len().div_ceil(10_000).max(1);
+    let picks: Vec<usize> = (0..points.len()).step_by(stride).collect();
+    let mut d: Vec<f64> = picks
+        .into_par_iter()
+        .filter_map(|i| {
+            k_nearest(|j| points[j], points.len(), &grid, cell, i, 1)
+                .first()
+                .map(|x| x.0)
+        })
+        .collect();
+    d.sort_unstable_by(f64::total_cmp);
+    d.get(d.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// Samples nodes of `names` at depth <= L whose points `keep(node, index,
+/// local)` keeps, in world coordinates; normals from the octree when every
+/// sampled node has them, else `pca_normals(.., 16, ..)`; then `detect`.
+/// `progress`: reads 0–0.4, normals 0.4–0.5, detection 0.5–1.0.
+pub fn detect_planes(
+    cloud: &C2cCloud,
+    names: &[String],
+    keep: &(dyn Fn(&str, u32, Vec3) -> bool + Sync),
+    p: &PlaneParams,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(f64) + Sync),
+) -> Result<(Vec<DetectedPlane>, PlaneStats)> {
+    let m = &cloud.local_to_world;
+    let scale = dot([m[0][0], m[0][1], m[0][2]], [m[0][0], m[0][1], m[0][2]]).sqrt();
+    let level = core_level(cloud.octree, p.max_distance / 2.0 / scale)?;
+    let names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| n.len() <= level as usize + 1)
+        .collect();
+    let ids = node_ids(cloud.octree, &names)?;
+    let t = Instant::now();
+    let (mut points, mut normals, mut has_normals) = (Vec::new(), Vec::new(), true);
+    for (k, (name, id)) in ids.iter().enumerate() {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let data = cloud.octree.read_node(*id)?;
+        has_normals &= data.normals.is_some();
+        for (i, q) in data.positions.iter().enumerate() {
+            let local = q.map(f64::from);
+            if keep(name, i as u32, local) {
+                points.push(transform_point(m, local));
+                if let Some(n) = &data.normals {
+                    normals.push(world_normal(m, n[i]));
+                }
+            }
+        }
+        progress(0.4 * (k + 1) as f64 / ids.len() as f64);
+    }
+    let mut stats = PlaneStats {
+        level,
+        sample: points.len() as u64,
+        read: t.elapsed().as_secs_f64(),
+        ..PlaneStats::default()
+    };
+    let t = Instant::now();
+    if points.len() >= 3 {
+        let cell = cloud.octree.metadata().level_spacing(level) * scale;
+        stats.spacing = median_spacing(&points, cell);
+    }
+    if stats.spacing <= 0.0 {
+        return Ok((Vec::new(), stats));
+    }
+    if !has_normals {
+        normals = pca_normals(&points, 16, stats.spacing);
+    }
+    stats.normals = t.elapsed().as_secs_f64();
+    progress(0.5);
+    let t = Instant::now();
+    let planes = detect(&points, &normals, stats.spacing, p, cancel, &|f| {
+        progress(0.5 + 0.5 * f)
+    })?;
+    stats.detect = t.elapsed().as_secs_f64();
+    Ok((planes, stats))
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -243,7 +371,7 @@ fn shape(plane: Plane, own: &[Vec3], area: f64, max_d: f64) -> DetectedPlane {
             hi[k] = hi[k].max(q[k]);
         }
     }
-    ab.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+    ab.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     ab.dedup();
     let turn = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
         (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])

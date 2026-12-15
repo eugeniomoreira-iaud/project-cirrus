@@ -2,8 +2,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use cirrus_core::edits::{
-    plane_from_points, select, ClassIndex, CloudClip, FilterSpec, LassoGeometry, LayerKind,
-    LayerSpec, Members, SelectOp,
+    plane_from_points, select, ClassIndex, ClipFrame, CloudClip, FilterSpec, LassoGeometry,
+    LayerKind, LayerSpec, Members, PlaneGeometry, SelectOp,
 };
 use cirrus_core::format::hierarchy::{encode_hierarchy, TreeNode};
 use cirrus_core::format::layout::RecordLayout;
@@ -241,6 +241,43 @@ fn plane_selects_the_slab() {
         ..lasso(&WHOLE, IDENTITY)
     };
     assert_eq!(indices(&run(&fixture.octree, &spec), "r"), [0, 1]);
+}
+
+#[test]
+fn plane_bounds_clip_the_selection() {
+    // Two coplanar 1 x 1 m patches on z = 0, 1 m apart in x.
+    let patch = |x0: f64| -> Vec<[f64; 3]> {
+        (0..5)
+            .flat_map(|i| (0..5).map(move |j| [x0 + 0.25 * i as f64, -0.5 + 0.25 * j as f64, 0.0]))
+            .collect()
+    };
+    let mut points = patch(-1.5);
+    points.extend(patch(0.5));
+    let fixture = octree(&points, &[]);
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let plane = |bounds| PlaneGeometry {
+        point: [0.0; 3],
+        normal: [0.0, 0.0, 1.0],
+        tolerance: 0.005,
+        bounds,
+    };
+    let spec = |plane| LayerSpec {
+        ops: vec![SelectOp::Add(LayerKind::Plane(plane))],
+        ..lasso(&WHOLE, IDENTITY)
+    };
+    let first = ClipFrame::oriented([-1.0, 0.0, 0.0], axes, [0.51, 0.51, 0.005]);
+    let clipped = run(&fixture.octree, &spec(plane(Some(first))));
+    assert_eq!(indices(&clipped, "r"), (0..25).collect::<Vec<u32>>());
+    let both = run(&fixture.octree, &spec(plane(None)));
+    assert_eq!(indices(&both, "r"), (0..50).collect::<Vec<u32>>());
+}
+
+#[test]
+fn old_plane_layers_parse() {
+    let json = r#"{"point":[1.0,2.0,3.0],"normal":[0.0,0.0,1.0],"tolerance":0.005}"#;
+    let plane: PlaneGeometry = serde_json::from_str(json).unwrap();
+    assert_eq!(plane.bounds, None);
+    assert_eq!(serde_json::to_string(&plane).unwrap(), json);
 }
 
 #[test]

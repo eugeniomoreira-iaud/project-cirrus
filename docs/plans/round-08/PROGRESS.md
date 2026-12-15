@@ -214,8 +214,8 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Point-level plane detection | done | |
-| 2 | Planes over an octree, plane selection clipped to a box | pending | |
+| 1 | Point-level plane detection | done | dc400b5 |
+| 2 | Planes over an octree, plane selection clipped to a box | done | |
 | 3 | `ransac_planes` and `plane_fit` benches | pending | |
 | 4 | The planes job: run, record, rows, report, selection and outlines | pending | |
 | 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | pending | |
@@ -229,3 +229,4 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 See the plan's Rulings section.
 
 - Ruling: `detect` makes `T` draw attempts per round and a skipped or rejected draw uses one up — the plan leaves open whether skips count — a round on a sparse remainder scores fewer than `T` candidates, lowering the 99 % seeding chance there.
+- Ruling: `keep_limits_the_scope` keeps world z < 0.1 rather than local z < 0.1 — the converter's offset is the min of a cube centred on the tight box, so local z < 0.1 holds no points — none.
