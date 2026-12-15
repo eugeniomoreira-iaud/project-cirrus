@@ -138,12 +138,6 @@ pub fn c2c(
             &shift(compared.octree, &tile.bbox, -1.0),
         );
         let centre = world.center();
-        // ponytail: an AABB of a rotated box overreads at 45°; an oriented
-        // box test in `region` if it shows in timings.
-        let box_local = world_box(&to_reference, &world.expanded(cutoff));
-        let reference_tile = Tile {
-            bbox: shift(reference.octree, &box_local, 1.0),
-        };
         let node_normals = Mutex::new(HashMap::new());
         let all = |name: &str, data: &NodeData| {
             if let Some(n) = &data.normals {
@@ -154,7 +148,7 @@ pub fn c2c(
             }
             vec![true; data.positions.len()]
         };
-        let found = region(reference.octree, &reference_tile, 0.0, &all, cancel)?;
+        let found = read_around(reference, &to_reference, &world, cutoff, &all, cancel)?;
         let node_normals = node_normals.into_inner().unwrap();
         let m = &reference.local_to_world;
         let targets: Vec<Vec3> = found
@@ -212,6 +206,26 @@ pub fn c2c(
         }
     }
     Ok(stats)
+}
+
+/// `cloud`'s points kept by `keep` inside the world box `world` grown by
+/// `grow`: its 8 corners through `to_cloud` (the cloud's inverse transform),
+/// `region` margin 0.
+pub(crate) fn read_around(
+    cloud: &C2cCloud,
+    to_cloud: &[[f64; 4]; 4],
+    world: &Aabb,
+    grow: f64,
+    keep: &(dyn Fn(&str, &NodeData) -> Vec<bool> + Sync),
+    cancel: &CancelToken,
+) -> Result<Vec<RegionPoint>> {
+    // ponytail: an AABB of a rotated box overreads at 45°; an oriented
+    // box test in `region` if it shows in timings.
+    let box_local = world_box(to_cloud, &world.expanded(grow));
+    let tile = Tile {
+        bbox: shift(cloud.octree, &box_local, 1.0),
+    };
+    region(cloud.octree, &tile, 0.0, keep, cancel)
 }
 
 /// Hands `write` runs of consecutive indices per node.

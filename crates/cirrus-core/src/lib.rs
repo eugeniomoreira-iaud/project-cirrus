@@ -17,6 +17,7 @@ pub mod register;
 pub mod section;
 pub mod snap;
 pub mod source;
+pub mod thin;
 
 pub use convert::{
     convert, CancelToken, ConvertOptions, ConvertReport, NormalsMode, Pass, Progress, ProgressFn,

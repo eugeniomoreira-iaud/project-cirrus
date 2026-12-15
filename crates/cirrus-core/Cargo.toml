@@ -72,3 +72,7 @@ harness = false
 [[bench]]
 name = "plane_fit"
 harness = false
+
+[[bench]]
+name = "thin_overlaps"
+harness = false

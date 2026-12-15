@@ -218,8 +218,8 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 | 2 | Planes over an octree, plane selection clipped to a box | done | 1c37f10 |
 | 3 | `ransac_planes` and `plane_fit` benches | done | 240de8f, 3507e24 |
 | 4 | The planes job: run, record, rows, report, selection and outlines | done | b05bc08 |
-| 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | done | |
-| 6 | Overlap thinning in core, `thin_overlaps` bench | pending | |
+| 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | done | 726bdee |
+| 6 | Overlap thinning in core, `thin_overlaps` bench | done | |
 | 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | pending | |
 | 8 | Round-close measurements | pending | |
 | 9 | Design system, manual, snapshots and round close | pending | |
@@ -237,6 +237,7 @@ See the plan's Rulings section.
 - Ruling: a Navigate click that hits a plane outline selects the plane and skips the point pick — the pick would select a cloud and clear the plane's row — a click near an outline never picks the point under it.
 - Ruling: the Detect planes primary also reads `A plane detection is running` while a run is going — the plan lists the hover only for the menu, but one detection at a time also binds the open dialog — none.
 - Ruling: a Planes run's context menu offers `Export report…` without `Show chart` — the planes report has no chart, and the menu showed both only for charted runs — none.
+- Ruling: `matches_brute_force` checks `tiles > 1` at 2,000 tile points only when thinning A — B (9,045 points) and C (5,151) convert to a single root node, which `tiles` cannot cut — a tile-edge bug showing only on a rotated thinned cloud goes unseen.
 
 ### Plan 06 measurements
 
@@ -244,3 +245,4 @@ See the plan's Rulings section.
 - Plane detection (room, 6 planes found at both sizes, defaults): 1 M points (sample 1.01 M) -> 1.53 s, 654 k pts/s; 10 M (sample 10.06 M) -> 15.2 s, 658 k pts/s. 10 M under 30 s: met. One 10 M run: read 0.22 s, normals (PCA, no octree normals) 10.5 s, detect 4.2 s.
 - Flatness on 10 M points (wall, Members of every point): 1.82 s, 5.5 M pts/s (was 2.80 s). Under 2 s: met. Phases of one run: sums 0.10 s, residuals 0.63 s, straightedge 1.05 s (was 1.96 s).
 - Snap pick (gather radius 0.25 + Intersection snap, 750 k points, every node loaded): 22.5 ms. Under 50 ms: met. Corner found 0.8 mm from the origin.
+- Overlap thinning (`offset_pair`, voxel 0.05, `TILE_POINTS`, 64 rayon threads; pts/s counts 2n, the points of both clouds): 1 M per cloud -> 176 ms, 11.4 M pts/s (one tile, so one thread); 10 M -> 518 ms, 38.6 M pts/s. 10 M at 20 M pts/s or more: met. One 10 M run: 8 tiles, 31.9 M points read with margins and box overreads, read 2.12 s and count 0.84 s summed over tiles, 27.9 % selected.
