@@ -136,30 +136,39 @@ impl Section {
         }
     }
 
+    /// Vertical frame origin and u axis: u runs left to right as seen from the
+    /// view side, so the origin is A when flipped, else B.
+    fn frame(&self) -> (DVec3, DVec3) {
+        let (sin, cos) = self.yaw.sin_cos();
+        let along = DVec3::new(cos, sin, 0.0);
+        let a = DVec3::from_array(self.origin);
+        if self.flip {
+            (a, along)
+        } else {
+            (a + along * self.length, -along)
+        }
+    }
+
     /// Rows mapping world to the drawing frame (u, v): horizontal u = x,
-    /// v = y; vertical u = distance along the line from pick A, v = z.
+    /// v = y; vertical u = distance along the line from the end on the left
+    /// as seen from the view side (A when flipped, else B), v = z.
     pub fn uv_rows(&self) -> [[f64; 4]; 2] {
         match self.kind {
             SectionKind::Horizontal => [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
             SectionKind::Vertical => {
-                let (sin, cos) = self.yaw.sin_cos();
-                let [ax, ay, _] = self.origin;
-                [
-                    [cos, sin, 0.0, -(cos * ax + sin * ay)],
-                    [0.0, 0.0, 1.0, 0.0],
-                ]
+                let (o, d) = self.frame();
+                [[d.x, d.y, 0.0, -d.dot(o)], [0.0, 0.0, 1.0, 0.0]]
             }
         }
     }
 
     /// The world point of `uv`; a horizontal section puts it at its height.
     pub fn uv_to_world(&self, uv: [f64; 2]) -> DVec3 {
-        let [x, y, z] = self.origin;
         match self.kind {
-            SectionKind::Horizontal => DVec3::new(uv[0], uv[1], z),
+            SectionKind::Horizontal => DVec3::new(uv[0], uv[1], self.origin[2]),
             SectionKind::Vertical => {
-                let (sin, cos) = self.yaw.sin_cos();
-                DVec3::new(x + cos * uv[0], y + sin * uv[0], uv[1])
+                let (o, d) = self.frame();
+                DVec3::new(o.x + d.x * uv[0], o.y + d.y * uv[0], uv[1])
             }
         }
     }
@@ -169,10 +178,12 @@ impl Section {
         match self.kind {
             SectionKind::Horizontal => "u = world X, v = world Y".to_owned(),
             SectionKind::Vertical => {
-                let [x, y, z] = self.origin;
-                let (dy, dx) = self.yaw.sin_cos();
+                let (o, d) = self.frame();
+                let end = if self.flip { 'A' } else { 'B' };
+                let (x, y, z) = (o.x, o.y, self.origin[2]);
+                let (dx, dy) = (d.x + 0.0, d.y + 0.0); // +0.0 turns -0 into 0
                 format!(
-                    "u = distance along the line from A ({x:.3}, {y:.3}, {z:.3}) towards ({dx:.3}, {dy:.3}, 0), v = world Z"
+                    "u = distance along the line from {end} ({x:.3}, {y:.3}, {z:.3}) towards ({dx:.3}, {dy:.3}, 0), left to right from the view side, v = world Z"
                 )
             }
         }
@@ -295,12 +306,16 @@ mod tests {
         };
         let upright =
             Section::vertical(DVec3::new(1.0, 1.0, 0.0), DVec3::new(1.0, 5.0, 0.0), 0.05).unwrap();
+        near(uv(&upright, [1.0, 4.0, 0.0])[0], 1.0);
         let [u, v] = uv(&upright, [1.0, 3.0, 2.0]);
         near(u, 2.0);
         near(v, 2.0);
         assert!(upright
-            .uv_to_world([2.0, 2.0])
-            .abs_diff_eq(DVec3::new(1.0, 3.0, 2.0), 1e-12));
+            .uv_to_world([1.0, 0.0])
+            .abs_diff_eq(DVec3::new(1.0, 4.0, 0.0), 1e-12));
+        let mut flipped = upright.clone();
+        flipped.flip = true;
+        near(uv(&flipped, [1.0, 4.0, 0.0])[0], 3.0);
         let flat = Section::horizontal(DVec3::new(0.0, 0.0, 1.2), 0.05);
         assert_eq!(uv(&flat, [4.0, 5.0, 6.0]), [4.0, 5.0]);
         assert_eq!(flat.uv_to_world([4.0, 5.0]), DVec3::new(4.0, 5.0, 1.2));
@@ -328,7 +343,33 @@ mod tests {
         let vertical = Section::vertical(a, a + DVec3::X, 0.1).unwrap();
         assert!(vertical
             .frame_text()
+            .contains("from B (2.000, 2.000, 3.000) towards (-1.000, 0.000, 0)"));
+        let flipped = Section {
+            flip: true,
+            ..vertical
+        };
+        assert!(flipped
+            .frame_text()
             .contains("from A (1.000, 2.000, 3.000) towards (1.000, 0.000, 0)"));
+    }
+
+    #[test]
+    fn frame_reads_left_to_right_from_the_view_side() {
+        for yaw in [0.0_f64, 1.0, -2.5] {
+            for flip in [false, true] {
+                let a = DVec3::new(1.0, 2.0, 3.0);
+                let b = a + DVec3::new(yaw.cos(), yaw.sin(), 0.0) * 4.0;
+                let s = Section {
+                    flip,
+                    ..Section::vertical(a, b, 0.1).unwrap()
+                };
+                let n = s.normal();
+                let yc = n.y.atan2(n.x);
+                let right = DVec3::new(-yc.sin(), yc.cos(), 0.0);
+                let step = s.uv_to_world([1.0, 0.0]) - s.uv_to_world([0.0, 0.0]);
+                assert!((right.dot(step) - 1.0).abs() < 1e-12, "{yaw} {flip}");
+            }
+        }
     }
 
     #[test]
