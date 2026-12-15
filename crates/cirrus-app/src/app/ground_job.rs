@@ -27,6 +27,7 @@ impl CirrusApp {
     /// the result replaces `scene.ground`.
     pub(super) fn start_ground_model(&mut self, ctx: &egui::Context, spec: FilterSpec) {
         if self.ground_run.is_some() {
+            self.edit_tool.message = Some("A ground job is already running.".to_owned());
             return;
         }
         let Some(cloud) = self.scene.selected() else {
@@ -35,6 +36,10 @@ impl CirrusApp {
         let Some(octree) = self.octrees.get(&cloud.key).cloned() else {
             return;
         };
+        let until = self.scene.selection;
+        let scene_clip = until
+            .and_then(|id| self.scene.edits.spec(id))
+            .and_then(|(_, spec)| spec.scene_clip);
         let offset = DVec3::from_array(cloud.metadata.offset);
         let ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -52,6 +57,8 @@ impl CirrusApp {
                 .clip
                 .filter(|clip| clip.active)
                 .map(|clip| clip.cloud_clip()),
+            scene_clip,
+            until,
             spec: spec.clone(),
             path: path.clone(),
         };
@@ -145,12 +152,14 @@ impl CirrusApp {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use cirrus_core::edits::FilterSpec;
 
     use super::super::tests::app_harness;
+    use super::{run_job, FileJob, GroundRun, JobInput};
     use crate::test_support::lattice_cloud;
 
     fn plane_with_trees() -> Vec<[f64; 3]> {
@@ -215,21 +224,63 @@ pub(super) mod tests {
             .starts_with("Ground model kept: "));
     }
 
+    fn input(dir: &std::path::Path, scene_clip: Option<cirrus_core::edits::ClipFrame>) -> JobInput {
+        std::fs::create_dir_all(dir).unwrap();
+        let (cloud, octree) = lattice_cloud(dir, 1, &plane_with_trees());
+        JobInput {
+            octree,
+            stack: Default::default(),
+            cloud: cloud.persistent_cloud_id,
+            visible: (0..32).collect(),
+            clip: None,
+            scene_clip,
+            until: None,
+            spec: spec(),
+            path: dir.join("cancelled.raster"),
+        }
+    }
+
     #[test]
-    fn cancelled_ground_job_keeps_no_model() {
+    fn cancelled_job_writes_nothing_and_keeps_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel: cirrus_core::CancelToken = Arc::new(AtomicBool::new(true));
+        let job = input(dir.path(), None);
+        let result = run_job(&job, &cancel, &|_, _| {});
+        assert!(matches!(result, Err(cirrus_core::Error::Cancelled)));
+        assert!(!job.path.exists());
+
         let mut harness = app_harness();
-        let _dir = app_with_cloud(&mut harness);
-        let ctx = harness.ctx.clone();
         let app = harness.state_mut();
-        app.start_ground_model(&ctx, spec());
-        app.ground_run
-            .as_ref()
-            .unwrap()
-            .cancel
-            .store(true, Ordering::Relaxed);
+        let kept = crate::ground::tests::model();
+        app.scene.ground = Some(kept.clone());
+        app.ground_run = Some(GroundRun {
+            job: FileJob::spawn(|| {}, || Ok(Err(cirrus_core::Error::Cancelled))).unwrap(),
+            cancel,
+            progress: Default::default(),
+            model: kept.clone(),
+        });
         finish(&mut harness);
-        // The worker may have finished before the flag was seen.
-        let app = harness.state();
-        assert!(app.scene.ground.is_none() || app.ground_run.is_none());
+        assert_eq!(harness.state().scene.ground, Some(kept));
+    }
+
+    #[test]
+    fn scene_clip_keeps_excluded_points_out_of_the_cloth() {
+        let dir = tempfile::tempdir().unwrap();
+        let never = AtomicBool::new(false);
+        let never: cirrus_core::CancelToken = Arc::new(never);
+        let all = run_job(&input(&dir.path().join("a"), None), &never, &|_, _| {}).unwrap();
+        let half = cirrus_core::edits::CloudClip {
+            min: [-1.0, -1.0, -1.0],
+            max: [10.0, 30.0, 10.0],
+            keep_inside: true,
+            yaw: 0.0,
+        };
+        let clipped = run_job(
+            &input(&dir.path().join("b"), Some(half.frame())),
+            &never,
+            &|_, _| {},
+        )
+        .unwrap();
+        assert!(clipped.sample_points < all.sample_points);
     }
 }

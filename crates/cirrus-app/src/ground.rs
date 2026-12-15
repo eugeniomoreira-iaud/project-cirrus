@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use cirrus_core::edits::{ClassIndex, CloudClip, FilterSpec};
+use cirrus_core::edits::{eligible, ClassIndex, ClipFrame, CloudClip, FilterSpec};
 use cirrus_core::ground::ClothStats;
 use cirrus_core::{CancelToken, Octree};
 
-use crate::edits::{eligible_mask, EditStack};
+use crate::edits::{base_classes, EditStack};
 
 use crate::registration::utc_date_time;
 use crate::report::{Block, Cell, Chart, Kind, OperationReport, Series, Table};
@@ -177,6 +177,10 @@ pub struct JobInput {
     pub cloud: u64,
     pub visible: HashSet<ClassIndex>,
     pub clip: Option<CloudClip>,
+    /// The scene clip in the cloud's frame, as the selection job has it.
+    pub scene_clip: Option<ClipFrame>,
+    /// The selection layer: only layers below it set the classes.
+    pub until: Option<u64>,
     pub spec: FilterSpec,
     /// Where the raster is written.
     pub path: PathBuf,
@@ -197,15 +201,24 @@ pub fn run_job(
     else {
         return Err(cirrus_core::Error::Invalid("Not a ground filter.".into()));
     };
+    let clip = input.clip.map(|clip| clip.frame());
     let eligible = |node: &str, data: &cirrus_core::NodeData| {
-        eligible_mask(
-            &input.stack,
-            input.cloud,
-            &input.visible,
-            input.clip,
-            node,
-            data,
-        )
+        let classes = input
+            .stack
+            .merged(input.cloud, node, &base_classes(data), input.until);
+        data.positions
+            .iter()
+            .zip(classes)
+            .map(|(position, class)| {
+                eligible(
+                    &input.visible,
+                    clip.as_ref(),
+                    input.scene_clip.as_ref(),
+                    position.map(f64::from),
+                    class,
+                )
+            })
+            .collect()
     };
     let (terrain, stats) = cirrus_core::ground::cloth(
         &input.octree,
