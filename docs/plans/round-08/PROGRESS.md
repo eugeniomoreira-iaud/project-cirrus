@@ -119,7 +119,7 @@ File: [04-m3c2.md](04-m3c2.md)
 | 3 | `m3c2` bench and the throughput record | done | f3fafbc |
 | 4 | M3C2 in the distance job: run, records, charts, report, core CSV | done | 80f10f5, 52a8c49 |
 | 5 | M3C2 in the Analyse menu and the distance dialog | done | 6127388 |
-| 6 | Design system, manual and snapshot | done | |
+| 6 | Design system, manual and snapshot | done | 98e2725 |
 
 ### Plan 04 owner check (owed)
 
