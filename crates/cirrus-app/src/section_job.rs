@@ -236,6 +236,12 @@ pub fn run(
 ) -> cirrus_core::Result<Vec<SectionOutcome>> {
     let names: Vec<String> = work.iter().map(|w| w.section.name.clone()).collect();
     let files = export.map_or_else(Vec::new, |e| section_files(&e.folder, &names));
+    if let Some(path) = section_conflict(&files) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(Error::Invalid(format!(
+            "{name} already exists there. Choose another folder."
+        )));
+    }
     let mut created: Vec<PathBuf> = Vec::new();
     let result: cirrus_core::Result<Vec<SectionOutcome>> = work
         .into_iter()
@@ -258,12 +264,6 @@ pub fn run(
             };
             if let (Some(export), Some((dxf, report))) = (export, files.get(index)) {
                 let start = Instant::now();
-                if let Some(path) = section_conflict(&[(dxf.clone(), report.clone())]) {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    return Err(Error::Invalid(format!(
-                        "{name} already exists there. Choose another folder."
-                    )));
-                }
                 let mut section = section.clone();
                 section.points = Some(outcome.points);
                 if let Some(lines) = &outcome.lines {
@@ -397,6 +397,35 @@ mod tests {
         let error = outcomes.unwrap_err().to_string();
         assert!(error.contains("Section 1-report"), "{error}");
         assert!(!out.path().join("Section 1.dxf").exists());
+    }
+
+    #[test]
+    fn export_checks_every_section_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (scene, octrees) = room_scene(dir.path());
+        let work: Vec<SectionWork> = (1..=2)
+            .map(|n| {
+                let mut section = Section::horizontal(DVec3::new(2.0, 1.5, 1.0), 0.2);
+                section.name = format!("Section {n}");
+                let (clouds, names) = slab_clouds(&scene, &octrees, &section);
+                SectionWork {
+                    section,
+                    clouds,
+                    names,
+                    fit: true,
+                }
+            })
+            .collect();
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(out.path().join("Section 2.dxf"), "keep").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let error = run(work, Some(&export_to(out.path())), &cancel)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Section 2.dxf"), "{error}");
+        assert!(!out.path().join("Section 1.dxf").exists());
+        assert!(!out.path().join("Section 1-report").exists());
+        assert!(out.path().join("Section 2.dxf").exists());
     }
 
     #[test]
