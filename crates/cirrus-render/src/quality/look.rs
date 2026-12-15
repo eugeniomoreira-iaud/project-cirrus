@@ -50,6 +50,10 @@ pub struct Look {
     pub shadow_softness: f32,
     /// Edge in metres of the square around the target that casts shadows.
     pub shadow_area: f32,
+    /// 0 turns ambient occlusion off.
+    pub occlusion_strength: f32,
+    /// Reach in metres of ambient occlusion.
+    pub occlusion_radius: f32,
 }
 
 impl Default for Look {
@@ -84,6 +88,8 @@ impl Default for Look {
             shadow_strength: 1.0,
             shadow_softness: 0.5,
             shadow_area: 100.0,
+            occlusion_strength: 1.0,
+            occlusion_radius: 0.4,
         }
     }
 }
@@ -112,6 +118,13 @@ impl Look {
             ("shadow strength", self.shadow_strength, 0.0, 1.0),
             ("shadow softness", self.shadow_softness, 0.0, 10.0),
             ("shadow area", self.shadow_area, f32::MIN_POSITIVE, f32::MAX),
+            ("occlusion strength", self.occlusion_strength, 0.0, 3.0),
+            (
+                "occlusion radius",
+                self.occlusion_radius,
+                f32::MIN_POSITIVE,
+                f32::MAX,
+            ),
         ];
         let colours = [("sun", self.sun_colour), ("sky", self.sky_colour)];
         for (name, colour) in colours {
@@ -197,6 +210,22 @@ mod tests {
             },
             Look {
                 sun_elevation: 91.0,
+                ..Look::default()
+            },
+        ] {
+            assert!(look.validate().is_err(), "{look:?}");
+        }
+    }
+
+    #[test]
+    fn occlusion_ranges_validate() {
+        for look in [
+            Look {
+                occlusion_strength: 3.1,
+                ..Look::default()
+            },
+            Look {
+                occlusion_radius: 0.0,
                 ..Look::default()
             },
         ] {

@@ -123,8 +123,8 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 | 1 | PCA normals with a halo | sonnet | done | 04c9cd7 |
 | 2 | Normals pass in the converter, CLI and app option | opus | done | c05fa4a |
 | 3 | Normal upload and two-sided G-buffer normals | opus | done | df66902 |
-| 4 | Sun, sky and soft sun shadows | opus | done | |
-| 5 | Ambient occlusion | opus | todo | |
+| 4 | Sun, sky and soft sun shadows | opus | done | cbbe25f |
+| 5 | Ambient occlusion | opus | done | |
 | 6 | Light in looks, presets, Look panel and docs | sonnet | todo | |
 
 ### Plan 03 rulings (owner to review)
@@ -166,6 +166,9 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 - R100: The sun's depth range spans the whole selected-node box along the sun direction plus 1 % padding, the eye at its sun-side end — simple and always encloses every caster — the 2e-4 depth bias scales with that range, so deep scenes may show detached shadows.
 - R101: See-through light parameters ride on the point `Uniforms` (`light`, three vec4s; 416 → 464 bytes, stride stays 512) — that pass binds no quality parameters — none.
 - R102: The ignored test `real_adapter_box_casts_a_shadow` uses a 20 m shadow area at 2048 texels — fixed 2.5-texel shadow splats (R75) leave gaps where texels are under 0.4 × the point spacing — sparse clouds under a small Auto area leak light through the shadow map.
+- R103: Occlusion strength ranges 0 to 3 and radius above 0 with no upper bound — `strength 3.1` must fail and 3 × the default is ample; radius mirrors shadow area — a radius far above the scene's scale just washes everything grey.
+- R104: The 16-tap rotation is one angle per sample for every pixel (`halton(index + 1, 17) · 2π`, uniform `occlusion.w`), not the spike's per-pixel hash; view positions come from a new `ndc_to_view` matrix (params 304 → 384 bytes) — accumulation averages the pattern away and the matrix covers orthographic and depth of field — single-sample previews show the fixed tap pattern as faint banding.
+- R105: `real_adapter_occlusion_darkens_inner_corners` views a cube's inside corner along its diagonal and samples the pixel beside the corner pixel; the spike formula peaks at about 12 % there and falls under 10 % two pixels out — a top-down floor-and-walls corner sees too little wall for 16 taps — the > 10 % margin is thin.
 
 ## Plan 04 — Views and path
 

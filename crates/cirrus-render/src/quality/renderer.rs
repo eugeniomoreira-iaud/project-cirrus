@@ -7,7 +7,7 @@ use crate::gpu::{
     POINT_BYTES,
 };
 use crate::quality::{
-    sample_offsets, sample_view_projection, sun_direction, Look, LookMode, ToneMap,
+    halton, sample_offsets, sample_view_projection, sun_direction, Look, LookMode, ToneMap,
 };
 use crate::{Camera, CloudKey, CloudView, DrawNode, Projection};
 
@@ -28,7 +28,7 @@ const MEAN: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const SUM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// `Quality` in quality.wgsl: eleven vec4s and two mat4s.
-const PARAMS_BYTES: u64 = 304;
+const PARAMS_BYTES: u64 = 384;
 /// Shadow splat size in shadow-map texels.
 const SHADOW_POINT: f32 = 2.5;
 /// Shadow lookup offset along the normal, in shadow-map texels.
@@ -459,7 +459,7 @@ impl QualityState {
             focus,
         );
         let matrix = sample_matrix.as_mat4().to_cols_array_2d();
-        let (_, view_matrix) = camera.projection_view(self.size);
+        let (projection, view_matrix) = camera.projection_view(self.size);
         let sun = DVec3::from_array(sun_direction(
             look.sun_azimuth,
             look.sun_elevation,
@@ -567,6 +567,11 @@ impl QualityState {
             self.shadow_size as f32,
             (SHADOW_OFFSET * f64::from(look.shadow_area) / f64::from(self.shadow_size)) as f32,
             0.0,
+            look.occlusion_strength,
+            look.occlusion_radius,
+            // Pixels per metre at unit view depth (orthographic: at any depth).
+            (projection.y_axis.y * f64::from(self.size[1]) * 0.5) as f32,
+            (halton(index + 1, 17) * std::f64::consts::TAU) as f32,
         ];
         let sun_or_zero = sun_matrix.unwrap_or(DMat4::ZERO);
         params.extend(
@@ -576,6 +581,11 @@ impl QualityState {
         );
         params.extend(
             (sun_or_zero * view_matrix.inverse())
+                .as_mat4()
+                .to_cols_array(),
+        );
+        params.extend(
+            (view_matrix * sample_matrix.inverse())
                 .as_mat4()
                 .to_cols_array(),
         );

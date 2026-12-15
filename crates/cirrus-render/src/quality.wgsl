@@ -63,10 +63,15 @@ struct Quality {
     sky: vec4<f32>,
     // x: shadows on (0 or 1); y: map size in texels; z: normal offset in metres.
     shadow: vec4<f32>,
+    // Occlusion strength, radius in metres, pixels per metre at unit view
+    // depth, tap rotation of this sample.
+    occlusion: vec4<f32>,
     // 0..1 depth NDC of this sample to the sun's clip space.
     ndc_to_sun: mat4x4<f32>,
     // View-space direction to the sun's clip space.
     view_to_sun: mat4x4<f32>,
+    // 0..1 depth NDC of this sample to view space.
+    ndc_to_view: mat4x4<f32>,
 };
 
 @group(0) @binding(2)
@@ -142,6 +147,45 @@ fn sun_shadow(position: vec2<f32>, depth: f32, normal: vec3<f32>) -> f32 {
     return select(0.0, 1.0, s.z - 0.0002 <= stored);
 }
 
+// View-space position of the point at fragment `position` and 0..1 depth.
+fn view_position(position: vec2<f32>, depth: f32) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(g_depth));
+    let ndc = vec4<f32>(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0, depth, 1.0);
+    let h = quality.ndc_to_view * ndc;
+    return h.xyz / h.w;
+}
+
+// Screen-space ambient occlusion: 1 open, 0 fully occluded (spike).
+fn occlusion(pixel: vec2<i32>, position: vec2<f32>, depth: f32, normal: vec3<f32>) -> f32 {
+    let radius = quality.occlusion.y;
+    var reach = radius * quality.occlusion.z;
+    if quality.flags.x == 0.0 {
+        reach /= view_depth(depth);
+    }
+    if quality.occlusion.x <= 0.0 || reach <= 1.0 {
+        return 1.0;
+    }
+    let centre = view_position(position, depth);
+    let last = vec2<i32>(textureDimensions(g_depth)) - 1;
+    var occluded = 0.0;
+    for (var k = 0; k < 16; k++) {
+        let t = (f32(k) + 0.5) / 16.0;
+        let angle = quality.occlusion.w + f32(k) * 2.3999632;
+        let tap = clamp(pixel + vec2<i32>(round(vec2<f32>(cos(angle), sin(angle)) * sqrt(t) * reach)), vec2<i32>(0), last);
+        let tap_depth = textureLoad(g_depth, tap, 0).r;
+        if tap_depth >= 1.0 {
+            continue;
+        }
+        let v = view_position(vec2<f32>(tap) + 0.5, tap_depth) - centre;
+        let l = length(v);
+        if l < 1e-5 {
+            continue;
+        }
+        occluded += max(0.0, dot(v / l, normal) - 0.15) * (1.0 - smoothstep(0.5 * radius, radius, l));
+    }
+    return clamp(1.0 - quality.occlusion.x * occluded / 8.0, 0.0, 1.0);
+}
+
 // Nearest valid depth of the 3 x 3 block: closes holes between points.
 fn closed_depth(pixel: vec2<i32>) -> f32 {
     let last = vec2<i32>(textureDimensions(g_depth)) - 1;
@@ -169,8 +213,7 @@ fn fragment_shade(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
             if quality.shadow.x > 0.0 {
                 shadow = sun_shadow(position.xy, depth, normal);
             }
-            // Occlusion comes later.
-            let ao = 1.0;
+            let ao = occlusion(pixel, position.xy, depth, normal);
             let sun = max(dot(normal, quality.light.xyz), 0.0) * mix(1.0, shadow, quality.sun.w) * mix(1.0, ao, 0.5);
             lit = colour * (quality.sky.rgb * ao + quality.sun.rgb * sun);
         }

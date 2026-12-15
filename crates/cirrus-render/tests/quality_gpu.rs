@@ -869,3 +869,82 @@ fn real_adapter_box_casts_a_shadow() -> Result<(), String> {
     assert!((dark - bright).abs() <= bright * 0.02, "{dark} vs {bright}");
     Ok(())
 }
+
+/// Lit by the sky alone, so only occlusion shades a face.
+fn sky_only(look: Look) -> Look {
+    Look {
+        sun_intensity: 0.0,
+        sky_intensity: 1.0,
+        shadow_strength: 0.0,
+        ..lit(look)
+    }
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_occlusion_darkens_inner_corners() -> Result<(), String> {
+    // Three square faces meet in an inside corner at the origin; the camera
+    // on +z looks into it along the corner's diagonal, so every face shows.
+    let (a, b) = (1.0 / 6f64.sqrt(), 1.0 / 3f64.sqrt());
+    let axes = [
+        [2.0 * a, 0.0, b],
+        [-a, std::f64::consts::FRAC_1_SQRT_2, b],
+        [-a, -std::f64::consts::FRAC_1_SQRT_2, b],
+    ];
+    let mut points = Vec::new();
+    for face in 0..3 {
+        let (u, v, normal) = (axes[(face + 1) % 3], axes[(face + 2) % 3], axes[face]);
+        let normal = normal.map(|c| c as f32);
+        for s in 0..50 {
+            for t in 0..50 {
+                let (s, t) = (f64::from(s) * 0.02, f64::from(t) * 0.02);
+                points.push(([0, 1, 2].map(|i| u[i] * s + v[i] * t), normal));
+            }
+        }
+    }
+    let mut job = Job::with_fixture(normals_octree(&points), [64, 64], COLOUR)?;
+    // Pixels on the face towards image left: beside the corner and mid-face.
+    let (corner, middle) = ((31, 32), (17, 32));
+    let look = sky_only(Look::default());
+    let image = job.one(&look, 0)?;
+    let (dark, open) = (
+        brightness(&image, corner.0, corner.1),
+        brightness(&image, middle.0, middle.1),
+    );
+    assert!(dark < open * 0.9, "{dark} vs {open}");
+    let image = job.one(
+        &Look {
+            occlusion_strength: 0.0,
+            ..look
+        },
+        0,
+    )?;
+    let (dark, open) = (
+        brightness(&image, corner.0, corner.1),
+        brightness(&image, middle.0, middle.1),
+    );
+    assert!((dark - open).abs() <= open * 0.02, "{dark} vs {open}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_flat_plane_has_no_occlusion() -> Result<(), String> {
+    let mut job = Job::with_fixture(normal_octree(&grid(), [0.0, 0.0, 1.0]), [64, 64], COLOUR)?;
+    let look = sky_only(Look::default());
+    let occluded = job.one(&look, 0)?;
+    let open = job.one(
+        &Look {
+            occlusion_strength: 0.0,
+            ..look
+        },
+        0,
+    )?;
+    for (a, b) in occluded.rgba.iter().zip(&open.rgba) {
+        assert!(
+            (f64::from(*a) - f64::from(*b)).abs() <= f64::from(*b) * 0.02,
+            "{a} vs {b}"
+        );
+    }
+    Ok(())
+}
