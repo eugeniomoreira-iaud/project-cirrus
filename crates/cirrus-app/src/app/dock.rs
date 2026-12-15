@@ -28,6 +28,7 @@ pub enum Panel {
     Charts,
     Pairs,
     FineAlign,
+    Look,
 }
 
 impl Panel {
@@ -53,6 +54,7 @@ impl Panel {
             Panel::Charts => "Charts",
             Panel::Pairs => "Pairs",
             Panel::FineAlign => "Fine align",
+            Panel::Look => "Look",
         }
     }
 
@@ -67,12 +69,13 @@ impl Panel {
             Panel::Charts => icons::CHART_LINE,
             Panel::Pairs => icons::LIST_NUMBERS,
             Panel::FineAlign => icons::MAGNET,
+            Panel::Look => icons::CAMERA,
         }
     }
 
     /// Contextual panels follow their tool; the user cannot close them.
     pub fn closable(self) -> bool {
-        !matches!(self, Panel::Pairs | Panel::FineAlign)
+        !matches!(self, Panel::Pairs | Panel::FineAlign | Panel::Look)
     }
 }
 
@@ -263,6 +266,7 @@ impl CirrusApp {
             Panel::Charts => self.charts_panel(ui),
             Panel::Pairs => self.pairs_dialog_ui(ui),
             Panel::FineAlign => self.register_panel(ui),
+            Panel::Look => self.look_panel(ui),
         }
     }
 
@@ -375,6 +379,7 @@ impl CirrusApp {
                 self.tool == Tool::AlignPairs && self.align.is_some(),
             ),
             (Panel::FineAlign, self.tool == Tool::Register),
+            (Panel::Look, self.tool == Tool::Render),
             (Panel::Charts, self.charts.is_some()),
         ];
         // The viewport, once the side panels are placed.
@@ -786,7 +791,7 @@ mod tests {
             app: harness.state_mut(),
             active: Vec::new(),
         };
-        for panel in [Panel::Pairs, Panel::FineAlign] {
+        for panel in [Panel::Pairs, Panel::FineAlign, Panel::Look] {
             assert!(!viewer.is_closeable(&panel));
             assert!(!Panel::MENU.contains(&panel));
         }

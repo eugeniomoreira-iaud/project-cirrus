@@ -121,6 +121,7 @@ impl Command {
                 Tool::Plane => "Plane",
                 Tool::AlignPairs => "Align by pairs",
                 Tool::Register => "Fine align (ICP)",
+                Tool::Render => "Render",
             }
             .into(),
             Self::TransformMode(TransformMode::Move) => "Move".into(),
@@ -239,6 +240,7 @@ impl Command {
             Self::Tool(Tool::Plane) => icons::PARALLELOGRAM,
             Self::Tool(Tool::AlignPairs) => icons::CROSSHAIR,
             Self::Tool(Tool::Register) => icons::MAGNET,
+            Self::Tool(Tool::Render) => icons::CAMERA,
             Self::Filter(0) => icons::FUNNEL,
             Self::Filter(1) => icons::CIRCLE_DASHED,
             Self::Filter(2) => icons::CIRCLES_THREE,
@@ -399,6 +401,7 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::Tool(Tool::AlignPairs)),
             I(C::Tool(Tool::Register)),
+            I(C::Tool(Tool::Render)),
         ],
     },
     Menu {
@@ -455,6 +458,7 @@ pub enum RailGroup {
     Filters,
     Classify,
     Export,
+    Render,
 }
 
 impl RailGroup {
@@ -469,6 +473,7 @@ impl RailGroup {
             Self::Filters => "filters",
             Self::Classify => "classify",
             Self::Export => "export",
+            Self::Render => "render",
         }
     }
 
@@ -539,6 +544,7 @@ pub const RAIL_GROUPS: &[(RailGroup, &[Command])] = &[
         &[C::AssignLastClass, C::RestoreAllDeleted],
     ),
     (RailGroup::Export, &[C::ExportLas, C::ExportReport]),
+    (RailGroup::Render, &[C::Tool(Tool::Render)]),
 ];
 
 /// Each group's first member, as a fresh layout shows it.
@@ -572,6 +578,7 @@ pub fn member_id(command: Command) -> Option<&'static str> {
         C::RestoreAllDeleted => "restore_all_deleted",
         C::ExportLas => "export_las",
         C::ExportReport => "export_report",
+        C::Tool(Tool::Render) => "render",
         C::RenderStill => "render_still",
         _ => return None,
     })
@@ -621,6 +628,15 @@ mod tests {
             key => key.symbol_or_name(),
         });
         parts.join(" ")
+    }
+
+    #[test]
+    fn render_tool_is_on_the_rail() {
+        assert!(RAIL_GROUPS.iter().any(|(group, members)| {
+            *group == RailGroup::Render && *members == [C::Tool(Tool::Render)]
+        }));
+        assert!(RailGroup::Render.is_tool());
+        assert_eq!(Command::Tool(Tool::Render).shortcut(), None);
     }
 
     #[test]
@@ -814,6 +830,7 @@ mod tests {
             C::Tool(Tool::Plane),
             C::Tool(Tool::AlignPairs),
             C::Tool(Tool::Register),
+            C::Tool(Tool::Render),
             C::TogglePanelIcons,
             C::ResetLayout,
         ];

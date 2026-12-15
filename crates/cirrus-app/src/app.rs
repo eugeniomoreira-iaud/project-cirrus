@@ -37,6 +37,7 @@ pub(crate) mod dock;
 mod export_dialog;
 mod filter_dialog;
 mod history_panel;
+mod look_panel;
 pub(crate) mod menu_model;
 mod palette;
 mod panels;
@@ -123,6 +124,8 @@ pub enum Tool {
     AlignPairs,
     /// Fine align (ICP).
     Register,
+    /// The Look panel and the viewport preview.
+    Render,
 }
 
 /// What a shape does to the selection when no modifier is held.
@@ -250,7 +253,6 @@ pub struct CirrusApp {
     /// `layout.json`; none under `--screenshot` and in tests.
     layout_path: Option<PathBuf>,
     /// Saved look presets; in memory only under `--screenshot` and in tests.
-    #[allow(dead_code)] // read by the Look panel (plan 02 task 5)
     saved_looks: crate::looks::SavedLooks,
     /// The text last written to `layout_path`.
     layout_written: Option<String>,
@@ -314,7 +316,7 @@ pub struct CirrusApp {
     screenshot: Option<(PathBuf, Instant, Option<Instant>)>,
     /// The running still render.
     render_job: Option<render_job::RenderRun>,
-    render_dialog: render_dialog::RenderDialog,
+    look_panel: look_panel::LookPanel,
     /// Set only by `--render`: output path and launch time.
     render_hook: Option<(PathBuf, Instant)>,
     /// Scene file `--open-scene` opens on the first frame.
@@ -560,7 +562,7 @@ impl CirrusApp {
             acceptance: None,
             screenshot: None,
             render_job: None,
-            render_dialog: Default::default(),
+            look_panel: Default::default(),
             render_hook: None,
             open_scene: None,
             render_message: None,
@@ -1778,16 +1780,6 @@ impl CirrusApp {
                 Err("Open a cloud first")
             }
             Command::ExportLas if self.export.is_some() => Err("An export is running"),
-            Command::RenderStill
-                if self.engine.is_none()
-                    || !self
-                        .scene
-                        .clouds
-                        .iter()
-                        .any(|cloud| self.scene.shown(cloud)) =>
-            {
-                Err("Show a cloud to render")
-            }
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
                 if color_supported(mode, a.rgb, a.intensity) {
@@ -1833,8 +1825,8 @@ impl CirrusApp {
             }
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
             Command::RenderStill => {
-                self.render_dialog.load(&self.look, &self.render_still);
-                self.render_dialog.open = true;
+                self.set_tool(Tool::Render);
+                self.look_panel.open_output = true;
             }
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
@@ -2020,7 +2012,6 @@ impl CirrusApp {
             || self.palette.is_some()
             || self.shortcut_sheet
             || self.export_dialog.open
-            || self.render_dialog.open
             || self.render_job.is_some()
     }
 
@@ -2506,6 +2497,7 @@ impl CirrusApp {
             .to_owned(),
             Tool::Inspect => "Click a displayed point".to_owned(),
             Tool::AlignPairs | Tool::Register => self.register_hint(),
+            Tool::Render => "Edit the look in the Look panel".to_owned(),
         }
     }
 
@@ -2655,6 +2647,7 @@ impl eframe::App for CirrusApp {
         self.submit_scene_clouds();
         let camera_before = self.scene.camera.clone();
         let edl_before = self.edl;
+        let look_before = (self.look.clone(), self.render_still.clone());
         let choice_before = self.performance.choice;
         self.tool_changed = false;
         // Shortcuts never fire while a text field has focus, but Ctrl K and Ctrl / do.
@@ -3026,7 +3019,10 @@ impl eframe::App for CirrusApp {
                 camera.projection,
             )
         };
-        if view(&camera_before) != view(&self.scene.camera) || self.edl != edl_before {
+        if view(&camera_before) != view(&self.scene.camera)
+            || self.edl != edl_before
+            || look_before != (self.look.clone(), self.render_still.clone())
+        {
             self.scene.mark_dirty();
             // Overlays change the camera after this frame's render.
             ctx.request_repaint();

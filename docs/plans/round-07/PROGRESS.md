@@ -78,8 +78,8 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 | 1 | LookDto, Auto values, render settings and built-in presets | done | `9bf6dd3` |
 | 2 | Looks and still settings in the scene file and the `--render` hook | done | `b534cd9` |
 | 3 | Saved presets in `looks.json` | done | `61fcbd2` |
-| 4 | Engine preview output | done | |
-| 5 | Render tool and Look panel | pending | |
+| 4 | Engine preview output | done | `bb68e3f` |
+| 5 | Render tool and Look panel | done | |
 | 6 | Rendered preview and frame guide | pending | |
 
 ### Plan 02 rulings (owner to review)
@@ -98,6 +98,11 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 - R48: The Render still dialog is kept for now: it loads its fields from the scene's look and settings on open and writes them back when a render starts, until the Look panel replaces it — keeps the scene's values authoritative — none.
 - R49: A failed rename of a bad `looks.json` leaves saved looks in memory only for the session, and `delete` of an unknown name is `Ok` — never overwrite an unreadable file — presets silently not persisted that session.
 - R50: The preview counter is a process-wide generation number taken when quality targets are created — distinct across engines and recreations with no engine field — none.
+- R51: `Command::RenderStill` is no longer gated on an engine or a shown cloud; it only selects the Render tool — the `Render still…` button carries that gate (with the size error) — a menu click without a cloud opens the panel instead of a disabled item.
+- R52: The Render tool and the Look panel use `CAMERA`, shared with `Render still…` — one metaphor, the command now opens the tool — the icon-uniqueness test does not cover `RenderStill`; pick a distinct glyph if the owner wants one.
+- R53: Existing UI snapshots are not re-recorded for the new rail button: all stay inside the 300-pixel tolerance and the harness only rewrites failing ones — they show no camera icon until next re-record.
+- R54: `Render` is also listed in the Tools menu after Fine align (the menu test requires every command in one menu) — none.
+- R55: Load timeout is not exposed in the panel (not in the Output list); it keeps its default or the scene's value — none.
 
 ## Plan 03 — Normals and light
 

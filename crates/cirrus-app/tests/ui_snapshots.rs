@@ -212,3 +212,13 @@ fn performance_popover_stays_open_while_editing() {
         "popover closed after a budget click"
     );
 }
+
+#[test]
+#[ignore]
+fn snapshot_look_panel() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Render").click();
+    h.run();
+    snap(&mut h, "look_panel");
+}
