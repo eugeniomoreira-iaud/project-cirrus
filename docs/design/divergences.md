@@ -155,6 +155,8 @@ Column values:
 | D-135 | 08 | Scalar fields (design-system sections 6, 15 and 16) | The Display popover had no Scalar entry. | The popover gains Scalar, a Field chooser, Low and High and a histogram with handles. Points beyond the clamp draw grey, which also changes registration's residual map. Show chart and Export report… for analysis rows arrive with plan 02's first operation; Recompute is listed but disabled until an operation registers. The field file's node table is written first, with offsets computed from node counts. | behaviour | revise design (agent, owner to confirm) | |
 | D-136 | 08 | Cloud-to-cloud distance (design-system sections 7, 10 and 16) | The design lists a Method row (Nearest point, M3C2), a tolerance in the Charts panel and statistics beside the chart. | No Method row until M3C2 ships. The tolerance is typed in the dialog and stored with the run. The Charts panel has no caption, so statistics sit in the chart legend and the tolerance is two vertical markers. | behaviour | revise design (agent, owner to confirm) | |
 
+| D-137 | 08 | M3C2 distance (design-system sections 7 and 10) | The design has one distance dialog titled by operation and a Tolerance for every method. | The dialog title follows the Method row (M3C2 distance), Tolerance is hidden for M3C2 and Max depth reuses the Cutoff value. The core points are a sidecar `<stem>.cores.csv` beside the field file, copied on Save and into exported report folders as `core_points.csv`; Visible part writes none. | behaviour | revise design (agent, owner to confirm) | |
+
 ## Plan 03 rulings
 
 Owner autonomy, Task 9 checkpoint (2026-12-11).
@@ -272,6 +274,7 @@ Ruling: D-133 — revise design (agent, owner to confirm) — the viewport shows
 Ruling: D-134 — revise design (agent, owner to confirm) — control picks may sit on any cloud, so each stores its cloud id beside the `PickRef`; the EPSG field writes the scene as typed, outside Apply and undo; Import CSV appends rows; the record stays after Ctrl Z; the LAS processing report and world files carry no CRS. Plan 12.
 Ruling: D-135 — revise design (agent, owner to confirm) — Scalar entry in Display, grey beyond the clamp (registration's residual map too), Show chart and Export report… for analysis rows from plan 02, Recompute disabled until an operation registers, field node table written first. Round 08 plan 01.
 Ruling: D-136 — revise design (agent, owner to confirm) — no Method row until M3C2, tolerance typed in the dialog, statistics in the chart legend. Round 08 plan 02.
+Ruling: D-137 — revise design (agent, owner to confirm) — dialog title follows the method, Tolerance hidden for M3C2, core CSV as a sidecar beside the field file. Round 08 plan 04.
 
 ## Owner real-app checklist
 

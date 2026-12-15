@@ -117,9 +117,13 @@ File: [04-m3c2.md](04-m3c2.md)
 | 1 | Point-level M3C2 | done | da47ccb |
 | 2 | M3C2 over tiles with core fill, loaded-node preview | done | 67be6e1 |
 | 3 | `m3c2` bench and the throughput record | done | f3fafbc |
-| 4 | M3C2 in the distance job: run, records, charts, report, core CSV | done 80f10f5, 52a8c49 |
-| 5 | M3C2 in the Analyse menu and the distance dialog | done | |
-| 6 | Design system, manual and snapshot | todo | |
+| 4 | M3C2 in the distance job: run, records, charts, report, core CSV | done | 80f10f5, 52a8c49 |
+| 5 | M3C2 in the Analyse menu and the distance dialog | done | 6127388 |
+| 6 | Design system, manual and snapshot | done | |
+
+### Plan 04 owner check (owed)
+
+This machine has no GPU, so the real-app and snapshot checks are owed: run `UPDATE_SNAPSHOTS=1 cargo test -p cirrus-app -- --ignored snapshot_c2c_dialog snapshot_m3c2_dialog`, inspect them (Method row, M3C2 rows, no Tolerance under M3C2), copy `c2c_dialog.png` and `m3c2_dialog.png` from `crates/cirrus-app/tests/snapshots/` to `docs/site/src/images/` (the manual page already links `m3c2_dialog.png`); re-record any menu snapshot that shows Analyse. Then open two registered scans, run M3C2 Whole cloud and Visible part, check the heatmap, the legend (`LoD95 …`, `from core points at 5 cm`), Charts, the report folder with `core_points.csv`, Recompute after a nudge, Save then reopen; `cargo run -p cirrus-app -- --open <a> --open <b> --screenshot .shots/m3c2.png`; compare one run against CloudCompare's M3C2 and py4dgeo (also the py4dgeo fixture test in the first Plan 04 ruling).
 
 ### Plan 04 measurements
 
@@ -137,6 +141,8 @@ See the plan's Rulings section.
 - Ruling: `run_writes_field_and_cores` checks the median within one bin (0.1/4096 m) and the mean within 1e-6, not the median within 1e-6 — the median comes from 4,096 bins over `[0, max depth]` (plan 02 ruling), so 1e-6 is below its resolution — none.
 - Ruling: `C2cSummary` gains `level_spacing` (metres, `#[serde(default)]`) beside `core_level` — the report's `Core level` line (`level 4, 4.1 cm spacing`) is rebuilt from the run record without the octree — one more number per run in the scene file.
 - Ruling: `field_path(dir, kind, ms)` takes the kind (`c2c-`/`m3c2-` prefix); the core CSV writes `significant` as `true`/`false` and no-value cores as `NaN` — the plan names neither — a consumer wanting `1`/`0` needs a one-line change.
+- Ruling: the `m3c2_dialog` and re-recorded `c2c_dialog` PNGs are not recorded and the manual's `m3c2_dialog.png` does not exist yet — this machine has no GPU and the snapshot tests are `#[ignore]`d, so nothing is faked — the mdBook shows a broken image until the owner records them (owner check above).
+- Ruling: the divergence is D-137, the next free number — plan 05 runs in parallel and may take it — renumber at merge.
 
 ### Owed to the owner
 
