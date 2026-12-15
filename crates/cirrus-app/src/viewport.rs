@@ -237,6 +237,7 @@ pub fn show(
     moving_draw_cap: u64,
     mut lasso: Option<&mut Vec<[f64; 2]>>,
     slab: &[[DVec3; 2]],
+    guides: &[[DVec3; 2]],
     selection_edges: &[[DVec3; 2]],
     plane_picks: &[DVec3],
     pair_marks: &[PickMark],
@@ -466,6 +467,12 @@ pub fn show(
             for [start, end] in slab {
                 if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
                     painter.line_segment([to_screen(start), to_screen(end)], stroke);
+                }
+            }
+            let guide = egui::Stroke::new(crate::theme::GUIDE_WIDTH, crate::theme::GUIDE);
+            for [start, end] in guides {
+                if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
+                    painter.line_segment([to_screen(start), to_screen(end)], guide);
                 }
             }
             paint_plane_picks(&painter, camera, viewport, plane_picks);

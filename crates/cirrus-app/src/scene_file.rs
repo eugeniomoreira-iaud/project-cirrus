@@ -391,6 +391,8 @@ pub struct EndpointDto {
     pub node_name: String,
     pub record_index: u32,
     pub local_position: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snap: Option<cirrus_core::snap::SnapKind>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -1027,6 +1029,7 @@ pub fn snapshot(
         node_name: endpoint.node_name.clone(),
         record_index: endpoint.record_index,
         local_position: endpoint.local_position.to_array(),
+        snap: endpoint.snap,
     };
     SceneFileV1 {
         version: SCENE_VERSION,
@@ -1127,6 +1130,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         node_name: endpoint.node_name.clone(),
         record_index: endpoint.record_index,
         local_position: DVec3::from_array(endpoint.local_position),
+        snap: endpoint.snap,
     };
     Scene {
         clouds: Vec::new(),
@@ -1359,7 +1363,26 @@ pub(crate) mod tests {
             node_name: "r07".to_owned(),
             record_index: 3,
             local_position: [0.1, 0.2, 0.3],
+            snap: None,
         }
+    }
+
+    #[test]
+    fn endpoint_snap_round_trips() {
+        use cirrus_core::snap::SnapKind;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        let mut file = sample();
+        file.measurements[0].first.snap = Some(SnapKind::Corner);
+        save_atomic(&path, &file).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded, file);
+        let scene = scene_from_file(&loaded);
+        assert_eq!(scene.measurements[0].points[0].snap, Some(SnapKind::Corner));
+        let plain = serde_json::to_value(endpoint(1)).unwrap();
+        assert!(plain.get("snap").is_none());
+        let read: EndpointDto = serde_json::from_value(plain).unwrap();
+        assert_eq!(read.snap, None);
     }
 
     fn sample() -> SceneFileV1 {

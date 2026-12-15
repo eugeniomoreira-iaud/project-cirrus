@@ -118,8 +118,8 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 | 2 | Flatness over a selection, streamed | done | 855dbcf |
 | 3 | Local plane snapping | done | beb0568, 097d967 |
 | 4 | The flatness job: run, records, charts, report | done | a8c353f |
-| 5 | Flatness in the app: job and Inspector section | done | |
-| 6 | Snapping in the Measure tool | todo | |
+| 5 | Flatness in the app: job and Inspector section | done | a5adb4f |
+| 6 | Snapping in the Measure tool | done | |
 | 7 | Analyse menu, Results row and Charts hooks | todo | |
 | 8 | Design system, manual, snapshots and owner check | todo | |
 

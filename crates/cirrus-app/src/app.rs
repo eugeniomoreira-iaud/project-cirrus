@@ -55,6 +55,7 @@ mod results_panel;
 mod section_output;
 mod section_tool;
 mod select_dialog;
+mod snapping;
 mod split;
 mod states;
 mod timeline;
@@ -227,6 +228,8 @@ pub struct CirrusApp {
     measure: crate::measurements::MeasurementTool,
     /// The last measure click hit no displayed point.
     measure_missed: bool,
+    /// The last snap's planes and result, flashed for a second.
+    snap_guides: Option<(Instant, Vec<[glam::DVec3; 2]>)>,
     /// Physical pixel of the last right click without drag, for the viewport menu.
     context_pixel: Option<[u32; 2]>,
     /// Measurement highlighted in the viewport; UI state, not scene state.
@@ -573,6 +576,7 @@ impl CirrusApp {
             inspector: Default::default(),
             measure: Default::default(),
             measure_missed: false,
+            snap_guides: None,
             context_pixel: None,
             selected_measurement: None,
             open_manager: OpenManager::new(),
@@ -1780,7 +1784,9 @@ impl CirrusApp {
     /// Feeds an accepted pick to the measure tool; a miss keeps the pending
     /// first endpoint.
     fn measure_pick(&mut self, hit: Option<PickHit>) {
-        let endpoint = hit.and_then(|hit| crate::measurements::endpoint(&self.scene, &hit.point));
+        let endpoint = hit
+            .and_then(|hit| crate::measurements::endpoint(&self.scene, &hit.point))
+            .map(|endpoint| self.snap_endpoint(endpoint));
         self.measure_missed = endpoint.is_none();
         if let Some(measurement) = endpoint.and_then(|endpoint| self.measure.click(endpoint)) {
             self.scene.add_measurement(measurement);
@@ -3188,6 +3194,16 @@ impl eframe::App for CirrusApp {
             None => self.look.resolve(&self.auto_inputs()),
         });
         let scrub_time = self.timeline.time.map(f64::to_bits);
+        let guides = match &self.snap_guides {
+            Some((at, lines)) if at.elapsed() < Duration::from_secs(1) => {
+                ctx.request_repaint_after(Duration::from_secs(1) - at.elapsed());
+                lines.clone()
+            }
+            _ => {
+                self.snap_guides = None;
+                Vec::new()
+            }
+        };
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -3203,6 +3219,7 @@ impl eframe::App for CirrusApp {
             self.performance.moving_cap(),
             (self.tool == Tool::Lasso || register_lasso).then_some(&mut self.edit_tool.lasso),
             &slab,
+            &guides,
             &selection_edges,
             &plane_picks,
             &pair_marks,
@@ -3653,6 +3670,7 @@ mod tests {
             node_name: String::new(),
             record_index,
             local_position: glam::DVec3::ZERO,
+            snap: None,
         }
     }
 

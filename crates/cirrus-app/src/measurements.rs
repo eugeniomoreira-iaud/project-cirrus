@@ -1,6 +1,7 @@
 //! Two-point distance measurements whose endpoints are stable cloud-local
 //! records, so they follow cloud transforms and never outlive their source.
 
+use cirrus_core::snap::{SnapKind, SnapMode};
 use cirrus_render::{PointRef, Transform};
 use glam::DVec3;
 
@@ -13,6 +14,8 @@ pub struct MeasurementEndpoint {
     pub node_name: String,
     pub record_index: u32,
     pub local_position: DVec3,
+    /// What the endpoint snapped to; None for the picked point itself.
+    pub snap: Option<SnapKind>,
 }
 
 #[derive(
@@ -42,10 +45,34 @@ pub struct Measurement {
 
 /// The measure tool owns only the unfinished vertices; finished
 /// measurements live in [`Scene::measurements`].
-#[derive(Default)]
 pub struct MeasurementTool {
     pub kind: MeasureKind,
     pub pending: Vec<MeasurementEndpoint>,
+    /// None = Nearest point.
+    pub snap: Option<SnapMode>,
+    /// Snap radius in metres.
+    pub radius: f64,
+}
+
+impl Default for MeasurementTool {
+    fn default() -> Self {
+        Self {
+            kind: MeasureKind::default(),
+            pending: Vec::new(),
+            snap: None,
+            radius: 0.25,
+        }
+    }
+}
+
+/// "on a plane", "edge of 2 planes", "corner of 3 planes"; None → "nearest point".
+pub fn snap_text(kind: Option<SnapKind>) -> &'static str {
+    match kind {
+        Some(SnapKind::Plane) => "on a plane",
+        Some(SnapKind::Edge) => "edge of 2 planes",
+        Some(SnapKind::Corner) => "corner of 3 planes",
+        None => "nearest point",
+    }
 }
 
 impl MeasurementTool {
@@ -119,6 +146,7 @@ pub fn endpoint(scene: &Scene, point: &PointRef) -> Option<MeasurementEndpoint> 
         node_name: point.node_name.clone(),
         record_index: point.record_index,
         local_position: point.local_position,
+        snap: None,
     })
 }
 
