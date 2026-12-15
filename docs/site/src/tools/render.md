@@ -3,8 +3,10 @@
 Pick **Render** on the rail (the camera icon) to open the **Look** panel. The
 look decides how the next still image is drawn: point size, see-through or
 solid points, eye-dome lighting, edges, depth of field, fog and the image
-adjustments. The panel groups them under **Points**, **See-through**, **EDL**,
-**Edges**, **Depth of field**, **Fog**, **Image** and **Output**.
+adjustments, and the sun, sky, shadows and ambient occlusion that light solid
+points. The panel groups them under **Points**, **See-through**, **EDL**,
+**Edges**, **Depth of field**, **Fog**, **Image**, **Light**, **Shadows**,
+**Occlusion** and **Output**.
 
 ## Presets
 
@@ -23,9 +25,32 @@ starts a fresh list and says so in the status line.
 
 The look and the Output settings are saved with the scene.
 
+## Light, shadows and occlusion
+
+**Lighting** (0 to 1) mixes the lit colour over the flat one; at 0 the look is
+flat, as in Classic and Draft. Lit points get light from a sun and a sky:
+**Sun azimuth** and **elevation** (degrees; with **Auto** the sun sits behind
+the view and to its left, 35° up), **Sun intensity** and **colour**, **Sky
+intensity** and **colour**. **Place sun for this view** turns Auto off and
+fixes the sun where Auto puts it now.
+
+**Shadows** has a **Strength**, a **Softness** (the sun's angular radius in
+degrees; soft shadows need several samples) and an **Area**, the edge in metres
+of the square around the view's target that casts shadows. Auto covers what is
+visible, up to 8 times the target distance, and widens for sparse clouds so
+shadows stay closed. **Occlusion** darkens creases and corners: **Strength**
+and **Radius** in metres, where Auto follows the view distance and the point
+spacing. Occlusion and shadows apply to solid points; see-through points get
+only the light on their faces.
+
+Lighting needs normals. While Lighting is above 0, each shown cloud converted
+without them gets the line `No normals in <name>: reconvert with normals for
+lighting.` See [Opening clouds](../opening.md) for **Estimate normals**.
+
 ## Auto
 
-See-through opacity, focus distance and aperture can be **Auto**. While Auto
+See-through opacity, focus distance, aperture, the sun direction, the shadow
+area and the occlusion radius can be **Auto**. While Auto
 is ticked the field shows, greyed, the value worked out from the current view;
 editing the value turns Auto off.
 
@@ -48,7 +73,10 @@ GPU memory.
 1024) sets how many passes are averaged; more passes give smoother edges and
 depth of field. **Detail** (1 to 4) sets how fine the points are; above 1 it loads finer points than the live view.
 **Point budget** limits the points drawn; Auto uses the most your GPU memory
-allows. **Transparent background** saves the background as transparent.
+allows. **Shadow map** (Auto, 2048, 4096 or 8192) sets the shadow resolution of
+the still; Auto uses 4096, or 2048 on a Low performance tier. The preview
+always uses 2048. **Transparent background** saves the background as
+transparent.
 
 **Render still…** asks where to save the PNG, then renders. The status line
 shows progress and, at the end, the time taken.

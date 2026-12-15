@@ -387,6 +387,7 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
             target_distance: 1.0,
             visible_points: 0,
             viewport: [1920, 1080],
+            ..AutoInputs::default()
         };
         look.resolve(&auto)
             .validate()

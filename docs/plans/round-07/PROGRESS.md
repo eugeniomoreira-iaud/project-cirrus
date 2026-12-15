@@ -124,8 +124,8 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 | 2 | Normals pass in the converter, CLI and app option | opus | done | c05fa4a |
 | 3 | Normal upload and two-sided G-buffer normals | opus | done | df66902 |
 | 4 | Sun, sky and soft sun shadows | opus | done | cbbe25f |
-| 5 | Ambient occlusion | opus | done | |
-| 6 | Light in looks, presets, Look panel and docs | sonnet | todo | |
+| 5 | Ambient occlusion | opus | done | fea8ee9 (review fix 6dad440) |
+| 6 | Light in looks, presets, Look panel and docs | sonnet | done | see git log |
 
 ### Plan 03 rulings (owner to review)
 
@@ -169,6 +169,13 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 - R103: Occlusion strength ranges 0 to 3 and radius above 0 with no upper bound — `strength 3.1` must fail and 3 × the default is ample; radius mirrors shadow area — a radius far above the scene's scale just washes everything grey.
 - R104: The 16-tap rotation is one angle per sample for every pixel (`halton(index + 1, 17) · 2π`, uniform `occlusion.w`), not the spike's per-pixel hash; view positions come from a new `ndc_to_view` matrix (params 304 → 384 bytes) — accumulation averages the pattern away and the matrix covers orthographic and depth of field — single-sample previews show the fixed tap pattern as faint banding.
 - R105: `real_adapter_occlusion_darkens_inner_corners` views a cube's inside corner along its diagonal and samples the pixel beside the corner pixel; the spike formula peaks at about 12 % there and falls under 10 % two pixels out — a top-down floor-and-walls corner sees too little wall for 16 taps — the > 10 % margin is thin.
+- R106: Auto shadow area is `min(4 × the largest target-to-bounds offset, 8 × target distance)` (the plan's ±10 m → 40 m; the factor 4 leaves room for oblique suns), then raised to at least `0.4 × finest_spacing × 2048` — fixed 2.5-texel splats leak light when a texel is under 0.4 × the point spacing, so sparse clouds get a larger area even past the 8 × cap; the floor assumes the preview's 2048 map so preview and still agree — a still at 4096 or 8192 could hold a smaller area, and `finest_spacing` ignores the sparser coarse nodes, which can still leak.
+- R107: `AutoInputs` also carries `target` (the camera target), because `auto_shadow_area` centres on it; it derives `Default`, so constructors spell only what they use — none.
+- R108: Auto occlusion radius is 1 % of the target distance clamped to 2 to 50 × `finest_spacing` and never below 1 mm (the plan's three examples fit this) — none.
+- R109: The lit presets (Daylight, Illustration, Studio white, Cinematic) set `occlusion_strength 2.0` instead of the default 1 — strength 1 darkens tight corners by only about 12 % (R105), invisible at preset scale — creases may read heavy on very rough clouds.
+- R110: The preview keeps its literal 2048 shadow map: the setting is 2048, 4096 or 8192 (or Auto, 2048 to 4096), so `min(setting, 2048)` is always 2048 — no plumbing through `viewport::show` — a future smaller option would need it.
+- R111: `LookDto::default()` is Auto for sun, shadow area and occlusion radius, so files without light fields resolve like a fresh Classic with `lighting 0`; the Look panel's sun azimuth and elevation share one Auto toggle and editing either fixes both — none.
+- R112: Real-app check owed: `cargo run -p cirrus-app -- --open .shots/wave-n.octree --screenshot ...` exits 2 here (no Vulkan driver, no connected desktop), so the Daylight and X-ray `--render` runs at 1920 × 1080 and 3840 × 2160 and the GUI-only checks (Look panel Light, Shadows and Occlusion sections, Place sun, no-normals line) wait for the owner; `wave-n.octree` converted with `--normals` (90 000 points, normal attribute present) — none. `snapshot_look_panel` still passes unchanged (it shows the Classic look, so the new sections are below its crop).
 
 ## Plan 04 — Views and path
 

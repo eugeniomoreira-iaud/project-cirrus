@@ -1970,13 +1970,16 @@ impl CirrusApp {
 
     /// What the look's Auto values are worked out from right now.
     pub(crate) fn auto_inputs(&self) -> crate::looks::AutoInputs {
+        let stats = self.engine.as_ref().map(|engine| engine.stats());
+        let camera = &self.scene.camera;
         crate::looks::AutoInputs {
-            target_distance: self.scene.camera.distance as f32,
-            visible_points: self
-                .engine
-                .as_ref()
-                .map_or(0, |engine| engine.stats().visible_points),
+            target_distance: camera.distance as f32,
+            visible_points: stats.as_ref().map_or(0, |stats| stats.visible_points),
             viewport: self.viewport,
+            target: camera.target.to_array(),
+            view_azimuth: (-camera.yaw.sin()).atan2(-camera.yaw.cos()).to_degrees() as f32,
+            visible_bounds: stats.as_ref().and_then(|stats| stats.visible_bounds),
+            finest_spacing: stats.map_or(0.0, |stats| stats.finest_spacing),
         }
     }
 

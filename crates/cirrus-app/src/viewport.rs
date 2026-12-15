@@ -387,6 +387,7 @@ pub fn show(
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                             label: Some("cirrus preview encoder"),
                         });
+                    // min(setting, 2048): every shadow map setting is at least 2048 (R77).
                     let result = engine
                         .render_sample(device, queue, &mut encoder, look, 2048, index, accumulated)
                         .and_then(|()| engine.finish_preview(queue, &mut encoder));

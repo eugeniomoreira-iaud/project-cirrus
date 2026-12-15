@@ -4,7 +4,7 @@ use cirrus_render::quality::check_output_size;
 use eframe::egui;
 
 use super::{CirrusApp, DialogKind};
-use crate::looks::{LookDto, LookModeDto, ToneMapDto, BUILT_INS};
+use crate::looks::{auto_sun, LookDto, LookModeDto, ToneMapDto, BUILT_INS, SHADOW_MAPS};
 use crate::theme;
 
 const SIZES: [[u32; 2]; 2] = [[1920, 1080], [3840, 2160]];
@@ -86,6 +86,61 @@ fn auto_drag(
     });
 }
 
+/// Sun azimuth and elevation share one Auto toggle: editing either, or
+/// turning Auto off, freezes both at what they resolve to.
+fn sun_direction(ui: &mut egui::Ui, look: &mut LookDto, resolved: [f32; 2]) {
+    let auto = look.sun_azimuth.is_none() || look.sun_elevation.is_none();
+    let mut shown = [
+        look.sun_azimuth.unwrap_or(resolved[0]),
+        look.sun_elevation.unwrap_or(resolved[1]),
+    ];
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label("Sun azimuth");
+        ui.scope(|ui| {
+            if auto {
+                ui.visuals_mut().override_text_color = Some(theme::MUTED);
+            }
+            theme::with_mono_numbers(ui, |ui| {
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut shown[0])
+                            .range(0.0..=360.0)
+                            .speed(1.0),
+                    )
+                    .changed();
+            });
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.label("Sun elevation");
+        ui.scope(|ui| {
+            if auto {
+                ui.visuals_mut().override_text_color = Some(theme::MUTED);
+            }
+            theme::with_mono_numbers(ui, |ui| {
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut shown[1])
+                            .range(-90.0..=90.0)
+                            .speed(0.5),
+                    )
+                    .changed();
+            });
+        });
+        let mut now_auto = auto;
+        if ui.checkbox(&mut now_auto, "Auto").changed() {
+            (look.sun_azimuth, look.sun_elevation) = if now_auto {
+                (None, None)
+            } else {
+                (Some(shown[0]), Some(shown[1]))
+            };
+        } else if changed {
+            (look.sun_azimuth, look.sun_elevation) = (Some(shown[0]), Some(shown[1]));
+        }
+    });
+}
+
 fn section(ui: &mut egui::Ui, title: &str, open: Option<bool>, add: impl FnOnce(&mut egui::Ui)) {
     egui::CollapsingHeader::new(title)
         .default_open(true)
@@ -120,7 +175,21 @@ impl CirrusApp {
 
     pub(super) fn look_panel(&mut self, ui: &mut egui::Ui) {
         self.preset_row(ui);
-        let resolved = self.look.resolve(&self.auto_inputs());
+        let auto = self.auto_inputs();
+        let resolved = self.look.resolve(&auto);
+        let without_normals: Vec<String> = if self.look.lighting > 0.0 {
+            self.scene
+                .clouds
+                .iter()
+                .filter(|cloud| {
+                    self.scene.shown(cloud)
+                        && !cloud.metadata.attributes.iter().any(|a| a.name == "normal")
+                })
+                .map(|cloud| cloud.name.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let open_output = std::mem::take(&mut self.look_panel.open_output).then_some(true);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let look = &mut self.look;
@@ -191,6 +260,68 @@ impl CirrusApp {
                     ui.selectable_value(&mut look.tone_map, ToneMapDto::Filmic, "Filmic");
                 });
                 colour(ui, "Background", &mut look.background);
+            });
+            section(ui, "Light", None, |ui| {
+                drag(ui, "Lighting", &mut look.lighting, 0.0..=1.0, 0.01);
+                sun_direction(ui, look, [resolved.sun_azimuth, resolved.sun_elevation]);
+                if ui.button("Place sun for this view").clicked() {
+                    let (azimuth, elevation) = auto_sun(&auto);
+                    look.sun_azimuth = Some(azimuth);
+                    look.sun_elevation = Some(elevation);
+                }
+                drag(
+                    ui,
+                    "Sun intensity",
+                    &mut look.sun_intensity,
+                    0.0..=5.0,
+                    0.02,
+                );
+                colour(ui, "Sun colour", &mut look.sun_colour);
+                drag(
+                    ui,
+                    "Sky intensity",
+                    &mut look.sky_intensity,
+                    0.0..=2.0,
+                    0.01,
+                );
+                colour(ui, "Sky colour", &mut look.sky_colour);
+                for name in &without_normals {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "No normals in {name}: reconvert with normals for lighting."
+                        ))
+                        .color(theme::INK_3),
+                    );
+                }
+            });
+            section(ui, "Shadows", None, |ui| {
+                drag(ui, "Strength", &mut look.shadow_strength, 0.0..=1.0, 0.01);
+                drag(ui, "Softness", &mut look.shadow_softness, 0.0..=10.0, 0.05);
+                auto_drag(
+                    ui,
+                    "Area",
+                    &mut look.shadow_area,
+                    resolved.shadow_area,
+                    0.001..=f32::MAX,
+                    0.5,
+                );
+            });
+            section(ui, "Occlusion", None, |ui| {
+                drag(
+                    ui,
+                    "Strength",
+                    &mut look.occlusion_strength,
+                    0.0..=3.0,
+                    0.01,
+                );
+                auto_drag(
+                    ui,
+                    "Radius",
+                    &mut look.occlusion_radius,
+                    resolved.occlusion_radius,
+                    0.001..=f32::MAX,
+                    0.01,
+                );
             });
             section(ui, "Output", open_output, |ui| self.output_section(ui));
         });
@@ -388,6 +519,20 @@ impl CirrusApp {
                 still.point_budget = (!auto).then_some(budget);
             }
         });
+        ui.horizontal(|ui| {
+            ui.label("Shadow map");
+            let name = still
+                .shadow_map
+                .map_or("Auto".to_owned(), |m| m.to_string());
+            egui::ComboBox::from_id_salt("shadow_map")
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut still.shadow_map, None, "Auto");
+                    for size in SHADOW_MAPS {
+                        ui.selectable_value(&mut still.shadow_map, Some(size), size.to_string());
+                    }
+                });
+        });
         ui.checkbox(&mut still.transparent, "Transparent background");
         let size_check = check_output_size(still.size, max);
         let ready = self.engine.is_some()
@@ -439,6 +584,45 @@ mod tests {
             .state()
             .dock
             .find_tab(&crate::app::dock::Panel::Look)
+            .is_none());
+    }
+
+    fn render_harness() -> egui_kittest::Harness<'static, crate::app::CirrusApp> {
+        let mut harness = crate::app::tests::app_harness();
+        harness.state_mut().set_tool(Tool::Render);
+        harness
+    }
+
+    #[test]
+    fn place_sun_freezes_auto() {
+        let mut harness = render_harness();
+        harness.state_mut().apply_look_preset("Daylight");
+        // Looking along +x: view azimuth 0.
+        harness.state_mut().scene.camera.yaw = std::f64::consts::PI;
+        harness.run();
+        assert_eq!(harness.state().look.sun_azimuth, None);
+        harness
+            .get_by_label("Place sun for this view")
+            .click_accesskit();
+        harness.run();
+        let look = &harness.state().look;
+        assert_eq!(look.sun_azimuth.map(|a| a.round()), Some(140.0));
+        assert_eq!(look.sun_elevation, Some(35.0));
+    }
+
+    #[test]
+    fn look_panel_names_clouds_without_normals() {
+        let mut harness = render_harness();
+        let mut cloud = crate::scene::tests::cloud(1, 0.0, 10.0, vec![]);
+        cloud.name = "scan_01".to_owned();
+        harness.state_mut().scene.add_cloud(cloud).unwrap();
+        harness.state_mut().apply_look_preset("Daylight");
+        harness.run();
+        harness.get_by_label("No normals in scan_01: reconvert with normals for lighting.");
+        harness.state_mut().apply_look_preset("Classic");
+        harness.run();
+        assert!(harness
+            .query_by_label("No normals in scan_01: reconvert with normals for lighting.")
             .is_none());
     }
 

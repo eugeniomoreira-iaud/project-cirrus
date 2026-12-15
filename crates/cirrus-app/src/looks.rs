@@ -20,7 +20,8 @@ pub enum ToneMapDto {
     None,
 }
 
-/// Every `Look` field. `None` in `opacity`, `focus_distance` and `aperture` is Auto.
+/// Every `Look` field. `None` in `opacity`, `focus_distance`, `aperture`,
+/// `sun_azimuth`, `sun_elevation`, `shadow_area` and `occlusion_radius` is Auto.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct LookDto {
@@ -43,6 +44,18 @@ pub struct LookDto {
     pub saturation: f32,
     pub tone_map: ToneMapDto,
     pub background: [f32; 3],
+    pub lighting: f32,
+    pub sun_azimuth: Option<f32>,
+    pub sun_elevation: Option<f32>,
+    pub sun_intensity: f32,
+    pub sun_colour: [f32; 3],
+    pub sky_intensity: f32,
+    pub sky_colour: [f32; 3],
+    pub shadow_strength: f32,
+    pub shadow_softness: f32,
+    pub shadow_area: Option<f32>,
+    pub occlusion_strength: f32,
+    pub occlusion_radius: Option<f32>,
 }
 
 impl Default for LookDto {
@@ -50,16 +63,29 @@ impl Default for LookDto {
         Self {
             opacity: None,
             aperture: Some(0.0),
+            sun_azimuth: None,
+            sun_elevation: None,
+            shadow_area: None,
+            occlusion_radius: None,
             ..Self::from_look(&Look::default())
         }
     }
 }
 
 /// What Auto values are worked out from.
+#[derive(Default)]
 pub struct AutoInputs {
     pub target_distance: f32,
     pub visible_points: u64,
     pub viewport: [u32; 2],
+    /// Camera target in world coordinates.
+    pub target: [f64; 3],
+    /// Degrees, `atan2(forward.y, forward.x)`.
+    pub view_azimuth: f32,
+    /// World box of the selected nodes.
+    pub visible_bounds: Option<([f64; 3], [f64; 3])>,
+    /// Smallest point spacing of the selected nodes; 0 when unknown.
+    pub finest_spacing: f64,
 }
 
 /// A wall of `n` overlapping layers reaches 0.5 coverage (spec 6.2, R38).
@@ -72,6 +98,44 @@ pub fn auto_opacity(point_size: f32, auto: &AutoInputs) -> f32 {
 
 pub fn auto_aperture(auto: &AutoInputs) -> f32 {
     0.02 * auto.target_distance
+}
+
+/// 40 degrees from straight behind the view, towards the left, 35 up (R80).
+pub fn auto_sun(auto: &AutoInputs) -> (f32, f32) {
+    ((auto.view_azimuth + 140.0).rem_euclid(360.0), 35.0)
+}
+
+/// Texels of the preview's shadow map; the floor below uses it for stills too,
+/// so Auto looks the same in the preview and the still.
+const AUTO_SHADOW_TEXELS: f64 = 2048.0;
+
+/// The smallest target-centred square holding the visible bounds with a
+/// margin for oblique suns, capped at 8 × the target distance (R76), but never
+/// so small that a shadow texel is under 0.4 × the point spacing: shadow
+/// splats are a fixed 2.5 texels and a smaller texel leaks light between points.
+pub fn auto_shadow_area(auto: &AutoInputs, target: [f64; 3]) -> f32 {
+    let cap = 8.0 * f64::from(auto.target_distance);
+    let area = auto.visible_bounds.map_or(cap, |(min, max)| {
+        let reach = (0..3)
+            .map(|axis| {
+                (min[axis] - target[axis])
+                    .abs()
+                    .max((max[axis] - target[axis]).abs())
+            })
+            .fold(0.0, f64::max);
+        (4.0 * reach).min(cap)
+    });
+    area.max(0.4 * auto.finest_spacing * AUTO_SHADOW_TEXELS)
+        .max(1e-3) as f32
+}
+
+/// 1 % of the target distance, within 2 to 50 point spacings.
+pub fn auto_occlusion_radius(auto: &AutoInputs) -> f32 {
+    let spacing = auto.finest_spacing;
+    (0.01 * f64::from(auto.target_distance))
+        .min(50.0 * spacing)
+        .max(2.0 * spacing)
+        .max(1e-3) as f32
 }
 
 impl LookDto {
@@ -112,7 +176,22 @@ impl LookDto {
                 ToneMapDto::None => ToneMap::None,
             },
             background: self.background,
-            ..Look::default()
+            lighting: self.lighting,
+            sun_azimuth: self.sun_azimuth.unwrap_or_else(|| auto_sun(auto).0),
+            sun_elevation: self.sun_elevation.unwrap_or_else(|| auto_sun(auto).1),
+            sun_intensity: self.sun_intensity,
+            sun_colour: self.sun_colour,
+            sky_intensity: self.sky_intensity,
+            sky_colour: self.sky_colour,
+            shadow_strength: self.shadow_strength,
+            shadow_softness: self.shadow_softness,
+            shadow_area: self
+                .shadow_area
+                .unwrap_or_else(|| auto_shadow_area(auto, auto.target)),
+            occlusion_strength: self.occlusion_strength,
+            occlusion_radius: self
+                .occlusion_radius
+                .unwrap_or_else(|| auto_occlusion_radius(auto)),
         }
     }
 
@@ -144,6 +223,18 @@ impl LookDto {
                 ToneMap::None => ToneMapDto::None,
             },
             background: look.background,
+            lighting: look.lighting,
+            sun_azimuth: Some(look.sun_azimuth),
+            sun_elevation: Some(look.sun_elevation),
+            sun_intensity: look.sun_intensity,
+            sun_colour: look.sun_colour,
+            sky_intensity: look.sky_intensity,
+            sky_colour: look.sky_colour,
+            shadow_strength: look.shadow_strength,
+            shadow_softness: look.shadow_softness,
+            shadow_area: Some(look.shadow_area),
+            occlusion_strength: look.occlusion_strength,
+            occlusion_radius: Some(look.occlusion_radius),
         }
     }
 }
@@ -167,6 +258,9 @@ fn daylight_on(background: [f32; 3]) -> LookDto {
     LookDto {
         tone_map: ToneMapDto::Filmic,
         edl_strength: 0.0,
+        lighting: 1.0,
+        // Occlusion at strength 1 darkens tight corners by only about 12 %.
+        occlusion_strength: 2.0,
         background,
         ..LookDto::default()
     }
@@ -187,7 +281,12 @@ fn illustration(_: [f32; 3]) -> LookDto {
 }
 
 fn studio_white(_: [f32; 3]) -> LookDto {
-    daylight_on(WHITE)
+    LookDto {
+        sky_intensity: 1.0,
+        shadow_softness: 6.0,
+        shadow_strength: 0.5,
+        ..daylight_on(WHITE)
+    }
 }
 
 fn xray_on(background: [f32; 3]) -> LookDto {
@@ -195,6 +294,7 @@ fn xray_on(background: [f32; 3]) -> LookDto {
         mode: LookModeDto::SeeThrough,
         opacity: None,
         density: 1.0,
+        lighting: 1.0,
         tone_map: ToneMapDto::Filmic,
         background,
         ..LookDto::default()
@@ -252,6 +352,8 @@ pub const BUILT_INS: [BuiltIn; 8] = [
     },
 ];
 
+pub const SHADOW_MAPS: [u32; 3] = [2048, 4096, 8192];
+
 /// Settings of a still; they never interpolate and are not part of the look.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -263,6 +365,8 @@ pub struct RenderSettingsDto {
     pub point_budget: Option<u64>,
     pub load_timeout_s: u32,
     pub transparent: bool,
+    /// Texels per side of the shadow map; `None` is the tier's default.
+    pub shadow_map: Option<u32>,
 }
 
 impl Default for RenderSettingsDto {
@@ -274,12 +378,13 @@ impl Default for RenderSettingsDto {
             point_budget: None,
             load_timeout_s: 120,
             transparent: false,
+            shadow_map: None,
         }
     }
 }
 
 impl RenderSettingsDto {
-    pub fn still(&self, auto_budget: u64) -> StillSettings {
+    pub fn still(&self, auto_budget: u64, tier_shadow_map: u32) -> StillSettings {
         StillSettings {
             size: self.size,
             samples: self.samples,
@@ -287,7 +392,7 @@ impl RenderSettingsDto {
             point_budget: self.point_budget.unwrap_or(auto_budget),
             load_timeout: Duration::from_secs(self.load_timeout_s.into()),
             transparent: self.transparent,
-            shadow_map: 4096,
+            shadow_map: self.shadow_map.unwrap_or(tier_shadow_map),
         }
     }
 
@@ -300,6 +405,9 @@ impl RenderSettingsDto {
         }
         if !(1..=4).contains(&self.detail) {
             return Err(format!("Detail {} is outside 1 to 4", self.detail));
+        }
+        if let Some(map) = self.shadow_map.filter(|map| !SHADOW_MAPS.contains(map)) {
+            return Err(format!("Shadow map {map} is not 2048, 4096 or 8192"));
         }
         Ok(())
     }
@@ -516,6 +624,7 @@ mod tests {
             target_distance: 50.0,
             visible_points,
             viewport: [100, 100],
+            ..AutoInputs::default()
         }
     }
 
@@ -589,7 +698,7 @@ mod tests {
     fn render_settings_default_and_validate() {
         let s = RenderSettingsDto::default();
         assert!(s.validate().is_ok());
-        let still = s.still(5_000_000);
+        let still = s.still(5_000_000, 4096);
         assert_eq!(still.size, [1920, 1080]);
         assert_eq!(still.samples, 64);
         assert_eq!(still.detail, 2);
@@ -601,6 +710,84 @@ mod tests {
         }
         .validate()
         .is_err());
-        assert!(RenderSettingsDto { detail: 5, ..s }.validate().is_err());
+        assert!(RenderSettingsDto {
+            detail: 5,
+            ..s.clone()
+        }
+        .validate()
+        .is_err());
+        assert_eq!(still.shadow_map, 4096);
+        let pinned = RenderSettingsDto {
+            shadow_map: Some(8192),
+            ..s
+        };
+        assert_eq!(pinned.still(1, 2048).shadow_map, 8192);
+    }
+
+    fn view(azimuth: f32) -> AutoInputs {
+        AutoInputs {
+            view_azimuth: azimuth,
+            ..auto(0)
+        }
+    }
+
+    #[test]
+    fn auto_sun_sits_behind_left() {
+        assert_eq!(auto_sun(&view(90.0)), (230.0, 35.0));
+        assert_eq!(auto_sun(&view(300.0)), (80.0, 35.0));
+    }
+
+    #[test]
+    fn auto_occlusion_radius_clamps_to_spacing() {
+        let radius = |distance: f32, spacing: f64| {
+            auto_occlusion_radius(&AutoInputs {
+                target_distance: distance,
+                finest_spacing: spacing,
+                ..auto(0)
+            })
+        };
+        assert!((radius(100.0, 0.01) - 0.5).abs() < 1e-6);
+        assert!((radius(1.0, 0.01) - 0.02).abs() < 1e-6);
+        assert!((radius(20.0, 0.01) - 0.2).abs() < 1e-6);
+        assert!(radius(0.0, 0.0) > 0.0);
+    }
+
+    #[test]
+    fn auto_shadow_area_covers_visible_bounds() {
+        let target = [5.0, 5.0, 5.0];
+        let area = |bounds, distance: f32, spacing: f64| {
+            auto_shadow_area(
+                &AutoInputs {
+                    target_distance: distance,
+                    visible_bounds: bounds,
+                    finest_spacing: spacing,
+                    ..auto(0)
+                },
+                target,
+            )
+        };
+        assert_eq!(area(Some(([-5.0; 3], [15.0; 3])), 50.0, 0.0), 40.0);
+        let far = Some(([1000.0; 3], [1020.0; 3]));
+        assert_eq!(area(far, 10.0, 0.0), 80.0);
+        assert_eq!(area(None, 10.0, 0.0), 80.0);
+        // Sparse points need big texels: 0.4 × spacing × 2048 texels.
+        let sparse = area(Some(([-5.0; 3], [15.0; 3])), 50.0, 0.1);
+        assert!((sparse - 81.92).abs() < 1e-3);
+    }
+
+    #[test]
+    fn presets_carry_light() {
+        assert_eq!(builtin("Daylight").lighting, 1.0);
+        assert_eq!(builtin("Daylight").sun_azimuth, None);
+        let studio = builtin("Studio white");
+        assert_eq!((studio.sky_intensity, studio.shadow_softness), (1.0, 6.0));
+        for name in ["Draft", "Classic"] {
+            assert_eq!(builtin(name).lighting, 0.0);
+        }
+        for name in ["X-ray", "X-ray white"] {
+            assert_eq!(builtin(name).lighting, 1.0);
+        }
+        let parsed: LookDto = serde_json::from_str(r#"{"point_size": 2.0}"#).unwrap();
+        assert_eq!(parsed.lighting, 0.0);
     }
 }

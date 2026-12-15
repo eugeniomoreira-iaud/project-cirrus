@@ -102,6 +102,14 @@ impl Tier {
         }
     }
 
+    /// Texels per side of the still's shadow map (R77).
+    pub fn shadow_map(self) -> u32 {
+        match self {
+            Tier::High | Tier::Medium => 4096,
+            Tier::Low => 2048,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Tier::High => "High",
@@ -272,6 +280,18 @@ impl Performance {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tier_shadow_map_defaults() {
+        assert_eq!(Tier::High.shadow_map(), 4096);
+        assert_eq!(Tier::Medium.shadow_map(), 4096);
+        assert_eq!(Tier::Low.shadow_map(), 2048);
+        let bad = crate::looks::RenderSettingsDto {
+            shadow_map: Some(3000),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+    }
+
     use super::*;
 
     const GIB: u64 = 1024 * MIB;

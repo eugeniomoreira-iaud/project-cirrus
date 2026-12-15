@@ -41,7 +41,9 @@ impl CirrusApp {
     pub(super) fn render_picked(&mut self, path: std::path::PathBuf) {
         let budget = self.performance.tier().max_budget(self.performance.memory);
         let look = self.look.resolve(&self.auto_inputs());
-        let settings = self.render_still.still(budget);
+        let settings = self
+            .render_still
+            .still(budget, self.performance.tier().shadow_map());
         let camera = super::preview::frame_camera(&self.scene.camera, self.viewport, settings.size);
         self.start_render(path, camera, look, settings, false);
     }

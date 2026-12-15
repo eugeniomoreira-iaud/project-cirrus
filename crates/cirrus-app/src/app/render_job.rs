@@ -87,7 +87,7 @@ impl CirrusApp {
                         settings.samples = 16;
                         settings.detail = 1;
                     }
-                    let mut settings = settings.still(budget);
+                    let mut settings = settings.still(budget, self.performance.tier().shadow_map());
                     if !self.render_still_from_file {
                         settings.load_timeout = HOOK_WAIT;
                     }
