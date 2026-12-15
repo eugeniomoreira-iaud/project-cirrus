@@ -80,7 +80,7 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 | 3 | Saved presets in `looks.json` | done | `61fcbd2` |
 | 4 | Engine preview output | done | `bb68e3f` |
 | 5 | Render tool and Look panel | done | `6786ccc` |
-| 6 | Rendered preview and frame guide | done | |
+| 6 | Rendered preview and frame guide | done | 6ff4a82 |
 
 ### Plan 02 rulings (owner to review)
 
@@ -110,6 +110,7 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 - R60: The preview restarts whenever the quality targets are not resident (a finished or cancelled still releases them) — a still cannot leave a stale or wrongly sized image in the viewport — none.
 - R61: `leaving_the_render_tool_releases_quality` builds a real wgpu engine in the harness and is `#[ignore]`d with the GPU tests — the default harness has no engine — it only runs with `--ignored`.
 - R62: Real-app check (Render tool, X-ray preview inside the guide) is pending for the owner: no CLI flag selects the tool — none.
+- R63: The preview restarts every frame while the selection is still Loading, and accumulates only once it is Complete or BudgetLimited — otherwise it froze a sparse image after 64 samples while detail streamed in — a node that never loads keeps the preview at one sample per frame.
 
 ## Plan 03 — Normals and light
 

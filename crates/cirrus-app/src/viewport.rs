@@ -370,8 +370,11 @@ pub fn show(
             render_state.queue.submit([encoder.finish()]);
             engine.after_submit(&render_state.queue);
             if let Some((look, state, _)) = preview.as_mut() {
-                // A finished still drops the targets: start over.
-                if !engine.quality_resident() {
+                // A finished still drops the targets, and detail still
+                // streaming in changes the image: start over.
+                if !engine.quality_resident()
+                    || engine.selection_status() == cirrus_render::SelectionStatus::Loading
+                {
                     **state = Default::default();
                 }
                 if let Some((index, accumulated)) =

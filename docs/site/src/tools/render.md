@@ -46,7 +46,7 @@ GPU memory.
 
 **Size** offers 1920 × 1080, 3840 × 2160 or a custom size. **Samples** (1 to
 1024) sets how many passes are averaged; more passes give smoother edges and
-depth of field. **Detail** (1 to 4) loads finer points than the live view.
+depth of field. **Detail** (1 to 4) sets how fine the points are; above 1 it loads finer points than the live view.
 **Point budget** limits the points drawn; Auto uses the most your GPU memory
 allows. **Transparent background** saves the background as transparent.
 
