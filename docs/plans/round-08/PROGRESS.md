@@ -114,7 +114,7 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Plane primitives and the straightedge | todo | |
+| 1 | Plane primitives and the straightedge | done | |
 | 2 | Flatness over a selection, streamed | todo | |
 | 3 | Local plane snapping | todo | |
 | 4 | The flatness job: run, records, charts, report | todo | |
