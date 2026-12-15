@@ -436,6 +436,15 @@ mod scene {
     }
 
     #[test]
+    fn sparse_neighbourhoods_do_not_depend_on_tile_size() {
+        set_terrain(3, Some(terrain()));
+        let (_dir, octree) = octree(&ground_scene(3_000, 3), 0.1);
+        let spec = vegetation_spec(0.05, 0.5);
+        let run = |tile| run_filter(&octree, &spec, &all, tile, &cancel(), &|_, _| {}).unwrap();
+        assert_eq!(run(TILE_POINTS), run(500));
+    }
+
+    #[test]
     fn stats_count_selected_points() {
         let (_dir, octree) = octree(&ground_scene(60_000, 3), 0.1);
         let (members, stats) = vegetation(

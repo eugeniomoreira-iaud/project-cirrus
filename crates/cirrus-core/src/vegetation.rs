@@ -111,13 +111,15 @@ pub fn vegetation(
                 stats.candidates += 1;
                 let position = |j: usize| s.points[j].position;
                 let others = k_nearest(position, s.points.len(), &s.grid, s.cell, i, NORMAL_K - 1);
-                if others.len() < NORMAL_K - 1 {
-                    continue;
-                }
+                // A missing 15th neighbour is infinitely far, as in SOR.
+                let far = others.get(NORMAL_K - 2).map_or(f64::INFINITY, |o| o.0);
                 // ponytail: one far point regrows the whole tile, as SOR does.
-                if others[NORMAL_K - 2].0 > s.boundary(p.position) * (1.0 - 1e-9) {
+                if far > s.boundary(p.position) * (1.0 - 1e-9) {
                     margin *= 2.0;
                     continue 'grow;
+                }
+                if others.len() < NORMAL_K - 1 {
+                    continue;
                 }
                 let near: Vec<[f64; 3]> = std::iter::once(p.position)
                     .chain(others.iter().map(|&(_, j)| position(j)))
