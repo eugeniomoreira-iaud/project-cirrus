@@ -2,7 +2,15 @@
 
 use std::sync::atomic::Ordering;
 
-use cirrus_core::{CancelToken, Error};
+use std::f64::consts::FRAC_PI_2;
+
+use cirrus_core::section::world_file;
+use cirrus_core::{Aabb, CancelToken, Error};
+use cirrus_render::{Camera, ClipBox, CloudView, Projection};
+use glam::{DQuat, DVec3};
+
+use crate::scene::Scene;
+use crate::section::{Section, SectionKind};
 
 pub const RENDER_TILE: u32 = 2048;
 pub const SPLIT_TILE: u32 = 8192;
@@ -178,6 +186,260 @@ impl Raster {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum OrthoView {
+    Top,
+    Section { section: Section, beyond: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum OrthoArea {
+    #[default]
+    Visible,
+    Current,
+}
+
+/// The image in the drawing frame: area [u0, v0, u1, v1] (metres) and GSD.
+/// Image right is +u and image up is +v for every view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrthoFrame {
+    pub view: OrthoView,
+    pub area: [f64; 4],
+    pub gsd: f64,
+}
+
+fn box_corners(b: &ClipBox) -> impl Iterator<Item = DVec3> {
+    let (min, max) = (
+        DVec3::from_array(b.bounds.min),
+        DVec3::from_array(b.bounds.max),
+    );
+    let (centre, turn) = ((min + max) / 2.0, DQuat::from_rotation_z(b.yaw));
+    (0..8).map(move |i| {
+        let pick = |bit: usize, axis: usize| {
+            if i >> bit & 1 == 1 {
+                max[axis]
+            } else {
+                min[axis]
+            }
+        };
+        centre + turn * (DVec3::new(pick(0, 0), pick(1, 1), pick(2, 2)) - centre)
+    })
+}
+
+fn aabb_corners(a: Aabb) -> impl Iterator<Item = DVec3> {
+    box_corners(&ClipBox::new(a, true))
+}
+
+impl OrthoView {
+    fn section(&self) -> Option<&Section> {
+        match self {
+            OrthoView::Top => None,
+            OrthoView::Section { section, .. } => Some(section),
+        }
+    }
+
+    fn uv(&self, p: DVec3) -> [f64; 2] {
+        match self.section() {
+            None => [p.x, p.y],
+            Some(s) => s
+                .uv_rows()
+                .map(|r| r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3]),
+        }
+    }
+
+    /// The slab or beyond box over `scene`.
+    fn clip(&self, scene: Aabb) -> Option<ClipBox> {
+        match self {
+            OrthoView::Top => None,
+            OrthoView::Section { section, beyond } => Some(if *beyond {
+                section.beyond_box(scene)
+            } else {
+                section.clip_box(scene)
+            }),
+        }
+    }
+
+    fn orientation(&self) -> (f64, f64) {
+        match self.section() {
+            Some(s) if s.kind == SectionKind::Vertical => {
+                let n = s.normal();
+                (n.y.atan2(n.x), 0.0)
+            }
+            _ => (-FRAC_PI_2, FRAC_PI_2),
+        }
+    }
+}
+
+impl OrthoFrame {
+    /// `None` when the area is empty or not finite. `saved` is the user's
+    /// camera and viewport, for Current view.
+    pub fn new(
+        scene: &Scene,
+        view: OrthoView,
+        area: OrthoArea,
+        gsd: f64,
+        saved: (&Camera, [u32; 2]),
+    ) -> Option<OrthoFrame> {
+        let bounds = scene.all_bounds()?;
+        if !(gsd.is_finite() && gsd > 0.0) {
+            return None;
+        }
+        let area = match area {
+            OrthoArea::Visible => {
+                if let Some(s) = view.section() {
+                    // The plane must reach the scene: depth range against the slab.
+                    let n = s.normal();
+                    let o = DVec3::from_array(s.origin);
+                    let depths = aabb_corners(bounds).map(|p| n.dot(p - o));
+                    let (lo, hi) =
+                        depths.fold((f64::MAX, f64::MIN), |(l, h), d| (l.min(d), h.max(d)));
+                    let reach = match &view {
+                        OrthoView::Section { beyond: true, .. } => lo <= 0.0,
+                        _ => lo <= s.thickness / 2.0 && hi >= -s.thickness / 2.0,
+                    };
+                    if !reach {
+                        return None;
+                    }
+                }
+                let mut clips: Vec<ClipBox> = scene
+                    .scene_clip
+                    .iter()
+                    .filter(|c| c.active && c.keep_inside)
+                    .cloned()
+                    .collect();
+                clips.extend(view.clip(bounds));
+                let mut rect = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
+                let corners = std::iter::once(aabb_corners(bounds).collect::<Vec<_>>())
+                    .chain(clips.iter().map(|c| box_corners(c).collect()));
+                for set in corners {
+                    let uvs: Vec<[f64; 2]> = set.into_iter().map(|p| view.uv(p)).collect();
+                    let min = |i: usize| uvs.iter().map(|p| p[i]).fold(f64::MAX, f64::min);
+                    let max = |i: usize| uvs.iter().map(|p| p[i]).fold(f64::MIN, f64::max);
+                    rect = [
+                        rect[0].max(min(0)),
+                        rect[1].max(min(1)),
+                        rect[2].min(max(0)),
+                        rect[3].min(max(1)),
+                    ];
+                }
+                rect
+            }
+            OrthoArea::Current => {
+                let (camera, viewport) = saved;
+                let height = match camera.projection {
+                    Projection::Perspective => {
+                        2.0 * camera.distance * (camera.vertical_fov / 2.0).tan()
+                    }
+                    Projection::Orthographic => camera.ortho_height,
+                };
+                let width = height * f64::from(viewport[0]) / f64::from(viewport[1].max(1));
+                let [u, v] = view.uv(camera.target);
+                [
+                    u - width / 2.0,
+                    v - height / 2.0,
+                    u + width / 2.0,
+                    v + height / 2.0,
+                ]
+            }
+        };
+        let ok = area.iter().all(|x| x.is_finite()) && area[2] > area[0] && area[3] > area[1];
+        ok.then_some(OrthoFrame { view, area, gsd })
+    }
+
+    /// ceil(extent / gsd) per axis.
+    pub fn size_px(&self) -> [u32; 2] {
+        let a = self.area;
+        [(a[2] - a[0]) / self.gsd, (a[3] - a[1]) / self.gsd].map(|n| n.ceil() as u32)
+    }
+
+    fn camera(&self, uv: [f64; 2], height: f64, scene: Aabb) -> Camera {
+        let (yaw, pitch) = self.view.orientation();
+        let target = match self.view.section() {
+            None => DVec3::new(uv[0], uv[1], (scene.min[2] + scene.max[2]) / 2.0),
+            Some(s) => s.uv_to_world(uv),
+        };
+        let diagonal = (DVec3::from_array(scene.max) - DVec3::from_array(scene.min)).length();
+        Camera {
+            target,
+            yaw,
+            pitch,
+            distance: diagonal + 1.0,
+            vertical_fov: std::f64::consts::FRAC_PI_4,
+            ortho_height: height,
+            projection: Projection::Orthographic,
+        }
+    }
+
+    /// Orthographic camera over `tile` (a RENDER_TILE square), viewport RENDER_TILE².
+    pub fn tile_camera(&self, tile: PixelRect, scene: Aabb) -> Camera {
+        let half = f64::from(RENDER_TILE) / 2.0;
+        let u = self.area[0] + (f64::from(tile.x) + half) * self.gsd;
+        let v = self.area[3] - (f64::from(tile.y) + half) * self.gsd;
+        self.camera([u, v], f64::from(RENDER_TILE) * self.gsd, scene)
+    }
+
+    /// Camera filling a viewport of `aspect` with the whole area, for the preview.
+    pub fn preview_camera(&self, aspect: f64, scene: Aabb) -> Camera {
+        let a = self.area;
+        let height = (a[3] - a[1]).max((a[2] - a[0]) / aspect);
+        self.camera([(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0], height, scene)
+    }
+
+    /// World segments of the area's outline, for the preview.
+    pub fn outline(&self) -> Vec<[DVec3; 2]> {
+        let a = self.area;
+        let world = |u: f64, v: f64| match self.view.section() {
+            None => DVec3::new(u, v, 0.0),
+            Some(s) => s.uv_to_world([u, v]),
+        };
+        let c = [
+            world(a[0], a[1]),
+            world(a[2], a[1]),
+            world(a[2], a[3]),
+            world(a[0], a[3]),
+        ];
+        std::array::from_fn::<_, 4, _>(|i| [c[i], c[(i + 1) % 4]]).to_vec()
+    }
+
+    /// World file text of `out` (an `output_tiles` rect).
+    pub fn world_file(&self, out: PixelRect) -> String {
+        let u = self.area[0] + (f64::from(out.x) + 0.5) * self.gsd;
+        let v = self.area[3] - (f64::from(out.y) + 0.5) * self.gsd;
+        world_file(self.gsd, self.gsd, [u, v])
+    }
+
+    /// "u = world X, v = world Y" or the section's frame text.
+    pub fn frame_text(&self) -> String {
+        match self.view.section() {
+            None => "u = world X, v = world Y".to_owned(),
+            Some(s) => s.frame_text(),
+        }
+    }
+}
+
+/// `scene.cloud_views()` for the export: point size 1; Top drops the section
+/// clip; Section sets `section_clip` to the slab or beyond box; dim off.
+pub fn ortho_cloud_views(scene: &Scene, view: &OrthoView) -> Vec<CloudView> {
+    let clip = scene.all_bounds().and_then(|b| view.clip(b));
+    let mut views = scene.cloud_views();
+    for v in &mut views {
+        v.point_size = 1.0;
+        v.section_clip = clip;
+        v.section_dim = false;
+    }
+    views
+}
+
+/// The first level whose spacing is at most gsd / 2, and that spacing.
+pub fn level_for(root_spacing: f64, gsd: f64) -> (u32, f64) {
+    let (mut level, mut spacing) = (0, root_spacing);
+    while spacing > gsd / 2.0 && level < 64 {
+        spacing /= 2.0;
+        level += 1;
+    }
+    (level, spacing)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +456,97 @@ mod tests {
     fn put(r: &mut Raster, x: usize, rgb: [u8; 3]) {
         r.rgb[x * 3..x * 3 + 3].copy_from_slice(&rgb);
         r.mask[x] = 1;
+    }
+
+    use crate::scene::tests::two_cloud_scene;
+    use glam::DVec4;
+
+    fn ndc(camera: &Camera, p: DVec3) -> [f64; 2] {
+        // The view matrix is relative to the camera origin.
+        let p = p - camera.origin();
+        let c = camera.view_projection([RENDER_TILE; 2]) * DVec4::new(p.x, p.y, p.z, 1.0);
+        [c.x / c.w, c.y / c.w]
+    }
+
+    fn assert_corner(got: [f64; 2]) {
+        let want = [-1.0 + 1.0 / 2048.0, 1.0 - 1.0 / 2048.0];
+        assert!(
+            (got[0] - want[0]).abs() < 1e-9 && (got[1] - want[1]).abs() < 1e-9,
+            "{got:?}"
+        );
+    }
+
+    fn top_frame() -> OrthoFrame {
+        OrthoFrame {
+            view: OrthoView::Top,
+            area: [10.0, 20.0, 14.0, 23.0],
+            gsd: 0.01,
+        }
+    }
+
+    #[test]
+    fn top_frame_world_file() {
+        let f = top_frame();
+        assert_eq!(f.size_px(), [400, 300]);
+        assert_eq!(
+            f.world_file(rect(400, 300)),
+            world_file(0.01, 0.01, [10.005, 22.995])
+        );
+    }
+
+    #[test]
+    fn tile_camera_puts_pixel_centres_on_the_grid() {
+        let scene = two_cloud_scene().all_bounds().unwrap();
+        let camera = top_frame().tile_camera(rect(2048, 2048), scene);
+        assert_corner(ndc(&camera, DVec3::new(10.005, 22.995, 0.5)));
+    }
+
+    #[test]
+    fn vertical_section_tile_reads_left_to_right() {
+        let scene = two_cloud_scene().all_bounds().unwrap();
+        for flip in [false, true] {
+            let section = Section {
+                flip,
+                ..Section::vertical(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0), 0.05).unwrap()
+            };
+            let frame = OrthoFrame {
+                view: OrthoView::Section {
+                    section: section.clone(),
+                    beyond: false,
+                },
+                area: [0.0, 0.0, 4.0, 3.0],
+                gsd: 0.01,
+            };
+            let camera = frame.tile_camera(rect(2048, 2048), scene);
+            let p = section.uv_to_world([0.005, 2.995]);
+            assert_corner(ndc(&camera, p));
+            assert!(frame.world_file(rect(400, 300)).starts_with("0.010000\n"));
+        }
+    }
+
+    #[test]
+    fn empty_area_has_no_frame() {
+        let scene = two_cloud_scene();
+        let saved = (&scene.camera, [800, 600]);
+        let far = |a: DVec3, b: DVec3| {
+            let section = Section::vertical(a, b, 0.05).unwrap();
+            let view = OrthoView::Section {
+                section,
+                beyond: false,
+            };
+            OrthoFrame::new(&scene, view, OrthoArea::Visible, 0.01, saved)
+        };
+        assert!(far(DVec3::new(1000.0, 0.0, 0.0), DVec3::new(1004.0, 0.0, 0.0)).is_none());
+        assert!(far(DVec3::new(0.0, 500.0, 0.0), DVec3::new(2.0, 500.0, 0.0)).is_none());
+        assert!(far(DVec3::new(0.0, 1.0, 0.0), DVec3::new(2.0, 1.0, 0.0)).is_some());
+        let top = OrthoFrame::new(&scene, OrthoView::Top, OrthoArea::Visible, 0.01, saved).unwrap();
+        assert_eq!(top.area, [-1.0, -1.0, 3.0, 3.0]);
+    }
+
+    #[test]
+    fn level_for_halves_until_fine() {
+        assert_eq!(level_for(0.064, 0.002), (6, 0.001));
+        assert_eq!(level_for(0.001, 0.002), (0, 0.001));
     }
 
     #[test]

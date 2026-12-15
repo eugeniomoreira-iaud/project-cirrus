@@ -15,7 +15,7 @@ use crate::edits::LayerState;
 use crate::export::{file_paths, local_to_world};
 use crate::report::{Block, Cell, Chart, Kind, OperationReport, Series, Table};
 use crate::scene::Scene;
-use crate::section::{Section, SectionKind};
+use crate::section::Section;
 
 /// Width of a "Line-fit residuals" bin, in millimetres.
 const RESIDUAL_BIN_MM: f64 = 0.5;
@@ -162,22 +162,11 @@ pub fn section_report(
     clouds: &[String],
     timings: [Duration; 3],
 ) -> OperationReport {
-    let [x, y, z] = section.origin;
-    let plane = match section.kind {
-        SectionKind::Horizontal => format!("z = {z:.3} m"),
-        SectionKind::Vertical => {
-            let (dy, dx) = section.yaw.sin_cos();
-            format!(
-                "A ({x:.3}, {y:.3}, {z:.3}), direction ({dx:.3}, {dy:.3}, 0), length {:.3} m",
-                section.length
-            )
-        }
-    };
     let seconds = |d: Duration| format!("{:.2} s", d.as_secs_f64());
     let metadata = [
         ("Clouds", clouds.join(", ")),
         ("Frame", section.frame_text()),
-        ("Plane", plane),
+        ("Plane", section.plane_text()),
         ("Thickness", format!("{:.3} m", section.thickness)),
         (
             "Points",

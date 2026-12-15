@@ -189,6 +189,69 @@ impl Section {
         }
     }
 
+    /// Everything on the far side of the plane: horizontal, z from the scene
+    /// minimum - 1 m to the plane; vertical, from the plane away from the view
+    /// side to the scene bounds, along A..B, z over the grown scene.
+    pub fn beyond_box(&self, scene: Aabb) -> ClipBox {
+        let grown = |axis: usize| (scene.min[axis] - 1.0, scene.max[axis] + 1.0);
+        let (min, max) = match self.kind {
+            SectionKind::Horizontal => {
+                let (x0, x1) = grown(0);
+                let (y0, y1) = grown(1);
+                ([x0, y0, scene.min[2] - 1.0], [x1, y1, self.origin[2]])
+            }
+            SectionKind::Vertical => {
+                let origin = DVec3::from_array(self.origin);
+                let along = DVec3::new(self.yaw.cos(), self.yaw.sin(), 0.0);
+                let side = DVec3::new(-self.yaw.sin(), self.yaw.cos(), 0.0);
+                // Depth along `side`, from the plane to the far scene corner.
+                let depths = (0..8).map(|i| {
+                    let corner = DVec3::new(
+                        scene.min[0] + (scene.max[0] - scene.min[0]) * f64::from(i & 1),
+                        scene.min[1] + (scene.max[1] - scene.min[1]) * f64::from((i >> 1) & 1),
+                        0.0,
+                    );
+                    side.dot(corner - origin)
+                });
+                let (lo, hi) =
+                    depths.fold((0.0_f64, 0.0_f64), |(lo, hi), d| (lo.min(d), hi.max(d)));
+                // `side` points to the view side unless flipped.
+                let (d0, d1) = if self.flip {
+                    (0.0, hi + 1.0)
+                } else {
+                    (lo - 1.0, 0.0)
+                };
+                let (z0, z1) = grown(2);
+                let centre = origin + along * (self.length / 2.0) + side * ((d0 + d1) / 2.0);
+                let centre = DVec3::new(centre.x, centre.y, (z0 + z1) / 2.0);
+                let half = DVec3::new(self.length / 2.0, (d1 - d0) / 2.0, (z1 - z0) / 2.0);
+                ((centre - half).to_array(), (centre + half).to_array())
+            }
+        };
+        ClipBox {
+            bounds: Aabb::new(min, max),
+            yaw: self.yaw,
+            keep_inside: true,
+            active: true,
+            shown: false,
+        }
+    }
+
+    /// "z = 3.200 m" or "A (x, y, z), direction (dx, dy, 0), length L m".
+    pub fn plane_text(&self) -> String {
+        let [x, y, z] = self.origin;
+        match self.kind {
+            SectionKind::Horizontal => format!("z = {z:.3} m"),
+            SectionKind::Vertical => {
+                let (dy, dx) = self.yaw.sin_cos();
+                format!(
+                    "A ({x:.3}, {y:.3}, {z:.3}), direction ({dx:.3}, {dy:.3}, 0), length {:.3} m",
+                    self.length
+                )
+            }
+        }
+    }
+
     /// A copy with the plane moved along its normal.
     pub fn moved(&self, distance: f64) -> Section {
         let mut moved = self.clone();
@@ -286,6 +349,35 @@ mod tests {
             near(centre, [1.0, 3.0, 1.5][axis]);
             near(half, [2.0, 0.025, 2.5][axis]);
         }
+    }
+
+    #[test]
+    fn beyond_box_starts_at_the_plane() {
+        let scene = Aabb::new([-5.0, -5.0, 0.0], [5.0, 5.0, 3.0]);
+        let flat = Section::horizontal(DVec3::new(0.0, 0.0, 1.0), 0.05).beyond_box(scene);
+        near(flat.bounds.min[2], -1.0);
+        near(flat.bounds.max[2], 1.0);
+        let keeps = |b: &ClipBox, p: [f64; 3]| {
+            let c = [0, 1, 2].map(|i| (b.bounds.min[i] + b.bounds.max[i]) / 2.0);
+            {
+                let (s, co) = b.yaw.sin_cos();
+                let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
+                let local = [co * dx + s * dy, -s * dx + co * dy, p[2] - c[2]];
+                (0..3).all(|i| local[i].abs() <= (b.bounds.max[i] - b.bounds.min[i]) / 2.0)
+            }
+        };
+        let upright = Section::vertical(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0), 0.05).unwrap();
+        let b = upright.beyond_box(scene);
+        assert!(keeps(&b, [2.0, -2.0, 1.0]));
+        assert!(!keeps(&b, [2.0, 0.5, 1.0]));
+        assert!(!keeps(&b, [5.0, -2.0, 1.0]));
+        let flipped = Section {
+            flip: true,
+            ..upright
+        };
+        let b = flipped.beyond_box(scene);
+        assert!(keeps(&b, [2.0, 2.0, 1.0]));
+        assert!(!keeps(&b, [2.0, -0.5, 1.0]));
     }
 
     #[test]

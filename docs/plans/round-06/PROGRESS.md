@@ -278,8 +278,8 @@ File: [11-orthophoto-export.md](11-orthophoto-export.md)
 | 1 | Section frame runs left to right from the view side | done | a498fd8 |
 | 2 | Offscreen tile render and readback | done | 9b08bf8 |
 | 3 | LOD rule and lifted budget for export tiles | done | 9d482be |
-| 4 | Assembly, hole fill, coverage mask, size cap | done | |
-| 5 | Ortho frame and world file writer | todo | |
+| 4 | Assembly, hole fill, coverage mask, size cap | done | 213bcdd |
+| 5 | Ortho frame and world file writer | done | |
 | 6 | Export orthophoto dialog, preview, job and report | todo | |
 | 7 | Section PNG option | todo | |
 | 8 | Design system, manual and snapshots | todo | |

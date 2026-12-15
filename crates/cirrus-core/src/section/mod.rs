@@ -3,7 +3,9 @@
 mod dxf;
 mod extract;
 mod fit;
+mod world;
 
 pub use dxf::write_dxf;
 pub use extract::{extract_slab, SlabCloud};
 pub use fit::{fit_lines, thin, Segment, GAP, MAX_ITERATIONS, MAX_SEGMENTS, MIN_INLIERS, SEED};
+pub use world::world_file;
