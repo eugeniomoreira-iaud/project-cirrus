@@ -1,7 +1,7 @@
 //! Cloud-to-cloud distance: nearest reference point, signed by its normal.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,8 @@ use crate::{Aabb, Error, NodeData, Octree, Result};
 use rayon::prelude::*;
 
 pub type Vec3 = [f64; 3];
+
+type TileOut = (Vec<RegionPoint>, Vec<f32>, [Duration; 3]);
 
 /// A cloud placed in the world.
 pub struct C2cCloud<'a> {
@@ -86,13 +88,16 @@ fn axis(reference: &C2cCloud) -> [f64; 2] {
 /// through the reference's inverse transform, `region` margin 0), queries
 /// with `distances` around the tile's world centre, and hands `write` runs
 /// of consecutive indices per node. `keep` limits the queried points;
-/// others are not written. `progress` gets points done so far.
+/// others are not written. `progress` gets points done so far. `threads`
+/// tiles run at once (memory grows with it); stats times are summed over
+/// tiles.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn c2c(
     compared: &C2cCloud,
     reference: &C2cCloud,
     cutoff: f64,
     tile_points: u64,
+    threads: usize,
     keep: Option<&Members>,
     cancel: &CancelToken,
     progress: &(dyn Fn(u64) + Sync),
@@ -115,15 +120,16 @@ pub fn c2c(
             Some(Some(m)) => (0..n as u32).map(|i| m.contains(i)).collect(),
         }
     };
-    for tile in &tiles {
+    let done = AtomicU64::new(0);
+    // One tile's points, values and (read, grid, query) times; None if empty.
+    let run = |tile: &Tile| -> Result<Option<TileOut>> {
         let t = Instant::now();
         let points: Vec<RegionPoint> = region(compared.octree, tile, 0.0, &kept, cancel)?
             .into_iter()
             .filter(|p| p.owned)
             .collect();
         if points.is_empty() {
-            stats.read += t.elapsed();
-            continue;
+            return Ok(None);
         }
         let world = world_box(
             &compared.local_to_world,
@@ -168,29 +174,47 @@ pub fn c2c(
                 )
             })
             .collect();
-        stats.read += t.elapsed();
+        let read = t.elapsed();
         let t = Instant::now();
         let grid = build_grid(&targets, cutoff);
-        stats.grid += t.elapsed();
+        let grid_time = t.elapsed();
         let t = Instant::now();
         let axis = [axis[0] - centre[0], axis[1] - centre[1]];
-        let values = query(&grid, &queries, &targets, normals.as_deref(), axis, cutoff);
-        stats.query += t.elapsed();
+        let values = query(
+            &grid,
+            &queries,
+            &targets,
+            normals.as_deref(),
+            axis,
+            cutoff,
+            cancel,
+        );
+        let n = points.len() as u64;
+        progress(done.fetch_add(n, Ordering::Relaxed) + n);
+        Ok(Some((points, values, [read, grid_time, t.elapsed()])))
+    };
+    // `threads` tiles at a time; writes stay in tile order.
+    for chunk in tiles.chunks(threads.max(1)) {
+        let outs = chunk.par_iter().map(run).collect::<Result<Vec<_>>>()?;
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        let mut start = 0;
-        for i in 1..=points.len() {
-            let (a, b) = (&points[i - 1], points.get(i));
-            if b.is_none_or(|b| b.node != a.node || b.index != a.index + 1) {
-                let s = &points[start];
-                write(&s.node, s.index, &values[start..i])?;
-                start = i;
+        for (points, values, [read, grid, query]) in outs.into_iter().flatten() {
+            stats.read += read;
+            stats.grid += grid;
+            stats.query += query;
+            let mut start = 0;
+            for i in 1..=points.len() {
+                let (a, b) = (&points[i - 1], points.get(i));
+                if b.is_none_or(|b| b.node != a.node || b.index != a.index + 1) {
+                    let s = &points[start];
+                    write(&s.node, s.index, &values[start..i])?;
+                    start = i;
+                }
             }
+            stats.compared += points.len() as u64;
+            stats.with_value += values.iter().filter(|v| !v.is_nan()).count() as u64;
         }
-        stats.compared += points.len() as u64;
-        stats.with_value += values.iter().filter(|v| !v.is_nan()).count() as u64;
-        progress(stats.compared);
     }
     Ok(stats)
 }
@@ -277,8 +301,11 @@ pub fn c2c_loaded(
     let a = axis(reference);
     let a = [a[0] - centre[0], a[1] - centre[1]];
     let normals = signed.then_some(normals.as_slice());
-    let mut values = query(&grid, &queries, &targets, normals, a, cutoff);
+    let mut values = query(&grid, &queries, &targets, normals, a, cutoff, cancel);
     stats.query = t.elapsed();
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
     stats.with_value = values.iter().filter(|v| !v.is_nan()).count() as u64;
     let mut out = Vec::new();
     for (name, data) in nodes.into_iter().rev() {
@@ -316,7 +343,15 @@ pub fn distances(
     cutoff: f64,
 ) -> Vec<f32> {
     let grid = build_grid(reference, cutoff);
-    query(&grid, compared, reference, normals, axis, cutoff)
+    query(
+        &grid,
+        compared,
+        reference,
+        normals,
+        axis,
+        cutoff,
+        &AtomicBool::new(false),
+    )
 }
 
 /// `distances` over a prebuilt `grid` of `reference` (cell `cutoff`).
@@ -327,10 +362,15 @@ fn query(
     normals: Option<&[Vec3]>,
     axis: [f64; 2],
     cutoff: f64,
+    cancel: &AtomicBool,
 ) -> Vec<f32> {
     compared
         .par_iter()
         .map(|&p| {
+            // Callers check `cancel` after the query and drop the values.
+            if cancel.load(Ordering::Relaxed) {
+                return f32::NAN;
+            }
             let Some(j) = nearest(grid, cutoff, reference, p, cutoff) else {
                 return f32::NAN;
             };

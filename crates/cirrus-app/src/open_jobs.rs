@@ -18,7 +18,7 @@ const MAX_EVENTS_PER_POLL: usize = 16;
 /// Total and available RAM in bytes. On macOS sysinfo subtracts the pages the
 /// memory compressor occupies from free + inactive, which reads as zero on a
 /// busy Mac, so take the kernel's own free percentage instead.
-fn memory_total_and_available() -> (u64, u64) {
+pub(crate) fn memory_total_and_available() -> (u64, u64) {
     let system = sysinfo::System::new_with_specifics(
         sysinfo::RefreshKind::nothing().with_memory(sysinfo::MemoryRefreshKind::everything()),
     );

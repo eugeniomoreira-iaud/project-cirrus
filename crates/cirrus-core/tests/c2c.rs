@@ -53,6 +53,7 @@ fn collect(
         reference,
         cutoff,
         tile_points,
+        3,
         keep,
         &token(cancel),
         &|_| {},

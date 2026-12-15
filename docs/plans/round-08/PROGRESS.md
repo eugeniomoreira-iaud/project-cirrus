@@ -76,10 +76,14 @@ This machine has no GPU, so the real-app check is owed: open two registered scan
 - C2C CPU, criterion median: 1 M → 3.2 M pts/s, 10 M → 2.8 M pts/s; QEMU Virtual CPU version 2.5+, 64 cores / 64 threads, 512 GB; cutoff 0.10 m, 1 cm spacing; this machine has no GPU and is not the RTX 4050 laptop.
 - Below 50 M pts/s by about 18x; plan 03 rules the GPU gate (decision 7) from this number or re-measures on the laptop.
 - Worst gap between progress ticks (one tile) in the 10 M run: 452 ms (below 500 ms), so cancel latency is under half a second on this machine.
+- Parallel tiles (rayon over tiles, as many at once as half the free RAM holds at 300 bytes per tile point, at most one per core; bench uses every rayon thread), criterion median: 1 M → 3.3 M pts/s, 10 M → 3.8 M pts/s, same machine. The 10 M run (8 tiles) gains about 35 %; 1 M is one tile. Worst progress gap at 10 M is now 1.65 s because tiles finish together; cancel is checked per point inside the query and per node in reads, so cancel latency stays well under the gap.
+- Where the time goes (10 M, serial tiles): reads 1.05 s, grid 0.38 s, query 1.4–2.7 s with rayon over 64 threads. The query is compute-bound: cutoff-sized cells (0.10 m) hold about 100 points each at 1 cm spacing, so each point scans about 900 candidates. Smaller cells searched ring by ring are the next CPU lever, not more threads.
 
 ### Plan 02 rulings
 
 - Ruling: plan 03 (GPU C2C) goes ahead — measured CPU C2C is 2.8 M pts/s, far under the 50 M pts/s gate of decision 7, and even a 10x faster laptop CPU would stay under it — cost if wrong: a compute pipeline built where a parallel-tile CPU pass might have sufficed; note the CPU pass runs tiles serially (reads and grid build single-threaded), so parallel tiles are the cheaper first lever to measure on the laptop before writing plan 03.
+- Ruling: plan 03 (GPU C2C) is DEFERRED, superseding "goes ahead" above — parallel tiles reach 3.8 M pts/s, still about 13x under the 50 M pts/s gate of decision 7, but this machine has no GPU, so a wgpu compute plan cannot be verified here; owner item — cost if wrong: C2C stays CPU-only and minutes-long on billion-point clouds until the owner runs plan 03 (or the smaller-cell query) on the laptop.
+- Ruling: C2C runs up to `threads` tiles at once (app: half the free RAM at 300 bytes per tile point, at most one per core), writes stay in tile order, progress ticks per finished tile — the owner asked for parallel tiles before plan 03 — peak memory is up to `threads` tiles plus grids, beyond spec 14's "two tiles plus grid" budget; the 300-byte estimate is unmeasured.
 - Ruling: final review fix — moved field paths are rewritten in the undo history too (35769c2), and Visible part previews no longer mark the scene dirty — a redo after save could otherwise prune a saved field file — none.
 
 - Ruling: the shared grid is `cirrus_core::grid` (crate-private) holding `Grid`, `key`, `build_grid`, `around` and `nearest`; the filters keep `k_nearest` and `grid_by` — spec 3 places `build_grid`, `around`, `nearest` in `register/align.rs`, but `Grid` and `key` already live in `edits/filter.rs` and registration imports them from there — none; one module, no behaviour change.
@@ -105,5 +109,7 @@ This machine has no GPU, so the real-app check is owed: open two registered scan
 - Ruling: the Commit cell of task N is filled in task N+1's commit, task 9's in a final docs commit — as plan 01 — none.
 
 ### Owed to the owner
+
+- Plan 03 (GPU C2C) is deferred: write and verify it on a machine with a GPU, or first try smaller query cells (see plan 02 measurements); the 50 M pts/s gate stands.
 
 - Real-app check for plan 01 (no GPU on the task 8 machine): see the task 8 "Owner, real app" step in the plan and the Owner real-app checklist in `docs/design/divergences.md`.

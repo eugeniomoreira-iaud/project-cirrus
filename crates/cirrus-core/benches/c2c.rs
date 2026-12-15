@@ -48,6 +48,7 @@ fn bench(c: &mut Criterion) {
                     &reference,
                     0.10,
                     TILE_POINTS,
+                    rayon::current_num_threads(),
                     None,
                     &cancel,
                     &|_| ticks.lock().unwrap().push(Instant::now()),

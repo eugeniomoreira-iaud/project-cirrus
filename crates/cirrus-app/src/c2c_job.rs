@@ -268,6 +268,7 @@ pub fn run(
         &reference,
         p.cutoff,
         TILE_POINTS,
+        tile_threads(),
         work.keep.as_deref(),
         cancel,
         &|n| done.store(n, Ordering::Relaxed),
@@ -287,6 +288,15 @@ pub fn run(
         summary: acc.finish(&stats, timings),
         preview: None,
     })
+}
+
+/// Tiles run at once: as many as half the free RAM holds at about 300 bytes
+/// per tile point (compared and reference reads, grid), at most one per core.
+fn tile_threads() -> usize {
+    let (_, available) = crate::open_jobs::memory_total_and_available();
+    let fit = available / 2 / (TILE_POINTS * 300);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    (fit as usize).clamp(1, cores)
 }
 
 /// First free `<dir>/c2c-<ms>.field`, `c2c-<ms+1>.field`, …
