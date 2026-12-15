@@ -8,8 +8,6 @@ use cirrus_render::Camera;
 use eframe::egui;
 
 use super::CirrusApp;
-use crate::looks::BUILT_INS;
-use crate::theme;
 
 /// How long the launch hook waits for the scene before giving up.
 const HOOK_WAIT: Duration = Duration::from_secs(120);
@@ -90,11 +88,13 @@ impl CirrusApp {
                         settings.detail = 1;
                     }
                     let mut settings = settings.still(budget);
-                    settings.load_timeout = HOOK_WAIT;
+                    if !self.render_still_from_file {
+                        settings.load_timeout = HOOK_WAIT;
+                    }
                     let look = if self.look_from_file {
                         self.look.clone()
                     } else {
-                        (BUILT_INS[0].look)(theme::viewport_clear().map(|c| c as f32))
+                        super::look_panel::built_in_look("Classic").unwrap_or_default()
                     };
                     let look = look.resolve(&self.auto_inputs());
                     self.render_hook = None;

@@ -95,7 +95,7 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 - R45: The plan 01 settings modal is removed; the Look panel's Output section replaces it and File > Render still… opens the Render tool — spec section 8 — none.
 - R46: `resolve` always yields a focus distance (Auto clamped to at least 0.001) and clamps a set see-through opacity into range — keeps every resolved look valid — none.
 - R47: The hook defaults the look and the still settings independently (`look_from_file`, `render_still_from_file`) — spec 5.2 names both fallbacks separately — none.
-- R48: The Render still dialog is kept for now: it loads its fields from the scene's look and settings on open and writes them back when a render starts, until the Look panel replaces it — keeps the scene's values authoritative — none.
+- R48: (superseded by R45) The plan 01 settings dialog was kept in Task 2 and removed in Task 5 — none.
 - R49: A failed rename of a bad `looks.json` leaves saved looks in memory only for the session, and `delete` of an unknown name is `Ok` — never overwrite an unreadable file — presets silently not persisted that session.
 - R50: The preview counter is a process-wide generation number taken when quality targets are created — distinct across engines and recreations with no engine field — none.
 - R51: `Command::RenderStill` is no longer gated on an engine or a shown cloud; it only selects the Render tool — the `Render still…` button carries that gate (with the size error) — a menu click without a cloud opens the panel instead of a disabled item.
@@ -111,6 +111,8 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 - R61: `leaving_the_render_tool_releases_quality` builds a real wgpu engine in the harness and is `#[ignore]`d with the GPU tests — the default harness has no engine — it only runs with `--ignored`.
 - R62: Real-app check (Render tool, X-ray preview inside the guide) is pending for the owner: no CLI flag selects the tool — none.
 - R63: The preview restarts every frame while the selection is still Loading, and accumulates only once it is Complete or BudgetLimited — otherwise it froze a sparse image after 64 samples while detail streamed in — a node that never loads keeps the preview at one sample per frame.
+- R64: `--render` keeps the scene camera unframed; only Render still… applies `frame_camera` — the hook has no frame guide to match — the same scene frames differently from the hook and from the panel when the output is wider than the window.
+- R65: `Duplicate` and `Save as…` overwrite a saved look of the same name — spec 6.3 allows overwrite — a second Duplicate of one look replaces its first copy.
 
 ## Plan 03 — Normals and light
 

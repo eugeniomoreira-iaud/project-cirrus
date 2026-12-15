@@ -537,7 +537,7 @@ impl CirrusApp {
                 enabled: performance.tier().edl_default(),
                 ..Default::default()
             },
-            look: Default::default(),
+            look: look_panel::built_in_look("Classic").unwrap_or_default(),
             render_still: Default::default(),
             look_from_file: false,
             render_still_from_file: false,
@@ -2248,7 +2248,11 @@ impl CirrusApp {
         self.edl = edl_settings(&file.edl);
         self.look_from_file = file.look.is_some();
         self.render_still_from_file = file.render_still.is_some();
-        self.look = file.look.clone().unwrap_or_default();
+        self.look = file
+            .look
+            .clone()
+            .unwrap_or_else(|| look_panel::built_in_look("Classic").unwrap_or_default());
+        self.look_panel = Default::default();
         self.render_still = file.render_still.clone().unwrap_or_default();
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
         self.unresolved_clouds = file.clouds;

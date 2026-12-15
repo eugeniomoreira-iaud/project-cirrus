@@ -93,25 +93,18 @@ fn section(ui: &mut egui::Ui, title: &str, open: Option<bool>, add: impl FnOnce(
         .show(ui, add);
 }
 
-impl CirrusApp {
-    pub(super) fn built_in_look(&self, name: &str) -> Option<LookDto> {
-        let background = theme::viewport_clear().map(|c| c as f32);
-        BUILT_INS
-            .iter()
-            .find(|b| b.name == name)
-            .map(|b| (b.look)(background))
-    }
+pub(super) fn built_in_look(name: &str) -> Option<LookDto> {
+    let background = theme::viewport_clear().map(|c| c as f32);
+    BUILT_INS
+        .iter()
+        .find(|b| b.name == name)
+        .map(|b| (b.look)(background))
+}
 
+impl CirrusApp {
     /// Applies the built-in or saved preset called `name`.
     pub(super) fn apply_look_preset(&mut self, name: &str) {
-        let look = self.built_in_look(name).or_else(|| {
-            self.saved_looks
-                .presets
-                .iter()
-                .find(|p| p.name == name)
-                .map(|p| p.look.clone())
-        });
-        if let Some(look) = look {
+        if let Some(look) = self.preset_look(name) {
             self.look = look;
             self.look_panel.selected = Some(name.to_owned());
         }
@@ -292,7 +285,7 @@ impl CirrusApp {
     }
 
     fn preset_look(&self, name: &str) -> Option<LookDto> {
-        self.built_in_look(name).or_else(|| {
+        built_in_look(name).or_else(|| {
             self.saved_looks
                 .presets
                 .iter()
@@ -450,6 +443,15 @@ mod tests {
     }
 
     #[test]
+    fn new_app_starts_with_the_classic_look() {
+        let harness = crate::app::tests::app_harness();
+        assert_eq!(
+            harness.state().look,
+            super::built_in_look("Classic").unwrap()
+        );
+    }
+
+    #[test]
     fn built_in_cannot_be_renamed_or_deleted() {
         let mut harness = crate::app::tests::app_harness();
         harness.state_mut().set_tool(Tool::Render);
@@ -460,7 +462,7 @@ mod tests {
         }
         harness.state_mut().apply_look_preset("X-ray");
         harness.run();
-        let xray = harness.state().built_in_look("X-ray").unwrap();
+        let xray = super::built_in_look("X-ray").unwrap();
         assert_eq!(harness.state().look, xray);
     }
 }
