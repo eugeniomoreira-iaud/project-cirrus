@@ -442,6 +442,8 @@ pub fn show(
 /// The applied section's slab outline and move arrow, in the Section tool.
 pub struct SectionView {
     pub edges: Vec<[DVec3; 2]>,
+    /// The fitted lines' world endpoints.
+    pub lines: Vec<[DVec3; 2]>,
     /// Slab centre to arrow tip.
     pub arrow: [DVec3; 2],
     /// The pointer is on the arrow, or drags it.
@@ -455,6 +457,12 @@ pub struct SectionView {
 /// Draws the slab outline and its arrow with the label at the tip.
 fn paint_section(painter: &egui::Painter, camera: &Camera, viewport: [u32; 2], view: &SectionView) {
     let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    let guide = egui::Stroke::new(crate::theme::GUIDE_WIDTH, crate::theme::GUIDE);
+    for [start, end] in &view.lines {
+        if let Some([a, b]) = project_segment(camera, viewport, *start, *end) {
+            painter.line_segment([to_screen(a), to_screen(b)], guide);
+        }
+    }
     let stroke = egui::Stroke::new(1.5_f32, crate::theme::PENDING);
     for [start, end] in &view.edges {
         if let Some([a, b]) = project_segment(camera, viewport, *start, *end) {
