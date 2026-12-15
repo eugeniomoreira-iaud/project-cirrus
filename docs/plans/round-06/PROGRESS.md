@@ -1,5 +1,7 @@
 # Round 06 Progress
 
+Status: complete, 2026-12-15. Plans 01 to 12 are done; owner real-app checks listed per plan are pending.
+
 Specs: [toolbars.md](../../specs/round-06/toolbars.md) (revision 2), [tool-icons.md](../../design/tool-icons.md).
 Plans are written one at a time: 01 transform handles and cloud selection
 (the queued round 05 plan 07), then the tools and panels plan from
