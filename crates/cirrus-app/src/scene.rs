@@ -1617,6 +1617,8 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
         section_dim: false,
         color,
         point_size: 2.0,
+        fade: 1.0,
+        color_from: None,
     };
     let octree = result.octree;
     (
@@ -1748,6 +1750,8 @@ pub(crate) mod tests {
                 clip: None,
                 color: ColorMode::Elevation,
                 point_size: 2.0,
+                fade: 1.0,
+                color_from: None,
             },
         }
     }
@@ -1841,6 +1845,15 @@ pub(crate) mod tests {
             assert!(scene.sections[0].lines.is_empty() && scene.sections[0].points.is_none());
         }
         assert_eq!(scene.sections[0].id, id);
+    }
+
+    #[test]
+    fn neutral_fades_are_the_default() {
+        for view in two_cloud_scene().cloud_views() {
+            assert_eq!((view.fade, view.color_from), (1.0, None));
+        }
+        let styles = crate::classes::ClassTable::default().styles();
+        assert!(styles.iter().all(|style| style.fade == 1.0));
     }
 
     #[test]
@@ -2553,6 +2566,7 @@ pub(crate) mod tests {
                 shown: true,
                 bounds,
                 keep_inside: true,
+                fade: 1.0,
             });
             assert!(scene.set_clip(key(1), clip).is_err());
         }
@@ -2564,7 +2578,8 @@ pub(crate) mod tests {
                     active: true,
                     shown: true,
                     bounds: local,
-                    keep_inside: true
+                    keep_inside: true,
+                    fade: 1.0,
                 })
             )
             .is_err());
@@ -2986,6 +3001,7 @@ pub(crate) mod tests {
             keep_inside: true,
             active: true,
             shown: true,
+            fade: 1.0,
         }
     }
 

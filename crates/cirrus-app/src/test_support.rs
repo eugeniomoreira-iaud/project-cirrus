@@ -217,6 +217,8 @@ pub fn lattice_cloud(dir: &Path, id: u64, points: &[[f64; 3]]) -> (CloudState, A
             clip: None,
             color: ColorMode::Elevation,
             point_size: 2.0,
+            fade: 1.0,
+            color_from: None,
         },
         metadata,
     };

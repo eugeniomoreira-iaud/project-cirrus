@@ -183,8 +183,8 @@ File: [04-views-and-path.md](04-views-and-path.md)
 
 | # | Task | Model | Status | Commit |
 |---|---|---|---|---|
-| 1 | Views and folder ids in the scene file | sonnet | done | |
-| 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | todo | |
+| 1 | Views and folder ids in the scene file | sonnet | done | 7807a03 |
+| 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | done | |
 | 3 | Path interpolation | opus | todo | |
 | 4 | Path render, resume and ffmpeg | sonnet | todo | |
 | 5 | Views panel and Render path… | sonnet | todo | |
@@ -206,3 +206,6 @@ File: [04-views-and-path.md](04-views-and-path.md)
 - R124: Path sizes round down to even, at least 2 — rounding up could pass the texture limit — one pixel row or column less than asked.
 - R125: Folders loaded without an ID carry `UNNUMBERED` (`FolderId(u64::MAX)`) into `CloudTree::from_roots`, which numbers them above the highest saved ID — no `Option` in `Folder` — a hand-edited file with duplicate folder IDs is not rejected; the first folder with the ID wins when a view applies.
 - R126: `snapshot` leaves `render_path` `None` and the app sets it after (`self.render_path`, default 16 samples) — keeps the dozen `snapshot` callers unchanged — any new caller that saves must set it too.
+- R127: `neutral_fades_are_the_default` is split: `ClipBox::new` in render `types.rs`, `Scene::cloud_views` and `ClassTable::styles` in app `scene.rs` — render cannot see app types — none.
+- R128: Every colour-mode blend mixes in linear RGB (both colours decoded, mixed, re-encoded), not only Uniform; the dissolve hash takes the low 32 bits of `CloudKey::id` (not `generation`, which changes on reload); class fades ride the palette as a second `u32` per class (`f32` bits) — one rule, stable across reloads, no new binding — a blend through a dark ramp looks brighter mid-way than an sRGB mix.
+- R129: Task 2 real-app check owed: `--screenshot` exited 2 (no frame in 60 s, disconnected session, `vkCreateInstance: Found no drivers`); neutral fades are covered by `real_adapter_neutral_fades_match_plan_03` — run it in a connected session — a live-view regression would go unseen until then.

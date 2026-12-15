@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// 256 class styles packed as `0xVVBBGGRR` u32s.
-const PALETTE_BYTES: u64 = 256 * 4;
+const PALETTE_BYTES: u64 = 256 * 8;
 pub(crate) const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
 pub(crate) const POINT_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     0 => Float32x3,
@@ -204,9 +204,17 @@ pub(crate) struct Uniforms {
     /// See-through stills only: view-space toward-sun direction and
     /// lighting mix, sun colour, sky colour; zero elsewhere.
     pub(crate) light: [[f32; 4]; 3],
+    /// The cloud's fade, then the fades of the three clip boxes.
+    fade: [f32; 4],
+    /// The previous uniform colour and the weight of the current colour;
+    /// a weight of 1 skips the blend.
+    blend_color: [f32; 4],
+    /// The previous colour mode, the low 32 bits of the cloud key and the
+    /// previous scalar limit's bits.
+    blend_flags: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 464);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 512);
 
 struct ResidentNode {
     buffer: wgpu::Buffer,
@@ -633,7 +641,7 @@ impl GpuState {
             format!("GPU budget must fit the {uniform_stride}-byte renderer uniform buffer")
         })?;
         let uniform_buffer = create_uniform_buffer(device, uniform_stride);
-        let palette = vec![pack_class_style(DEFAULT_CLASS_STYLE); 256];
+        let palette = [pack_class_style(DEFAULT_CLASS_STYLE); 256].concat();
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cirrus class palette"),
             size: PALETTE_BYTES,
@@ -700,10 +708,10 @@ impl GpuState {
         let mut palette = styles
             .iter()
             .copied()
-            .map(pack_class_style)
+            .flat_map(pack_class_style)
             .collect::<Vec<_>>();
-        if palette.len() < 256 {
-            palette.resize(256, pack_class_style(DEFAULT_CLASS_STYLE));
+        while palette.len() < 512 {
+            palette.extend(pack_class_style(DEFAULT_CLASS_STYLE));
         }
         if palette != self.palette {
             self.palette = palette;
@@ -1947,14 +1955,18 @@ impl Uniforms {
             view.transform.translation,
             scale,
         );
-        let (mode, uniform_color) = match view.color {
-            ColorMode::Rgb => (0, [1.0, 1.0, 1.0]),
-            ColorMode::Intensity => (1, [1.0, 1.0, 1.0]),
-            ColorMode::Elevation => (2, [1.0, 1.0, 1.0]),
-            ColorMode::Uniform(color) => (3, color),
-            ColorMode::Classification => (4, [1.0, 1.0, 1.0]),
-            ColorMode::Scalar { .. } => (5, [1.0, 1.0, 1.0]),
+        let mode_of = |color| match color {
+            ColorMode::Rgb => (0, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Intensity => (1, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Elevation => (2, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Uniform(color) => (3, color, 0.0),
+            ColorMode::Classification => (4, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Scalar { limit } => (5, [1.0, 1.0, 1.0], limit),
         };
+        let (mode, uniform_color, _) = mode_of(view.color);
+        let (from, weight) = view.color_from.unwrap_or((view.color, 1.0));
+        let (from_mode, from_color, from_limit) = mode_of(from);
+        let mut fade = [view.fade, 1.0, 1.0, 1.0];
         // Mode per box: 0 off, 1 keeps the inside, 2 keeps the outside.
         let local_to_world = view
             .transform
@@ -1970,6 +1982,7 @@ impl Uniforms {
         .enumerate()
         {
             if let Some(clip) = clip.filter(|clip| clip.active) {
+                fade[slot + 1] = clip.fade;
                 let frame = clip.frame(to_frame);
                 for (row, values) in frame.rows.iter().enumerate() {
                     clip_rows[slot * 3 + row] = values.map(|value| value as f32);
@@ -2035,6 +2048,14 @@ impl Uniforms {
             ],
             view_rows,
             light: [[0.0; 4]; 3],
+            fade,
+            blend_color: [
+                from_color[0].clamp(0.0, 1.0),
+                from_color[1].clamp(0.0, 1.0),
+                from_color[2].clamp(0.0, 1.0),
+                weight,
+            ],
+            blend_flags: [from_mode, view.key.id as u32, from_limit.to_bits(), 0],
         }
     }
 }
@@ -2079,17 +2100,22 @@ const DEFAULT_CLASS_STYLE: ClassStyle = ClassStyle {
     color: [170; 3],
     visible: true,
     highlight: false,
+    fade: 1.0,
 };
 
-/// `0xVVBBGGRR`: the top byte is 0 hidden, 1 visible, 2 visible and highlighted.
-fn pack_class_style(style: ClassStyle) -> u32 {
+/// `0xVVBBGGRR`, where the top byte is 0 hidden, 1 visible, 2 visible and
+/// highlighted, then the fade's bits.
+fn pack_class_style(style: ClassStyle) -> [u32; 2] {
     let [r, g, b] = style.color;
     let top = if style.visible {
         1 + u32::from(style.highlight)
     } else {
         0
     };
-    top << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
+    [
+        top << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r),
+        style.fade.to_bits(),
+    ]
 }
 
 fn align_up(value: u64, alignment: u64) -> u64 {
@@ -2358,8 +2384,9 @@ mod tests {
                 color: [1, 2, 3],
                 visible,
                 highlight,
+                fade: 1.0,
             };
-            pack_class_style(style) >> 24
+            pack_class_style(style)[0] >> 24
         };
         assert_eq!(top(true, false), 1);
         assert_eq!(top(true, true), 2);
@@ -2702,6 +2729,8 @@ mod tests {
             clip: None,
             color,
             point_size,
+            fade: 1.0,
+            color_from: None,
         }
     }
 

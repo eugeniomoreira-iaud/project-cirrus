@@ -263,6 +263,8 @@ mod tests {
                 clip: None,
                 color: cirrus_render::ColorMode::Rgb,
                 point_size: 2.0,
+                fade: 1.0,
+                color_from: None,
             },
         });
         harness.run();

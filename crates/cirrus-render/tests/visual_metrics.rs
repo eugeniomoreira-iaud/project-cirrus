@@ -74,6 +74,8 @@ impl Rig {
             clip: None,
             color: ColorMode::Rgb,
             point_size: 2.0,
+            fade: 1.0,
+            color_from: None,
         };
         Self {
             device: device.clone(),

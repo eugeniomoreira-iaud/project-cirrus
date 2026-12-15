@@ -262,6 +262,7 @@ impl From<&ClipDto> for ClipBox {
             keep_inside: clip.keep_inside,
             active: clip.active,
             shown: clip.shown,
+            fade: 1.0,
         }
     }
 }

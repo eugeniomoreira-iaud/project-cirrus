@@ -45,6 +45,8 @@ pub fn view(cloud: u64) -> CloudView {
         clip: None,
         color: ColorMode::Uniform([1.0; 3]),
         point_size: 2.0,
+        fade: 1.0,
+        color_from: None,
     }
 }
 

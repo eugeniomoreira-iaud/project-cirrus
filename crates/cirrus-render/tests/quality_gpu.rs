@@ -10,12 +10,14 @@ use cirrus_render::quality::{
     JobStep, Look, LookMode, RenderedImage, StillJob, StillSettings, ToneMap,
 };
 use cirrus_render::{
-    Camera, CloudView, ColorMode, Projection, RenderLimits, SelectionStatus, ViewerEngine,
+    Camera, ClassStyle, ClipBox, CloudView, ColorMode, Projection, RenderLimits, SelectionStatus,
+    ViewerEngine,
 };
 use glam::DVec3;
 
 use common::{
-    normal_octree, normals_octree, point_octree, real_device, test_octree, view, TestOctree,
+    classified_octree, normal_octree, normals_octree, point_octree, real_device, test_octree, view,
+    TestOctree,
 };
 
 fn frame(
@@ -137,6 +139,8 @@ struct Job {
     device: wgpu::Device,
     queue: wgpu::Queue,
     engine: ViewerEngine,
+    camera: Camera,
+    size: [u32; 2],
     _fixture: TestOctree,
 }
 
@@ -171,7 +175,7 @@ impl Job {
             ortho_height: 4.0,
             projection: Projection::Perspective,
         };
-        engine.set_view(camera, size, vec![cloud]);
+        engine.set_view(camera.clone(), size, vec![cloud]);
         assert_eq!(
             settle(&device, &queue, &mut engine)?,
             SelectionStatus::Complete
@@ -180,8 +184,17 @@ impl Job {
             device,
             queue,
             engine,
+            camera,
+            size,
             _fixture: fixture,
         })
+    }
+
+    /// Replaces the cloud's view, keeping the camera.
+    fn set(&mut self, cloud: CloudView) -> Result<(), String> {
+        self.engine
+            .set_view(self.camera.clone(), self.size, vec![cloud]);
+        frame(&self.device, &self.queue, &mut self.engine)
     }
 
     fn sample(&mut self, look: &Look, index: u32, accumulated: u32) -> Result<(), String> {
@@ -946,5 +959,154 @@ fn real_adapter_flat_plane_has_no_occlusion() -> Result<(), String> {
             "{a} vs {b}"
         );
     }
+    Ok(())
+}
+
+/// Points 0.1 apart over [-1.5, 1.5]², about 4 px apart at 128 px: 2 px
+/// splats never overlap, so coverage counts drawn points.
+fn sparse_plane() -> Vec<[f64; 3]> {
+    (-15..=15)
+        .flat_map(|x| (-15..=15).map(move |y| [f64::from(x) * 0.1, f64::from(y) * 0.1, 0.0]))
+        .collect()
+}
+
+fn sparse_look() -> Look {
+    Look {
+        point_size: 2.0,
+        ..flat(Look::default())
+    }
+}
+
+/// Whether each pixel differs from the background.
+fn covered(image: &RenderedImage) -> Vec<bool> {
+    let background = BACKGROUND.map(|c| byte(encode(f64::from(c))));
+    image
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| (0..3).any(|c| (i32::from(p[c]) - background[c]).abs() > 1))
+        .collect()
+}
+
+fn count(mask: &[bool]) -> usize {
+    mask.iter().filter(|&&c| c).count()
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_neutral_fades_match_plan_03() -> Result<(), String> {
+    let mut job = Job::new(&grid(), [64, 64])?;
+    let daylight = Look {
+        tone_map: ToneMap::Filmic,
+        edl_strength: 0.0,
+        lighting: 1.0,
+        occlusion_strength: 2.0,
+        ..Look::default()
+    };
+    let before = job.still(&daylight, 2, false)?;
+    let styles = vec![
+        ClassStyle {
+            color: [170; 3],
+            visible: true,
+            highlight: false,
+            fade: 1.0,
+        };
+        256
+    ];
+    job.engine.set_class_styles(&styles);
+    job.set(CloudView {
+        color: ColorMode::Uniform(COLOUR),
+        fade: 1.0,
+        color_from: None,
+        ..view(1)
+    })?;
+    let after = job.still(&daylight, 2, false)?;
+    assert!(before.rgba == after.rgba);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_cloud_fade_dissolves_stably() -> Result<(), String> {
+    let mut job = Job::new(&sparse_plane(), [128, 128])?;
+    let look = sparse_look();
+    let mut at = |fade: f32| -> Result<Vec<bool>, String> {
+        job.set(CloudView {
+            color: ColorMode::Uniform(COLOUR),
+            fade,
+            ..view(1)
+        })?;
+        Ok(covered(&job.still(&look, 1, false)?))
+    };
+    let full = count(&at(1.0)?);
+    let half = at(0.5)?;
+    let share = count(&half) as f64 / full as f64;
+    assert!(full > 0 && (0.35..=0.65).contains(&share), "{share}");
+    assert_eq!(half, at(0.5)?);
+    let (low, high) = (at(0.4)?, at(0.6)?);
+    assert!(count(&low) < count(&high));
+    assert!(low.iter().zip(&high).all(|(&l, &h)| !l || h));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_clip_fade_removes_outside_points() -> Result<(), String> {
+    let mut job = Job::new(&sparse_plane(), [128, 128])?;
+    let look = sparse_look();
+    let mut at = |fade: Option<f32>| -> Result<usize, String> {
+        let clip = fade.map(|fade| ClipBox {
+            fade,
+            ..ClipBox::new(Aabb::new([-2.0, -2.0, -1.0], [0.0, 2.0, 1.0]), true)
+        });
+        job.set(CloudView {
+            color: ColorMode::Uniform(COLOUR),
+            clip,
+            ..view(1)
+        })?;
+        Ok(count(&covered(&job.still(&look, 1, false)?)))
+    };
+    let all = at(None)?;
+    let (none, half, inside) = (at(Some(0.0))?, at(Some(0.5))?, at(Some(1.0))?);
+    assert_eq!(none, all);
+    let share = inside as f64 / all as f64;
+    assert!((0.4..=0.6).contains(&share), "{share}");
+    assert!(inside < half && half < all, "{inside} {half} {all}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_class_fade_and_colour_blend() -> Result<(), String> {
+    let points = sparse_plane()
+        .into_iter()
+        .map(|p| (p, 2))
+        .collect::<Vec<_>>();
+    let mut job = Job::with_fixture(classified_octree(&points), [128, 128], COLOUR)?;
+    let look = sparse_look();
+    let mut styles = vec![
+        ClassStyle {
+            color: [170; 3],
+            visible: true,
+            highlight: false,
+            fade: 1.0,
+        };
+        256
+    ];
+    assert!(count(&covered(&job.still(&look, 1, false)?)) > 0);
+    styles[2].fade = 0.0;
+    job.engine.set_class_styles(&styles);
+    frame(&job.device, &job.queue, &mut job.engine)?;
+    assert_eq!(count(&covered(&job.still(&look, 1, false)?)), 0);
+
+    let mut job = Job::new(&grid(), [64, 64])?;
+    job.set(CloudView {
+        color: ColorMode::Uniform([0.0, 0.0, 1.0]),
+        color_from: Some((ColorMode::Uniform([1.0, 0.0, 0.0]), 0.5)),
+        ..view(1)
+    })?;
+    let image = job.still(&flat(Look::default()), 1, false)?;
+    assert_near(pixel(&image, 32, 32), [encode(0.5), 0.0, encode(0.5)], 2);
     Ok(())
 }

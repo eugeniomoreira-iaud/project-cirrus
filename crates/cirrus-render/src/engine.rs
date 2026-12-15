@@ -1218,6 +1218,8 @@ fn same_clouds(left: &[CloudView], right: &[CloudView]) -> bool {
                 && left.section_dim == right.section_dim
                 && left.color == right.color
                 && left.point_size == right.point_size
+                && left.fade == right.fade
+                && left.color_from == right.color_from
         })
 }
 

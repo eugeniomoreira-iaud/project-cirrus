@@ -133,6 +133,7 @@ impl Section {
             keep_inside: true,
             active: true,
             shown: false,
+            fade: 1.0,
         }
     }
 

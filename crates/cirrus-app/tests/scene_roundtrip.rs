@@ -146,6 +146,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         shown: true,
         bounds: Aabb::new([-1.0; 3], [0.5, 1.0, 1.0]),
         keep_inside: false,
+        fade: 1.0,
     };
     scene.set_clip(b, Some(clip)).unwrap();
     scene.set_visible(b, false).unwrap();
