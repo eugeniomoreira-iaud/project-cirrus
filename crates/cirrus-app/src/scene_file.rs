@@ -799,8 +799,14 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
             let path = entry.path();
             let extension = path.extension().and_then(|extension| extension.to_str());
             let name = entry.file_name();
+            let name = name.to_string_lossy();
+            // `<id>.cores.csv` goes with `<id>.field`.
+            let cores_of = name
+                .strip_suffix(".cores.csv")
+                .map(|stem| format!("{stem}.field"));
             if (extension == Some("layer") && !kept.contains(&path))
-                || (extension == Some("field") && !fields.contains(name.to_string_lossy().as_ref()))
+                || (extension == Some("field") && !fields.contains(name.as_ref()))
+                || cores_of.is_some_and(|field| !fields.contains(field.as_str()))
             {
                 let _ = std::fs::remove_file(path);
             }
@@ -2087,6 +2093,8 @@ pub(crate) mod tests {
         let record = field_record(Path::new(&portable(&folder)), 0, &scene.clouds[0], 5);
         scene.add_run(analysis_run(0, 1), vec![record]);
         std::fs::write(folder.join("0.field"), b"x").unwrap();
+        std::fs::write(folder.join("0.cores.csv"), b"x").unwrap();
+        std::fs::write(folder.join("9.cores.csv"), b"x").unwrap();
         scene.clouds.remove(0);
         scene.tree =
             crate::cloud_tree::CloudTree::from_roots(vec![crate::cloud_tree::TreeNode::Cloud(2)]);
@@ -2104,6 +2112,11 @@ pub(crate) mod tests {
         }
         save_to(&path, file).unwrap();
         assert!(folder.join("0.field").exists());
+        assert!(folder.join("0.cores.csv").exists());
+        assert!(
+            !folder.join("9.cores.csv").exists(),
+            "a stray core CSV is pruned"
+        );
     }
 
     #[test]

@@ -564,8 +564,8 @@ pub fn records(work: &C2cWork, outcome: &C2cOutcome, created: i64) -> (AnalysisR
         note: match p.m3c2 {
             None => (!s.signed).then(|| sign_text(false, reference)),
             Some(m) => Some(format!(
-                "from core points at {:.0} cm",
-                m.core_spacing * 100.0
+                "from core points at {} cm",
+                (m.core_spacing * 1000.0).round() / 10.0
             )),
         },
     };
