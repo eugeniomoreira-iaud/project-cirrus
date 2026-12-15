@@ -274,3 +274,32 @@ pub fn patch(
     }
     points
 }
+
+/// 6 × 4 × 2.5 m room (floor z 0, ceiling z 2.5, walls x 0, x 6, y 0, y 4)
+/// plus a 0.6 × 0.6 m table top at z 0.8 over [2, 2.6] × [1, 1.6], each a
+/// `patch` on a `spacing` grid with Gaussian `noise`; returns points and
+/// their exact unit normals.
+pub fn room(spacing: f64, noise: f64, seed: u64) -> (Vec<Vec3>, Vec<Vec3>) {
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let faces: [(Vec3, Vec3, Vec3, f64, f64); 7] = [
+        ([3.0, 2.0, 0.0], x, y, 6.0, 4.0),
+        ([3.0, 2.0, 2.5], x, y, 6.0, 4.0),
+        ([0.0, 2.0, 1.25], y, z, 4.0, 2.5),
+        ([6.0, 2.0, 1.25], y, z, 4.0, 2.5),
+        ([3.0, 0.0, 1.25], x, z, 6.0, 2.5),
+        ([3.0, 4.0, 1.25], x, z, 6.0, 2.5),
+        ([2.3, 1.3, 0.8], x, y, 0.6, 0.6),
+    ];
+    let (mut points, mut normals) = (Vec::new(), Vec::new());
+    for (i, (c, u, v, w, h)) in faces.into_iter().enumerate() {
+        let p = patch(c, u, v, w, h, spacing, noise, seed * 16 + i as u64);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        normals.extend(std::iter::repeat_n(n, p.len()));
+        points.extend(p);
+    }
+    (points, normals)
+}

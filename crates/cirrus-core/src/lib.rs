@@ -11,6 +11,7 @@ pub mod format;
 pub(crate) mod grid;
 pub mod m3c2;
 pub mod plane;
+pub mod planes;
 pub mod reader;
 pub mod register;
 pub mod section;

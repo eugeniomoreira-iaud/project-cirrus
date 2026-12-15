@@ -214,7 +214,7 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Point-level plane detection | pending | |
+| 1 | Point-level plane detection | done | |
 | 2 | Planes over an octree, plane selection clipped to a box | pending | |
 | 3 | `ransac_planes` and `plane_fit` benches | pending | |
 | 4 | The planes job: run, record, rows, report, selection and outlines | pending | |
@@ -227,3 +227,5 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 ### Plan 06 rulings
 
 See the plan's Rulings section.
+
+- Ruling: `detect` makes `T` draw attempts per round and a skipped or rejected draw uses one up — the plan leaves open whether skips count — a round on a sparse remainder scores fewer than `T` candidates, lowering the 99 % seeding chance there.
