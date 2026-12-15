@@ -12,6 +12,7 @@ use super::{CirrusApp, DialogKind};
 use crate::georef::{picked_world, GeorefSession};
 use crate::register_tool::pick_sigma;
 use crate::registration::mm;
+use crate::scene::ppm_text;
 use crate::theme;
 
 impl CirrusApp {
@@ -86,6 +87,8 @@ impl CirrusApp {
             return;
         };
         let awaiting = session.awaiting();
+        let solve = session.solve(scene);
+        let solved: Vec<usize> = session.pairs(scene).iter().map(|(i, _)| *i).collect();
         let mono = |text: String| theme::mono(text, theme::CHROME_TEXT);
         let (mut clicked, mut remove) = (None, None);
         let spacing = ui.spacing().item_spacing * egui::vec2(2.0, 1.0);
@@ -131,7 +134,18 @@ impl CirrusApp {
                                 "—".to_owned()
                             };
                             ui.label(picked);
-                            ui.label(mono(if point.enabled { "" } else { "off" }.to_owned()));
+                            match (solved.iter().position(|&i| i == index), &solve) {
+                                _ if !point.enabled => ui.label(mono("off".to_owned())),
+                                (Some(j), Ok(s)) if s.flagged[j] => ui
+                                    .label(
+                                        mono(format!("{} mm", mm(s.errors[j]))).color(theme::ERROR),
+                                    )
+                                    .on_hover_text("Check this point"),
+                                (Some(j), Ok(s)) => {
+                                    ui.label(mono(format!("{} mm", mm(s.errors[j]))))
+                                }
+                                _ => ui.label(""),
+                            };
                             if icon_button(ui, true, icons::TRASH, "Remove point").clicked() {
                                 remove = Some(index);
                             }
@@ -145,6 +159,32 @@ impl CirrusApp {
                 session.add_point();
             }
             import = ui.button("Import CSV…").clicked();
+        });
+        let implied = |ui: &mut egui::Ui, text: String| {
+            ui.label(egui::RichText::new(text).color(theme::INK_3));
+        };
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut session.options.keep_vertical, "Keep vertical");
+            if let Ok(s) = &solve {
+                implied(ui, format!("tilt {:.2}°", s.implied_tilt_deg));
+            }
+            ui.checkbox(&mut session.options.estimate_scale, "Estimate scale");
+            if let Ok(s) = &solve {
+                let scale = s.implied_scale;
+                implied(ui, format!("{scale:.4} ({})", ppm_text(scale)));
+            }
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| match &solve {
+                    Ok(s) => {
+                        ui.label(format!("RMS {} mm", mm(s.rmse)));
+                    }
+                    Err(reason) if solved.len() >= 3 => {
+                        ui.label(egui::RichText::new(reason).color(theme::WARNING));
+                    }
+                    Err(_) => {}
+                },
+            );
         });
         if let Some(index) = clicked {
             session.selected = (session.selected != Some(index)).then_some(index);
@@ -202,5 +242,27 @@ mod tests {
             .find_tab(&Panel::ControlPoints)
             .is_none());
         assert!(harness.state().georef.is_some());
+    }
+
+    #[test]
+    fn rows_on_a_closed_cloud_draw_unpicked() {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        app.georef = Some(crate::georef::tests::solvable(&app.scene));
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::Tool(Tool::Georeference));
+        harness.run();
+        harness.get_by_label_contains("RMS ");
+        assert!(harness.query_by_label("—").is_none());
+
+        let key = harness.state().scene.clouds[1].key;
+        harness.state_mut().scene.remove_cloud(key);
+        harness.run();
+        assert_eq!(harness.get_all_by_label("—").count(), 2);
     }
 }

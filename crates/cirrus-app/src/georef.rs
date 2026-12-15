@@ -1,6 +1,6 @@
 //! Georeference: surveyed control points picked on the clouds.
 
-use cirrus_core::register::PairOptions;
+use cirrus_core::register::{solve_pairs, Pair, PairOptions, PairSolve};
 use cirrus_render::PointRef;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -125,6 +125,33 @@ impl GeorefSession {
             other => other,
         };
     }
+
+    /// (row index, pair) for each enabled row picked on an open cloud, in row order.
+    pub fn pairs(&self, scene: &Scene) -> Vec<(usize, Pair)> {
+        self.points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.enabled)
+            .filter_map(|(index, p)| {
+                let pair = Pair {
+                    moving: picked_world(scene, p)?,
+                    target: p.surveyed,
+                    sigma_moving: p.pick.as_ref()?.sigma,
+                    sigma_target: 0.0,
+                };
+                Some((index, pair))
+            })
+            .collect()
+    }
+
+    /// `Pick at least 3 points.` below three pairs, else `solve_pairs(.., self.options)`.
+    pub fn solve(&self, scene: &Scene) -> Result<PairSolve, String> {
+        let pairs: Vec<Pair> = self.pairs(scene).into_iter().map(|(_, p)| p).collect();
+        if pairs.len() < 3 {
+            return Err("Pick at least 3 points.".to_owned());
+        }
+        solve_pairs(&pairs, self.options).map_err(|e| e.to_string())
+    }
 }
 
 /// The pick's world point under its cloud's current transform; None when
@@ -218,12 +245,13 @@ pub fn parse_control_points(text: &str) -> Result<Vec<(String, [f64; 3])>, Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::scene::tests::two_cloud_scene;
+    use cirrus_core::register::Similarity;
 
     /// A pick on cloud `index` at the world point `world`.
-    fn point(scene: &Scene, index: usize, world: [f64; 3]) -> PointRef {
+    pub(crate) fn point(scene: &Scene, index: usize, world: [f64; 3]) -> PointRef {
         let c = &scene.clouds[index];
         let offset = DVec3::from_array(c.metadata.offset);
         PointRef {
@@ -235,6 +263,85 @@ mod tests {
                 .transform
                 .world_to_local(DVec3::from_array(world), offset),
         }
+    }
+
+    /// 30° about Z, scale 1, national translation.
+    pub(crate) fn national() -> Similarity {
+        let half = 15f64.to_radians();
+        Similarity {
+            rotation: [0.0, 0.0, half.sin(), half.cos()],
+            translation: [512_000.0, 4_381_000.0, 40.0],
+            scale: 1.0,
+        }
+    }
+
+    /// Four rows picked on both clouds, surveyed at `national().apply(p)`.
+    pub(crate) fn solvable(scene: &Scene) -> GeorefSession {
+        let mut session = GeorefSession::new(scene);
+        let picks = [
+            (0, [0.0, 0.0, 0.0]),
+            (0, [1.0, 0.0, 0.2]),
+            (1, [0.0, 1.0, 0.5]),
+            (1, [2.0, 2.0, 2.0]),
+        ];
+        for (cloud, world) in picks {
+            session.add_point();
+            session.points.last_mut().unwrap().surveyed = national().apply(world);
+            session.pick(scene, &point(scene, cloud, world)).unwrap();
+        }
+        session
+    }
+
+    #[test]
+    fn solve_recovers_a_known_similarity() {
+        let scene = two_cloud_scene();
+        let solve = solvable(&scene).solve(&scene).unwrap();
+        let (got, want) = (solve.transform, national());
+        let sign = if got.rotation[3] < 0.0 { -1.0 } else { 1.0 };
+        for k in 0..4 {
+            assert!(
+                (sign * got.rotation[k] - want.rotation[k]).abs() < 1e-9,
+                "{got:?}"
+            );
+        }
+        for k in 0..3 {
+            assert!(
+                (got.translation[k] - want.translation[k]).abs() < 1e-6,
+                "{got:?}"
+            );
+        }
+        assert!(solve.rmse < 1e-6, "{}", solve.rmse);
+    }
+
+    #[test]
+    fn disabled_rows_leave_the_solve() {
+        let scene = two_cloud_scene();
+        let mut session = solvable(&scene);
+        session.points[1].enabled = false;
+        let rows: Vec<_> = session.pairs(&scene).iter().map(|(i, _)| *i).collect();
+        assert_eq!(rows, [0, 2, 3]);
+        assert!(session.solve(&scene).is_ok());
+        session.points[2].enabled = false;
+        assert_eq!(
+            session.solve(&scene).unwrap_err(),
+            "Pick at least 3 points."
+        );
+    }
+
+    #[test]
+    fn rows_on_a_closed_cloud_leave_the_solve() {
+        let mut scene = two_cloud_scene();
+        let session = solvable(&scene);
+        let key = scene.clouds[1].key;
+        scene.remove_cloud(key);
+        let rows: Vec<_> = session.pairs(&scene).iter().map(|(i, _)| *i).collect();
+        assert_eq!(rows, [0, 1]);
+        let numbers: Vec<_> = marks(&scene, &session.points, None)
+            .iter()
+            .map(|m| m.number)
+            .collect();
+        assert_eq!(numbers, [1, 2]);
+        assert_eq!(picked_world(&scene, &session.points[2]), None);
     }
 
     #[test]
