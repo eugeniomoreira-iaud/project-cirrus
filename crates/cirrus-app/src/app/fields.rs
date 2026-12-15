@@ -17,8 +17,8 @@ use crate::c2c_job::{C2cParams, C2cWork};
 use crate::registration::mm;
 use crate::theme;
 
-/// Ground model id and the cloud's local-to-raster matrix a HAG overlay was built from.
-pub(super) type HagKey = (i64, [[f64; 4]; 4]);
+/// Ground model id and the cloud's local-to-raster matrix (`None`: singular) a HAG overlay was built from.
+pub(super) type HagKey = (i64, Option<[[f64; 4]; 4]>);
 
 type NodeValues = Arc<Mutex<HashMap<String, Arc<[f32]>>>>;
 
@@ -253,8 +253,10 @@ impl CirrusApp {
                 }
                 // Saved as shown without a model: not shown.
                 let model = ground?;
-                let to = model.to_ground(cloud).unwrap_or([[f64::NAN; 4]; 4]);
-                Some((cloud.key, (HAG_FIELD, Some((model.created, to)))))
+                Some((
+                    cloud.key,
+                    (HAG_FIELD, Some((model.created, model.to_ground(cloud)))),
+                ))
             })
             .collect();
         let stale: Vec<CloudKey> = self
@@ -283,6 +285,7 @@ impl CirrusApp {
             if let Some((model, to)) = hag {
                 let values = NodeValues::default();
                 let terrain = cirrus_core::ground::terrain(model);
+                let to = to.unwrap_or([[f64::NAN; 4]; 4]);
                 if let Some(engine) = &mut self.engine {
                     engine.set_scalar_overlay(key, Some(hag_overlay(terrain, to, values.clone())));
                     engine.reload_nodes(key, &engine.loaded_nodes(key));
@@ -656,7 +659,7 @@ mod tests {
             app.scene.show_field(HAG_FIELD),
             Err("Run Ground first".into())
         );
-        set_model(app, 1_800_000_101, 0.0);
+        set_model(app, 1_900_000_101, 0.0);
         app.scene.show_field(HAG_FIELD).unwrap();
         assert_eq!(app.scene.analysis.shown[&1].field, HAG_FIELD);
         assert_eq!(app.scene.analysis.shown[&1].low, -10.0);
@@ -668,14 +671,14 @@ mod tests {
     fn hag_field_follows_the_model() {
         let mut harness = app_with_ground();
         let app = harness.state_mut();
-        set_model(app, 1_800_000_102, 0.0);
+        set_model(app, 1_900_000_102, 0.0);
         app.scene.show_field(HAG_FIELD).unwrap();
         app.sync_fields();
         let key = app.scene.clouds[0].key;
-        assert_eq!(app.fields_shown[&key].hag.unwrap().0, 1_800_000_102);
-        set_model(app, 1_800_000_103, 1.0);
+        assert_eq!(app.fields_shown[&key].hag.unwrap().0, 1_900_000_102);
+        set_model(app, 1_900_000_103, 1.0);
         app.sync_fields();
-        assert_eq!(app.fields_shown[&key].hag.unwrap().0, 1_800_000_103);
+        assert_eq!(app.fields_shown[&key].hag.unwrap().0, 1_900_000_103);
         // Saved as shown, then no model: not shown.
         app.scene.ground = None;
         app.sync_fields();

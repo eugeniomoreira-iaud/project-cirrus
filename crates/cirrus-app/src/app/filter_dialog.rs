@@ -596,7 +596,8 @@ mod tests {
         harness.state_mut().filter_dialog.open(5);
         harness.run();
         harness.get_by_label("Find vegetation").click();
-        harness.run();
+        // The edit job's worker keeps requesting repaints; run() would exceed max_steps.
+        harness.run_steps(5);
         assert_eq!(harness.state().edit_tool.last_class, Some(5));
         let classes = &harness.state().scene.classes;
         let high = classes.entries().find(|entry| entry.index == 5);
