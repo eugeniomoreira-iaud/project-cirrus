@@ -1,10 +1,11 @@
 //! Ground filter: a cloth simulation (CSF) over a terrain raster of the
 //! cloud's lowest points, in the cloud's global (file) coordinates.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 use rayon::prelude::*;
@@ -386,6 +387,57 @@ fn smooth(src: &[f32], dst: &mut [f32], s: &[f32], cols: usize, rows: usize) {
     });
 }
 
+static TERRAINS: LazyLock<Mutex<HashMap<i64, Arc<Terrain>>>> = LazyLock::new(Default::default);
+
+/// Registers (or with `None` drops) the terrain of ground model `model`.
+/// ponytail: process-wide map; thread terrains through EditJobs if a
+/// second scene ever runs in one process.
+pub fn set_terrain(model: i64, terrain: Option<Arc<Terrain>>) {
+    let mut map = TERRAINS.lock().unwrap();
+    match terrain {
+        Some(t) => map.insert(model, t),
+        None => map.remove(&model),
+    };
+}
+
+pub fn terrain(model: i64) -> Option<Arc<Terrain>> {
+    TERRAINS.lock().unwrap().get(&model).cloned()
+}
+
+/// Cloud local to ground file frame; `None` = the ground model's own cloud
+/// (local + offset).
+pub type ToGround = Option<[[f64; 4]; 4]>;
+
+/// The points of `octree` whose height above `terrain` is within `range`
+/// (inclusive); points outside the raster are never members. `progress`
+/// counts points read.
+pub fn hag_members(
+    octree: &Octree,
+    terrain: &Terrain,
+    to_ground: ToGround,
+    range: [f64; 2],
+    eligible: Eligible,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<Members> {
+    let offset = octree.metadata().offset;
+    let ground = |p: [f32; 3]| -> [f64; 3] {
+        let p = p.map(f64::from);
+        match &to_ground {
+            None => [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]],
+            Some(m) => {
+                std::array::from_fn(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r])
+            }
+        }
+    };
+    member_nodes(octree, eligible, cancel, progress, |p| {
+        let g = ground(p);
+        terrain
+            .height(g[0], g[1])
+            .is_some_and(|t| (range[0]..=range[1]).contains(&(g[2] - t)))
+    })
+}
+
 /// The points of `octree` within `max_distance` of `terrain`, eligible
 /// points only, at full resolution. `progress` counts points read.
 pub fn ground_members(
@@ -397,6 +449,21 @@ pub fn ground_members(
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Members> {
     let offset = octree.metadata().offset;
+    member_nodes(octree, eligible, cancel, progress, |p| {
+        terrain
+            .height(p[0] as f64 + offset[0], p[1] as f64 + offset[1])
+            .is_some_and(|t| (p[2] as f64 + offset[2] - t).abs() <= max_distance)
+    })
+}
+
+/// Eligible points of every node for which `hit(local position)` holds.
+fn member_nodes(
+    octree: &Octree,
+    eligible: Eligible,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    hit: impl Fn([f32; 3]) -> bool + Sync,
+) -> Result<Members> {
     let mut nodes = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
@@ -415,24 +482,18 @@ pub fn ground_members(
             }
             let data = octree.read_node(id)?;
             let keep = eligible(&octree.node_name(id), &data);
-            let ground: Vec<u32> = (0..data.len())
-                .filter(|&i| {
-                    let p = data.positions[i];
-                    keep[i]
-                        && terrain
-                            .height(p[0] as f64 + offset[0], p[1] as f64 + offset[1])
-                            .is_some_and(|t| (p[2] as f64 + offset[2] - t).abs() <= max_distance)
-                })
+            let found: Vec<u32> = (0..data.len())
+                .filter(|&i| keep[i] && hit(data.positions[i]))
                 .map(|i| i as u32)
                 .collect();
             let seen = done.fetch_add(data.len() as u64, Ordering::AcqRel) + data.len() as u64;
             progress(seen, total);
-            Ok((octree.node_name(id), octree.node(id).num_points, ground))
+            Ok((octree.node_name(id), octree.node(id).num_points, found))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut members = Members::default();
-    for (name, points, ground) in hits {
-        members.insert(&name, points, ground);
+    for (name, points, found) in hits {
+        members.insert(&name, points, found);
     }
     Ok(members)
 }

@@ -12,7 +12,7 @@ use super::members::Members;
 use super::tiles::{region, tiles, RegionPoint, Tile};
 use crate::convert::CancelToken;
 use crate::grid::{key, Grid};
-use crate::ground::{cloth, ground_members};
+use crate::ground::{cloth, ground_members, hag_members, terrain};
 use crate::{Error, NodeData, Octree, Result};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,6 +40,15 @@ pub enum FilterSpec {
         cell: f64,
         max_distance: f64,
     },
+    /// Points `low` to `high` m above the terrain of ground model `model`
+    /// (see `ground::set_terrain`); `to_ground` maps the cloud's local
+    /// points into the ground file frame, `None` for the ground cloud itself.
+    HeightAboveGround {
+        model: i64,
+        low: f64,
+        high: f64,
+        to_ground: Option<[[f64; 4]; 4]>,
+    },
 }
 
 /// Parameter limits, shared with the filter dialog.
@@ -50,6 +59,7 @@ pub const MIN_POINTS_RANGE: std::ops::RangeInclusive<u32> = 2..=1_000_000;
 pub const RIGIDNESS_RANGE: std::ops::RangeInclusive<u32> = 1..=3;
 pub const CELL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=5.0;
 pub const MAX_DISTANCE_RANGE: std::ops::RangeInclusive<f64> = 0.01..=2.0;
+pub const HAG_RANGE: std::ops::RangeInclusive<f64> = -100.0..=1000.0;
 
 impl FilterSpec {
     /// Whether the parameters are within the limits, for a cloud of cube
@@ -75,6 +85,9 @@ impl FilterSpec {
                     && CELL_RANGE.contains(&cell)
                     && MAX_DISTANCE_RANGE.contains(&max_distance)
             }
+            FilterSpec::HeightAboveGround { low, high, .. } => {
+                HAG_RANGE.contains(&low) && HAG_RANGE.contains(&high) && low <= high
+            }
         }
     }
 
@@ -85,6 +98,7 @@ impl FilterSpec {
             FilterSpec::SmallCluster { .. } => "Small cluster",
             FilterSpec::Overlap { .. } => "Overlap thinning",
             FilterSpec::Ground { .. } => "Ground",
+            FilterSpec::HeightAboveGround { .. } => "Height above ground",
         }
     }
 }
@@ -154,6 +168,24 @@ pub fn run_filter(
             eligible,
             cancel,
             &|done, total| progress(before + done, before + total),
+        );
+    }
+    if let FilterSpec::HeightAboveGround {
+        model,
+        low,
+        high,
+        to_ground,
+    } = *filter
+    {
+        let terrain = terrain(model).ok_or_else(|| Error::Invalid("Run Ground first".into()))?;
+        return hag_members(
+            octree,
+            &terrain,
+            to_ground,
+            [low, high],
+            eligible,
+            cancel,
+            progress,
         );
     }
     let tiles = tiles(octree, tile_points)?;
@@ -251,7 +283,9 @@ pub fn run_filter(
                         Ok(())
                     })?
             }
-            FilterSpec::Ground { .. } => unreachable!("handled above"),
+            FilterSpec::Ground { .. } | FilterSpec::HeightAboveGround { .. } => {
+                unreachable!("handled above")
+            }
             FilterSpec::SmallCluster { voxel, min_points } => {
                 tiles.par_iter().try_for_each(|tile| -> Result<()> {
                     let (hits, owned) =

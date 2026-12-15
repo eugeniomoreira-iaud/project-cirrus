@@ -1,7 +1,7 @@
 //! The Filters dialogs and Help → Filters: parameters, declared science, Run.
 
 use cirrus_core::edits::{
-    default_filter, filter_info, FilterInfo, FilterSpec, LayerKind, FILTERS, K_RANGE,
+    default_filter, filter_info, FilterInfo, FilterSpec, LayerKind, FILTERS, HAG_RANGE, K_RANGE,
     MIN_NEIGHBOURS_RANGE, MIN_POINTS_RANGE, N_RANGE,
 };
 use eframe::egui;
@@ -295,6 +295,18 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
                     egui::DragValue::new(max_distance)
                         .range(0.01..=2.0)
                         .speed(0.01),
+                );
+            }
+            FilterSpec::HeightAboveGround { low, high, .. } => {
+                row(
+                    ui,
+                    0,
+                    egui::DragValue::new(low).range(HAG_RANGE).speed(0.05),
+                );
+                row(
+                    ui,
+                    1,
+                    egui::DragValue::new(high).range(HAG_RANGE).speed(0.05),
                 );
             }
             FilterSpec::Overlap { voxel, .. } => row(ui, 0, length(voxel)),

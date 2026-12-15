@@ -201,8 +201,32 @@ static GROUND: FilterInfo = FilterInfo {
     citations: &[ZHANG_2016],
 };
 
-/// Statistical, radius, small cluster, ground: the order of the Filters menu.
-pub const FILTERS: [&FilterInfo; 4] = [&STATISTICAL, &RADIUS, &SMALL_CLUSTER, &GROUND];
+static HAG: FilterInfo = FilterInfo {
+    name: "Height above ground",
+    description: "Selects the points whose height above the ground model is within \
+        the range. Hidden and deleted points are ignored.",
+    removes: "Selects points at a chosen height over the terrain, such as low \
+        vegetation, vehicles or anything above a given level.",
+    misses: "Points outside the ground raster, and heights where the ground model \
+        is wrong, such as under dense vegetation or buildings with no ground.",
+    parameters: &[
+        ParameterInfo {
+            name: "From",
+            unit: "m",
+            help: "Lowest height above ground that is selected.",
+        },
+        ParameterInfo {
+            name: "To",
+            unit: "m",
+            help: "Highest height above ground that is selected.",
+        },
+    ],
+    citations: &[],
+};
+
+/// Statistical, radius, small cluster, ground, height above ground: the
+/// order of the Filters menu.
+pub const FILTERS: [&FilterInfo; 5] = [&STATISTICAL, &RADIUS, &SMALL_CLUSTER, &GROUND, &HAG];
 
 pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
     match filter {
@@ -211,6 +235,7 @@ pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
         FilterSpec::SmallCluster { .. } => FILTERS[2],
         FilterSpec::Overlap { .. } => &OVERLAP,
         FilterSpec::Ground { .. } => FILTERS[3],
+        FilterSpec::HeightAboveGround { .. } => FILTERS[4],
     }
 }
 
@@ -228,6 +253,12 @@ pub fn default_filter(kind: usize, metadata: &Metadata) -> FilterSpec {
             rigidness: 2,
             cell: 0.5,
             max_distance: 0.2,
+        },
+        4 => FilterSpec::HeightAboveGround {
+            model: 0,
+            low: 0.5,
+            high: 2.0,
+            to_ground: None,
         },
         _ => FilterSpec::SmallCluster {
             voxel: 2.0 * s,
@@ -273,13 +304,18 @@ mod tests {
                 vec!["KDD96-037", "10.1007/s13218-010-0059-6"],
             ),
             ("Ground (cloth simulation)", 3, vec!["10.3390/rs8060501"]),
+            ("Height above ground", 2, vec![]),
         ];
         for (kind, (name, fields, links)) in cases.into_iter().enumerate() {
             let spec = default_filter(kind, &m);
             let info = filter_info(&spec);
             assert_eq!(info.name, name);
             assert!(std::ptr::eq(info, FILTERS[kind]));
-            let fields_of_variant = format!("{spec:?}").matches(": ").count();
+            // `model` and `to_ground` are not parameters.
+            let debug = format!("{spec:?}");
+            let fields_of_variant = debug.matches(": ").count()
+                - debug.matches("model: ").count()
+                - debug.matches("to_ground: ").count();
             assert_eq!(fields_of_variant, fields);
             assert_eq!(info.parameters.len(), fields_of_variant);
             assert!(!info.description.is_empty());
@@ -295,7 +331,7 @@ mod tests {
     #[test]
     fn defaults_are_valid() {
         let m = metadata(8.0);
-        for kind in 0..4 {
+        for kind in 0..5 {
             assert!(default_filter(kind, &m).is_valid(m.cube_edge()));
         }
     }

@@ -82,6 +82,7 @@ mod scene {
     use std::collections::HashSet;
 
     use cirrus_core::edits::{default_filter, run_filter, FilterSpec, Members, TILE_POINTS};
+    use cirrus_core::ground::{set_terrain, Terrain};
     use cirrus_core::Octree;
     use common::synth::{ground_scene, terrain_z};
 
@@ -212,6 +213,105 @@ mod scene {
         let differ = found.iter().filter(|k| !near(&reference, k)).count()
             + reference.iter().filter(|k| !near(&found, k)).count();
         assert!(differ * 200 < cut.len(), "{differ} of {}", cut.len());
+    }
+
+    fn terrain() -> Arc<Terrain> {
+        let cols = 201;
+        let z = (0..cols * cols)
+            .map(|i| terrain_z((i % cols) as f64 * 0.5, (i / cols) as f64 * 0.5) as f32)
+            .collect();
+        Arc::new(Terrain {
+            origin: [0.0, 0.0],
+            cell: 0.5,
+            cols,
+            rows: cols,
+            z,
+        })
+    }
+
+    fn hag(model: i64, to_ground: Option<[[f64; 4]; 4]>) -> FilterSpec {
+        FilterSpec::HeightAboveGround {
+            model,
+            low: 0.5,
+            high: 2.0,
+            to_ground,
+        }
+    }
+
+    fn run(octree: &Octree, spec: &FilterSpec) -> cirrus_core::Result<Members> {
+        run_filter(octree, spec, &all, TILE_POINTS, &cancel(), &|_, _| {})
+    }
+
+    #[test]
+    fn hag_is_within_a_centimetre() {
+        set_terrain(1, Some(terrain()));
+        let (_dir, octree) = octree(&ground_scene(200_000, 4), 0.1);
+        let members = run(&octree, &hag(1, None)).unwrap();
+        let (mut hits, mut sure) = (0, 0);
+        for (p, hit) in tagged(&octree, &members) {
+            let over = p[2] - terrain_z(p[0], p[1]);
+            if hit {
+                hits += 1;
+                assert!((0.49..=2.01).contains(&over), "{over}");
+            } else {
+                assert!(!(0.51..=1.99).contains(&over), "{over}");
+            }
+            sure += (0.51..=1.99).contains(&over) as usize;
+        }
+        assert!(hits >= sure && sure > 0);
+    }
+
+    #[test]
+    fn unregistered_model_is_refused() {
+        let (_dir, octree) = octree(&ground_scene(20_000, 1), 0.2);
+        let Err(Error::Invalid(message)) = run(&octree, &hag(99, None)) else {
+            panic!("expected Invalid");
+        };
+        assert!(message.contains("Run Ground first"), "{message}");
+    }
+
+    #[test]
+    fn hag_maps_other_clouds_through_world() {
+        set_terrain(2, Some(terrain()));
+        let scene = ground_scene(100_000, 6);
+        let (_a, first) = octree(&scene, 0.1);
+        let shifted: Vec<_> = scene
+            .iter()
+            .map(|p| [p[0] + 10.0, p[1], p[2] + 5.0])
+            .collect();
+        let (_b, second) = octree(&shifted, 0.1);
+        let offset = second.metadata().offset;
+        let mut m = [[0.0; 4]; 4];
+        for (i, column) in m.iter_mut().enumerate() {
+            column[i] = 1.0;
+        }
+        m[3] = [offset[0] - 10.0, offset[1], offset[2] - 5.0, 1.0];
+        let count = |octree: &Octree, spec| {
+            let members = run(octree, spec).unwrap();
+            tagged(octree, &members).iter().filter(|t| t.1).count()
+        };
+        let (want, got) = (
+            count(&first, &hag(2, None)),
+            count(&second, &hag(2, Some(m))),
+        );
+        assert!(want > 0 && want.abs_diff(got) * 200 <= want, "{want} {got}");
+    }
+
+    #[test]
+    fn bad_hag_parameters_are_rejected() {
+        let (_dir, octree) = octree(&ground_scene(20_000, 1), 0.2);
+        for (low, high) in [(2.0, 0.5), (0.5, 2000.0)] {
+            let spec = FilterSpec::HeightAboveGround {
+                model: 1,
+                low,
+                high,
+                to_ground: None,
+            };
+            assert!(
+                matches!(run(&octree, &spec), Err(Error::Invalid(_))),
+                "{spec:?}"
+            );
+        }
     }
 
     #[test]
