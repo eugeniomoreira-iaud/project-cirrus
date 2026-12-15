@@ -218,7 +218,12 @@ impl CirrusApp {
             let commit = response.drag_stopped() || response.lost_focus();
             if commit && length != params.straightedge && reason == Ok(params.cloud) {
                 match self.flat_work() {
-                    Ok(work) => self.start_flat(ui.ctx(), work, Some(id)),
+                    Ok(mut work) => {
+                        // The side stays as first commanded; a changed selection adds a run.
+                        work.params.eye = params.eye;
+                        let same = work.keep.point_count() == summary.flatness.points;
+                        self.start_flat(ui.ctx(), work, same.then_some(id));
+                    }
                     Err(reason) => self.transient_error = Some(reason),
                 }
             }

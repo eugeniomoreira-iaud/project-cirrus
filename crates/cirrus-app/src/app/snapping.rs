@@ -25,6 +25,7 @@ impl CirrusApp {
         // ponytail: runs on the pick event on the UI thread; a job if a pick exceeds 50 ms.
         match self.try_snap(&endpoint, mode) {
             Ok((snapped, guides)) => {
+                self.edit_tool.message = None;
                 self.snap_guides = Some((Instant::now(), guides));
                 snapped
             }

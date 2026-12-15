@@ -780,7 +780,7 @@ impl CirrusApp {
                     theme::with_mono_numbers(ui, |ui| {
                         ui.add(
                             egui::DragValue::new(&mut self.measure.radius)
-                                .range(0.01..=10.0)
+                                .range(0.01..=1.0)
                                 .speed(0.01)
                                 .fixed_decimals(3),
                         )
