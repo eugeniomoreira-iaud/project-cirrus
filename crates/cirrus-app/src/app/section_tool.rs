@@ -9,7 +9,7 @@ use super::{CirrusApp, Tool};
 use crate::clip_handles::{edges, line_parameter};
 use crate::handles::{pixel_ray, segment_distance, world_per_pixel};
 use crate::scene::project_segment;
-use crate::section::{Section, SectionKind, MIN_THICKNESS};
+use crate::section::{series, Section, SectionKind, MIN_THICKNESS};
 use crate::theme::{self, HANDLE_HIT};
 use crate::viewport::SectionView;
 
@@ -23,6 +23,9 @@ pub(crate) struct SectionEdit {
     pub pick_a: Option<DVec3>,
     /// New section was pressed: the next pick creates instead of editing.
     pub new: bool,
+    pub series: bool,
+    pub step: f64,
+    pub count: u32,
     /// The section at the press and the press's parameter along its normal.
     drag: Option<(Section, f64)>,
 }
@@ -34,6 +37,9 @@ impl Default for SectionEdit {
             thickness: 0.05,
             pick_a: None,
             new: false,
+            series: false,
+            step: 0.5,
+            count: 5,
             drag: None,
         }
     }
@@ -99,7 +105,12 @@ impl CirrusApp {
                 ..old
             }),
             None => {
-                self.scene.add_sections(vec![placed], true);
+                let sections = if edit.series {
+                    series(&placed, edit.step, edit.count)
+                } else {
+                    vec![placed]
+                };
+                self.scene.add_sections(sections, true);
                 self.section_edit.new = false;
             }
         }
@@ -256,6 +267,24 @@ impl CirrusApp {
         ui.label("Show:");
         ui.selectable_value(&mut self.scene.section_dim, false, "Slab only");
         ui.selectable_value(&mut self.scene.section_dim, true, "Slab + context dimmed");
+        let edit = &mut self.section_edit;
+        ui.checkbox(&mut edit.series, "Series");
+        ui.add_enabled_ui(edit.series, |ui| {
+            ui.label("Step");
+            theme::with_mono_numbers(ui, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut edit.step)
+                        .range(0.01..=f64::MAX)
+                        .speed(0.01)
+                        .fixed_decimals(2)
+                        .suffix(" m"),
+                )
+            });
+            ui.label("Count");
+            theme::with_mono_numbers(ui, |ui| {
+                ui.add(egui::DragValue::new(&mut edit.count).range(2..=100))
+            });
+        });
         if ui
             .selectable_label(self.section_edit.new, "New section")
             .clicked()
@@ -391,6 +420,31 @@ mod tests {
         assert_eq!(applied.name, "Section 2");
         near(applied.origin[2], 0.5);
         assert!(!app.section_edit.new);
+    }
+
+    #[test]
+    fn a_series_click_adds_count_rows() {
+        let mut harness = harness();
+        let app = harness.state_mut();
+        app.set_tool(Tool::Section);
+        app.section_edit.series = true;
+        app.section_edit.count = 5;
+        pick(app, 0.0, 0.0, 1.0);
+        let names: Vec<_> = app.scene.sections.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Section 1",
+                "Section 2",
+                "Section 3",
+                "Section 4",
+                "Section 5"
+            ]
+        );
+        let applied: Vec<_> = app.scene.sections.iter().filter(|s| s.applied).collect();
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].name, "Section 1");
+        assert_eq!(crate::app::results_panel::result_rows(&app.scene).len(), 5);
     }
 
     #[test]

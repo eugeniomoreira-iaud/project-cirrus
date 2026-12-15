@@ -139,6 +139,13 @@ impl Section {
 }
 
 /// `Section N` with the lowest unused N.
+/// `count` copies of `first`, each `step` further along its normal.
+pub fn series(first: &Section, step: f64, count: u32) -> Vec<Section> {
+    (0..count)
+        .map(|i| first.moved(f64::from(i) * step))
+        .collect()
+}
+
 pub fn next_section_name(sections: &[Section]) -> String {
     let number = (1..)
         .find(|n| !sections.iter().any(|s| s.name == format!("Section {n}")))
@@ -153,6 +160,23 @@ mod tests {
 
     fn near(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-9, "{a} != {b}");
+    }
+
+    #[test]
+    fn series_steps_along_the_normal() {
+        let flat = series(
+            &Section::horizontal(DVec3::new(0.0, 0.0, 1.0), 0.05),
+            0.5,
+            3,
+        );
+        for (s, z) in flat.iter().zip([1.0, 1.5, 2.0]) {
+            near(s.origin[2], z);
+        }
+        let mut v = Section::vertical(DVec3::ZERO, DVec3::X, 0.05).unwrap();
+        v.flip = true;
+        for (s, y) in series(&v, 0.5, 3).iter().zip([0.0, -0.5, -1.0]) {
+            near(s.origin[1], y);
+        }
     }
 
     #[test]
