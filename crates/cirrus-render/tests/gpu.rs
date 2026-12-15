@@ -519,7 +519,10 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     // scalar_overlay_colours_points: a per-point scalar draws through the
     // diverging ramp once the node is read again. It takes the intensity
     // slot, so removing it brings the finite raw intensity back.
-    cloud.color = ColorMode::Scalar { limit: 0.01 };
+    cloud.color = ColorMode::Scalar {
+        low: -0.01,
+        high: 0.03,
+    };
     engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
     let near = |pixel: &[u8], want: [u8; 3]| {
         pixel
@@ -548,9 +551,11 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
         }
     };
     for (value, want) in [
-        (0.01, SCALAR_RAMP[4]),
-        (-0.02, SCALAR_RAMP[0]),
-        (0.0, SCALAR_RAMP[2]),
+        (0.03, SCALAR_RAMP[4]),
+        (-0.01, SCALAR_RAMP[0]),
+        (0.01, SCALAR_RAMP[2]),
+        (0.05, SCALAR_NONE),
+        (-0.02, SCALAR_NONE),
         (f32::NAN, SCALAR_NONE),
     ] {
         let pixel = scalar(&mut engine, Some(value))?;

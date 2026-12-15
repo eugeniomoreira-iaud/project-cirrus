@@ -210,7 +210,7 @@ pub(crate) struct Uniforms {
     /// a weight of 1 skips the blend.
     blend_color: [f32; 4],
     /// The previous colour mode, the low 32 bits of the cloud key and the
-    /// previous scalar limit's bits.
+    /// previous scalar low and high bits.
     blend_flags: [u32; 4],
 }
 
@@ -1963,16 +1963,16 @@ impl Uniforms {
             scale,
         );
         let mode_of = |color| match color {
-            ColorMode::Rgb => (0, [1.0, 1.0, 1.0], 0.0),
-            ColorMode::Intensity => (1, [1.0, 1.0, 1.0], 0.0),
-            ColorMode::Elevation => (2, [1.0, 1.0, 1.0], 0.0),
-            ColorMode::Uniform(color) => (3, color, 0.0),
-            ColorMode::Classification => (4, [1.0, 1.0, 1.0], 0.0),
-            ColorMode::Scalar { limit } => (5, [1.0, 1.0, 1.0], limit),
+            ColorMode::Rgb => (0, [1.0, 1.0, 1.0], [0.0; 2]),
+            ColorMode::Intensity => (1, [1.0, 1.0, 1.0], [0.0; 2]),
+            ColorMode::Elevation => (2, [1.0, 1.0, 1.0], [0.0; 2]),
+            ColorMode::Uniform(color) => (3, color, [0.0; 2]),
+            ColorMode::Classification => (4, [1.0, 1.0, 1.0], [0.0; 2]),
+            ColorMode::Scalar { low, high } => (5, [1.0, 1.0, 1.0], [low, high]),
         };
-        let (mode, uniform_color, _) = mode_of(view.color);
+        let (mode, uniform_color, clamp) = mode_of(view.color);
         let (from, weight) = view.color_from.unwrap_or((view.color, 1.0));
-        let (from_mode, from_color, from_limit) = mode_of(from);
+        let (from_mode, from_color, from_clamp) = mode_of(from);
         let mut fade = [view.fade, 1.0, 1.0, 1.0];
         // Mode per box: 0 off, 1 keeps the inside, 2 keeps the outside.
         let local_to_world = view
@@ -2034,11 +2034,8 @@ impl Uniforms {
             intensity_range: [
                 metadata.intensity_range[0],
                 metadata.intensity_range[1],
-                match view.color {
-                    ColorMode::Scalar { limit } => limit,
-                    _ => 0.0,
-                },
-                0.0,
+                clamp[0],
+                clamp[1],
             ],
             elevation: [
                 (elevation_min - camera.origin().z) as f32,
@@ -2062,7 +2059,12 @@ impl Uniforms {
                 from_color[2].clamp(0.0, 1.0),
                 weight,
             ],
-            blend_flags: [from_mode, view.key.id as u32, from_limit.to_bits(), 0],
+            blend_flags: [
+                from_mode,
+                view.key.id as u32,
+                from_clamp[0].to_bits(),
+                from_clamp[1].to_bits(),
+            ],
         }
     }
 }
@@ -2579,16 +2581,44 @@ mod tests {
     }
 
     #[test]
-    fn scalar_mode_sets_flag_five_and_limit() {
+    fn scalar_mode_sets_flag_five_and_clamp() {
         let uniforms = super::Uniforms::new(
             &test_camera(Projection::Orthographic),
             [64, 64],
-            &test_view(ColorMode::Scalar { limit: 0.018 }, 4.0),
+            &test_view(
+                ColorMode::Scalar {
+                    low: -0.01,
+                    high: 0.03,
+                },
+                4.0,
+            ),
             &test_metadata([0.0, 1.0]),
             0.0,
         );
         assert_eq!(uniforms.flags[0], 5);
-        assert_eq!(uniforms.intensity_range[2], 0.018);
+        assert_eq!(uniforms.intensity_range[2], -0.01);
+        assert_eq!(uniforms.intensity_range[3], 0.03);
+    }
+
+    #[test]
+    fn scalar_blend_carries_the_previous_clamp() {
+        let mut view = test_view(ColorMode::Rgb, 4.0);
+        view.color_from = Some((
+            ColorMode::Scalar {
+                low: -1.0,
+                high: 2.0,
+            },
+            0.5,
+        ));
+        let uniforms = super::Uniforms::new(
+            &test_camera(Projection::Orthographic),
+            [64, 64],
+            &view,
+            &test_metadata([0.0, 1.0]),
+            0.0,
+        );
+        assert_eq!(uniforms.blend_flags[2], (-1.0f32).to_bits());
+        assert_eq!(uniforms.blend_flags[3], 2.0f32.to_bits());
     }
 
     #[test]

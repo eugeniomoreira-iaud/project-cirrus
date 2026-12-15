@@ -123,16 +123,18 @@ pub enum ColorMode {
     Uniform([f32; 3]),
     /// Per-class palette set with `ViewerEngine::set_class_styles`.
     Classification,
-    /// The scalar overlay's value per point through `SCALAR_RAMP`, clamped
-    /// at plus or minus `limit`. Points without a value draw `SCALAR_NONE`.
+    /// The scalar overlay's value per point through `SCALAR_RAMP`, with
+    /// `SCALAR_RAMP[0]` at `low` and `SCALAR_RAMP[4]` at `high`. Points without
+    /// a value, beyond the range, or with `low >= high` draw `SCALAR_NONE`.
     /// The cloud needs an overlay from `ViewerEngine::set_scalar_overlay`;
     /// without one the ramp reads the raw intensity.
     Scalar {
-        limit: f32,
+        low: f32,
+        high: f32,
     },
 }
 
-/// Diverging ramp of `ColorMode::Scalar` from `-limit` to `limit`, in
+/// Diverging ramp of `ColorMode::Scalar` from `low` to `high`, in
 /// gamma-encoded display/sRGB bytes.
 pub const SCALAR_RAMP: [[u8; 3]; 5] = [
     [0x2C, 0x7B, 0xB6],

@@ -953,7 +953,8 @@ impl CirrusApp {
                             let (swatch, _) = ui.allocate_exact_size(side, egui::Sense::hover());
                             ui.painter().rect_filled(swatch, 0.0, theme::NO_MATCH);
                             ui.label(
-                                egui::RichText::new("grey: no match").color(theme::viewport_text()),
+                                egui::RichText::new("grey: no value or beyond the range")
+                                    .color(theme::viewport_text()),
                             );
                         });
                     });
@@ -2025,16 +2026,18 @@ mod tests {
         assert_eq!(residual_shown(&harness), Some((moving, shown(&harness))));
         let checkbox = harness.get_by_role_and_label(Role::CheckBox, "Colour by residual");
         assert_eq!(checkbox.accesskit_node().toggled(), Some(Toggled::True));
-        harness.get_by_label("grey: no match");
+        harness.get_by_label("grey: no value or beyond the range");
         // Show = Target hides the moving cloud, and so its legend.
         let set_show = |harness: &mut Harness<'static, CirrusApp>, show| {
             harness.state_mut().register.as_mut().unwrap().show = show;
             harness.run();
         };
         set_show(&mut harness, Show::Target);
-        assert!(harness.query_by_label("grey: no match").is_none());
+        assert!(harness
+            .query_by_label("grey: no value or beyond the range")
+            .is_none());
         set_show(&mut harness, Show::Both);
-        harness.get_by_label("grey: no match");
+        harness.get_by_label("grey: no value or beyond the range");
         let range = harness
             .get_by_label_contains(" mm … +")
             .accesskit_node()
@@ -2054,7 +2057,9 @@ mod tests {
         harness.get_by_label("Colour by residual").click();
         harness.run();
         assert_eq!(residual_shown(&harness), None);
-        assert!(harness.query_by_label("grey: no match").is_none());
+        assert!(harness
+            .query_by_label("grey: no value or beyond the range")
+            .is_none());
         harness.get_by_label("Colour by residual").click();
         harness.run();
         assert!(residual_shown(&harness).is_some());

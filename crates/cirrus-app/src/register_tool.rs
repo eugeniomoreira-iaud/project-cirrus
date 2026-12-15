@@ -894,7 +894,10 @@ impl Session {
                 view.transform = moved(&cloud.view.transform, cloud.metadata.offset, delta);
             }
             if let (true, Some(limit)) = (id == self.moving, limit) {
-                view.color = ColorMode::Scalar { limit };
+                view.color = ColorMode::Scalar {
+                    low: -limit,
+                    high: limit,
+                };
             }
         }
     }
@@ -1826,7 +1829,8 @@ pub(crate) mod tests {
         assert_eq!(
             colour(&session),
             ColorMode::Scalar {
-                limit: limit as f32
+                low: -(limit as f32),
+                high: limit as f32
             }
         );
 

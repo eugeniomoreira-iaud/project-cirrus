@@ -24,7 +24,7 @@ struct Uniforms {
     // The previous uniform colour and the weight of the current colour.
     blend_color: vec4<f32>,
     // The previous colour mode, the cloud key's low bits, the previous
-    // scalar limit's bits.
+    // scalar low and high bits.
     blend_flags: vec4<u32>,
 };
 
@@ -77,14 +77,15 @@ const SCALAR_RAMP_3 = vec3<f32>(253.0, 174.0, 97.0) / 255.0;
 const SCALAR_RAMP_4 = vec3<f32>(215.0, 25.0, 28.0) / 255.0;
 const SCALAR_NONE = vec3<f32>(138.0, 147.0, 158.0) / 255.0;
 
-// Diverging ramp over -limit to limit. NaN, infinities and limit <= 0 have
-// no colour on the ramp. Segments are mixed one by one: naga's SPIR-V output
+// Diverging ramp from low to high. NaN, infinities, low >= high and values
+// outside the range have no colour on the ramp. Segments are mixed one by one: naga's SPIR-V output
 // handles dynamic indexing of a const array poorly.
-fn scalar_ramp(value: f32, limit: f32) -> vec3<f32> {
-    if (bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u || limit <= 0.0 {
+fn scalar_ramp(value: f32, low: f32, high: f32) -> vec3<f32> {
+    if (bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u || high <= low
+        || value < low || value > high {
         return SCALAR_NONE;
     }
-    let s = (clamp(value / limit, -1.0, 1.0) + 1.0) * 2.0;
+    let s = (value - low) / (high - low) * 4.0;
     if s < 1.0 {
         return mix(SCALAR_RAMP_0, SCALAR_RAMP_1, s);
     }
@@ -140,7 +141,8 @@ fn linear_to_srgb(value: vec3<f32>) -> vec3<f32> {
 fn point_color(
     mode: u32,
     uniform_color: vec3<f32>,
-    scalar_limit: f32,
+    scalar_low: f32,
+    scalar_high: f32,
     rgb_intensity: vec4<f32>,
     center_relative: vec3<f32>,
     class_style: u32,
@@ -164,7 +166,7 @@ fn point_color(
         encoded_color = elevation_gradient(elevation);
     } else if mode == 5u {
         // The intensity slot holds the scalar overlay's value.
-        encoded_color = scalar_ramp(rgb_intensity.w, scalar_limit);
+        encoded_color = scalar_ramp(rgb_intensity.w, scalar_low, scalar_high);
     }
     if mode == 4u || (class_style >> 24u) == 2u {
         encoded_color = vec3<f32>(
@@ -218,6 +220,7 @@ fn vertex_main(
         uniforms.flags.x,
         uniforms.uniform_color.xyz,
         uniforms.intensity_range.z,
+        uniforms.intensity_range.w,
         rgb_intensity,
         center_relative,
         class_style,
@@ -229,6 +232,7 @@ fn vertex_main(
             uniforms.blend_flags.x,
             uniforms.blend_color.xyz,
             bitcast<f32>(uniforms.blend_flags.z),
+            bitcast<f32>(uniforms.blend_flags.w),
             rgb_intensity,
             center_relative,
             class_style,
