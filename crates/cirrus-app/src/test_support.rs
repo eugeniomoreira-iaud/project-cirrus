@@ -14,6 +14,9 @@ use cirrus_core::register::{
 use cirrus_core::{convert, Aabb, ConvertOptions, Octree};
 use cirrus_render::{CloudKey, CloudView, ColorMode, Transform};
 
+use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
+
+use crate::analysis::{AnalysisRun, Coverage, FieldCloud, FieldRecord};
 use crate::registration::{PickRef, RecordCloud, RegistrationRecord};
 use crate::scene::tests::two_cloud_scene;
 use crate::scene::{default_pivot, CloudState, SourceIdentity};
@@ -89,6 +92,58 @@ pub fn write_test_tree(path: &Path, original_source: Option<&Path>, children: us
     }
     .write(&path.join("metadata.json"))
     .unwrap();
+}
+
+/// A record of `cloud` (its current transform) with clamp [-0.1, 0.1], unit
+/// "m", coverage WholeCloud, path `dir/<id>.field` (not written).
+pub fn field_record(dir: &Path, id: u64, cloud: &CloudState, created: i64) -> FieldRecord {
+    FieldRecord {
+        id,
+        name: "Test field".to_owned(),
+        unit: "m".to_owned(),
+        run: 0,
+        coverage: Coverage::WholeCloud,
+        cloud: FieldCloud {
+            id: cloud.persistent_cloud_id,
+            name: cloud.name.clone(),
+            transform: TransformDto::from(&cloud.view.transform),
+        },
+        reference: None,
+        clamp: [-0.1, 0.1],
+        lod: None,
+        path: dir
+            .join(format!("{id}.field"))
+            .to_string_lossy()
+            .replace('\\', "/"),
+        created,
+    }
+}
+
+/// Writes `record.path` for `octree` with value `value(node_index, point_index)`.
+#[allow(dead_code)] // used from task 4
+pub fn write_field(record: &FieldRecord, octree: &Octree, value: impl Fn(usize, usize) -> f32) {
+    let nodes = field_nodes(octree).unwrap();
+    let header = FieldHeader {
+        name: record.name.clone(),
+        unit: record.unit.clone(),
+    };
+    let mut writer = FieldWriter::create(Path::new(&record.path), &header, &nodes).unwrap();
+    for (index, (name, count)) in nodes.iter().enumerate() {
+        let values: Vec<f32> = (0..*count as usize).map(|p| value(index, p)).collect();
+        writer.write(name, 0, &values).unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+pub fn analysis_run(id: u64, created: i64) -> AnalysisRun {
+    AnalysisRun {
+        id,
+        created,
+        kind: "Test".to_owned(),
+        title: "Test · Cloud 1".to_owned(),
+        metric: "RMS 1.0 mm".to_owned(),
+        params: serde_json::Value::Null,
+    }
 }
 
 pub fn write_test_ply(path: &Path) {

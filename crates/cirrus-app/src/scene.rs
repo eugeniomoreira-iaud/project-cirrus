@@ -15,6 +15,7 @@ use cirrus_render::{
 };
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
+use crate::analysis::{Analysis, AnalysisRun, FieldRecord, Shown};
 use crate::classes::ClassTable;
 use crate::cloud_tree::CloudTree;
 use crate::edits::{EditStack, LayerState};
@@ -75,6 +76,8 @@ pub struct Scene {
     pub crs: Option<u32>,
     /// Saved camera views and the path settings.
     pub views: ViewsState,
+    /// Analysis runs, their scalar fields and the field each cloud shows.
+    pub analysis: Analysis,
 }
 
 /// A named clip box kept with the scene.
@@ -1337,9 +1340,81 @@ impl Scene {
         }
         if cloud.view.color != mode {
             cloud.view.color = mode;
+            let id = cloud.persistent_cloud_id;
+            self.analysis.shown.remove(&id);
             self.mark_dirty();
         }
         Ok(())
+    }
+
+    /// Numbers the run and its fields above every current id, sets each
+    /// field's `run`, appends them; marks dirty. Returns the run id.
+    pub fn add_run(&mut self, mut run: AnalysisRun, fields: Vec<FieldRecord>) -> u64 {
+        run.id = self.analysis.runs.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+        let mut next = self.analysis.fields.iter().map(|f| f.id).max().unwrap_or(0);
+        for mut field in fields {
+            next += 1;
+            field.id = next;
+            field.run = run.id;
+            self.analysis.fields.push(field);
+        }
+        let id = run.id;
+        self.analysis.runs.push(run);
+        self.mark_dirty();
+        id
+    }
+
+    /// Fields of persistent cloud `cloud`, newest `created` first.
+    pub fn cloud_fields(&self, cloud: u64) -> Vec<&FieldRecord> {
+        let mut fields: Vec<_> = self
+            .analysis
+            .fields
+            .iter()
+            .filter(|field| field.cloud.id == cloud)
+            .collect();
+        fields.sort_by_key(|field| std::cmp::Reverse(field.created));
+        fields
+    }
+
+    /// Shows the field on its cloud at its default clamp: `shown` entry and
+    /// `view.color = Scalar`. Err `Open <name> first` when the cloud is not open.
+    pub fn show_field(&mut self, field: u64) -> Result<(), String> {
+        let record = self
+            .analysis
+            .fields
+            .iter()
+            .find(|record| record.id == field)
+            .ok_or("No such scalar field.")?;
+        let [low, high] = record.clamp;
+        let (id, name) = (record.cloud.id, record.cloud.name.clone());
+        let cloud = self
+            .clouds
+            .iter_mut()
+            .find(|cloud| cloud.persistent_cloud_id == id)
+            .ok_or(format!("Open {name} first"))?;
+        cloud.view.color = ColorMode::Scalar { low, high };
+        self.analysis.shown.insert(id, Shown { field, low, high });
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Ignored unless `low < high` and both finite; updates `shown` and the view.
+    pub fn set_clamp(&mut self, cloud: u64, low: f32, high: f32) {
+        if !(low.is_finite() && high.is_finite() && low < high) {
+            return;
+        }
+        let Some(shown) = self.analysis.shown.get_mut(&cloud) else {
+            return;
+        };
+        (shown.low, shown.high) = (low, high);
+        if let Some(open) = self
+            .clouds
+            .iter_mut()
+            .find(|open| open.persistent_cloud_id == cloud)
+        {
+            open.view.color = ColorMode::Scalar { low, high };
+        }
+        self.mark_dirty();
     }
 
     pub fn set_point_size(&mut self, key: CloudKey, pixels: f32) -> Result<(), String> {
@@ -1814,8 +1889,68 @@ pub(crate) mod tests {
             georeference: None,
             crs: None,
             views: Default::default(),
+            analysis: Default::default(),
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
+    }
+
+    #[test]
+    fn show_field_and_clamp() {
+        use crate::analysis::Shown;
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let dir = std::path::Path::new("d");
+        let fields = vec![
+            field_record(dir, 0, &scene.clouds[0], 5),
+            field_record(dir, 0, &scene.clouds[0], 9),
+        ];
+        let run = scene.add_run(analysis_run(0, 0), fields);
+        assert!(scene.analysis.fields.iter().all(|f| f.run == run));
+        let ids: Vec<_> = scene
+            .cloud_fields(1)
+            .iter()
+            .map(|f| (f.id, f.created))
+            .collect();
+        assert_eq!(ids.iter().map(|f| f.1).collect::<Vec<_>>(), [9, 5]);
+        assert_ne!(ids[0].0, ids[1].0);
+        let key = scene.clouds[0].key;
+        scene.selected_clouds = vec![key];
+        scene.show_field(ids[0].0).unwrap();
+        let color = |scene: &Scene| scene.clouds[0].view.color;
+        assert_eq!(
+            color(&scene),
+            ColorMode::Scalar {
+                low: -0.1,
+                high: 0.1
+            }
+        );
+        scene.set_clamp(1, 0.2, 0.1);
+        scene.set_clamp(1, 0.0, 0.0);
+        assert_eq!(
+            color(&scene),
+            ColorMode::Scalar {
+                low: -0.1,
+                high: 0.1
+            }
+        );
+        scene.set_clamp(1, -0.05, 0.02);
+        assert_eq!(
+            color(&scene),
+            ColorMode::Scalar {
+                low: -0.05,
+                high: 0.02
+            }
+        );
+        assert_eq!(
+            scene.analysis.shown[&1],
+            Shown {
+                field: ids[0].0,
+                low: -0.05,
+                high: 0.02
+            }
+        );
+        scene.set_color_mode(ColorMode::Elevation).unwrap();
+        assert!(scene.analysis.shown.is_empty());
     }
 
     #[test]

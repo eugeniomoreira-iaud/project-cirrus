@@ -394,6 +394,7 @@ mod tests {
                 georeference: None,
                 crs: None,
                 views: Default::default(),
+                analysis: Default::default(),
                 tree: Default::default(),
             };
             face.apply(&mut scene);

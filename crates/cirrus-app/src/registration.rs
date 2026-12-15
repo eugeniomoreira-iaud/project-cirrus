@@ -142,7 +142,7 @@ impl RegistrationRecord {
 
 /// Translation, pivot and scale exactly, the rotation within 1e-12: reopening
 /// a scene normalises its quaternion.
-fn same_transform(a: &Transform, b: &Transform) -> bool {
+pub(crate) fn same_transform(a: &Transform, b: &Transform) -> bool {
     a.translation == b.translation
         && a.pivot == b.pivot
         && a.scale == b.scale

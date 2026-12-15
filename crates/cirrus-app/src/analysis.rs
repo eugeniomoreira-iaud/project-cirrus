@@ -1,0 +1,178 @@
+//! Analysis runs and the scalar fields they produce, as saved in the scene.
+
+use std::collections::BTreeMap;
+
+use cirrus_render::Transform;
+use serde::{Deserialize, Serialize};
+
+use crate::registration::same_transform;
+use crate::scene::Scene;
+use crate::scene_file::TransformDto;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Coverage {
+    VisiblePart,
+    Selection,
+    WholeCloud,
+}
+
+impl Coverage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Coverage::VisiblePart => "Visible part",
+            Coverage::Selection => "Selection",
+            Coverage::WholeCloud => "Whole cloud",
+        }
+    }
+}
+
+/// A cloud as it was when a field was computed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FieldCloud {
+    pub id: u64,
+    pub name: String,
+    pub transform: TransformDto,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FieldRecord {
+    pub id: u64,
+    /// "C2C to Scan 1"
+    pub name: String,
+    /// "m"
+    pub unit: String,
+    /// `AnalysisRun` id, not a row number.
+    pub run: u64,
+    pub coverage: Coverage,
+    pub cloud: FieldCloud,
+    pub reference: Option<FieldCloud>,
+    /// Default `[low, high]`.
+    pub clamp: [f32; 2],
+    /// Metres.
+    pub lod: Option<f64>,
+    /// Absolute while open, scene-relative on disk.
+    pub path: String,
+    /// Unix seconds, UTC.
+    pub created: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnalysisRun {
+    pub id: u64,
+    pub created: i64,
+    /// "C2C"; Recompute dispatches on it.
+    pub kind: String,
+    /// "C2C · Scan 3 to Scan 1"
+    pub title: String,
+    /// "RMS 3.1 mm"
+    pub metric: String,
+    /// As run, for Recompute.
+    pub params: serde_json::Value,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    pub field: u64,
+    pub low: f32,
+    pub high: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Analysis {
+    #[serde(default)]
+    pub runs: Vec<AnalysisRun>,
+    #[serde(default)]
+    pub fields: Vec<FieldRecord>,
+    /// Per persistent cloud id.
+    #[serde(default)]
+    pub shown: BTreeMap<u64, Shown>,
+}
+
+/// Name of the first open cloud (compared, then reference) whose transform
+/// differs from the record's; None when current or not open.
+pub fn moved_cloud(scene: &Scene, field: &FieldRecord) -> Option<String> {
+    [Some(&field.cloud), field.reference.as_ref()]
+        .into_iter()
+        .flatten()
+        .find_map(|saved| {
+            let open = scene
+                .clouds
+                .iter()
+                .find(|cloud| cloud.persistent_cloud_id == saved.id)?;
+            (!same_transform(&open.view.transform, &Transform::from(&saved.transform)))
+                .then(|| open.name.clone())
+        })
+}
+
+/// `Not current: Scan 3 moved since`.
+pub fn stale_text(scene: &Scene, field: &FieldRecord) -> Option<String> {
+    moved_cloud(scene, field).map(|name| format!("Not current: {name} moved since"))
+}
+
+/// `−0.100 … +0.100 m`.
+pub fn clamp_text(low: f32, high: f32, unit: &str) -> String {
+    let signed = |value: f32| format!("{value:+.3}").replace('-', "\u{2212}");
+    format!("{} … {} {unit}", signed(low), signed(high))
+}
+
+pub const HISTOGRAM_BINS: usize = 64;
+
+/// The default clamp widened by half its span on each side.
+pub fn histogram_range(clamp: [f32; 2]) -> [f32; 2] {
+    let half = (clamp[1] - clamp[0]) * 0.5;
+    [clamp[0] - half, clamp[1] + half]
+}
+
+/// HISTOGRAM_BINS counts over `range`; NaN and outside values skipped.
+pub fn histogram(values: impl Iterator<Item = f32>, range: [f32; 2]) -> Vec<u32> {
+    let mut bins = vec![0; HISTOGRAM_BINS];
+    let span = range[1] - range[0];
+    for value in values {
+        if (range[0]..=range[1]).contains(&value) {
+            let bin = ((value - range[0]) / span * HISTOGRAM_BINS as f32) as usize;
+            bins[bin.min(HISTOGRAM_BINS - 1)] += 1;
+        }
+    }
+    bins
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::DVec3;
+
+    use super::*;
+    use crate::scene::tests::two_cloud_scene;
+    use crate::test_support::field_record;
+
+    #[test]
+    fn not_current_follows_the_transform() {
+        let mut scene = two_cloud_scene();
+        let mut record = field_record(std::path::Path::new("d"), 1, &scene.clouds[0], 0);
+        record.reference = Some(FieldCloud {
+            id: 2,
+            name: "cloud 2".into(),
+            transform: TransformDto::from(&scene.clouds[1].view.transform),
+        });
+        assert_eq!(stale_text(&scene, &record), None);
+        let original = scene.clouds[1].view.transform;
+        scene.clouds[1].view.transform.translation += DVec3::new(0.1, 0.0, 0.0);
+        assert_eq!(
+            stale_text(&scene, &record).as_deref(),
+            Some("Not current: cloud 2 moved since")
+        );
+        scene.clouds[1].view.transform = original;
+        assert_eq!(stale_text(&scene, &record), None);
+        scene.clouds[1].view.transform.translation += DVec3::X;
+        scene.clouds.remove(1);
+        assert_eq!(stale_text(&scene, &record), None);
+    }
+
+    #[test]
+    fn clamp_text_and_histogram() {
+        assert_eq!(clamp_text(-0.1, 0.1, "m"), "\u{2212}0.100 … +0.100 m");
+        assert_eq!(histogram_range([-0.1, 0.1]), [-0.2, 0.2]);
+        let bins = histogram([-0.2, 0.0, 0.199, f32::NAN, 0.3].into_iter(), [-0.2, 0.2]);
+        assert_eq!(bins.iter().sum::<u32>(), 3);
+        assert_eq!((bins[0], bins[32], bins[63]), (1, 1, 1));
+    }
+}

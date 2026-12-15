@@ -12,6 +12,7 @@ use glam::{DQuat, DVec3};
 
 use cirrus_core::edits::{read_layer, write_layer, Layer};
 
+use crate::analysis::Analysis;
 use crate::classes::{ClassEntry, ClassTable};
 use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode, UNNUMBERED};
 use crate::edits::{EditLayer, EditStack, LayerState};
@@ -87,6 +88,9 @@ pub struct SceneFileV1 {
     /// Path render settings; absent in older files.
     #[serde(default)]
     pub render_path: Option<RenderSettingsDto>,
+    /// Analysis runs, fields and shown fields; absent in older files.
+    #[serde(default)]
+    pub analysis: Analysis,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -568,6 +572,30 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
             ));
         }
     }
+    let mut run_ids = HashSet::new();
+    for (index, run) in file.analysis.runs.iter().enumerate() {
+        if !run_ids.insert(run.id) {
+            return Err(format!(
+                "analysis.runs[{index}].id: {} is not unique",
+                run.id
+            ));
+        }
+    }
+    let mut field_ids = HashSet::new();
+    for (index, field) in file.analysis.fields.iter().enumerate() {
+        if !field_ids.insert(field.id) {
+            return Err(format!(
+                "analysis.fields[{index}].id: {} is not unique",
+                field.id
+            ));
+        }
+        if !run_ids.contains(&field.run) {
+            return Err(format!(
+                "analysis.fields[{index}].run: no run with ID {}",
+                field.run
+            ));
+        }
+    }
     for (index, step) in file.transform_steps.iter().enumerate() {
         if !ids.contains(&step.cloud) {
             return Err(format!(
@@ -790,6 +818,9 @@ fn relocate(file: &mut SceneFileV1, map: impl Fn(&str) -> String) {
         cloud.output_path = map(&cloud.output_path);
         identity(&mut cloud.source_identity);
     }
+    for field in &mut file.analysis.fields {
+        field.path = map(&field.path);
+    }
     for measurement in &mut file.measurements {
         identity(&mut measurement.first.source_identity);
         identity(&mut measurement.second.source_identity);
@@ -920,6 +951,16 @@ pub fn snapshot(
         .filter(|record| clouds.iter().any(|cloud| cloud.id == record.moving.id))
         .cloned()
         .collect();
+    // A field whose cloud is closed goes; one whose cloud is only missing on
+    // disk (unresolved) stays.
+    let mut analysis = scene.analysis.clone();
+    analysis
+        .fields
+        .retain(|field| clouds.iter().any(|cloud| cloud.id == field.cloud.id));
+    let kept = analysis.fields.iter().map(|f| f.id).collect::<HashSet<_>>();
+    analysis
+        .shown
+        .retain(|_, shown| kept.contains(&shown.field));
     let transform_steps = scene
         .transform_steps
         .iter()
@@ -998,6 +1039,7 @@ pub fn snapshot(
         path: Some(scene.views.path.clone()),
         // The app fills this in, like `render_still`.
         render_path: None,
+        analysis,
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -1082,6 +1124,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         section_dim: false,
         georeference: file.georeference.clone(),
         crs: file.crs,
+        analysis: file.analysis.clone(),
         views: ViewsState {
             views: file.views.clone(),
             path: file.path.clone().unwrap_or_default(),
@@ -1129,6 +1172,14 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     let view = &mut cloud.view;
     if color_supported(color, available.rgb, available.intensity) {
         view.color = color;
+    }
+    if let Some(shown) = scene.analysis.shown.get(&saved.id) {
+        if scene.analysis.fields.iter().any(|f| f.id == shown.field) {
+            view.color = ColorMode::Scalar {
+                low: shown.low,
+                high: shown.high,
+            };
+        }
     }
     view.visible = saved.visible;
     view.point_size = saved.point_size;
@@ -1203,6 +1254,7 @@ pub(crate) mod tests {
             views: Vec::new(),
             path: None,
             render_path: None,
+            analysis: Default::default(),
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -1833,6 +1885,58 @@ pub(crate) mod tests {
         file.registrations = vec![registration_record(true)];
         save_to(&path, file.clone()).unwrap();
         assert_eq!(open_from(&path).unwrap(), file);
+    }
+
+    #[test]
+    fn analysis_round_trips() {
+        use crate::analysis::{FieldRecord, Shown};
+        use crate::test_support::{analysis_run, field_record};
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let path = root.join("scene.cirrus-scene");
+        let mut scene = two_cloud_scene();
+        let record = field_record(Path::new(&portable(&root)), 3, &scene.clouds[0], 5);
+        scene.analysis.runs = vec![analysis_run(7, 1)];
+        scene.analysis.fields = vec![FieldRecord { run: 7, ..record }];
+        scene.analysis.shown.insert(
+            1,
+            Shown {
+                field: 3,
+                low: -0.05,
+                high: 0.05,
+            },
+        );
+        let mut file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        for cloud in &mut file.clouds {
+            cloud.original_input = portable(&root.join("scan.las"));
+            cloud.output_path = portable(&root.join("scan.octree"));
+        }
+        assert_eq!(file.analysis, scene.analysis);
+        save_to(&path, file).unwrap();
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains("\"path\": \"3.field\""), "{json}");
+        let loaded = open_from(&path).unwrap();
+        assert_eq!(loaded.analysis, scene.analysis);
+
+        let mut old = serde_json::to_value(&loaded).unwrap();
+        old.as_object_mut().unwrap().remove("analysis");
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(load(&path).unwrap().analysis, Analysis::default());
+
+        let mut bad = loaded;
+        bad.analysis.fields[0].run = 7;
+        bad.analysis.runs.clear();
+        let error = validate(&bad).unwrap_err();
+        assert!(
+            error.contains("analysis.fields[0].run: no run with ID 7"),
+            "{error}"
+        );
     }
 
     #[test]

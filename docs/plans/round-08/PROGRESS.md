@@ -17,8 +17,8 @@ File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Field file format | done | 782e4df |
-| 2 | Scalar clamp `[low, high]` in the renderer | done | |
-| 3 | Analysis records, scene file and "Not current" | todo | |
+| 2 | Scalar clamp `[low, high]` in the renderer | done | abfce3c |
+| 3 | Analysis records, scene file and "Not current" | done | |
 | 4 | Field overlay from the store and the legend | todo | |
 | 5 | Display popover: Scalar entry, chooser, clamp, histogram | todo | |
 | 6 | Analysis rows in Results, Remove with undo | todo | |
