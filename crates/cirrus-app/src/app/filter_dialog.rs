@@ -297,6 +297,7 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
                         .speed(0.01),
                 );
             }
+            FilterSpec::Overlap { voxel, .. } => row(ui, 0, length(voxel)),
         }
     });
 }

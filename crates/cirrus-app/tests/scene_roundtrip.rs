@@ -77,6 +77,7 @@ fn endpoint(cloud: &CloudState, local: DVec3) -> MeasurementEndpoint {
         node_name: "r".to_owned(),
         record_index: 0,
         local_position: local,
+        snap: None,
     }
 }
 
@@ -222,6 +223,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         point: [0.0; 3],
         normal: [0.0, 0.0, 1.0],
         tolerance: 0.1,
+        bounds: None,
     });
     let (id_a, id_b) = (
         scene.clouds[0].persistent_cloud_id,
@@ -425,6 +427,7 @@ fn plane() -> LayerKind {
         point: [0.0; 3],
         normal: [0.0, 0.0, 1.0],
         tolerance: 0.1,
+        bounds: None,
     })
 }
 

@@ -154,7 +154,7 @@ pub fn pixel_ray(camera: &Camera, viewport: [u32; 2], pixel: DVec2) -> (DVec3, D
 }
 
 /// Pixel of `point` without clipping; `None` when it is behind the eye.
-fn pixel_of(camera: &Camera, viewport: [u32; 2], point: DVec3) -> Option<DVec2> {
+pub(crate) fn pixel_of(camera: &Camera, viewport: [u32; 2], point: DVec3) -> Option<DVec2> {
     let clip = camera.view_projection(viewport) * (point - camera.origin()).extend(1.0);
     let size = DVec2::new(f64::from(viewport[0]), f64::from(viewport[1]));
     (clip.w > 0.0).then(|| DVec2::new(clip.x / clip.w + 1.0, 1.0 - clip.y / clip.w) * 0.5 * size)

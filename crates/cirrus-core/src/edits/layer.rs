@@ -37,6 +37,9 @@ pub struct PlaneGeometry {
     /// Unit length.
     pub normal: [f64; 3],
     pub tolerance: f64,
+    /// Points must also lie in this box (same frame as `point`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<ClipFrame>,
 }
 
 /// One step of a selection, folded in order over each point.
@@ -134,6 +137,24 @@ impl ClipFrame {
             })
         });
         Self { rows, keep_inside }
+    }
+
+    /// Keeps points inside the box at `centre` with orthonormal `axes` and
+    /// `half` extents.
+    pub fn oriented(centre: [f64; 3], axes: [[f64; 3]; 3], half: [f64; 3]) -> Self {
+        let rows = std::array::from_fn(|i| {
+            let a = axes[i].map(|c| c / half[i]);
+            [
+                a[0],
+                a[1],
+                a[2],
+                -(a[0] * centre[0] + a[1] * centre[1] + a[2] * centre[2]),
+            ]
+        });
+        Self {
+            rows,
+            keep_inside: true,
+        }
     }
 
     /// `p` in the box's unit cube.

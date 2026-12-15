@@ -25,7 +25,7 @@ impl CirrusApp {
             return;
         }
         // The export and the refine are not first conversions.
-        let first_open = self.jobs.iter().find(|(id, _)| **id < super::C2C_JOB);
+        let first_open = self.jobs.iter().find(|(id, _)| **id < super::THIN_JOB);
         let job = first_open.map(|(id, status)| {
             (
                 *id,

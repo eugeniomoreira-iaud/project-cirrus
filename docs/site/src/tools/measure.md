@@ -15,6 +15,19 @@ Polyline, Area, Height and Inspect point.
 - **Height:** click two points. Cirrus draws a vertical line and a horizontal
   line between them and reports the height difference (Δz).
 
+**Snap to** in the options bar sets how picks land. **Nearest point** (the
+default) takes the drawn point under the cursor. **Plane** fits a plane to the
+points around the cursor and puts the pick on it; **Plane intersection**
+finds up to three planes and picks their corner, or the edge where two meet.
+**Radius** (m, default 0.250, up to 1.000) sets how far around the cursor to
+look; it is hidden for Nearest point. When no plane or corner is found, the
+pick falls back to the nearest point (one plane falls back to it for Plane
+intersection, and a result farther than the radius is dropped). A snapped
+endpoint is labelled, for example "Snap: corner of 3 planes", and follows its
+cloud when you move it. The choice is not saved with the scene.
+
+![Snap to and Radius in the options bar](../images/measure_snap_options.png)
+
 While vertices are pending, Backspace removes the last one and Esc drops the
 unfinished measure. Switching mode also drops it. Enter finishes only while
 vertices are pending; otherwise it keeps its usual job, Assign last class.

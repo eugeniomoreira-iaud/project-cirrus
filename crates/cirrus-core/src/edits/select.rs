@@ -46,6 +46,7 @@ pub fn plane_from_points(a: Vec3, b: Vec3, c: Vec3, tolerance: f64) -> Result<Pl
         point: a,
         normal: normal.map(|value| value / length),
         tolerance,
+        bounds: None,
     })
 }
 
@@ -81,6 +82,7 @@ pub(crate) fn in_lasso(lasso: &LassoGeometry, p: Vec3) -> bool {
 
 pub(crate) fn in_plane(plane: &PlaneGeometry, p: Vec3) -> bool {
     dot(plane.normal, sub(p, plane.point)).abs() <= plane.tolerance
+        && plane.bounds.as_ref().is_none_or(|b| b.keeps(p))
 }
 
 /// Each filter's members in one node, looked up once per node.

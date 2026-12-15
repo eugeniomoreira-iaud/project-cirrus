@@ -76,6 +76,7 @@ fn kind_text(kind: &LayerKind) -> String {
                     min_neighbours,
                 } => format!("r = {radius:.3}, N = {min_neighbours}"),
                 SmallCluster { voxel, min_points } => format!("v = {voxel:.3}, M = {min_points}"),
+                Overlap { voxel, run } => format!("v = {voxel:.3}, run #{run}"),
                 Ground {
                     rigidness,
                     cell,
@@ -289,7 +290,8 @@ pub fn report(
                 op
             {
                 let info = filter_info(f);
-                if !cited.iter().any(|seen| std::ptr::eq(*seen, info)) {
+                if !info.citations.is_empty() && !cited.iter().any(|seen| std::ptr::eq(*seen, info))
+                {
                     cited.push(info);
                 }
             }
@@ -789,6 +791,7 @@ mod tests {
             point: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             tolerance: 0.05,
+            bounds: None,
         });
         let layers = [layer(1, plane, 2, LayerState::Active)];
         let plain = report("Site", &[&source], &layers, &classes(), None);

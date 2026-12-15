@@ -236,6 +236,74 @@ pub fn cloud(points: Vec<Vec3>, spacing: f64) -> CloudPoints {
     }
 }
 
+/// centre + a·u + b·v, a ∈ [−width/2, width/2], b ∈ [−height/2, height/2]
+/// on a `spacing` grid, jittered by Gaussian `noise` along u × v.
+#[allow(clippy::too_many_arguments)]
+pub fn patch(
+    centre: Vec3,
+    u: Vec3,
+    v: Vec3,
+    width: f64,
+    height: f64,
+    spacing: f64,
+    noise: f64,
+    seed: u64,
+) -> Vec<Vec3> {
+    let mut rng = Rng::new(seed);
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let (na, nb) = (
+        (width / spacing).round() as i64,
+        (height / spacing).round() as i64,
+    );
+    let mut points = Vec::new();
+    for i in 0..=na {
+        for j in 0..=nb {
+            let (a, b) = (
+                i as f64 * spacing - width / 2.0,
+                j as f64 * spacing - height / 2.0,
+            );
+            let e = noise * gauss(&mut rng);
+            points.push(std::array::from_fn(|k| {
+                centre[k] + a * u[k] + b * v[k] + e * n[k]
+            }));
+        }
+    }
+    points
+}
+
+/// 6 × 4 × 2.5 m room (floor z 0, ceiling z 2.5, walls x 0, x 6, y 0, y 4)
+/// plus a 0.6 × 0.6 m table top at z 0.8 over [2, 2.6] × [1, 1.6], each a
+/// `patch` on a `spacing` grid with Gaussian `noise`; returns points and
+/// their exact unit normals.
+pub fn room(spacing: f64, noise: f64, seed: u64) -> (Vec<Vec3>, Vec<Vec3>) {
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let faces: [(Vec3, Vec3, Vec3, f64, f64); 7] = [
+        ([3.0, 2.0, 0.0], x, y, 6.0, 4.0),
+        ([3.0, 2.0, 2.5], x, y, 6.0, 4.0),
+        ([0.0, 2.0, 1.25], y, z, 4.0, 2.5),
+        ([6.0, 2.0, 1.25], y, z, 4.0, 2.5),
+        ([3.0, 0.0, 1.25], x, z, 6.0, 2.5),
+        ([3.0, 4.0, 1.25], x, z, 6.0, 2.5),
+        ([2.3, 1.3, 0.8], x, y, 0.6, 0.6),
+    ];
+    let (mut points, mut normals) = (Vec::new(), Vec::new());
+    for (i, (c, u, v, w, h)) in faces.into_iter().enumerate() {
+        let p = patch(c, u, v, w, h, spacing, noise, seed * 16 + i as u64);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        normals.extend(std::iter::repeat_n(n, p.len()));
+        points.extend(p);
+    }
+    (points, normals)
+}
+
 /// Ground height of the terrain scene.
 pub fn terrain_z(x: f64, y: f64) -> f64 {
     0.8 * (x / 18.0).sin() * (y / 23.0).cos() + 0.03 * x

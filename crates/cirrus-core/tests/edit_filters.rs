@@ -522,3 +522,11 @@ fn ror_counts_neighbours_at_exactly_r() {
     };
     assert_eq!(filter(&octree, &spec, TILE_POINTS).len(), 125 - 27);
 }
+
+#[test]
+fn overlap_hits_are_not_computed() {
+    let (_dir, octree) = fixture(&random_cloud(50, 61, cube(10.0)), 4.0);
+    let spec = FilterSpec::Overlap { voxel: 0.1, run: 1 };
+    let error = run_filter(&octree, &spec, &all, TILE_POINTS, &cancel(), &|_, _| {});
+    assert!(matches!(error, Err(Error::Invalid(_))));
+}
