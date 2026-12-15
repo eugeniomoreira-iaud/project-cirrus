@@ -1,6 +1,7 @@
 //! `cirrus-core`: Potree 2.0 octree format types, a memory-mapped reader,
 //! input sources, and the out-of-core converter.
 
+pub mod c2c;
 pub mod convert;
 pub mod edits;
 pub mod error;
