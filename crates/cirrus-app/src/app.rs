@@ -2005,8 +2005,12 @@ impl CirrusApp {
 
     /// What the look's Auto values are worked out from right now.
     pub(crate) fn auto_inputs(&self) -> crate::looks::AutoInputs {
+        self.auto_inputs_for(&self.scene.camera)
+    }
+
+    /// Auto inputs as seen from `camera`, with the live engine's stats.
+    pub(crate) fn auto_inputs_for(&self, camera: &Camera) -> crate::looks::AutoInputs {
         let stats = self.engine.as_ref().map(|engine| engine.stats());
-        let camera = &self.scene.camera;
         crate::looks::AutoInputs {
             target_distance: camera.distance as f32,
             visible_points: stats.as_ref().map_or(0, |stats| stats.visible_points),

@@ -18,6 +18,7 @@ pub mod looks;
 mod macos_menu;
 pub mod measurements;
 pub mod open_jobs;
+pub mod path;
 pub mod performance;
 pub mod register_tool;
 pub mod registration;

@@ -184,8 +184,8 @@ File: [04-views-and-path.md](04-views-and-path.md)
 | # | Task | Model | Status | Commit |
 |---|---|---|---|---|
 | 1 | Views and folder ids in the scene file | sonnet | done | 7807a03 |
-| 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | done | |
-| 3 | Path interpolation | opus | todo | |
+| 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | done | 3c51329 |
+| 3 | Path interpolation | opus | done | |
 | 4 | Path render, resume and ffmpeg | sonnet | todo | |
 | 5 | Views panel and Render path… | sonnet | todo | |
 | 6 | Timeline strip, scrubbed preview, docs and round close | sonnet | todo | |
@@ -203,9 +203,13 @@ File: [04-views-and-path.md](04-views-and-path.md)
 - R121: The path output folder, name and Resume are not stored in the scene — the still's output file is not stored either — the folder is picked again each session.
 - R122: "Colour ranges" interpolate only where a stored value exists; no stored colour mode has a range today (`Scalar` is display-only) — nothing to interpolate — none.
 - R123: Each path frame uses a fresh plan 01 `StillJob`, which releases the quality targets after the frame — reuse, no job rework — targets are re-created per frame; add a keep-targets flag if frame time shows it.
-- R124: Path sizes round down to even, at least 2 — rounding up could pass the texture limit — one pixel row or column less than asked.
+- R124: Path sizes round down to even, at least 2 — rounding up could pass the texture limit — one pixel row or column less than asked.
+
 - R125: Folders loaded without an ID carry `UNNUMBERED` (`FolderId(u64::MAX)`) into `CloudTree::from_roots`, which numbers them above the highest saved ID — no `Option` in `Folder` — a hand-edited file with duplicate folder IDs is not rejected; the first folder with the ID wins when a view applies.
 - R126: `snapshot` leaves `render_path` `None` and the app sets it after (`self.render_path`, default 16 samples) — keeps the dozen `snapshot` callers unchanged — any new caller that saves must set it too.
 - R127: `neutral_fades_are_the_default` is split: `ClipBox::new` in render `types.rs`, `Scene::cloud_views` and `ClassTable::styles` in app `scene.rs` — render cannot see app types — none.
 - R128: Every colour-mode blend mixes in linear RGB (both colours decoded, mixed, re-encoded), not only Uniform; the dissolve hash takes the low 32 bits of `CloudKey::id` (not `generation`, which changes on reload); class fades ride the palette as a second `u32` per class (`f32` bits) — one rule, stable across reloads, no new binding — a blend through a dark ramp looks brighter mid-way than an sRGB mix.
 - R129: Task 2 real-app check owed: `--screenshot` exited 2 (no frame in 60 s, disconnected session, `vkCreateInstance: Found no drivers`); neutral fades are covered by `real_adapter_neutral_fades_match_plan_03` — run it in a connected session — a live-view regression would go unseen until then.
+- R130: `speed_is_constant_inside_a_moving_step` uses four keys, not three: with three keys and no holds each step touches an end key and eases, so only a four-key middle step is linear — the test checks what the plan meant — none.
+- R131: `PathFrames::new(views, auto)` drops the plan's `scene` argument (nothing reads it; `state` reads the live scene per frame for cloud, folder and class states) and exposes `timeline` as a public field for Tasks 4 and 6; a clip box present at one key only fades its strength in or out with the box of the other key; `Look` colours lerp directly (they are linear already) — smaller interface — a caller passing a scene must drop it.
+- R132: Camera yaw and pitch come from eye − target as the plan says; two near-vertical (top-down) keys with different yaw turn through the tiny horizontal offset of the interpolated direction, which can swing quickly mid-step — no special case — add a yaw lerp for near-pole keys if top-down paths look jerky.
