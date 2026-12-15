@@ -146,7 +146,7 @@ impl CirrusApp {
             let ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64);
-            (None, Some(c2c_job::field_path(&dir, ms)))
+            (None, Some(c2c_job::field_path(&dir, params.kind(), ms)))
         };
         Ok(C2cWork {
             params,
@@ -284,6 +284,20 @@ impl CirrusApp {
         };
         if let Err(error) = report.write(folder) {
             self.transient_error = Some(format!("Report not saved: {error}"));
+            return;
+        }
+        let cores = self
+            .scene
+            .analysis
+            .fields
+            .iter()
+            .find(|field| field.run == id && !field.path.is_empty())
+            .map(|field| c2c_job::cores_path(Path::new(&field.path)))
+            .filter(|cores| cores.is_file());
+        if let Some(cores) = cores {
+            if let Err(error) = std::fs::copy(&cores, folder.join("core_points.csv")) {
+                self.transient_error = Some(format!("Report not saved: {error}"));
+            }
         }
     }
 
@@ -299,6 +313,7 @@ impl CirrusApp {
                 cutoff: dialog.cutoff,
                 tolerance: dialog.tolerance / 1000.0,
                 coverage: dialog.coverage,
+                m3c2: None,
             }),
             _ => None,
         };
@@ -571,6 +586,7 @@ mod tests {
                 cutoff: 0.1,
                 tolerance: 0.005,
                 coverage,
+                m3c2: None,
             };
             let mut work = app.c2c_work(params).unwrap();
             if coverage == Coverage::VisiblePart {
@@ -628,6 +644,7 @@ mod tests {
             cutoff: 0.1,
             tolerance: 0.005,
             coverage: Coverage::WholeCloud,
+            m3c2: None,
         }
     }
 
@@ -680,6 +697,7 @@ mod tests {
         let params = run.params.clone();
         run.params = serde_json::to_value(C2cParams {
             coverage: Coverage::Selection,
+            m3c2: None,
             ..whole_cloud()
         })
         .unwrap();
@@ -713,6 +731,7 @@ mod tests {
             cutoff: 0.1,
             tolerance: 0.005,
             coverage: Coverage::WholeCloud,
+            m3c2: None,
         };
         C2cRun {
             job,

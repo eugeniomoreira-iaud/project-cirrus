@@ -116,8 +116,8 @@ File: [04-m3c2.md](04-m3c2.md)
 |---|---|---|---|
 | 1 | Point-level M3C2 | done | da47ccb |
 | 2 | M3C2 over tiles with core fill, loaded-node preview | done | 67be6e1 |
-| 3 | `m3c2` bench and the throughput record | done | |
-| 4 | M3C2 in the distance job: run, records, charts, report, core CSV | todo | |
+| 3 | `m3c2` bench and the throughput record | done | f3fafbc |
+| 4 | M3C2 in the distance job: run, records, charts, report, core CSV | done | |
 | 5 | M3C2 in the Analyse menu and the distance dialog | todo | |
 | 6 | Design system, manual and snapshot | todo | |
 
@@ -134,6 +134,9 @@ See the plan's Rulings section.
 - Ruling: M3C2 `C2cStats.signed` is always true — every M3C2 value is signed by its core normal, whatever the reference stores — a consumer that reads `signed` as "reference has normals" would mislabel; one line.
 - Ruling: no test that a compared point beyond 2x core spacing of every core gets NaN — an isolated far point lands at a shallow octree depth and so is itself a core — the NaN branch of the fill is covered only by code review. (Per-core cancel was added after task 3: a private `cores_or_cancel` behind `m3c2_cores`.)
 - Ruling: M3C2 `C2cStats.grid` stays zero; normal, cylinder and fill grids are timed under `query` — `m3c2_cores` builds its grids inside — the timings table shows no grid time for M3C2; split `m3c2_cores` if it matters.
+- Ruling: `run_writes_field_and_cores` checks the median within one bin (0.1/4096 m) and the mean within 1e-6, not the median within 1e-6 — the median comes from 4,096 bins over `[0, max depth]` (plan 02 ruling), so 1e-6 is below its resolution — none.
+- Ruling: `C2cSummary` gains `level_spacing` (metres, `#[serde(default)]`) beside `core_level` — the report's `Core level` line (`level 4, 4.1 cm spacing`) is rebuilt from the run record without the octree — one more number per run in the scene file.
+- Ruling: `field_path(dir, kind, ms)` takes the kind (`c2c-`/`m3c2-` prefix); the core CSV writes `significant` as `true`/`false` and no-value cores as `NaN` — the plan names neither — a consumer wanting `1`/`0` needs a one-line change.
 
 ### Owed to the owner
 

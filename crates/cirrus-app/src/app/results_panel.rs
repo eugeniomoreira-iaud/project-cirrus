@@ -795,6 +795,7 @@ mod tests {
             cutoff: 0.1,
             tolerance: 0.005,
             coverage: Coverage::WholeCloud,
+            m3c2: None,
         })
         .unwrap();
         run.summary = serde_json::to_value(C2cSummary::default()).unwrap();

@@ -762,6 +762,11 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
         let target = folder.join(format!("{}.field", field.id));
         std::fs::copy(&source, &target)
             .map_err(|error| format!("Cannot copy field {}: {error}", field.id))?;
+        let cores = crate::c2c_job::cores_path(&source);
+        if cores.is_file() {
+            std::fs::copy(&cores, crate::c2c_job::cores_path(&target))
+                .map_err(|error| format!("Cannot copy core points {}: {error}", field.id))?;
+        }
         field.path = portable(&target);
         moved.push((field.id, field.path.clone()));
     }
@@ -2113,6 +2118,7 @@ pub(crate) mod tests {
             .unwrap()
             .join("c2c-1.field");
         std::fs::write(&source, b"x").unwrap();
+        std::fs::write(source.with_extension("cores.csv"), b"x").unwrap();
         record.path = portable(&source);
         scene.add_run(analysis_run(0, 1), vec![record]);
         let id = scene.analysis.fields[0].id;
@@ -2131,6 +2137,9 @@ pub(crate) mod tests {
         let in_a = root.join(format!("a.cirrus-edits/{id}.field"));
         assert_eq!(save_to(&a, file).unwrap(), [(id, portable(&in_a))]);
         assert!(in_a.is_file());
+        assert!(root
+            .join(format!("a.cirrus-edits/{id}.cores.csv"))
+            .is_file());
         assert!(source.is_file(), "the source stays");
         let json = std::fs::read_to_string(&a).unwrap();
         assert!(
