@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cirrus_core::m3c2::M3c2Params;
 use cirrus_core::CancelToken;
 use eframe::egui;
 
@@ -28,6 +29,10 @@ pub(super) struct C2cDialog {
     /// Millimetres.
     pub tolerance: f64,
     pub coverage: Coverage,
+    /// `Some` = M3C2, `None` = Nearest point; `max_depth` follows `cutoff`.
+    pub m3c2: Option<M3c2Params>,
+    /// The M3C2 values kept while Nearest point is chosen.
+    pub m3c2_last: M3c2Params,
 }
 
 impl Default for C2cDialog {
@@ -39,6 +44,8 @@ impl Default for C2cDialog {
             cutoff: 0.10,
             tolerance: 5.0,
             coverage: Coverage::WholeCloud,
+            m3c2: None,
+            m3c2_last: M3c2Params::default(),
         }
     }
 }
@@ -58,7 +65,7 @@ pub(super) struct C2cRun {
 impl CirrusApp {
     /// Opens the dialog: compared = the selected cloud, reference = the
     /// first other open cloud.
-    pub(super) fn open_c2c_dialog(&mut self) {
+    pub(super) fn open_c2c_dialog(&mut self, m3c2: bool) {
         let compared = self
             .scene
             .selected()
@@ -66,6 +73,8 @@ impl CirrusApp {
             .map(|cloud| cloud.persistent_cloud_id);
         let dialog = &mut self.c2c_dialog;
         dialog.open = true;
+        dialog.m3c2_last = dialog.m3c2.unwrap_or(dialog.m3c2_last);
+        dialog.m3c2 = m3c2.then_some(dialog.m3c2_last);
         dialog.compared = compared;
         dialog.reference = self
             .scene
@@ -109,6 +118,12 @@ impl CirrusApp {
             if !complete {
                 return Err("Wait for the selection to finish".to_owned());
             }
+        }
+        let sizes = params
+            .m3c2
+            .is_some_and(|m| m.normal_scale <= 0.0 || m.diameter <= 0.0 || m.core_spacing <= 0.0);
+        if sizes {
+            return Err("Sizes must be positive".to_owned());
         }
         Ok(())
     }
@@ -165,7 +180,12 @@ impl CirrusApp {
                 return;
             }
         }
-        let name = format!("C2C · {} to {}", work.compared.name, work.reference.name);
+        let name = format!(
+            "{} · {} to {}",
+            work.params.kind(),
+            work.compared.name,
+            work.reference.name
+        );
         let total = work.total();
         let work = Arc::new(work);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -260,12 +280,20 @@ impl CirrusApp {
         self.results_selected = vec![ResultRow::Analysis(id)];
         self.charts = Some(String::new());
         let (s, p) = (&outcome.summary, &run.work.params);
-        self.edit_tool.message = Some(format!(
-            "C2C done: RMS {} mm, {:.1} % within ±{} mm.",
-            mm(s.rms),
-            s.within * 100.0,
-            mm(p.tolerance)
-        ));
+        self.edit_tool.message = Some(if p.m3c2.is_some() {
+            format!(
+                "M3C2 done: {:.1} % significant, LoD95 {} mm.",
+                s.significant * 100.0,
+                mm(s.lod_median)
+            )
+        } else {
+            format!(
+                "C2C done: RMS {} mm, {:.1} % within ±{} mm.",
+                mm(s.rms),
+                s.within * 100.0,
+                mm(p.tolerance)
+            )
+        });
     }
 
     pub(super) fn save_analysis_report(&mut self, id: u64, folder: &Path) {
@@ -313,7 +341,10 @@ impl CirrusApp {
                 cutoff: dialog.cutoff,
                 tolerance: dialog.tolerance / 1000.0,
                 coverage: dialog.coverage,
-                m3c2: None,
+                m3c2: dialog.m3c2.map(|m| M3c2Params {
+                    max_depth: dialog.cutoff,
+                    ..m
+                }),
             }),
             _ => None,
         };
@@ -344,14 +375,19 @@ impl CirrusApp {
             && ctx.input(|input| input.key_pressed(egui::Key::Escape));
         let mut compute = false;
         let dialog = &mut self.c2c_dialog;
-        egui::Window::new("Cloud-to-cloud distance")
+        let title = if dialog.m3c2.is_some() {
+            "M3C2 distance"
+        } else {
+            "Cloud-to-cloud distance"
+        };
+        egui::Window::new(title)
             .id(egui::Id::new("c2c_dialog"))
             .frame(theme::dialog_frame())
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                dialog_title(ui, icons::CLOUD_DISTANCE, "Cloud-to-cloud distance");
+                dialog_title(ui, icons::CLOUD_DISTANCE, title);
                 let name = |id: Option<u64>| {
                     clouds
                         .iter()
@@ -378,7 +414,24 @@ impl CirrusApp {
                         std::mem::swap(&mut dialog.compared, &mut dialog.reference);
                     }
                     ui.end_row();
-                    ui.label("Cutoff");
+                    ui.label("Method");
+                    let mut m3c2 = dialog.m3c2.is_some();
+                    egui::ComboBox::from_id_salt("c2c_method")
+                        .selected_text(if m3c2 { "M3C2" } else { "Nearest point" })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut m3c2, false, "Nearest point");
+                            ui.selectable_value(&mut m3c2, true, "M3C2");
+                        });
+                    match (m3c2, dialog.m3c2) {
+                        (true, None) => dialog.m3c2 = Some(dialog.m3c2_last),
+                        (false, Some(last)) => {
+                            dialog.m3c2_last = last;
+                            dialog.m3c2 = None;
+                        }
+                        _ => {}
+                    }
+                    ui.end_row();
+                    ui.label(if m3c2 { "Max depth" } else { "Cutoff" });
                     ui.add(
                         egui::DragValue::new(&mut dialog.cutoff)
                             .range(0.001..=100.0)
@@ -387,15 +440,44 @@ impl CirrusApp {
                     );
                     ui.label("m");
                     ui.end_row();
-                    ui.label("Tolerance");
-                    ui.add(
-                        egui::DragValue::new(&mut dialog.tolerance)
-                            .range(0.1..=10_000.0)
-                            .speed(0.1)
-                            .fixed_decimals(1),
-                    );
-                    ui.label("mm");
-                    ui.end_row();
+                    if let Some(m) = dialog.m3c2.as_mut() {
+                        for (label, value) in [
+                            ("Normal scale", &mut m.normal_scale),
+                            ("Cylinder diameter", &mut m.diameter),
+                            ("Core spacing", &mut m.core_spacing),
+                        ] {
+                            ui.label(label);
+                            ui.add(
+                                egui::DragValue::new(value)
+                                    .range(0.0..=100.0)
+                                    .speed(0.001)
+                                    .fixed_decimals(3),
+                            );
+                            ui.label("m");
+                            ui.end_row();
+                        }
+                        ui.label("Registration error");
+                        let mut error = m.registration_error * 1000.0;
+                        ui.add(
+                            egui::DragValue::new(&mut error)
+                                .range(0.0..=10_000.0)
+                                .speed(0.1)
+                                .fixed_decimals(1),
+                        );
+                        m.registration_error = error / 1000.0;
+                        ui.label("mm");
+                        ui.end_row();
+                    } else {
+                        ui.label("Tolerance");
+                        ui.add(
+                            egui::DragValue::new(&mut dialog.tolerance)
+                                .range(0.1..=10_000.0)
+                                .speed(0.1)
+                                .fixed_decimals(1),
+                        );
+                        ui.label("mm");
+                        ui.end_row();
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.label("Applies to");
@@ -458,13 +540,17 @@ mod tests {
 
     /// Clouds 1 and 2 on the corner lattice, cloud 1 raised 0.01 m and selected.
     fn two_clouds(dir: &Path) -> Harness {
+        open_dialog(dir, Command::CloudToCloud, &corner_lattice())
+    }
+
+    fn open_dialog(dir: &Path, command: Command, lattice: &[[f64; 3]]) -> Harness {
         let mut harness = app_harness();
         let app = harness.state_mut();
         app.startup_error = None;
         app.scene = crate::scene::tests::two_cloud_scene();
         app.scene.clouds.clear();
         for id in [1, 2] {
-            let (mut cloud, octree) = lattice_cloud(dir, id, &corner_lattice());
+            let (mut cloud, octree) = lattice_cloud(dir, id, lattice);
             if id == 1 {
                 cloud.view.transform.translation += DVec3::new(0.0, 0.0, 0.01);
             }
@@ -475,7 +561,7 @@ mod tests {
         app.scene.select_only(key);
         harness.run();
         let ctx = harness.ctx.clone();
-        harness.state_mut().run_command(&ctx, Command::CloudToCloud);
+        harness.state_mut().run_command(&ctx, command);
         harness.run();
         harness
     }
@@ -679,6 +765,127 @@ mod tests {
         assert_eq!(runs, [old_run, run]);
         for path in [old_field.path, field.path] {
             let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Compared and reference on one flat 1 cm lattice over 1 m², z = 0;
+    /// cloud 1 raised 0.01 m.
+    fn flat_lattice() -> Vec<[f64; 3]> {
+        let steps = || (0..100).map(|i| (f64::from(i) + 0.5) * 0.01);
+        steps()
+            .flat_map(|x| steps().map(move |y| [x, y, 0.0]))
+            .collect()
+    }
+
+    fn m3c2_harness(dir: &Path) -> Harness {
+        open_dialog(dir, Command::M3c2, &flat_lattice())
+    }
+
+    #[test]
+    fn m3c2_dialog_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = m3c2_harness(dir.path());
+        assert!(harness.query_all_by_label("M3C2 distance").count() > 0);
+        harness.get_by_label("Method");
+        harness.get_by_value("M3C2");
+        harness.get_by_label("Max depth");
+        // Max depth and Cylinder diameter both read 0.100.
+        assert_eq!(harness.query_all_by_value("0.100").count(), 2);
+        for value in ["0.200", "0.050", "0.0"] {
+            harness.get_by_value(value);
+        }
+        for label in ["Normal scale", "Cylinder diameter", "Core spacing"] {
+            harness.get_by_label(label);
+        }
+        harness.get_by_label("Registration error");
+        assert!(harness.query_by_label("Tolerance").is_none());
+
+        harness.get_by_value("M3C2").click();
+        harness.run();
+        harness.get_by_label("Nearest point").click();
+        harness.run();
+        harness.get_by_label("Cutoff");
+        harness.get_by_label("Tolerance");
+        assert!(
+            harness
+                .query_all_by_label("Cloud-to-cloud distance")
+                .count()
+                > 0
+        );
+
+        harness.state_mut().c2c_dialog.m3c2 = Some(M3c2Params {
+            core_spacing: 0.0,
+            ..M3c2Params::default()
+        });
+        harness.run();
+        hover_reason(&mut harness, "Sizes must be positive");
+    }
+
+    #[test]
+    fn m3c2_job_adds_a_run_and_shows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = m3c2_harness(dir.path());
+        harness.get_by_label("Compute distances").click();
+        harness.step();
+        assert!(harness.state().c2c_run.is_some());
+        let start = Instant::now();
+        while harness.state().c2c_run.is_some() {
+            assert!(start.elapsed().as_secs() < 30, "job did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+            harness.step();
+        }
+        let app = harness.state();
+        let analysis = &app.scene.analysis;
+        assert_eq!((analysis.runs.len(), analysis.fields.len()), (1, 1));
+        let (run, field) = (&analysis.runs[0], &analysis.fields[0]);
+        assert_eq!(run.kind, "M3C2");
+        assert!(field.lod.is_some());
+        let message = app.edit_tool.message.clone().unwrap();
+        assert!(
+            message.starts_with("M3C2 done: 100.0 % significant"),
+            "{message}"
+        );
+        let cores = c2c_job::cores_path(Path::new(&field.path));
+        for path in [Path::new(&field.path), &cores] {
+            let _ = std::fs::remove_file(path);
+        }
+        let at = harness
+            .state()
+            .dock
+            .find_tab(&crate::app::Panel::Results)
+            .unwrap();
+        harness.state_mut().dock.set_active_tab(at);
+        harness.run();
+        harness.get_by_label("M3C2 · cloud 1 to cloud 2");
+        assert!(
+            crate::c2c_job::charts(&harness.state().scene.analysis.runs[0])
+                .is_some_and(|charts| charts.iter().any(|c| c.title == "M3C2 distance"))
+        );
+    }
+
+    #[test]
+    fn recompute_reruns_a_stale_m3c2() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = m3c2_harness(dir.path());
+        let params = C2cParams {
+            m3c2: Some(M3c2Params::default()),
+            ..whole_cloud()
+        };
+        let work = harness.state().c2c_work(params).unwrap();
+        finish(&mut harness, work, None);
+        let app = harness.state_mut();
+        let old_run = app.scene.analysis.runs[0].id;
+        app.scene.clouds[0].view.transform.translation += DVec3::new(0.0, 0.0, 0.01);
+        let work = app.recompute_state(old_run).unwrap();
+        assert!(work.params.m3c2.is_some());
+        finish(&mut harness, work, Some(old_run));
+        let analysis = &harness.state().scene.analysis;
+        assert_eq!(analysis.runs.len(), 1);
+        assert_ne!(analysis.runs[0].id, old_run);
+        assert_eq!(analysis.runs[0].kind, "M3C2");
+        for field in &analysis.fields {
+            let _ = std::fs::remove_file(&field.path);
+            let _ = std::fs::remove_file(c2c_job::cores_path(Path::new(&field.path)));
         }
     }
 

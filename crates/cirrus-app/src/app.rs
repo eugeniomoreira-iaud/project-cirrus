@@ -1897,7 +1897,9 @@ impl CirrusApp {
             {
                 Err(NO_CLOUD)
             }
-            Command::CloudToCloud if self.scene.clouds.len() < 2 => Err("Open two clouds first"),
+            Command::CloudToCloud | Command::M3c2 if self.scene.clouds.len() < 2 => {
+                Err("Open two clouds first")
+            }
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
@@ -2066,7 +2068,8 @@ impl CirrusApp {
             }
             Command::Filter(kind) => self.filter_dialog.open(kind),
             Command::FiltersGuide => self.filter_dialog.help = true,
-            Command::CloudToCloud => self.open_c2c_dialog(),
+            Command::CloudToCloud => self.open_c2c_dialog(false),
+            Command::M3c2 => self.open_c2c_dialog(true),
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),

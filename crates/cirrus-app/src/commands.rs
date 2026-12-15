@@ -54,6 +54,7 @@ pub enum Command {
     Filter(FilterKind),
     FiltersGuide,
     CloudToCloud,
+    M3c2,
     CommandPalette,
     KeyboardShortcuts,
     Tool(Tool),
@@ -117,6 +118,7 @@ impl Command {
             Self::Filter(kind) => format!("{}…", FILTERS[kind].name),
             Self::FiltersGuide => "Filters guide…".into(),
             Self::CloudToCloud => "Cloud-to-cloud distance…".into(),
+            Self::M3c2 => "M3C2 distance…".into(),
             Self::CommandPalette => "Command palette".into(),
             Self::KeyboardShortcuts => "Keyboard shortcuts".into(),
             Self::Tool(tool) => match tool {
@@ -240,7 +242,7 @@ impl Command {
             Self::OpenLogFolder => icons::FOLDER_OPEN,
             Self::CommandPalette => icons::MAGNIFYING_GLASS,
             Self::KeyboardShortcuts => icons::KEYBOARD,
-            Self::CloudToCloud => icons::CLOUD_DISTANCE,
+            Self::CloudToCloud | Self::M3c2 => icons::CLOUD_DISTANCE,
             Self::Tool(Tool::Navigate) => icons::HAND,
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Move) => icons::ARROWS_OUT_CARDINAL,
@@ -402,7 +404,7 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         title: "Analyse",
-        items: &[I(C::CloudToCloud)],
+        items: &[I(C::CloudToCloud), I(C::M3c2)],
     },
     Menu {
         title: "Tools",
@@ -762,6 +764,7 @@ mod tests {
             C::TogglePanelIcons => 38,
             C::ResetLayout => 39,
             C::CloudToCloud => 45,
+            C::M3c2 => 46,
         }
     }
 
@@ -798,6 +801,7 @@ mod tests {
             C::Filter(0),
             C::FiltersGuide,
             C::CloudToCloud,
+            C::M3c2,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -836,7 +840,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 46);
+        assert_eq!(seen.len(), 47);
     }
 
     #[test]
@@ -871,6 +875,7 @@ mod tests {
             C::RestoreAllDeleted,
             C::FiltersGuide,
             C::CloudToCloud,
+            C::M3c2,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -1061,9 +1066,13 @@ mod tests {
         assert_eq!(titles[at + 1], "Analyse");
         assert!(matches!(
             MENUS[at + 1].items,
-            [MenuItem::Command(C::CloudToCloud)]
+            [
+                MenuItem::Command(C::CloudToCloud),
+                MenuItem::Command(C::M3c2)
+            ]
         ));
         assert_eq!(C::CloudToCloud.label(), "Cloud-to-cloud distance…");
+        assert_eq!(C::M3c2.label(), "M3C2 distance…");
     }
 
     #[test]

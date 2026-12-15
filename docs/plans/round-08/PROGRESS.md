@@ -117,8 +117,8 @@ File: [04-m3c2.md](04-m3c2.md)
 | 1 | Point-level M3C2 | done | da47ccb |
 | 2 | M3C2 over tiles with core fill, loaded-node preview | done | 67be6e1 |
 | 3 | `m3c2` bench and the throughput record | done | f3fafbc |
-| 4 | M3C2 in the distance job: run, records, charts, report, core CSV | done | |
-| 5 | M3C2 in the Analyse menu and the distance dialog | todo | |
+| 4 | M3C2 in the distance job: run, records, charts, report, core CSV | done 80f10f5, 52a8c49 |
+| 5 | M3C2 in the Analyse menu and the distance dialog | done | |
 | 6 | Design system, manual and snapshot | todo | |
 
 ### Plan 04 measurements

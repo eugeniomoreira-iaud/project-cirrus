@@ -172,7 +172,7 @@ impl CirrusApp {
             .iter()
             .find(|r| r.id == run)
             .ok_or("No such analysis run.")?;
-        if record.kind != "C2C" {
+        if !matches!(record.kind.as_str(), "C2C" | "M3C2") {
             return Err(format!(
                 "Recompute is not available for {} yet",
                 record.kind
