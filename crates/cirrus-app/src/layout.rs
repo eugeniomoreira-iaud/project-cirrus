@@ -103,7 +103,7 @@ fn finite_rects(value: &mut Value) {
 /// not saved.
 pub fn to_json(layout: &Layout) -> String {
     let mut dock = layout.dock.clone();
-    for panel in [Panel::Pairs, Panel::FineAlign] {
+    for panel in [Panel::Pairs, Panel::FineAlign, Panel::ControlPoints] {
         while let Some(found) = dock.find_tab(&panel) {
             remove_tab(&mut dock, found);
         }

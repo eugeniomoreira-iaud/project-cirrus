@@ -124,6 +124,7 @@ impl Command {
                 Tool::Plane => "Plane",
                 Tool::AlignPairs => "Align by pairs",
                 Tool::Register => "Fine align (ICP)",
+                Tool::Georeference => "Georeference",
             }
             .into(),
             Self::TransformMode(TransformMode::Move) => "Move".into(),
@@ -246,6 +247,7 @@ impl Command {
             Self::Tool(Tool::Plane) => icons::PARALLELOGRAM,
             Self::Tool(Tool::AlignPairs) => icons::CROSSHAIR,
             Self::Tool(Tool::Register) => icons::MAGNET,
+            Self::Tool(Tool::Georeference) => icons::MAP_PIN_AREA,
             Self::Filter(0) => icons::FUNNEL,
             Self::Filter(1) => icons::CIRCLE_DASHED,
             Self::Filter(2) => icons::CIRCLES_THREE,
@@ -408,6 +410,7 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::Tool(Tool::AlignPairs)),
             I(C::Tool(Tool::Register)),
+            I(C::Tool(Tool::Georeference)),
         ],
     },
     Menu {
@@ -541,7 +544,11 @@ pub const RAIL_GROUPS: &[(RailGroup, &[Command])] = &[
     ),
     (
         RailGroup::Register,
-        &[C::Tool(Tool::AlignPairs), C::Tool(Tool::Register)],
+        &[
+            C::Tool(Tool::AlignPairs),
+            C::Tool(Tool::Register),
+            C::Tool(Tool::Georeference),
+        ],
     ),
     (
         RailGroup::Filters,
@@ -587,6 +594,7 @@ pub fn member_id(command: Command) -> Option<&'static str> {
         C::Tool(Tool::Inspect) => "inspect_point",
         C::Tool(Tool::AlignPairs) => "align_pairs",
         C::Tool(Tool::Register) => "fine_align",
+        C::Tool(Tool::Georeference) => "georeference",
         C::Filter(0) => "statistical_outlier",
         C::Filter(1) => "radius_outlier",
         C::Filter(2) => "small_cluster",
@@ -778,6 +786,7 @@ mod tests {
             Tool::Plane,
             Tool::AlignPairs,
             Tool::Register,
+            Tool::Georeference,
         ];
         let mut seen = std::collections::HashSet::new();
         for command in all.into_iter().chain(tools.map(C::Tool)) {
@@ -842,6 +851,7 @@ mod tests {
             C::Tool(Tool::Plane),
             C::Tool(Tool::AlignPairs),
             C::Tool(Tool::Register),
+            C::Tool(Tool::Georeference),
             C::TogglePanelIcons,
             C::ResetLayout,
         ];

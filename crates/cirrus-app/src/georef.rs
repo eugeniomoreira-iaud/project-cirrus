@@ -1,0 +1,332 @@
+//! Georeference: surveyed control points picked on the clouds.
+
+use cirrus_core::register::PairOptions;
+use cirrus_render::PointRef;
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+use crate::register_tool::{cloud, pick_sigma};
+use crate::registration::PickRef;
+use crate::scene::Scene;
+use crate::theme::{MUTED, PAIR_COLOURS, SKY};
+use crate::viewport::PickMark;
+
+/// A control point's pick: the cloud it was made on (persistent ID), the
+/// point, and its precision in metres.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ControlPick {
+    pub cloud: u64,
+    pub at: PickRef,
+    pub sigma: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ControlPoint {
+    pub name: String,
+    pub surveyed: [f64; 3],
+    #[serde(default)]
+    pub pick: Option<ControlPick>,
+    pub enabled: bool,
+}
+
+pub struct GeorefSession {
+    pub points: Vec<ControlPoint>,
+    pub selected: Option<usize>,
+    pub options: PairOptions,
+    /// The EPSG field's text (Task 4).
+    pub epsg: String,
+}
+
+impl GeorefSession {
+    /// Empty rows, Keep vertical on, Estimate scale off.
+    pub fn new(_scene: &Scene) -> GeorefSession {
+        GeorefSession {
+            points: Vec::new(),
+            selected: None,
+            options: PairOptions {
+                keep_vertical: true,
+                estimate_scale: false,
+            },
+            epsg: String::new(),
+        }
+    }
+
+    /// Appends `CP<nn>` at (0, 0, 0), enabled, unpicked.
+    pub fn add_point(&mut self) {
+        self.points.push(ControlPoint {
+            name: format!("CP{:02}", self.points.len() + 1),
+            surveyed: [0.0; 3],
+            pick: None,
+            enabled: true,
+        });
+    }
+
+    /// Appends the parsed rows; nothing on error. Returns the count.
+    pub fn import(&mut self, text: &str) -> Result<usize, String> {
+        let rows = parse_control_points(text)?;
+        let count = rows.len();
+        self.points
+            .extend(rows.into_iter().map(|(name, surveyed)| ControlPoint {
+                name,
+                surveyed,
+                pick: None,
+                enabled: true,
+            }));
+        Ok(count)
+    }
+
+    /// The first enabled unpicked row, while no row is selected.
+    pub fn awaiting(&self) -> Option<usize> {
+        if self.selected.is_some() {
+            return None;
+        }
+        self.points
+            .iter()
+            .position(|p| p.enabled && p.pick.is_none())
+    }
+
+    /// Stores the pick on the selected row, else the awaited one; clears
+    /// the selection. Returns the row index.
+    pub fn pick(&mut self, scene: &Scene, point: &PointRef) -> Result<usize, String> {
+        if self.points.is_empty() {
+            return Err("Add a point first".to_owned());
+        }
+        let index = match self.selected.filter(|&i| i < self.points.len()) {
+            Some(i) => i,
+            None => self
+                .awaiting()
+                .ok_or_else(|| "Select a point to re-pick it".to_owned())?,
+        };
+        let Some(c) = scene.clouds.iter().find(|c| c.key == point.cloud) else {
+            return Err("That cloud is no longer open.".to_owned());
+        };
+        self.points[index].pick = Some(ControlPick {
+            cloud: c.persistent_cloud_id,
+            at: PickRef {
+                node: point.node_name.clone(),
+                record: point.record_index,
+                local: point.local_position.to_array(),
+            },
+            sigma: pick_sigma(c, &point.node_name),
+        });
+        self.selected = None;
+        Ok(index)
+    }
+
+    /// Removes row `index`; a selection stays on its row.
+    pub fn remove(&mut self, index: usize) {
+        if index >= self.points.len() {
+            return;
+        }
+        self.points.remove(index);
+        self.selected = match self.selected {
+            Some(i) if i == index => None,
+            Some(i) if i > index => Some(i - 1),
+            other => other,
+        };
+    }
+}
+
+/// The pick's world point under its cloud's current transform; None when
+/// unpicked or the cloud is not open.
+pub fn picked_world(scene: &Scene, point: &ControlPoint) -> Option<[f64; 3]> {
+    let pick = point.pick.as_ref()?;
+    let c = cloud(scene, pick.cloud)?;
+    let offset = DVec3::from_array(c.metadata.offset);
+    Some(
+        c.view
+            .transform
+            .local_to_world(DVec3::from_array(pick.at.local), offset)
+            .to_array(),
+    )
+}
+
+/// One mark per picked row on a shown cloud: number = row + 1, `MUTED` when
+/// disabled, `SKY` when selected, else `PAIR_COLOURS[row % len]`; no label.
+pub fn marks(scene: &Scene, points: &[ControlPoint], selected: Option<usize>) -> Vec<PickMark> {
+    points
+        .iter()
+        .enumerate()
+        .filter_map(|(index, p)| {
+            cloud(scene, p.pick.as_ref()?.cloud).filter(|c| scene.shown(c))?;
+            let colour = if !p.enabled {
+                MUTED
+            } else if selected == Some(index) {
+                SKY
+            } else {
+                PAIR_COLOURS[index % PAIR_COLOURS.len()]
+            };
+            Some(PickMark {
+                world: DVec3::from_array(picked_world(scene, p)?),
+                number: index + 1,
+                colour,
+                label: None,
+            })
+        })
+        .collect()
+}
+
+/// Name, X, Y, Z per line. The separator is `;` when the line holds one,
+/// else tab, else `,`, else runs of spaces; with `;` or tab a `,` in a number
+/// is a decimal comma. Blank lines are skipped, and so is a first line whose
+/// X is not a number (a header). Extra fields are ignored.
+pub fn parse_control_points(text: &str) -> Result<Vec<(String, [f64; 3])>, String> {
+    let mut rows = Vec::new();
+    let mut first = true;
+    for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (fields, decimal_comma): (Vec<&str>, bool) = if line.contains(';') {
+            (line.split(';').map(str::trim).collect(), true)
+        } else if line.contains('\t') {
+            (line.split('\t').map(str::trim).collect(), true)
+        } else if line.contains(',') {
+            (line.split(',').map(str::trim).collect(), false)
+        } else {
+            (line.split_whitespace().collect(), false)
+        };
+        let number_of = |field: &str| {
+            let field = if decimal_comma {
+                field.replace(',', ".")
+            } else {
+                field.to_owned()
+            };
+            field.parse::<f64>().ok()
+        };
+        let header = first && fields.get(1).is_some_and(|x| number_of(x).is_none());
+        first = false;
+        if header {
+            continue;
+        }
+        let parsed = match fields.as_slice() {
+            [name, x, y, z, ..] if !name.is_empty() => {
+                number_of(x).zip(number_of(y)).zip(number_of(z))
+            }
+            _ => None,
+        };
+        let Some(((x, y), z)) = parsed else {
+            return Err(format!(
+                "Not imported: line {} needs a name, X, Y and Z.",
+                number + 1
+            ));
+        };
+        rows.push((fields[0].to_owned(), [x, y, z]));
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::tests::two_cloud_scene;
+
+    /// A pick on cloud `index` at the world point `world`.
+    fn point(scene: &Scene, index: usize, world: [f64; 3]) -> PointRef {
+        let c = &scene.clouds[index];
+        let offset = DVec3::from_array(c.metadata.offset);
+        PointRef {
+            cloud: c.key,
+            node_name: "r".to_owned(),
+            record_index: 0,
+            local_position: c
+                .view
+                .transform
+                .world_to_local(DVec3::from_array(world), offset),
+        }
+    }
+
+    #[test]
+    fn csv_import_variants() {
+        let want = vec![("CP01".to_owned(), [1.5, 2.0, 3.0])];
+        for text in [
+            "name,X,Y,Z\nCP01,1.5,2,3\n",
+            "CP01;1,5;2;3\r\n\r\n",
+            "CP01\t1,5\t2\t3",
+            "CP01   1.5  2 3",
+        ] {
+            assert_eq!(parse_control_points(text), Ok(want.clone()), "{text:?}");
+        }
+        let european = "Name;E;N;H\r\nCP01;512034,112;4381220,905;41,233\r\n\r\nCP02;1;2;3\r\n";
+        assert_eq!(
+            parse_control_points(european),
+            Ok(vec![
+                ("CP01".to_owned(), [512034.112, 4381220.905, 41.233]),
+                ("CP02".to_owned(), [1.0, 2.0, 3.0]),
+            ])
+        );
+        let short = "a,b,c,d\nCP01,1,2\n";
+        let error = parse_control_points(short).unwrap_err();
+        assert!(error.contains("line 2"), "{error}");
+        let mut session = GeorefSession::new(&two_cloud_scene());
+        assert!(session.import(short).is_err());
+        assert!(session.points.is_empty());
+    }
+
+    #[test]
+    fn picks_fill_the_awaited_then_the_selected_row() {
+        let scene = two_cloud_scene();
+        let mut session = GeorefSession::new(&scene);
+        assert_eq!(
+            session.pick(&scene, &point(&scene, 0, [0.0; 3])),
+            Err("Add a point first".to_owned())
+        );
+        for _ in 0..3 {
+            session.add_point();
+        }
+        let names: Vec<_> = session.points.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["CP01", "CP02", "CP03"]);
+        assert_eq!(session.awaiting(), Some(0));
+
+        assert_eq!(session.pick(&scene, &point(&scene, 0, [0.0; 3])), Ok(0));
+        let first = &scene.clouds[0];
+        assert_eq!(
+            session.points[0].pick.as_ref().unwrap().cloud,
+            first.persistent_cloud_id
+        );
+        assert_eq!(session.awaiting(), Some(1));
+
+        session.selected = Some(0);
+        assert_eq!(session.pick(&scene, &point(&scene, 1, [2.0; 3])), Ok(0));
+        let second = &scene.clouds[1];
+        assert_eq!(
+            session.points[0].pick.as_ref().unwrap().cloud,
+            second.persistent_cloud_id
+        );
+        assert_eq!(session.selected, None);
+
+        for _ in 0..2 {
+            session.pick(&scene, &point(&scene, 0, [0.0; 3])).unwrap();
+        }
+        assert_eq!(
+            session.pick(&scene, &point(&scene, 0, [0.0; 3])),
+            Err("Select a point to re-pick it".to_owned())
+        );
+    }
+
+    #[test]
+    fn marks_number_and_colour_picked_rows() {
+        let scene = two_cloud_scene();
+        let mut session = GeorefSession::new(&scene);
+        for _ in 0..3 {
+            session.add_point();
+        }
+        let (a, b) = ([0.5, -0.5, 0.25], [2.0, 1.5, 2.5]);
+        session.pick(&scene, &point(&scene, 0, a)).unwrap();
+        session.selected = Some(2);
+        session.pick(&scene, &point(&scene, 1, b)).unwrap();
+        session.points[2].enabled = false;
+        session.selected = Some(0);
+
+        let marks = marks(&scene, &session.points, session.selected);
+        let got: Vec<_> = marks.iter().map(|m| (m.number, m.colour)).collect();
+        assert_eq!(got, [(1, SKY), (3, MUTED)]);
+        assert!(marks.iter().all(|m| m.label.is_none()));
+        for (row, want) in [(0, a), (2, b)] {
+            let world = picked_world(&scene, &session.points[row]).unwrap();
+            assert!(DVec3::from_array(world).distance(DVec3::from_array(want)) < 1e-9);
+        }
+        assert_eq!(picked_world(&scene, &session.points[1]), None);
+    }
+}

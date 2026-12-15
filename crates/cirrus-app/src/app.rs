@@ -36,6 +36,7 @@ mod dialogs;
 pub(crate) mod dock;
 mod export_dialog;
 mod filter_dialog;
+mod georef_panel;
 mod history_panel;
 pub(crate) mod menu_model;
 mod ortho_export;
@@ -132,6 +133,7 @@ pub enum Tool {
     AlignPairs,
     /// Fine align (ICP).
     Register,
+    Georeference,
 }
 
 /// What a shape does to the selection when no modifier is held.
@@ -336,6 +338,8 @@ pub struct CirrusApp {
     align: Option<crate::register_tool::Session>,
     /// The Fine align session; kept while another tool is active.
     register: Option<crate::register_tool::Session>,
+    /// The Georeference session; kept while another tool is active.
+    georef: Option<crate::georef::GeorefSession>,
     /// The Charts panel's selected chart title; `Some` while the panel is open.
     charts: Option<String>,
     /// The cloud and result the residual overlay is installed for.
@@ -395,6 +399,8 @@ enum DialogKind {
     RegistrationReport {
         id: u64,
     },
+    /// The control points CSV Georeference imports.
+    ControlPointsCsv,
 }
 
 struct JobStatus {
@@ -583,6 +589,7 @@ impl CirrusApp {
             octrees: HashMap::new(),
             align: None,
             register: None,
+            georef: None,
             charts: None,
             residual_shown: None,
             history_row: None,
@@ -888,6 +895,10 @@ impl CirrusApp {
                         .add_filter("CSV", &["csv"])
                         .set_file_name(history_name)
                         .save_file(),
+                    DialogKind::ControlPointsCsv => rfd::FileDialog::new()
+                        .set_title("Control points")
+                        .add_filter("Coordinates", &["csv", "txt"])
+                        .pick_file(),
                 };
                 let _ = sender.try_send(Ok(selected));
                 repaint.request_repaint();
@@ -927,6 +938,7 @@ impl CirrusApp {
                     | DialogKind::SaveReport
                     | DialogKind::RegistrationReport { .. }
                     | DialogKind::TransformHistory { .. }
+                    | DialogKind::ControlPointsCsv
             );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
@@ -964,6 +976,7 @@ impl CirrusApp {
                 DialogKind::TransformHistory { cloud } => {
                     self.save_transform_history(cloud, &path);
                 }
+                DialogKind::ControlPointsCsv => self.import_control_points(&path),
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -1325,6 +1338,11 @@ impl CirrusApp {
                 {
                     if self.inspector.is_current(request) {
                         self.register_pick(hit);
+                    }
+                }
+                RenderEvent::Pick { request, hit } if self.tool == Tool::Georeference => {
+                    if self.inspector.is_current(request) {
+                        self.georef_pick(hit);
                     }
                 }
                 RenderEvent::Pick { request, hit }
@@ -1730,6 +1748,9 @@ impl CirrusApp {
             }
             Command::Tool(Tool::Register) if self.scene.clouds.len() < 2 => {
                 Err("Fine align needs two clouds")
+            }
+            Command::Tool(Tool::Georeference) if self.scene.clouds.is_empty() => {
+                Err("Georeference needs a cloud")
             }
             // Aligning by pairs, Del removes the selected pair.
             Command::DeleteSelection if self.tool == Tool::AlignPairs => {
@@ -2183,6 +2204,7 @@ impl CirrusApp {
         self.open_approved = None;
         self.align = None;
         self.register = None;
+        self.georef = None;
         self.replacing = Some((file, path, Instant::now()));
     }
 
@@ -2495,6 +2517,7 @@ impl CirrusApp {
             .to_owned(),
             Tool::Inspect => "Click a displayed point".to_owned(),
             Tool::AlignPairs | Tool::Register => self.register_hint(),
+            Tool::Georeference => self.georef_hint(),
         }
     }
 
@@ -2715,6 +2738,16 @@ impl eframe::App for CirrusApp {
             // With nothing to clear, Escape leaves the tool.
             if matches!(self.tool, Tool::AlignPairs | Tool::Register) {
                 self.register_escape();
+            } else if self.tool == Tool::Georeference {
+                // Esc deselects the row first, then leaves.
+                if self
+                    .georef
+                    .as_mut()
+                    .and_then(|g| g.selected.take())
+                    .is_none()
+                {
+                    self.set_tool(Tool::Navigate);
+                }
             } else if self.tool == Tool::Clip {
                 // Esc drops the wall pick first, then the draft.
                 if self.clip_edit.align.take().is_none() {
@@ -2774,7 +2807,15 @@ impl eframe::App for CirrusApp {
                 session.display(&self.scene, &mut cloud_views);
                 (Some(session.step), session.marks(&self.scene))
             }
-            None => (None, Vec::new()),
+            None => (
+                None,
+                match (&self.georef, self.tool) {
+                    (Some(g), Tool::Georeference) => {
+                        crate::georef::marks(&self.scene, &g.points, g.selected)
+                    }
+                    _ => Vec::new(),
+                },
+            ),
         };
         // Clicks pick pairs in Pairs; a left drag draws the region in Region.
         let register_picks = register_step == Some(crate::register_tool::Step::Pairs);
@@ -2976,6 +3017,7 @@ impl eframe::App for CirrusApp {
                     | Tool::Navigate
                     | Tool::Transform
             ) || register_picks
+                || self.tool == Tool::Georeference
                 || (self.tool == Tool::Clip && self.clip_edit.align.is_some()),
             viewport_frame.clicked && cube_face.is_none(),
             viewport_frame.pointer_pixel,
@@ -3473,6 +3515,7 @@ mod tests {
             Tool::Plane,
             Tool::AlignPairs,
             Tool::Register,
+            Tool::Georeference,
         ] {
             app.set_tool(tool);
             let label = Command::Tool(tool).label();

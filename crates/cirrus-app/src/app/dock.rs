@@ -29,6 +29,7 @@ pub enum Panel {
     Charts,
     Pairs,
     FineAlign,
+    ControlPoints,
 }
 
 impl Panel {
@@ -56,6 +57,7 @@ impl Panel {
             Panel::Charts => "Charts",
             Panel::Pairs => "Pairs",
             Panel::FineAlign => "Fine align",
+            Panel::ControlPoints => "Control points",
         }
     }
 
@@ -71,12 +73,13 @@ impl Panel {
             Panel::Charts => icons::CHART_LINE,
             Panel::Pairs => icons::LIST_NUMBERS,
             Panel::FineAlign => icons::MAGNET,
+            Panel::ControlPoints => icons::MAP_PIN_AREA,
         }
     }
 
     /// Contextual panels follow their tool; the user cannot close them.
     pub fn closable(self) -> bool {
-        !matches!(self, Panel::Pairs | Panel::FineAlign)
+        !matches!(self, Panel::Pairs | Panel::FineAlign | Panel::ControlPoints)
     }
 }
 
@@ -93,6 +96,9 @@ const WINDOW_FRAME: f32 = 26.0;
 
 /// The Pairs window's default height.
 const PAIRS_HEIGHT: f32 = 480.0;
+
+/// The Control points window's default width.
+const GEOREF_WIDTH: f32 = 600.0;
 
 /// Scene on top, Classes | Measures | Boxes | Results in the middle, Inspector | History below.
 pub(crate) fn default_dock() -> DockState<Panel> {
@@ -274,6 +280,7 @@ impl CirrusApp {
             Panel::Charts => self.charts_panel(ui),
             Panel::Pairs => self.pairs_dialog_ui(ui),
             Panel::FineAlign => self.register_panel(ui),
+            Panel::ControlPoints => self.control_points_ui(ui),
         }
     }
 
@@ -386,6 +393,10 @@ impl CirrusApp {
                 self.tool == Tool::AlignPairs && self.align.is_some(),
             ),
             (Panel::FineAlign, self.tool == Tool::Register),
+            (
+                Panel::ControlPoints,
+                self.tool == Tool::Georeference && self.georef.is_some(),
+            ),
             (Panel::Charts, self.charts.is_some()),
         ];
         // The viewport, once the side panels are placed.
@@ -455,6 +466,13 @@ impl CirrusApp {
                 egui::Rect::from_min_size(
                     viewport.left_top() + egui::vec2(inset, inset + theme::SELECTION_BAR_LIFT),
                     egui::vec2(PAIRS_DIALOG_WIDTH, PAIRS_HEIGHT),
+                ),
+            ),
+            Panel::ControlPoints => self.float_panel(
+                panel,
+                egui::Rect::from_min_size(
+                    viewport.left_top() + egui::vec2(inset, inset + theme::SELECTION_BAR_LIFT),
+                    egui::vec2(GEOREF_WIDTH, PAIRS_HEIGHT),
                 ),
             ),
             Panel::Charts => self.float_panel(

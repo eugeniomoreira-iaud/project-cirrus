@@ -1105,7 +1105,7 @@ fn percent_field(ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclu
 }
 
 /// A section's caps label with its note on the right.
-fn caps_header(ui: &mut egui::Ui, caps: &str, note: &str) {
+pub(super) fn caps_header(ui: &mut egui::Ui, caps: &str, note: &str) {
     ui.horizontal(|ui| {
         ui.label(theme::label_caps(caps));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1229,12 +1229,9 @@ mod tests {
             one.state().edit_tool.message.as_deref(),
             Some("Align by pairs needs two clouds")
         );
+        // Shift R skips the two-cloud tools to Georeference, which needs one.
         shift_r(&mut one);
-        assert_eq!(one.state().tool, Tool::Navigate);
-        assert_eq!(
-            one.state().edit_tool.message.as_deref(),
-            Some("Fine align needs two clouds")
-        );
+        assert_eq!(one.state().tool, Tool::Georeference);
     }
 
     #[test]

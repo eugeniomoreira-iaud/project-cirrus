@@ -167,6 +167,7 @@ impl CirrusApp {
         match tool {
             Tool::AlignPairs => self.start_align(),
             Tool::Register => self.start_register(),
+            Tool::Georeference => self.start_georef(),
             _ => {}
         }
     }

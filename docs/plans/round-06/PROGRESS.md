@@ -299,7 +299,7 @@ File: [12-georeference.md](12-georeference.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Control points panel, picking and CSV import | todo | |
+| 1 | Control points panel, picking and CSV import | done | |
 | 2 | Live solve | todo | |
 | 3 | Apply to all clouds with undo and history | todo | |
 | 4 | Record, scene file and EPSG | todo | |
