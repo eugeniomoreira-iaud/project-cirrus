@@ -542,9 +542,28 @@ impl Scene {
     }
 
     /// Replaces the section of the same ID, thickness kept at least 1 mm.
+    /// A change of its slab clears the lines and point count, which described the old one.
     pub fn update_section(&mut self, mut section: Section) {
         section.thickness = section.thickness.max(MIN_THICKNESS);
         if let Some(old) = self.sections.iter_mut().find(|s| s.id == section.id) {
+            if (
+                old.kind,
+                old.origin,
+                old.yaw,
+                old.thickness,
+                old.length,
+                old.flip,
+            ) != (
+                section.kind,
+                section.origin,
+                section.yaw,
+                section.thickness,
+                section.length,
+                section.flip,
+            ) {
+                section.lines.clear();
+                section.points = None;
+            }
             *old = section;
             self.mark_dirty();
         }
@@ -1766,6 +1785,50 @@ pub(crate) mod tests {
         scene.apply_section(None);
         assert!(scene.applied_section().is_none());
         assert!(scene.is_dirty());
+    }
+
+    #[test]
+    fn slab_edits_clear_lines_and_points() {
+        use crate::section::Section;
+        use cirrus_core::section::Segment;
+        let mut scene = two_cloud_scene();
+        let id = scene.add_sections(vec![Section::horizontal(DVec3::ZERO, 0.05)], true)[0];
+        let seg = Segment {
+            u1: 0.0,
+            v1: 0.0,
+            u2: 1.0,
+            v2: 0.0,
+            inliers: 30,
+            rms: 0.0,
+        };
+        let fitted = |scene: &Scene| {
+            let mut s = scene.sections[0].clone();
+            s.points = Some(9);
+            s.lines = vec![seg];
+            s
+        };
+        let s = fitted(&scene);
+        scene.update_section(s);
+        let mut s = scene.sections[0].clone();
+        s.tolerance = 0.02;
+        scene.update_section(s);
+        assert_eq!(
+            (scene.sections[0].lines.len(), scene.sections[0].points),
+            (1, Some(9))
+        );
+        for edit in [
+            |s: &mut Section| s.origin[2] = 1.0,
+            |s: &mut Section| s.thickness = 0.5,
+            |s: &mut Section| s.flip = true,
+        ] {
+            let s = fitted(&scene);
+            scene.update_section(s);
+            let mut s = scene.sections[0].clone();
+            edit(&mut s);
+            scene.update_section(s);
+            assert!(scene.sections[0].lines.is_empty() && scene.sections[0].points.is_none());
+        }
+        assert_eq!(scene.sections[0].id, id);
     }
 
     #[test]

@@ -247,7 +247,7 @@ File: [10-section-output.md](10-section-output.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | RANSAC line fit in core, with bench | done | 91b0423 |
-| 2 | Slab extraction job and Fit lines | done | |
+| 2 | Slab extraction job and Fit lines | done | a6cf85c |
 | 3 | Fitted lines display and click removal | todo | |
 | 4 | DXF R12 writer | todo | |
 | 5 | Export section dialog, files and report | todo | |
@@ -255,3 +255,7 @@ File: [10-section-output.md](10-section-output.md)
 | 7 | Design system, manual and snapshots | todo | |
 
 Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Task 2 `slab_extract/ply_10m` 25.5 ms (0.05 m slab through 10M points).
+
+### Plan 10 rulings
+
+- Ruling: geometry edits clear a section's fitted lines and point count — they describe the old slab — a re-fit after every nudge.
