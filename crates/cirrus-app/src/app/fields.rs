@@ -1,6 +1,6 @@
 //! Scalar fields drawn from their files, and their legend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -140,6 +140,7 @@ pub(super) fn field_overlay(file: Option<Arc<FieldFile>>, values: NodeValues) ->
 
 /// Drops values of nodes no longer loaded.
 fn prune_values(values: &NodeValues, loaded: &[String]) {
+    let loaded: HashSet<&String> = loaded.iter().collect();
     if let Ok(mut values) = values.lock() {
         values.retain(|name, _| loaded.contains(name));
     }
