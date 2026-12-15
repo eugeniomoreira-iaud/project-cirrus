@@ -609,7 +609,8 @@ mod tests {
             planes_job::plane_text(record, index as usize).unwrap().0
         };
         harness.get_by_label(&title).click();
-        harness.run();
+        // The selection job repaints until it finishes; `run` would give up.
+        harness.step();
         let app = harness.state();
         assert_eq!(app.results_selected, [ResultRow::Plane(run, index)]);
         let id = app.scene.selection.unwrap();
@@ -701,6 +702,32 @@ mod tests {
         );
         assert_eq!(app.with_plane_rows(vec![ResultRow::Analysis(run)]).len(), 4);
         assert_eq!(app.plane_guides(), guides);
+    }
+
+    #[test]
+    fn run_finished_before_scene_replace_adds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = corner(dir.path());
+        let work = harness.state().planes_work().unwrap();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.start_planes(&ctx, work);
+        // Finished, but not yet polled, when the new scene takes over.
+        let job = FileJob::spawn(|| {}, || Ok(Ok(PlanesSummary::default()))).unwrap();
+        app.planes_run.as_mut().unwrap().job = job;
+        app.scene.clouds.clear();
+        app.replacing = Some((
+            crate::scene_file::tests::empty_scene_file(),
+            std::path::PathBuf::from("x.cirrus"),
+            Instant::now(),
+        ));
+        app.finish_scene_replace(&ctx);
+        assert!(app.replacing.is_none());
+        std::thread::sleep(Duration::from_millis(50));
+        app.poll_planes_job();
+        assert!(app.planes_run.is_none());
+        assert!(!app.jobs.contains_key(&PLANES_JOB));
+        assert!(app.scene.analysis.runs.is_empty());
     }
 
     #[test]

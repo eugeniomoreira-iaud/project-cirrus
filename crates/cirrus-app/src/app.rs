@@ -2471,18 +2471,19 @@ impl CirrusApp {
         );
         self.scene_epoch += 1;
         self.edit_jobs.cancel_all();
-        // A distance run belongs to the scene it started in.
-        if let Some(run) = &self.c2c_run {
-            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        // An analysis run belongs to the scene it started in: drop it, even
+        // when it finished before seeing the cancel, so it never lands here.
+        let cancels = [
+            self.c2c_run.take().map(|run| run.cancel),
+            self.flat_run.take().map(|run| run.cancel),
+            self.planes_run.take().map(|run| run.cancel),
+            self.thin_run.take().map(|run| run.cancel),
+        ];
+        for cancel in cancels.into_iter().flatten() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        if let Some(run) = &self.flat_run {
-            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        if let Some(run) = &self.planes_run {
-            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        if let Some(run) = &self.thin_run {
-            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        for job in [C2C_JOB, FLAT_JOB, PLANES_JOB, THIN_JOB] {
+            self.jobs.remove(&job);
         }
         self.edit_tool.progress = None;
         self.scene = scene;
