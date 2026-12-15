@@ -1,7 +1,7 @@
 //! M3C2 (Lague et al. 2013): signed distance along a local normal between
 //! the means of two clouds inside a cylinder, with a 95 % level of detection.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::c2c::{
@@ -82,12 +82,38 @@ pub fn m3c2_cores(
     axis: [f64; 2],
     p: &M3c2Params,
 ) -> Vec<Core> {
+    cores_or_cancel(cores, compared, reference, axis, p, &AtomicBool::new(false))
+}
+
+/// `m3c2_cores` that gives NaN cores once `cancel` is set; callers check
+/// `cancel` afterwards and drop the values.
+fn cores_or_cancel(
+    cores: &[Vec3],
+    compared: &[Vec3],
+    reference: &[Vec3],
+    axis: [f64; 2],
+    p: &M3c2Params,
+    cancel: &AtomicBool,
+) -> Vec<Core> {
     let cell = (p.normal_scale / 2.0).max((p.diameter.powi(2) / 4.0 + p.max_depth.powi(2)).sqrt());
     let g1 = build_grid(reference, cell);
     let g2 = build_grid(compared, cell);
     cores
         .par_iter()
-        .map(|&c| core(c, (reference, &g1), (compared, &g2), cell, axis, p))
+        .map(|&c| {
+            if cancel.load(Ordering::Relaxed) {
+                let nan = f64::NAN;
+                return Core {
+                    position: c,
+                    normal: [nan; 3],
+                    d: f32::NAN,
+                    lod: f32::NAN,
+                    n1: 0,
+                    n2: 0,
+                };
+            }
+            core(c, (reference, &g1), (compared, &g2), cell, axis, p)
+        })
         .collect()
 }
 
@@ -117,9 +143,10 @@ fn solve(
     reference: &[Vec3],
     axis: [f64; 2],
     p: &M3c2Params,
+    cancel: &AtomicBool,
 ) -> (Vec<Core>, Vec<f32>) {
     let positions: Vec<Vec3> = cores.iter().map(|&i| compared[i]).collect();
-    let out = m3c2_cores(&positions, compared, reference, axis, p);
+    let out = cores_or_cancel(&positions, compared, reference, axis, p, cancel);
     let mut slot = vec![None; compared.len()];
     for (k, &i) in cores.iter().enumerate() {
         slot[i] = Some(k);
@@ -219,7 +246,7 @@ pub fn m3c2(
         let read = t.elapsed();
         let t = Instant::now();
         let axis = [axis[0] - centre[0], axis[1] - centre[1]];
-        let (out, values) = solve(&queries, &core_idx, &targets, &found, axis, p);
+        let (out, values) = solve(&queries, &core_idx, &targets, &found, axis, p, cancel);
         let owned: Vec<Core> = out
             .into_iter()
             .zip(&core_idx)
@@ -300,7 +327,7 @@ pub fn m3c2_loaded(
     let a = axis(reference);
     let a = [a[0] - centre[0], a[1] - centre[1]];
     let all: Vec<usize> = (0..queries.len()).collect();
-    let (out, mut values) = solve(&queries, &core_idx, &all, &targets, a, p);
+    let (out, mut values) = solve(&queries, &core_idx, &all, &targets, a, p, cancel);
     stats.query = t.elapsed();
     if cancel.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
