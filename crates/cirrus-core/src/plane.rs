@@ -132,17 +132,27 @@ pub fn orient_plane(normal: Vec3, centre: Vec3, eye: Vec3) -> (Vec3, bool) {
 /// hull spanning the window centre; gap = max(line − value) over valued cells.
 pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
     let (mut worst, mut windows) = (0.0_f64, 0);
+    // Valued cells once; each window is a slice of them.
+    let all: Vec<(f64, f64)> = (0..profile.len())
+        .filter(|&i| !profile[i].is_nan())
+        .map(|i| (i as f64, profile[i]))
+        .collect();
+    let (mut lo, mut hi) = (0, 0);
+    let mut hull: Vec<(f64, f64)> = Vec::new();
     for s in 0..(profile.len() + 1).saturating_sub(window) {
-        let pts: Vec<(f64, f64)> = (s..s + window)
-            .filter(|&i| !profile[i].is_nan())
-            .map(|i| (i as f64, profile[i]))
-            .collect();
+        while lo < all.len() && all[lo].0 < s as f64 {
+            lo += 1;
+        }
+        while hi < all.len() && all[hi].0 < (s + window) as f64 {
+            hi += 1;
+        }
+        let pts = &all[lo..hi];
         if pts.len() < 2 {
             continue;
         }
         windows += 1;
-        let mut hull: Vec<(f64, f64)> = Vec::new();
-        for &p in &pts {
+        hull.clear();
+        for &p in pts {
             while hull.len() >= 2 {
                 let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
                 if (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0) >= 0.0 {
@@ -161,7 +171,7 @@ pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
             .unwrap_or(hull.len() - 2);
         let (a, b) = (hull[e], hull[e + 1]);
         let slope = (b.1 - a.1) / (b.0 - a.0);
-        for &(x, v) in &pts {
+        for &(x, v) in pts {
             worst = worst.max(a.1 + slope * (x - a.0) - v);
         }
     }
