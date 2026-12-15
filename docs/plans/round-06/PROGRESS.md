@@ -292,3 +292,16 @@ GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots refreshed (
 - Ruling: parked minors — a vertical section saved with fitted lines before a498fd8 shows them mirrored along the line (the frame origin moved from A to B); a failure in a later queued orthophoto removes the earlier finished ones too; a partly written coverage.png is left only inside the report folder, which the run removes; an area thinner than 1e-9 px gives a 0 px image (no tiles) — judged not merge-blocking — small follow-ups.
 - Ruling: the Commit cell of task N is filled in task N+1's commit, task 8's in a final docs commit — a commit cannot hold its own SHA — none.
 - Ruling: parked minors — vertical sections fitted before a498fd8 show mirrored lines until re-fitted; a failed queued orthophoto also removes earlier finished ones in the same run; EDL and splats can seam at 2048 px render-tile edges; an ortho export started during a section job takes over its done message; the file picker adds no default name or .png; truncated is flagged whenever the budget fills — judged not merge-blocking — small follow-ups.
+
+## Plan 12 — Georeference and EPSG
+
+File: [12-georeference.md](12-georeference.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Control points panel, picking and CSV import | todo | |
+| 2 | Live solve | todo | |
+| 3 | Apply to all clouds with undo and history | todo | |
+| 4 | Record, scene file and EPSG | todo | |
+| 5 | Results row, report and EPSG in DXF and reports | todo | |
+| 6 | Design system, manual and snapshots | todo | |
