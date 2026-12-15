@@ -9,7 +9,7 @@ File: [04-segment-planes.md](04-segment-planes.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Labelling rules and the two-storey generator | todo | |
+| 1 | Labelling rules and the two-storey generator | done | |
 | 2 | Select a label's planes into its class | todo | |
 | 3 | Segment planes dialog and menu item | todo | |
 | 4 | Report, Export report… and docs | todo | |

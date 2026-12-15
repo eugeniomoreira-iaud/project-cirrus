@@ -15,6 +15,7 @@ pub mod planes;
 pub mod reader;
 pub mod register;
 pub mod section;
+pub mod segment;
 pub mod snap;
 pub mod source;
 pub mod thin;
