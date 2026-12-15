@@ -49,9 +49,10 @@ File: [03-contours.md](03-contours.md)
 | 2 | POLYLINE in the DXF writer | done | fb0f632 |
 | 3 | Export contours dialog | done | 7bec6d8 |
 | 4 | Contours in the viewport | done | 6a433a0 |
-| 5 | Docs, snapshot and real-app check | done (real app: `--open-scene` on a 400 k-point synthetic terrain saved `.shots/contours.png`; contour lines visible over the cloud in the GUIDE colour, index lines thicker; made by the ignored `make_contour_scene` in `tests/scene_roundtrip.rs`) | this commit |
+| 5 | Docs, snapshot and real-app check | done (real app: `--open-scene` on a 400 k-point synthetic terrain saved `.shots/contours.png`; contour lines visible over the cloud in the GUIDE colour, index lines thicker; made by the ignored `make_contour_scene` in `tests/scene_roundtrip.rs`) | 2a9cc8b |
 
 ### Plan 03 rulings
 
 - Ruling R7: the viewport skips contours above 200,000 vertices and says so in the dialog — egui paints line segments on the CPU each frame, and a fine interval on a 16 M-cell raster gives millions — a user who wants fine contours on screen sees none; a GPU line pass in the renderer is the upgrade.
 - Ruling R9: the Export contours settings (interval, index, range, shown) live on the ground model and are saved with the scene — the spec says contours show "until the dialog's toggle is cleared", and keeping that state on the model lets a reopened scene (and the real-app screenshot) show them — a new ground run inherits the old settings, which the user may not expect.
+- Ruling R10: contour tracing runs on the UI thread, capped at 2,000 levels, and the raster is read on the UI thread when the dialog opens or a scene with shown contours opens — tracing 16 M cells takes about 0.1 s and the read is one file of at most 64 MB — a slow disk gives a one-off hitch; a background job is the upgrade.

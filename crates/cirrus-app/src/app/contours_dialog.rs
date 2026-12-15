@@ -10,7 +10,7 @@ use egui_phosphor::regular as icons;
 
 use super::dialogs::{dialog_title, footer, DialogChoice, Footer};
 use super::{format_count, CirrusApp, DialogKind};
-use crate::ground::{world_contours, world_z_range, write_contours, GroundModel};
+use crate::ground::{too_many_levels, world_contours, world_z_range, write_contours, GroundModel};
 use crate::theme;
 
 /// Above this many vertices the viewport does not draw the contours.
@@ -27,6 +27,14 @@ pub(crate) struct ContoursDialog {
     pub(crate) cache: Option<Result<(Terrain, Vec<Contour>), String>>,
     /// The settings `cache` holds contours for.
     used: Option<Settings>,
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        format_count(n as u64),
+        if n == 1 { one } else { many }
+    )
 }
 
 impl ContoursDialog {
@@ -72,12 +80,10 @@ impl ContoursDialog {
 impl CirrusApp {
     pub(super) fn contours_dialog_ui(&mut self, ctx: &egui::Context) {
         let mut dialog = std::mem::take(&mut self.contours_dialog);
-        if dialog.open {
-            if self.scene.ground.is_none() {
-                dialog.open = false;
-            } else {
-                self.contours_window(ctx, &mut dialog);
-            }
+        if self.scene.ground.is_none() {
+            dialog = Default::default();
+        } else if dialog.open {
+            self.contours_window(ctx, &mut dialog);
         }
         self.contours_dialog = dialog;
     }
@@ -90,23 +96,27 @@ impl CirrusApp {
             _ => [0.0, 0.0],
         };
         let mut edited = model.contours.clone();
+        let levels_capped = matches!(&dialog.cache, Some(Ok((t, _))) if too_many_levels(model, t));
         let (count, vertices) = match &dialog.cache {
             Some(Ok((_, c))) => (c.len(), dialog.vertices()),
             _ => (0, 0),
         };
         let note = match &dialog.cache {
             Some(Err(error)) => format!("Raster unreadable: {error}"),
+            _ if levels_capped => "Too many levels; raise the interval".to_owned(),
             _ if vertices > MAX_DRAWN_VERTICES => {
                 "Too many vertices to draw; raise the interval".to_owned()
             }
             _ => format!(
-                "{} contours · {} vertices",
-                format_count(count as u64),
-                format_count(vertices as u64)
+                "{} · {}",
+                plural(count, "contour", "contours"),
+                plural(vertices, "vertex", "vertices")
             ),
         };
         let state = if dialog.cache.as_ref().is_some_and(Result::is_err) {
             Err("The ground raster could not be read")
+        } else if levels_capped {
+            Err("Too many levels; raise the interval")
         } else if edited.interval > 0.0 {
             Ok(())
         } else {
@@ -226,19 +236,20 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     fn raster(dir: &std::path::Path) -> String {
-        let z = (0..25)
-            .map(|i| {
-                3.0 - ((i % 5) as f32 - 2.0)
-                    .abs()
-                    .max(((i / 5) as f32 - 2.0).abs())
-            })
+        cone(dir, 5)
+    }
+
+    fn cone(dir: &std::path::Path, n: usize) -> String {
+        let c = (n / 2) as f32;
+        let z = (0..n * n)
+            .map(|i| c + 1.0 - ((i % n) as f32 - c).abs().max(((i / n) as f32 - c).abs()))
             .collect();
         let path = dir.join("ground.raster");
         Terrain {
             origin: [0.0, 0.0],
             cell: 1.0,
-            cols: 5,
-            rows: 5,
+            cols: n,
+            rows: n,
             z,
         }
         .write(&path)
@@ -259,8 +270,41 @@ mod tests {
         for label in ["Interval", "Index every", "Show in viewport", "Export…"] {
             harness.get_by_label(label);
         }
-        harness.get_by_label_contains(" contours · ");
         harness.get_by_label_contains(" vertices");
+    }
+
+    #[test]
+    fn too_many_levels_disable_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_ground(dir.path());
+        let m = harness.state_mut().scene.ground.as_mut().unwrap();
+        m.contours.interval = 0.001;
+        m.contours.range = Some([0.0, 3.0]);
+        harness.state_mut().contours_dialog.open = true;
+        harness.run();
+        harness.get_by_label_contains("Too many levels");
+        assert!(harness
+            .get_by_label("Export…")
+            .accesskit_node()
+            .is_disabled());
+    }
+
+    #[test]
+    fn removing_the_ground_frees_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_ground(dir.path());
+        harness
+            .state_mut()
+            .scene
+            .ground
+            .as_mut()
+            .unwrap()
+            .contours
+            .shown = true;
+        assert!(harness.state_mut().prepare_contours());
+        harness.state_mut().scene.ground = None;
+        harness.run();
+        assert!(harness.state().contours_dialog.cache.is_none());
     }
 
     fn app_with_ground(
@@ -312,9 +356,10 @@ mod tests {
         let app = harness.state_mut();
         let model = app.scene.ground.as_mut().unwrap();
         model.contours.shown = true;
-        // A tiny interval on the 5 x 5 cone: far above the cap per level.
-        model.contours.interval = 0.000_01;
-        model.contours.range = Some([0.0, 3.0]);
+        // 1,500 levels on a 200 x 200 cone: far above the vertex cap.
+        model.path = cone(dir.path(), 200);
+        model.contours.interval = 0.1;
+        model.contours.range = Some([0.0, 150.0]);
         assert!(app.prepare_contours());
         assert!(app.contours_dialog.drawn().is_empty());
         assert!(app.contours_dialog.vertices() > super::MAX_DRAWN_VERTICES);

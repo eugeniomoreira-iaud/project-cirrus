@@ -73,8 +73,21 @@ fn z_shift(model: &GroundModel) -> f64 {
 /// The raster's z range as the contour levels see it (world z when untilted).
 pub fn world_z_range(model: &GroundModel, terrain: &Terrain) -> [f64; 2] {
     let r = cirrus_core::contour::z_range(terrain);
+    if !r[0].is_finite() || !r[1].is_finite() {
+        return [0.0, 0.0];
+    }
     let shift = z_shift(model);
     [r[0] + shift, r[1] + shift]
+}
+
+/// Most contour levels traced on the UI thread.
+pub const MAX_LEVELS: f64 = 2000.0;
+
+/// Whether the model's interval and range ask for more than [`MAX_LEVELS`].
+pub fn too_many_levels(model: &GroundModel, terrain: &Terrain) -> bool {
+    let s = &model.contours;
+    let r = s.range.unwrap_or_else(|| world_z_range(model, terrain));
+    (r[1] - r[0]) / s.interval > MAX_LEVELS
 }
 
 /// World-space contours of the model (vertices mapped by `file_to_world`).
@@ -82,6 +95,9 @@ pub fn world_z_range(model: &GroundModel, terrain: &Terrain) -> [f64; 2] {
 /// world z. With a tilt the levels stay round in file z and each contour is
 /// a file-level line mapped as it is (not a world-level one).
 pub fn world_contours(model: &GroundModel, terrain: &Terrain) -> Vec<Contour> {
+    if too_many_levels(model, terrain) {
+        return Vec::new();
+    }
     let m = DMat4::from_cols_array_2d(&model.file_to_world);
     let settings = &model.contours;
     let shift = z_shift(model);
@@ -129,7 +145,13 @@ pub fn write_contours(
             points: &c.points,
         })
         .collect();
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let file = std::fs::File::create_new(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            crate::ortho::clash_text(path)
+        } else {
+            e.to_string()
+        }
+    })?;
     let mut out = std::io::BufWriter::new(file);
     write_polylines_dxf(
         &mut out,
@@ -421,6 +443,26 @@ pub(crate) mod tests {
             assert_eq!(w.points[0][0], f.points[0][0] + 100.0);
             assert_eq!(w.points[0][1], f.points[0][1] + 200.0);
         }
+    }
+
+    #[test]
+    fn too_many_levels_trace_nothing() {
+        let mut m = model();
+        m.contours.interval = 0.001;
+        m.contours.range = Some([0.0, 3.0]);
+        assert!(too_many_levels(&m, &cone()));
+        assert!(world_contours(&m, &cone()).is_empty());
+        m.contours.interval = 1.0;
+        assert!(!too_many_levels(&m, &cone()));
+    }
+
+    #[test]
+    fn contours_dxf_refuses_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.dxf");
+        std::fs::write(&path, "x").unwrap();
+        let err = write_contours(&path, &model(), &[], None).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
     }
 
     #[test]
