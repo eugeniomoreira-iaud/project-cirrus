@@ -15,6 +15,7 @@
   - [Classify](tools/classify.md)
   - [Filters](tools/filters.md)
   - [Export](tools/export.md)
+  - [Render](tools/render.md)
 - [Results](results.md)
 - [Registration](registration/index.md)
   - [Concepts](registration/concepts.md)

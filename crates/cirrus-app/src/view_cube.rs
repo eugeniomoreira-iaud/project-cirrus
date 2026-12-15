@@ -393,6 +393,7 @@ mod tests {
                 section_dim: false,
                 georeference: None,
                 crs: None,
+                views: Default::default(),
                 tree: Default::default(),
             };
             face.apply(&mut scene);

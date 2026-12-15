@@ -13,9 +13,10 @@ use glam::{DQuat, DVec3};
 use cirrus_core::edits::{read_layer, write_layer, Layer};
 
 use crate::classes::{ClassEntry, ClassTable};
-use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode};
+use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode, UNNUMBERED};
 use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::georef::GeorefRecord;
+use crate::looks::{AutoInputs, LookDto, RenderSettingsDto};
 use crate::measurements::{MeasureKind, Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
 use crate::scene::{
@@ -23,6 +24,7 @@ use crate::scene::{
 };
 use crate::section::Section;
 use crate::transform_steps::TransformStep;
+use crate::views::{PathDto, ViewDto, ViewsState};
 
 /// The scene format version this build writes; it also reads version 1,
 /// which has no class table, version 2, which has no edit layers, and
@@ -36,6 +38,12 @@ pub struct SceneFileV1 {
     pub camera: CameraDto,
     pub limits: LimitsDto,
     pub edl: EdlDto,
+    /// The scene's look; absent in older files, which open with the default.
+    #[serde(default)]
+    pub look: Option<LookDto>,
+    /// Still render settings; absent in older files.
+    #[serde(default)]
+    pub render_still: Option<RenderSettingsDto>,
     pub measurements: Vec<MeasurementDto>,
     /// Absent in version 1 files, which open with the standard table.
     #[serde(default)]
@@ -70,6 +78,15 @@ pub struct SceneFileV1 {
     /// The Clouds panel's folders; absent in older files, which open flat.
     #[serde(default)]
     pub tree: Vec<TreeNodeDto>,
+    /// Saved camera views; absent in older files.
+    #[serde(default)]
+    pub views: Vec<ViewDto>,
+    /// Camera path settings; absent in older files.
+    #[serde(default)]
+    pub path: Option<PathDto>,
+    /// Path render settings; absent in older files.
+    #[serde(default)]
+    pub render_path: Option<RenderSettingsDto>,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -85,6 +102,9 @@ pub struct SceneFileV1 {
 pub enum TreeNodeDto {
     Cloud(u64),
     Folder {
+        /// Absent in older files; `CloudTree::from_roots` numbers those.
+        #[serde(default)]
+        id: Option<u64>,
         name: String,
         open: bool,
         visible: bool,
@@ -97,6 +117,7 @@ impl From<&TreeNode> for TreeNodeDto {
         match node {
             TreeNode::Cloud(id) => TreeNodeDto::Cloud(*id),
             TreeNode::Folder(folder) => TreeNodeDto::Folder {
+                id: Some(folder.id.0),
                 name: folder.name.clone(),
                 open: folder.open,
                 visible: folder.visible,
@@ -111,13 +132,13 @@ impl From<&TreeNodeDto> for TreeNode {
         match node {
             TreeNodeDto::Cloud(id) => TreeNode::Cloud(*id),
             TreeNodeDto::Folder {
+                id,
                 name,
                 open,
                 visible,
                 children,
             } => TreeNode::Folder(Folder {
-                // `CloudTree::from_roots` numbers the folders.
-                id: FolderId(0),
+                id: id.map_or(UNNUMBERED, FolderId),
                 name: name.clone(),
                 open: *open,
                 visible: *visible,
@@ -248,6 +269,7 @@ impl From<&ClipDto> for ClipBox {
             keep_inside: clip.keep_inside,
             active: clip.active,
             shown: clip.shown,
+            fade: 1.0,
         }
     }
 }
@@ -278,6 +300,66 @@ pub struct CameraDto {
     pub vertical_fov: f64,
     pub ortho_height: f64,
     pub projection: ProjectionDto,
+}
+
+impl From<&Camera> for CameraDto {
+    fn from(camera: &Camera) -> Self {
+        Self {
+            target: camera.target.to_array(),
+            yaw: camera.yaw,
+            pitch: camera.pitch,
+            distance: camera.distance,
+            vertical_fov: camera.vertical_fov,
+            ortho_height: camera.ortho_height,
+            projection: match camera.projection {
+                Projection::Perspective => ProjectionDto::Perspective,
+                Projection::Orthographic => ProjectionDto::Orthographic,
+            },
+        }
+    }
+}
+
+impl From<&CameraDto> for Camera {
+    fn from(camera: &CameraDto) -> Self {
+        Self {
+            target: DVec3::from_array(camera.target),
+            yaw: camera.yaw,
+            pitch: camera.pitch,
+            distance: camera.distance,
+            vertical_fov: camera.vertical_fov,
+            ortho_height: camera.ortho_height,
+            projection: match camera.projection {
+                ProjectionDto::Perspective => Projection::Perspective,
+                ProjectionDto::Orthographic => Projection::Orthographic,
+            },
+        }
+    }
+}
+
+impl From<ColorMode> for ColorDto {
+    fn from(mode: ColorMode) -> Self {
+        match mode {
+            ColorMode::Rgb => ColorDto::Rgb,
+            ColorMode::Intensity => ColorDto::Intensity,
+            ColorMode::Elevation => ColorDto::Elevation,
+            ColorMode::Uniform(color) => ColorDto::Uniform(color),
+            ColorMode::Classification => ColorDto::Classification,
+            // Display-only, never stored in a view.
+            ColorMode::Scalar { .. } => ColorDto::Rgb,
+        }
+    }
+}
+
+impl From<ColorDto> for ColorMode {
+    fn from(color: ColorDto) -> Self {
+        match color {
+            ColorDto::Rgb => ColorMode::Rgb,
+            ColorDto::Intensity => ColorMode::Intensity,
+            ColorDto::Elevation => ColorMode::Elevation,
+            ColorDto::Uniform(color) => ColorMode::Uniform(color),
+            ColorDto::Classification => ColorMode::Classification,
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -382,6 +464,39 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
     edl_settings(&file.edl)
         .validate()
         .map_err(|error| format!("edl: {error}"))?;
+    if let Some(look) = &file.look {
+        let auto = AutoInputs {
+            target_distance: 1.0,
+            visible_points: 0,
+            viewport: [1920, 1080],
+            ..AutoInputs::default()
+        };
+        look.resolve(&auto)
+            .validate()
+            .map_err(|error| format!("look: {error}"))?;
+    }
+    for (name, settings) in [
+        ("render_still", &file.render_still),
+        ("render_path", &file.render_path),
+    ] {
+        if let Some(settings) = settings {
+            settings
+                .validate()
+                .map_err(|error| format!("{name}: {error}"))?;
+        }
+    }
+    if let Some(path) = &file.path {
+        if ![24, 30, 60].contains(&path.fps) {
+            return Err(format!("path.fps: must be 24, 30 or 60, not {}", path.fps));
+        }
+    }
+    for (index, view) in file.views.iter().enumerate() {
+        for (field, value) in [("step_s", view.step_s), ("hold_s", view.hold_s)] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(format!("views[{index}].{field}: must be 0 or more"));
+            }
+        }
+    }
     let mut ids = HashSet::new();
     for (index, cloud) in file.clouds.iter().enumerate() {
         let at = |field: &str| format!("clouds[{index}].{field}");
@@ -763,7 +878,13 @@ fn check_tree(
 }
 
 /// In-memory scene record; paths stay absolute until a file worker saves it.
-pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> SceneFileV1 {
+pub fn snapshot(
+    scene: &Scene,
+    unresolved: &[CloudDto],
+    edl: EdlSettings,
+    look: &LookDto,
+    render_still: &RenderSettingsDto,
+) -> SceneFileV1 {
     let camera = &scene.camera;
     let saved_layers = scene
         .edits
@@ -784,15 +905,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
                 source_identity: cloud.source_identity.clone(),
                 visible: view.visible,
                 point_size: view.point_size,
-                color: match view.color {
-                    ColorMode::Rgb => ColorDto::Rgb,
-                    ColorMode::Intensity => ColorDto::Intensity,
-                    ColorMode::Elevation => ColorDto::Elevation,
-                    ColorMode::Uniform(color) => ColorDto::Uniform(color),
-                    ColorMode::Classification => ColorDto::Classification,
-                    // Display-only, never stored in a view.
-                    ColorMode::Scalar { .. } => ColorDto::Rgb,
-                },
+                color: view.color.into(),
                 transform: TransformDto::from(&view.transform),
                 clip: view.clip.as_ref().map(ClipDto::from),
             }
@@ -826,18 +939,7 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
     SceneFileV1 {
         version: SCENE_VERSION,
         clouds,
-        camera: CameraDto {
-            target: camera.target.to_array(),
-            yaw: camera.yaw,
-            pitch: camera.pitch,
-            distance: camera.distance,
-            vertical_fov: camera.vertical_fov,
-            ortho_height: camera.ortho_height,
-            projection: match camera.projection {
-                Projection::Perspective => ProjectionDto::Perspective,
-                Projection::Orthographic => ProjectionDto::Orthographic,
-            },
-        },
+        camera: CameraDto::from(camera),
         limits: LimitsDto {
             point_budget: scene.limits.point_budget,
             cpu_bytes: scene.limits.cpu_bytes,
@@ -848,6 +950,8 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             strength: edl.strength,
             radius: edl.radius,
         },
+        look: Some(look.clone()),
+        render_still: Some(render_still.clone()),
         measurements: scene
             .measurements
             .iter()
@@ -890,6 +994,10 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
             })
             .collect(),
         tree: scene.tree.roots.iter().map(TreeNodeDto::from).collect(),
+        views: scene.views.views.clone(),
+        path: Some(scene.views.path.clone()),
+        // The app fills this in, like `render_still`.
+        render_path: None,
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -916,18 +1024,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
     };
     Scene {
         clouds: Vec::new(),
-        camera: Camera {
-            target: DVec3::from_array(camera.target),
-            yaw: camera.yaw,
-            pitch: camera.pitch,
-            distance: camera.distance,
-            vertical_fov: camera.vertical_fov,
-            ortho_height: camera.ortho_height,
-            projection: match camera.projection {
-                ProjectionDto::Perspective => Projection::Perspective,
-                ProjectionDto::Orthographic => Projection::Orthographic,
-            },
-        },
+        camera: Camera::from(camera),
         limits: RenderLimits {
             point_budget: file.limits.point_budget,
             cpu_bytes: file.limits.cpu_bytes,
@@ -985,6 +1082,10 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         section_dim: false,
         georeference: file.georeference.clone(),
         crs: file.crs,
+        views: ViewsState {
+            views: file.views.clone(),
+            path: file.path.clone().unwrap_or_default(),
+        },
         scene_clip: file.scene_clip.as_ref().map(ClipBox::from),
         saved_boxes: file
             .saved_boxes
@@ -1023,13 +1124,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     cloud.persistent_cloud_id = saved.id;
     cloud.name = saved.name.clone();
     cloud.original_input = PathBuf::from(&saved.original_input);
-    let color = match saved.color {
-        ColorDto::Rgb => ColorMode::Rgb,
-        ColorDto::Intensity => ColorMode::Intensity,
-        ColorDto::Elevation => ColorMode::Elevation,
-        ColorDto::Uniform(color) => ColorMode::Uniform(color),
-        ColorDto::Classification => ColorMode::Classification,
-    };
+    let color = ColorMode::from(saved.color);
     let available = color_availability(&cloud.metadata.attributes);
     let view = &mut cloud.view;
     if color_supported(color, available.rgb, available.intensity) {
@@ -1087,6 +1182,8 @@ pub(crate) mod tests {
                 strength: edl.strength,
                 radius: edl.radius,
             },
+            look: None,
+            render_still: None,
             measurements: Vec::new(),
             classes: {
                 let mut table = ClassTable::default();
@@ -1103,6 +1200,9 @@ pub(crate) mod tests {
             scene_clip: None,
             saved_boxes: Vec::new(),
             tree: Vec::new(),
+            views: Vec::new(),
+            path: None,
+            render_path: None,
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -1308,6 +1408,7 @@ pub(crate) mod tests {
             }),
             ("tree: folder name must not be empty", |file| {
                 file.tree = vec![TreeNodeDto::Folder {
+                    id: None,
                     name: " ".to_owned(),
                     open: true,
                     visible: true,
@@ -1377,12 +1478,31 @@ pub(crate) mod tests {
         let key = |id| cirrus_render::CloudKey { id, generation: 0 };
         let edl = EdlSettings::default();
         let mut scene = two_cloud_scene();
-        assert_eq!(snapshot(&scene, &[], edl).reference, None);
+        assert_eq!(
+            snapshot(&scene, &[], edl, &Default::default(), &Default::default()).reference,
+            None
+        );
         scene.set_reference(2);
-        assert_eq!(snapshot(&scene, &[], edl).reference, Some(2));
+        assert_eq!(
+            snapshot(&scene, &[], edl, &Default::default(), &Default::default()).reference,
+            Some(2)
+        );
         scene.remove_cloud(key(2));
-        assert_eq!(snapshot(&scene, &[], edl).reference, None);
-        assert_eq!(snapshot(&scene, &[cloud(2)], edl).reference, Some(2));
+        assert_eq!(
+            snapshot(&scene, &[], edl, &Default::default(), &Default::default()).reference,
+            None
+        );
+        assert_eq!(
+            snapshot(
+                &scene,
+                &[cloud(2)],
+                edl,
+                &Default::default(),
+                &Default::default()
+            )
+            .reference,
+            Some(2)
+        );
     }
 
     #[test]
@@ -1392,7 +1512,14 @@ pub(crate) mod tests {
         let folder = scene.tree.folder_mut(id).unwrap();
         folder.open = false;
         folder.visible = false;
-        let json = serde_json::to_string(&snapshot(&scene, &[], EdlSettings::default())).unwrap();
+        let json = serde_json::to_string(&snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        ))
+        .unwrap();
         let read: SceneFileV1 = serde_json::from_str(&json).unwrap();
         assert_eq!(scene_from_file(&read).tree.roots, scene.tree.roots);
     }
@@ -1409,6 +1536,80 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn old_scene_opens_and_gains_folder_ids() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        let object = json.as_object_mut().unwrap();
+        for key in ["views", "path", "render_path"] {
+            object.remove(key);
+        }
+        let folder = |name: &str| {
+            serde_json::json!({"folder": {"name": name, "open": true, "visible": true,
+                "children": []}})
+        };
+        object.insert("tree".into(), serde_json::json!([folder("A"), folder("B")]));
+        let read: SceneFileV1 = serde_json::from_value(json).unwrap();
+        let scene = scene_from_file(&read);
+        let ids = |scene: &Scene| {
+            scene
+                .tree
+                .roots
+                .iter()
+                .filter_map(|node| match node {
+                    TreeNode::Folder(f) => Some(f.id),
+                    TreeNode::Cloud(_) => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = ids(&scene);
+        assert_eq!(first.len(), 2);
+        assert_ne!(first[0], first[1]);
+        let again = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(ids(&scene_from_file(&again)), first);
+        assert!(read.views.is_empty() && read.render_path.is_none());
+    }
+
+    #[test]
+    fn scene_round_trips_views_and_path() {
+        use crate::views::{capture_view, ViewClassDto};
+        let mut scene = two_cloud_scene();
+        scene.scene_clip = Some(ClipBox::new(Aabb::new([0.0; 3], [2.0; 3]), true));
+        scene.clouds[0].view.color = ColorMode::Uniform([0.2, 0.4, 0.6]);
+        let mut first = capture_view(&scene, &Default::default(), "One");
+        first.classes.push(ViewClassDto {
+            index: 2,
+            color: [1, 2, 3],
+            visible: false,
+        });
+        scene.scene_clip = None;
+        let second = capture_view(&scene, &Default::default(), "Two");
+        scene.views.views = vec![first, second];
+        scene.views.path.fps = 60;
+        let mut file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        file.render_path = Some(RenderSettingsDto {
+            samples: 24,
+            ..Default::default()
+        });
+        let json = serde_json::to_string(&file).unwrap();
+        let read: SceneFileV1 = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, file);
+        let back = scene_from_file(&read);
+        assert_eq!(back.views, scene.views);
+        assert_eq!(read.render_path.unwrap().samples, 24);
+    }
+
+    #[test]
     fn scene_box_and_saved_boxes_round_trip() {
         let mut scene = two_cloud_scene();
         let mut clip = ClipBox::new(Aabb::new([0.0; 3], [2.0, 1.0, 3.0]), false);
@@ -1420,7 +1621,13 @@ pub(crate) mod tests {
             cloud: Some(1),
             clip,
         });
-        let file = snapshot(&scene, &[], EdlSettings::default());
+        let file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
         let json = serde_json::to_string(&file).unwrap();
         let read: SceneFileV1 = serde_json::from_str(&json).unwrap();
         let back = scene_from_file(&read);
@@ -1444,7 +1651,13 @@ pub(crate) mod tests {
             .apply(&mut scene)
             .unwrap();
         scene.set_crs(Some(25829));
-        let file = snapshot(&scene, &[], EdlSettings::default());
+        let file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
         let json = serde_json::to_value(&file).unwrap();
         let read: SceneFileV1 = serde_json::from_value(json.clone()).unwrap();
         let back = scene_from_file(&read);
@@ -1459,6 +1672,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn look_and_render_still_round_trip() {
+        let look = (crate::looks::BUILT_INS[2].look)([0.0; 3]);
+        assert_eq!(crate::looks::BUILT_INS[2].name, "Illustration");
+        let still = RenderSettingsDto {
+            size: [3840, 2160],
+            samples: 256,
+            ..Default::default()
+        };
+        let file = snapshot(
+            &two_cloud_scene(),
+            &[],
+            EdlSettings::default(),
+            &look,
+            &still,
+        );
+        let json = serde_json::to_string(&file).unwrap();
+        let back: SceneFileV1 = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.look, Some(look));
+        assert_eq!(back.render_still, Some(still));
+    }
+
+    #[test]
+    fn older_scene_opens_with_default_look() {
+        let mut json = serde_json::to_value(empty_scene_file()).unwrap();
+        json["version"] = 4.into();
+        json.as_object_mut().unwrap().remove("look");
+        json.as_object_mut().unwrap().remove("render_still");
+        let file: SceneFileV1 = serde_json::from_value(json).unwrap();
+        assert_eq!((file.look, file.render_still), (None, None));
+    }
+
+    #[test]
+    fn invalid_look_is_refused() {
+        let mut file = empty_scene_file();
+        file.look = Some(LookDto {
+            point_size: 99.0,
+            ..Default::default()
+        });
+        assert!(validate(&file).is_err());
+        file.look = None;
+        file.render_still = Some(RenderSettingsDto {
+            samples: 0,
+            ..Default::default()
+        });
+        assert!(validate(&file).is_err());
+    }
+
+    #[test]
     fn sections_round_trip_and_older_scenes_open_empty() {
         use crate::section::Section;
         let mut scene = two_cloud_scene();
@@ -1469,7 +1730,13 @@ pub(crate) mod tests {
         let mut section = Section::vertical(DVec3::ZERO, DVec3::X, 0.05).unwrap();
         section.points = Some(7);
         scene.add_sections(vec![section], true);
-        let file = snapshot(&scene, &[], EdlSettings::default());
+        let file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
         let json = serde_json::to_value(&file).unwrap();
         let read: SceneFileV1 = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(validate(&read), Ok(()));
@@ -1489,7 +1756,13 @@ pub(crate) mod tests {
             cloud.output_path = PathBuf::from("C:/data/scan.octree");
         }
         scene.add_sections(vec![Section::horizontal(DVec3::ZERO, 0.05)], false);
-        let mut file = snapshot(&scene, &[], EdlSettings::default());
+        let mut file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
         file.sections[0].thickness = 0.0;
         let error = validate(&file).unwrap_err();
         assert!(error.contains("Section 1"), "{error}");
@@ -1514,7 +1787,7 @@ pub(crate) mod tests {
             moved.translation.x = 1.0;
             scene.set_transform(key(id), moved).unwrap();
         }
-        let file = snapshot(&scene, &[], edl);
+        let file = snapshot(&scene, &[], edl, &Default::default(), &Default::default());
         assert_eq!(file.transform_steps.len(), 4);
         let json = serde_json::to_value(&file).unwrap();
         let back: SceneFileV1 = serde_json::from_value(json.clone()).unwrap();
@@ -1527,7 +1800,7 @@ pub(crate) mod tests {
         assert!(old.transform_steps.is_empty());
 
         scene.remove_cloud(key(2));
-        let file = snapshot(&scene, &[], edl);
+        let file = snapshot(&scene, &[], edl, &Default::default(), &Default::default());
         assert!(file.transform_steps.iter().all(|step| step.cloud == 1));
         assert_eq!(file.transform_steps.len(), 2);
 
@@ -1578,17 +1851,29 @@ pub(crate) mod tests {
 
         let mut target_closed = scene();
         target_closed.remove_cloud(key(1));
-        let file = snapshot(&target_closed, &[], edl);
+        let file = snapshot(
+            &target_closed,
+            &[],
+            edl,
+            &Default::default(),
+            &Default::default(),
+        );
         assert_eq!(file.registrations.len(), 1);
         assert_eq!(validate(&file), Ok(()));
 
         let mut missing = scene();
         missing.remove_cloud(key(2));
-        let file = snapshot(&missing, &[cloud(2)], edl);
+        let file = snapshot(
+            &missing,
+            &[cloud(2)],
+            edl,
+            &Default::default(),
+            &Default::default(),
+        );
         assert_eq!(file.registrations.len(), 1);
         assert_eq!(validate(&file), Ok(()));
 
-        let file = snapshot(&missing, &[], edl);
+        let file = snapshot(&missing, &[], edl, &Default::default(), &Default::default());
         assert!(file.registrations.is_empty());
         assert_eq!(validate(&file), Ok(()));
     }

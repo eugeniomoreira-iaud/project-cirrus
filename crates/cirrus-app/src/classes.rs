@@ -238,6 +238,7 @@ impl ClassTable {
                 color: GREY,
                 visible: true,
                 highlight: false,
+                fade: 1.0,
             };
             len
         ];
@@ -246,6 +247,7 @@ impl ClassTable {
                 color: entry.color,
                 visible: entry.visible,
                 highlight: entry.highlight,
+                fade: 1.0,
             };
         }
         styles
@@ -355,6 +357,7 @@ mod tests {
             color: GREY,
             visible: true,
             highlight: false,
+            fade: 1.0,
         };
         assert_eq!((styles[0], styles[200]), (grey, grey));
     }

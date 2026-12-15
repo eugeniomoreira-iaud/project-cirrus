@@ -12,7 +12,7 @@ pub enum Projection {
     Orthographic,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     pub target: DVec3,
     pub yaw: f64,
@@ -93,6 +93,12 @@ impl Camera {
     }
 
     pub fn view_projection(&self, viewport: [u32; 2]) -> DMat4 {
+        let (projection, view) = self.projection_view(viewport);
+        projection * view
+    }
+
+    /// Projection and view matrices behind `view_projection`.
+    pub(crate) fn projection_view(&self, viewport: [u32; 2]) -> (DMat4, DMat4) {
         let aspect = valid_aspect(if viewport[1] == 0 {
             1.0
         } else {
@@ -121,7 +127,7 @@ impl Camera {
         };
         let (forward, _, up) = self.basis();
         let view = DMat4::look_at_rh(DVec3::ZERO, forward, up);
-        projection * view
+        (projection, view)
     }
 
     /// Near and far clip distances of `view_projection`.

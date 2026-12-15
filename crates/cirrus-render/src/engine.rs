@@ -5,8 +5,10 @@ use std::time::Instant;
 
 use cirrus_core::Octree;
 
-use crate::gpu::{FrameUploadBudget, FrameView, GpuState};
+use crate::gpu::{FrameUploadBudget, FrameView, GpuState, POINT_BYTES};
 use crate::picking::{PickId, PickSnapshot};
+use crate::quality::renderer::QualityState;
+use crate::quality::{Look, LookMode, RenderedImage};
 use crate::streaming::{
     decrement_pending, next_revision, ClassOverlay, Control, DecodedNode, ScalarOverlay,
     ScalarSlot, ViewUpdate, WorkerMessage, WorkerSystem,
@@ -17,6 +19,9 @@ use crate::{
 
 const EVENT_CAPACITY: usize = 64;
 const METADATA_PER_POLL: usize = 16;
+
+/// World-space min and max corners.
+type WorldBox = ([f64; 3], [f64; 3]);
 
 #[derive(Clone, Debug)]
 pub enum RenderEvent {
@@ -36,6 +41,17 @@ pub struct RenderStats {
     pub viewport_bytes: u64,
     /// Points drawn by the last frame, after the draw cap.
     pub drawn_points: u64,
+    /// World box of the selected nodes.
+    pub visible_bounds: Option<([f64; 3], [f64; 3])>,
+    /// Smallest world point spacing of the selected nodes; 0 without any.
+    pub finest_spacing: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionStatus {
+    Loading,
+    Complete,
+    BudgetLimited,
 }
 
 pub struct ViewerEngine {
@@ -52,6 +68,8 @@ pub struct ViewerEngine {
     refine_floor: f64,
     /// Most points drawn per frame; selection and residency ignore it.
     draw_cap: u64,
+    /// Selection sees the viewport times this (1..=4).
+    detail: u32,
     /// Size splats from node spacing instead of the fixed point size.
     adaptive_points: bool,
     /// Attached octrees, for node levels and parents in adaptive sizing.
@@ -68,6 +86,8 @@ pub struct ViewerEngine {
     reported_errors: HashSet<(CloudKey, String)>,
     gpu: Option<GpuState>,
     gpu_init_error: Option<String>,
+    /// Still-job targets, between a job's first sample and `release_quality`.
+    quality: Option<QualityState>,
 }
 
 impl ViewerEngine {
@@ -98,6 +118,7 @@ impl ViewerEngine {
             last_draws: Vec::new(),
             refine_floor: 0.0,
             draw_cap: u64::MAX,
+            detail: 1,
             adaptive_points: false,
             octrees: HashMap::new(),
             last_spacing: HashMap::new(),
@@ -109,6 +130,7 @@ impl ViewerEngine {
             reported_errors: HashSet::new(),
             gpu: None,
             gpu_init_error: None,
+            quality: None,
         }
     }
 
@@ -207,6 +229,52 @@ impl ViewerEngine {
     /// never evicts or reloads nodes.
     pub fn set_draw_cap(&mut self, points: u64) {
         self.draw_cap = points;
+    }
+
+    /// Selects for `k` times the viewport on both sides (clamped to 1..=4);
+    /// GPU targets keep the real viewport size.
+    pub fn set_detail(&mut self, k: u32) {
+        let k = k.clamp(1, 4);
+        if self.detail != k {
+            self.detail = k;
+            let _ = self.publish_view();
+        }
+    }
+
+    /// Whether the published selection answers the current view and is fully
+    /// resident, or cannot be for lack of GPU memory.
+    pub fn selection_status(&self) -> SelectionStatus {
+        let output = self
+            .workers
+            .selection
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if output.revision != self.view_revision.load(Ordering::Acquire) {
+            return SelectionStatus::Loading;
+        }
+        let wanted = output.wanted.iter().filter(|node| {
+            self.current_generations.get(&node.key.cloud.id) == Some(&node.key.cloud.generation)
+        });
+        let mut bytes = 0_u64;
+        let mut complete = true;
+        for node in wanted {
+            bytes += u64::from(node.count) * POINT_BYTES;
+            complete &= match &self.gpu {
+                Some(gpu) => gpu
+                    .resident_count(node.key)
+                    .is_some_and(|c| c >= node.count),
+                None => self.resident_nodes.contains(&node.key),
+            };
+        }
+        if complete {
+            SelectionStatus::Complete
+        } else if bytes > self.limits.gpu_bytes
+            && self.workers.pending_loads.load(Ordering::Acquire) == 0
+        {
+            SelectionStatus::BudgetLimited
+        } else {
+            SelectionStatus::Loading
+        }
     }
 
     /// Sizes each splat to cover its node's point spacing on screen (at least
@@ -757,6 +825,174 @@ impl ViewerEngine {
         propagate_spacing(nodes)
     }
 
+    /// Draws sample `index` of the current view (the last `set_view`) over
+    /// `selected_nodes()` (no draw cap) and folds it into the running mean
+    /// of `accumulated` earlier samples; `accumulated == 0` starts over.
+    /// Creates the quality targets at the view's size on first use. Submit
+    /// each sample before encoding the next: its uniforms go through
+    /// `queue.write_buffer`.
+    /// Sun shadows use a `shadow_map` square depth map (capped by the GPU's
+    /// texture limit) when `look` lights and shadows a solid image.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_sample(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        look: &Look,
+        shadow_map: u32,
+        index: u32,
+        accumulated: u32,
+    ) -> Result<(), String> {
+        look.validate()?;
+        let (camera, viewport, clouds) = self.last_view.clone().ok_or("no view to render")?;
+        let max = device.limits().max_texture_dimension_2d;
+        if viewport.iter().any(|side| *side == 0 || *side > max) {
+            return Err(format!("Largest size on this GPU is {max} × {max}"));
+        }
+        let draws = self.selected_nodes();
+        // Depth range of the sun's view; a 1 x 1 map while nothing casts.
+        let shadow_bounds = self.draw_bounds(&draws).0.filter(|_| {
+            look.mode == LookMode::Solid && look.lighting > 0.0 && look.shadow_strength > 0.0
+        });
+        let shadow_size = if shadow_bounds.is_some() {
+            shadow_map.clamp(1, max)
+        } else {
+            1
+        };
+        let gpu = self.gpu.as_ref().ok_or_else(|| {
+            self.gpu_init_error
+                .clone()
+                .unwrap_or_else(|| "no GPU renderer".to_owned())
+        })?;
+        let mut accumulated = accumulated;
+        if self.quality.as_ref().is_none_or(|quality| {
+            quality.size != viewport
+                || quality.mode != look.mode
+                || quality.shadow_size != shadow_size
+        }) {
+            self.quality = Some(QualityState::new(
+                device,
+                gpu,
+                viewport,
+                look.mode,
+                shadow_size,
+            ));
+            // New targets hold no mean to fold into.
+            accumulated = 0;
+        }
+        let quality = self.quality.as_mut().expect("created above");
+        quality.sample(
+            device,
+            queue,
+            encoder,
+            gpu,
+            (&camera, &clouds, &draws),
+            look,
+            shadow_bounds,
+            index,
+            accumulated,
+        );
+        Ok(())
+    }
+
+    /// World box and smallest world spacing of `draws` (0 without any).
+    fn draw_bounds(&self, draws: &[DrawNode]) -> (Option<WorldBox>, f64) {
+        let Some((_, _, clouds)) = &self.last_view else {
+            return (None, 0.0);
+        };
+        let (mut low, mut high) = (glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY);
+        let mut spacing = f64::INFINITY;
+        for draw in draws {
+            let (Some(octree), Some(view)) = (
+                self.octrees.get(&draw.key.cloud),
+                clouds.iter().find(|view| view.key == draw.key.cloud),
+            ) else {
+                continue;
+            };
+            let node = octree.node(draw.key.node);
+            let offset = glam::DVec3::from_array(octree.metadata().offset);
+            for corner in 0..8 {
+                let global = glam::DVec3::from_array(std::array::from_fn(|axis| {
+                    if corner >> axis & 1 == 0 {
+                        node.bbox.min[axis]
+                    } else {
+                        node.bbox.max[axis]
+                    }
+                }));
+                let world = view.transform.local_to_world(global - offset, offset);
+                low = low.min(world);
+                high = high.max(world);
+            }
+            spacing = spacing.min(
+                octree.metadata().spacing / 2f64.powi(node.level as i32) * view.transform.scale,
+            );
+        }
+        if low.x > high.x {
+            return (None, 0.0);
+        }
+        (Some((low.to_array(), high.to_array())), spacing)
+    }
+
+    /// Encodes sRGB (alpha = coverage when `transparent`, else 1), copies
+    /// out, waits for the map and returns the image.
+    pub fn finish_image(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        transparent: bool,
+    ) -> Result<RenderedImage, String> {
+        self.quality
+            .as_ref()
+            .ok_or("no samples rendered")?
+            .finish(device, queue, transparent)
+    }
+
+    /// The last sample's G-buffer normals as RGBA8 `n * 0.5 + 0.5` in view
+    /// space, for tests.
+    #[doc(hidden)]
+    pub fn gbuffer_normals(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<RenderedImage, String> {
+        self.quality
+            .as_ref()
+            .ok_or("no samples rendered")?
+            .gbuffer_normals(device, queue)
+    }
+
+    /// Encodes the finish pass (opaque) into `encoder` without readback.
+    pub fn finish_preview(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), String> {
+        self.quality
+            .as_ref()
+            .ok_or("no samples rendered")?
+            .encode_finish(queue, encoder, false);
+        Ok(())
+    }
+
+    /// The quality output as an `Rgba8Unorm` view of the `Rgba8UnormSrgb`
+    /// texture (as `color_view`, so egui shows the same colours) and a counter that changes whenever the targets are recreated.
+    pub fn preview_view(&self) -> Option<(&wgpu::TextureView, u64)> {
+        self.quality
+            .as_ref()
+            .map(|quality| (&quality.sample_view, quality.generation))
+    }
+
+    /// Drops the quality targets and buffers.
+    pub fn release_quality(&mut self) {
+        self.quality = None;
+    }
+
+    /// Whether the quality targets are allocated.
+    pub fn quality_resident(&self) -> bool {
+        self.quality.is_some()
+    }
+
     pub fn color_view(&self) -> Option<&wgpu::TextureView> {
         self.gpu.as_ref().and_then(GpuState::color_view)
     }
@@ -791,23 +1027,26 @@ impl ViewerEngine {
         let gpu_uploads = self.gpu.as_ref().map_or(0, GpuState::pending_uploads);
         let retired_gpu_bytes = self.gpu.as_ref().map_or(0, GpuState::retired_gpu_bytes);
         let viewport_bytes = self.gpu.as_ref().map_or(0, GpuState::viewport_bytes);
+        let selected = output
+            .nodes
+            .iter()
+            .copied()
+            .filter(|node| {
+                self.visible_clouds.contains(&node.key.cloud)
+                    && self.resident_nodes.contains(&node.key)
+                    && self.ancestors_resident(node.key) != Some(false)
+                    && self
+                        .minimum_output_revisions
+                        .get(&node.key.cloud)
+                        .is_none_or(|minimum| output.revision >= *minimum)
+                    && self.current_generations.get(&node.key.cloud.id)
+                        == Some(&node.key.cloud.generation)
+            })
+            .collect::<Vec<_>>();
+        drop(output);
+        let (visible_bounds, finest_spacing) = self.draw_bounds(&selected);
         RenderStats {
-            visible_points: output
-                .nodes
-                .iter()
-                .filter(|node| {
-                    self.visible_clouds.contains(&node.key.cloud)
-                        && self.resident_nodes.contains(&node.key)
-                        && self.ancestors_resident(node.key) != Some(false)
-                        && self
-                            .minimum_output_revisions
-                            .get(&node.key.cloud)
-                            .is_none_or(|minimum| output.revision >= *minimum)
-                        && self.current_generations.get(&node.key.cloud.id)
-                            == Some(&node.key.cloud.generation)
-                })
-                .map(|node| u64::from(node.count))
-                .sum(),
+            visible_points: selected.iter().map(|node| u64::from(node.count)).sum(),
             cpu_bytes: self.workers.budget.used(),
             gpu_bytes,
             pending_loads: self.workers.pending_loads.load(Ordering::Acquire),
@@ -823,6 +1062,8 @@ impl ViewerEngine {
                 .iter()
                 .map(|node| u64::from(node.count))
                 .sum(),
+            visible_bounds,
+            finest_spacing,
         }
     }
 
@@ -837,7 +1078,7 @@ impl ViewerEngine {
         *latest = Some(ViewUpdate {
             revision,
             camera: camera.clone(),
-            viewport: *viewport,
+            viewport: viewport.map(|side| side.saturating_mul(self.detail)),
             clouds: clouds.clone(),
             point_budget: self.limits.point_budget,
             refine_floor: self.refine_floor,
@@ -1030,6 +1271,8 @@ fn same_clouds(left: &[CloudView], right: &[CloudView]) -> bool {
                 && left.section_dim == right.section_dim
                 && left.color == right.color
                 && left.point_size == right.point_size
+                && left.fade == right.fade
+                && left.color_from == right.color_from
         })
 }
 
@@ -1096,6 +1339,60 @@ mod tests {
             },
             count,
         }
+    }
+
+    fn set_selection(engine: &ViewerEngine, revision: u64, wanted: Vec<DrawNode>) {
+        let mut output = engine
+            .workers
+            .selection
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        output.revision = revision;
+        output.wanted = wanted;
+    }
+
+    #[test]
+    fn selection_status_waits_for_the_current_revision() {
+        let node = draw(1, 0, 10);
+        let engine = engine_with_output(&[node.key], vec![node]);
+        engine.view_revision.store(2, Ordering::Release);
+        set_selection(&engine, 1, vec![node]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Loading);
+        set_selection(&engine, 2, vec![node]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Complete);
+    }
+
+    #[test]
+    fn selection_status_drops_back_when_a_wanted_node_leaves() {
+        let node = draw(1, 0, 10);
+        let mut engine = engine_with_output(&[node.key], vec![node]);
+        set_selection(&engine, 0, vec![node]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Complete);
+        engine.set_resident_nodes(vec![]);
+        assert_eq!(engine.selection_status(), SelectionStatus::Loading);
+    }
+
+    #[test]
+    fn detail_scales_the_selection_viewport() {
+        let mut engine = ViewerEngine::streaming(RenderLimits::default());
+        let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0);
+        engine.set_view(camera, [800, 600], vec![common::view(1)]);
+        let viewport = |engine: &ViewerEngine| {
+            engine
+                .workers
+                .latest_view
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .viewport
+        };
+        engine.set_detail(3);
+        assert_eq!(viewport(&engine), [2400, 1800]);
+        engine.set_detail(9);
+        assert_eq!(viewport(&engine), [3200, 2400]);
+        engine.set_detail(1);
+        assert_eq!(viewport(&engine), [800, 600]);
     }
 
     #[test]

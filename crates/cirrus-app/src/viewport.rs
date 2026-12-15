@@ -11,7 +11,8 @@ use crate::scene::project_segment;
 #[derive(Default)]
 pub struct ViewportTexture {
     id: Option<egui::TextureId>,
-    revision: u64,
+    /// Viewport revision or preview generation, and whether it is the preview.
+    source: (u64, bool),
 }
 
 impl ViewportTexture {
@@ -21,7 +22,7 @@ impl ViewportTexture {
         if let Some(id) = self.id.take() {
             render_state.renderer.write().free_texture(&id);
         }
-        self.revision = 0;
+        self.source = (0, false);
     }
 }
 
@@ -38,6 +39,8 @@ pub struct ViewportFrame {
     pub interacting: bool,
     /// Engine frame preparation and queue submission, on the UI thread.
     pub render_ms: f64,
+    /// The preview sample failed this frame.
+    pub preview_error: Option<String>,
     /// The lasso drag ended this frame.
     pub lasso_released: bool,
     /// Modifiers held when the current or last lasso drag started.
@@ -239,6 +242,12 @@ pub fn show(
     pair_marks: &[PickMark],
     gizmo: Option<&GizmoView>,
     clip_view: Option<&crate::clip_handles::ClipView>,
+    mut preview: Option<(
+        &cirrus_render::quality::Look,
+        &mut crate::app::preview::PreviewState,
+        [u32; 2],
+        Option<u64>,
+    )>,
     section: Option<&SectionView>,
     // The camera and viewport the engine renders instead of the user's.
     render_view: Option<(Camera, [u32; 2])>,
@@ -251,6 +260,7 @@ pub fn show(
         rect: egui::Rect::NOTHING,
         area: egui::Rect::NOTHING,
         render_ms: 0.0,
+        preview_error: None,
         lasso_released: false,
         lasso_modifiers: egui::Modifiers::NONE,
         response: None,
@@ -365,22 +375,52 @@ pub fn show(
             engine.prepare_frame(&render_state.device, &render_state.queue, &mut encoder);
             render_state.queue.submit([encoder.finish()]);
             engine.after_submit(&render_state.queue);
+            if let Some((look, state, _, scrub)) = preview.as_mut() {
+                // A finished still drops the targets, and detail still
+                // streaming in changes the image: start over.
+                if !engine.quality_resident()
+                    || engine.selection_status() == cirrus_render::SelectionStatus::Loading
+                {
+                    **state = Default::default();
+                }
+                if let Some((index, accumulated)) =
+                    state.next((camera.clone(), viewport, (*look).clone(), *scrub))
+                {
+                    let (device, queue) = (&render_state.device, &render_state.queue);
+                    let mut encoder =
+                        device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("cirrus preview encoder"),
+                        });
+                    // min(setting, 2048): every shadow map setting is at least 2048 (R77).
+                    let result = engine
+                        .render_sample(device, queue, &mut encoder, look, 2048, index, accumulated)
+                        .and_then(|()| engine.finish_preview(queue, &mut encoder));
+                    queue.submit([encoder.finish()]);
+                    frame.preview_error = result.err();
+                    ctx.request_repaint();
+                }
+            }
             frame.render_ms = crate::dev_log::millis(render_begin.elapsed());
 
-            let revision = engine.viewport_revision();
-            if revision != texture.revision {
+            let preview_view = preview.is_some().then(|| engine.preview_view()).flatten();
+            let source =
+                preview_view.map_or((engine.viewport_revision(), false), |(_, g)| (g, true));
+            if source != texture.source {
                 let mut renderer = render_state.renderer.write();
                 if let Some(id) = texture.id.take() {
                     renderer.free_texture(&id);
                 }
-                texture.id = engine.color_view().map(|view| {
-                    renderer.register_native_texture(
-                        &render_state.device,
-                        view,
-                        wgpu::FilterMode::Linear,
-                    )
-                });
-                texture.revision = revision;
+                texture.id = preview_view
+                    .map(|(view, _)| view)
+                    .or_else(|| engine.color_view())
+                    .map(|view| {
+                        renderer.register_native_texture(
+                            &render_state.device,
+                            view,
+                            wgpu::FilterMode::Linear,
+                        )
+                    });
+                texture.source = source;
             }
 
             ui.painter().rect_filled(rect, 0.0, crate::theme::VIEWPORT);
@@ -391,6 +431,18 @@ pub fn show(
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
+            }
+            if let Some((_, _, output, _)) = preview {
+                let guide = crate::app::preview::frame_guide(rect, output);
+                let painter = ui.painter_at(rect);
+                for side in [
+                    egui::Rect::from_x_y_ranges(rect.x_range(), rect.top()..=guide.top()),
+                    egui::Rect::from_x_y_ranges(rect.x_range(), guide.bottom()..=rect.bottom()),
+                    egui::Rect::from_x_y_ranges(rect.left()..=guide.left(), guide.y_range()),
+                    egui::Rect::from_x_y_ranges(guide.right()..=rect.right(), guide.y_range()),
+                ] {
+                    painter.rect_filled(side, 0.0, crate::theme::BACKDROP);
+                }
             }
             if let Some((pivot, edges)) = overlay {
                 paint_overlay(ui.painter_at(rect), camera, viewport, pivot, &edges);

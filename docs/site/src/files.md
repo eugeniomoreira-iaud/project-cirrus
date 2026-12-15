@@ -7,6 +7,11 @@ source file. It holds `metadata.json`, `hierarchy.bin` and `octree.bin` in the
 Potree 2.0 format, and opens in the Potree web viewer as well as in Cirrus.
 While a conversion runs, the folder is named `<name>.octree.partial`.
 
+A cache may hold a `normal` attribute: 12 bytes per point (three 32-bit
+floats), estimated from the neighbouring points and unoriented, so a normal and
+its opposite mean the same surface. Lighting uses it; a point with no normal
+(all zeros) faces the camera.
+
 The cache records the source files' path, size and modification time. If the
 source changes, Cirrus rebuilds the cache the next time it opens it. You can
 delete a cache to free space; Cirrus rebuilds it from the source when needed.
@@ -26,6 +31,10 @@ The scene stores:
 - the camera, the memory limits and the eye-dome lighting settings;
 - measurements;
 - the class table;
+- the saved views: each view's camera, cloud and folder visibility (folders
+  carry stable IDs), colour modes, point sizes, clip boxes, class styles, look,
+  step and hold seconds, and the path frame rate;
+- the still and path render settings (`render_still`, `render_path`);
 - edit layers, registration records, the reference cloud, and each cloud's
   transform history.
 

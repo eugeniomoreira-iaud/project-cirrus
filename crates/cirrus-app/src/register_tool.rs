@@ -1376,6 +1376,7 @@ pub(crate) mod tests {
             shown: true,
             bounds,
             keep_inside: true,
+            fade: 1.0,
         };
         scene.set_clip(key, Some(clip)).unwrap();
         assert_eq!(session.region(&scene).unwrap().clip, None);
@@ -1445,6 +1446,7 @@ pub(crate) mod tests {
                 shown: true,
                 bounds: cirrus_core::Aabb::new([-0.5; 3], [0.5; 3]),
                 keep_inside: true,
+                fade: 1.0,
             };
             scene.set_clip(key, Some(clip)).unwrap();
             assert!(session.refined(&scene).is_none(), "clip on cloud {index}");

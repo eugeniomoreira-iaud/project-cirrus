@@ -18,8 +18,15 @@ use crate::{
 };
 
 /// 256 class styles packed as `0xVVBBGGRR` u32s.
-const PALETTE_BYTES: u64 = 256 * 4;
-const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
+const PALETTE_BYTES: u64 = 256 * 8;
+pub(crate) const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
+pub(crate) const POINT_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3,
+    1 => Uint32,
+    2 => Float32x4,
+    3 => Uint32,
+    4 => Uint32
+];
 const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const FRAME_UPLOAD_MILLIS: u128 = 2;
 /// Staging room kept free for an upload in flight: one full copy chunk.
@@ -176,14 +183,14 @@ impl CloudMetadata {
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
-struct Uniforms {
-    view_projection: [[f32; 4]; 4],
+pub(crate) struct Uniforms {
+    pub(crate) view_projection: [[f32; 4]; 4],
     rotation_0: [f32; 4],
     rotation_1: [f32; 4],
     rotation_2: [f32; 4],
     base_relative: [f32; 4],
-    pivot_point_size: [f32; 4],
-    viewport: [f32; 2],
+    pub(crate) pivot_point_size: [f32; 4],
+    pub(crate) viewport: [f32; 2],
     pick_slot: [u32; 2],
     uniform_color: [f32; 4],
     intensity_range: [f32; 4],
@@ -192,9 +199,22 @@ struct Uniforms {
     /// and the applied section's slab, three affine rows each.
     clip_rows: [[f32; 4]; 9],
     flags: [u32; 4],
+    /// World to view rotation rows; row 0's w is 1 for orthographic.
+    view_rows: [[f32; 4]; 3],
+    /// See-through stills only: view-space toward-sun direction and
+    /// lighting mix, sun colour, sky colour; zero elsewhere.
+    pub(crate) light: [[f32; 4]; 3],
+    /// The cloud's fade, then the fades of the three clip boxes.
+    fade: [f32; 4],
+    /// The previous uniform colour and the weight of the current colour;
+    /// a weight of 1 skips the blend.
+    blend_color: [f32; 4],
+    /// The previous colour mode, the low 32 bits of the cloud key and the
+    /// previous scalar limit's bits.
+    blend_flags: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 368);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 512);
 
 struct ResidentNode {
     buffer: wgpu::Buffer,
@@ -414,16 +434,16 @@ pub(crate) struct GpuState {
     background: [f64; 3],
     /// Alpha the viewport pass clears to: 0 marks empty pixels for export.
     clear_alpha: f64,
-    uniform_layout: wgpu::BindGroupLayout,
+    pub(crate) uniform_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
     // ponytail: 1 KiB, not charged to the GPU budget.
-    palette_buffer: wgpu::Buffer,
+    pub(crate) palette_buffer: wgpu::Buffer,
     /// At least 256 entries; the buffer is replaced when it grows.
     palette: Vec<u32>,
     palette_dirty: bool,
     uniform_reservation: Option<Reservation>,
-    uniform_stride: u64,
+    pub(crate) uniform_stride: u64,
     uniform_capacity: usize,
     /// Uniform slots: cloud and adaptive spacing bits.
     uniform_clouds: Vec<(CloudKey, u32)>,
@@ -441,7 +461,7 @@ pub(crate) struct GpuState {
     wanted: HashMap<NodeKey, u32>,
     pending: VecDeque<Arc<DecodedNode>>,
     upload: Option<UploadNode>,
-    metadata: HashMap<CloudKey, CloudMetadata>,
+    pub(crate) metadata: HashMap<CloudKey, CloudMetadata>,
     metadata_revision: u64,
     submission_resources: Vec<SubmissionResource>,
     retired_bytes: Arc<AtomicU64>,
@@ -499,12 +519,6 @@ impl GpuState {
             bind_group_layouts: &[&uniform_layout],
             push_constant_ranges: &[],
         });
-        let point_attributes = wgpu::vertex_attr_array![
-            0 => Float32x3,
-            1 => Uint32,
-            2 => Float32x4,
-            3 => Uint32
-        ];
         let create_pipeline = |label, fragment, targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -516,7 +530,7 @@ impl GpuState {
                     buffers: &[wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<GpuPoint>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &point_attributes,
+                        attributes: &POINT_ATTRIBUTES,
                     }],
                 },
                 primitive: wgpu::PrimitiveState {
@@ -629,7 +643,7 @@ impl GpuState {
             format!("GPU budget must fit the {uniform_stride}-byte renderer uniform buffer")
         })?;
         let uniform_buffer = create_uniform_buffer(device, uniform_stride);
-        let palette = vec![pack_class_style(DEFAULT_CLASS_STYLE); 256];
+        let palette = [pack_class_style(DEFAULT_CLASS_STYLE); 256].concat();
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cirrus class palette"),
             size: PALETTE_BYTES,
@@ -697,10 +711,10 @@ impl GpuState {
         let mut palette = styles
             .iter()
             .copied()
-            .map(pack_class_style)
+            .flat_map(pack_class_style)
             .collect::<Vec<_>>();
-        if palette.len() < 256 {
-            palette.resize(256, pack_class_style(DEFAULT_CLASS_STYLE));
+        while palette.len() < 512 {
+            palette.extend(pack_class_style(DEFAULT_CLASS_STYLE));
         }
         if palette != self.palette {
             self.palette = palette;
@@ -1442,15 +1456,27 @@ impl GpuState {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.pipeline);
+        self.encode_points(
+            &mut pass,
+            &self.uniform_bind_group,
+            self.uniform_stride as u32,
+            commands,
+        );
+    }
+
+    /// Draws resident nodes; `slot` picks the uniform at `slot * stride`.
+    pub(crate) fn encode_points(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        bind_group: &wgpu::BindGroup,
+        stride: u32,
+        commands: &[(NodeKey, u32, usize)],
+    ) {
         for (key, count, slot) in commands {
             let Some(resident) = self.residents.get(key) else {
                 continue;
             };
-            pass.set_bind_group(
-                0,
-                &self.uniform_bind_group,
-                &[u32::try_from(*slot as u64 * self.uniform_stride).unwrap()],
-            );
+            pass.set_bind_group(0, bind_group, &[u32::try_from(*slot).unwrap() * stride]);
             pass.set_vertex_buffer(0, resident.buffer.slice(..));
             pass.draw(0..6, 0..*count);
         }
@@ -1537,6 +1563,10 @@ impl GpuState {
         );
         self.retire_buffer(old_buffer, old_reservation, old_bytes);
         true
+    }
+
+    pub(crate) fn resident_count(&self, key: NodeKey) -> Option<u32> {
+        self.residents.get(&key).map(|node| node.count)
     }
 
     pub(crate) fn resident_keys(&self) -> Vec<NodeKey> {
@@ -1894,7 +1924,7 @@ fn spacing_bits(spacing: &HashMap<NodeKey, f32>, key: NodeKey) -> u32 {
 }
 
 impl Uniforms {
-    fn new(
+    pub(crate) fn new(
         camera: &Camera,
         viewport: [u32; 2],
         view: &CloudView,
@@ -1902,6 +1932,17 @@ impl Uniforms {
         spacing: f32,
     ) -> Self {
         let matrix = camera.view_projection(viewport).to_cols_array();
+        let (_, view_matrix) = camera.projection_view(viewport);
+        let orthographic = f32::from(u8::from(camera.projection == Projection::Orthographic));
+        let view_rows = std::array::from_fn(|row| {
+            let r = view_matrix.row(row);
+            [
+                r.x as f32,
+                r.y as f32,
+                r.z as f32,
+                if row == 0 { orthographic } else { 0.0 },
+            ]
+        });
         let view_projection = std::array::from_fn(|column| {
             std::array::from_fn(|row| matrix[column * 4 + row] as f32)
         });
@@ -1921,14 +1962,18 @@ impl Uniforms {
             view.transform.translation,
             scale,
         );
-        let (mode, uniform_color) = match view.color {
-            ColorMode::Rgb => (0, [1.0, 1.0, 1.0]),
-            ColorMode::Intensity => (1, [1.0, 1.0, 1.0]),
-            ColorMode::Elevation => (2, [1.0, 1.0, 1.0]),
-            ColorMode::Uniform(color) => (3, color),
-            ColorMode::Classification => (4, [1.0, 1.0, 1.0]),
-            ColorMode::Scalar { .. } => (5, [1.0, 1.0, 1.0]),
+        let mode_of = |color| match color {
+            ColorMode::Rgb => (0, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Intensity => (1, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Elevation => (2, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Uniform(color) => (3, color, 0.0),
+            ColorMode::Classification => (4, [1.0, 1.0, 1.0], 0.0),
+            ColorMode::Scalar { limit } => (5, [1.0, 1.0, 1.0], limit),
         };
+        let (mode, uniform_color, _) = mode_of(view.color);
+        let (from, weight) = view.color_from.unwrap_or((view.color, 1.0));
+        let (from_mode, from_color, from_limit) = mode_of(from);
+        let mut fade = [view.fade, 1.0, 1.0, 1.0];
         // Mode per box: 0 off, 1 keeps the inside, 2 keeps the outside.
         let local_to_world = view
             .transform
@@ -1944,6 +1989,7 @@ impl Uniforms {
         .enumerate()
         {
             if let Some(clip) = clip.filter(|clip| clip.active) {
+                fade[slot + 1] = clip.fade;
                 let frame = clip.frame(to_frame);
                 for (row, values) in frame.rows.iter().enumerate() {
                     clip_rows[slot * 3 + row] = values.map(|value| value as f32);
@@ -2007,11 +2053,21 @@ impl Uniforms {
                 u32::from(metadata.has_intensity),
                 clip_mode,
             ],
+            view_rows,
+            light: [[0.0; 4]; 3],
+            fade,
+            blend_color: [
+                from_color[0].clamp(0.0, 1.0),
+                from_color[1].clamp(0.0, 1.0),
+                from_color[2].clamp(0.0, 1.0),
+                weight,
+            ],
+            blend_flags: [from_mode, view.key.id as u32, from_limit.to_bits(), 0],
         }
     }
 }
 
-fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+pub(crate) fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cirrus point uniforms"),
         size,
@@ -2020,7 +2076,7 @@ fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
-fn create_uniform_bind_group(
+pub(crate) fn create_uniform_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
@@ -2051,17 +2107,22 @@ const DEFAULT_CLASS_STYLE: ClassStyle = ClassStyle {
     color: [170; 3],
     visible: true,
     highlight: false,
+    fade: 1.0,
 };
 
-/// `0xVVBBGGRR`: the top byte is 0 hidden, 1 visible, 2 visible and highlighted.
-fn pack_class_style(style: ClassStyle) -> u32 {
+/// `0xVVBBGGRR`, where the top byte is 0 hidden, 1 visible, 2 visible and
+/// highlighted, then the fade's bits.
+fn pack_class_style(style: ClassStyle) -> [u32; 2] {
     let [r, g, b] = style.color;
     let top = if style.visible {
         1 + u32::from(style.highlight)
     } else {
         0
     };
-    top << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
+    [
+        top << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r),
+        style.fade.to_bits(),
+    ]
 }
 
 fn align_up(value: u64, alignment: u64) -> u64 {
@@ -2081,6 +2142,37 @@ pub struct GpuPoint {
     /// Class index: the edit overlay's when set, else the LAS code, 0 when
     /// the cloud has none.
     pub class_index: u32,
+    /// Octahedral normal, x and y as unorm16 in 1..=65535; 0 means none (R72).
+    pub normal: u32,
+}
+
+/// Octahedral encoding of `n` (any length) as two unorm16 in 1..=65535, x in
+/// the low half. A zero or non-finite vector packs to 0, "no normal".
+pub fn pack_normal(n: [f32; 3]) -> u32 {
+    let l1 = n[0].abs() + n[1].abs() + n[2].abs();
+    if !l1.is_finite() || l1 == 0.0 {
+        return 0;
+    }
+    let (mut x, mut y) = (n[0] / l1, n[1] / l1);
+    if n[2] < 0.0 {
+        (x, y) = ((1.0 - y.abs()) * x.signum(), (1.0 - x.abs()) * y.signum());
+    }
+    let unorm = |v: f32| ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_534.0).round() as u32 + 1;
+    unorm(x) | unorm(y) << 16
+}
+
+/// Inverse of `pack_normal`: a unit vector, or `None` for 0.
+pub fn unpack_normal(packed: u32) -> Option<[f32; 3]> {
+    if packed == 0 {
+        return None;
+    }
+    let signed = |u: u32| (u.max(1) - 1) as f32 / 65_534.0 * 2.0 - 1.0;
+    let (x, y) = (signed(packed & 0xffff), signed(packed >> 16));
+    let z = 1.0 - x.abs() - y.abs();
+    let t = (-z).max(0.0);
+    let (x, y) = (x - t * x.signum(), y - t * y.signum());
+    let length = (x * x + y * y + z * z).sqrt();
+    Some([x / length, y / length, z / length])
 }
 
 pub fn pack_node(data: &NodeData) -> Vec<GpuPoint> {
@@ -2157,6 +2249,11 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     .and_then(|values| values.get(index))
                     .map_or(0, |&code| u32::from(code)),
             };
+            let normal = data
+                .normals
+                .as_ref()
+                .and_then(|values| values.get(index))
+                .map_or(0, |&n| pack_normal(n));
             GpuPoint {
                 position: *position,
                 record_index: u32::try_from(index).expect("node record index exceeds u32"),
@@ -2167,6 +2264,7 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     intensity,
                 ],
                 class_index,
+                normal,
             }
         })
         .collect()
@@ -2224,6 +2322,68 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
 
+    fn angle_degrees(a: [f32; 3], b: [f32; 3]) -> f64 {
+        let a = DVec3::from_array(a.map(f64::from));
+        let b = DVec3::from_array(b.map(f64::from));
+        a.cross(b).length().atan2(a.dot(b)).to_degrees()
+    }
+
+    #[test]
+    fn normal_packing_round_trips() {
+        // Golden-angle spiral: 1 000 well-spread unit vectors.
+        for i in 0..1_000 {
+            let z = 1.0 - (i as f32 + 0.5) / 500.0;
+            let r = (1.0 - z * z).sqrt();
+            let phi = i as f32 * 2.399_963;
+            let n = [r * phi.cos(), r * phi.sin(), z];
+            let packed = super::pack_normal(n);
+            assert_ne!(packed, 0, "{n:?} packs to the no-normal sentinel");
+            let back = super::unpack_normal(packed).unwrap();
+            assert!(angle_degrees(back, n) < 0.01, "{n:?} -> {back:?}");
+        }
+        for axis in [
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ] {
+            let packed = super::pack_normal(axis);
+            assert_ne!(packed, 0);
+            let back = super::unpack_normal(packed).unwrap();
+            for (a, b) in back.iter().zip(axis) {
+                assert!((a - b).abs() < 1e-4, "{axis:?} -> {back:?}");
+            }
+        }
+        assert_eq!(super::pack_normal([0.0; 3]), 0);
+        assert_eq!(super::pack_normal([f32::NAN, 0.0, 1.0]), 0);
+        assert_eq!(super::unpack_normal(0), None);
+    }
+
+    #[test]
+    fn gpu_point_is_four_bytes_larger() {
+        // 36 bytes before normals.
+        assert_eq!(std::mem::size_of::<super::GpuPoint>(), 36 + 4);
+    }
+
+    #[test]
+    fn old_octree_uploads_without_normals() {
+        let data = NodeData {
+            positions: vec![[0.0; 3], [1.0; 3]],
+            ..NodeData::default()
+        };
+        assert!(super::pack_node(&data).iter().all(|p| p.normal == 0));
+        let data = NodeData {
+            normals: Some(vec![[0.0, 0.0, 1.0], [0.0; 3]]),
+            ..data
+        };
+        let packed = super::pack_node(&data);
+        let normals: Vec<u32> = packed.iter().map(|p| p.normal).collect();
+        assert!(normals.contains(&super::pack_normal([0.0, 0.0, 1.0])));
+        assert!(normals.contains(&0));
+    }
+
     #[test]
     fn pack_class_style_marks_highlight() {
         let top = |visible, highlight| {
@@ -2231,8 +2391,9 @@ mod tests {
                 color: [1, 2, 3],
                 visible,
                 highlight,
+                fade: 1.0,
             };
-            pack_class_style(style) >> 24
+            pack_class_style(style)[0] >> 24
         };
         assert_eq!(top(true, false), 1);
         assert_eq!(top(true, true), 2);
@@ -2478,7 +2639,7 @@ mod tests {
         assert_eq!(
             admit_node(NodeAdmission {
                 node_bytes: 128,
-                gpu_limit: 1_187,
+                gpu_limit: 1_191,
                 max_buffer_size: 1_024,
                 decoded_bytes: 128,
                 cpu_limit: 1_024,
@@ -2491,7 +2652,7 @@ mod tests {
         assert_eq!(
             admit_node(NodeAdmission {
                 node_bytes: 128,
-                gpu_limit: 1_188,
+                gpu_limit: 1_192,
                 max_buffer_size: 1_024,
                 decoded_bytes: 128,
                 cpu_limit: 1_024,
@@ -2505,7 +2666,7 @@ mod tests {
 
     #[test]
     fn staging_chunk_adapts_to_cpu_and_gpu_headroom() {
-        assert_eq!(staging_records(1_000_000, 108, 160), 3);
+        assert_eq!(staging_records(1_000_000, 120, 160), 3);
         assert_eq!(staging_records(1_000_000, 16, 160), 0);
     }
 
@@ -2575,6 +2736,8 @@ mod tests {
             clip: None,
             color,
             point_size,
+            fade: 1.0,
+            color_from: None,
         }
     }
 
@@ -3014,7 +3177,7 @@ mod tests {
         let limits = RenderLimits {
             point_budget: 1,
             cpu_bytes: 64 << 20,
-            gpu_bytes: 256 + 36 * (10 * points as u64 + 9),
+            gpu_bytes: 256 + 40 * (10 * points as u64 + 9),
         };
         let cpu = Budget::new(limits.cpu_bytes);
         let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;

@@ -1433,7 +1433,17 @@ mod tests {
         }
         scene.registrations.push(record.clone());
         let path = dir.path().join("scene.cirrus-scene");
-        save_to(&path, snapshot(&scene, &[], EdlSettings::default())).unwrap();
+        save_to(
+            &path,
+            snapshot(
+                &scene,
+                &[],
+                EdlSettings::default(),
+                &Default::default(),
+                &Default::default(),
+            ),
+        )
+        .unwrap();
         let loaded = open_from(&path).unwrap();
         assert_eq!(loaded.registrations.len(), 1);
         assert_eq!(

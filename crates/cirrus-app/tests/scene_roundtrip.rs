@@ -105,6 +105,7 @@ fn new_scene() -> Scene {
         section_dim: false,
         georeference: None,
         crs: None,
+        views: Default::default(),
         tree: Default::default(),
     }
 }
@@ -147,6 +148,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         shown: true,
         bounds: Aabb::new([-1.0; 3], [0.5, 1.0, 1.0]),
         keep_inside: false,
+        fade: 1.0,
     };
     scene.set_clip(b, Some(clip)).unwrap();
     scene.set_visible(b, false).unwrap();
@@ -241,7 +243,14 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
         radius: 2.0,
     };
 
-    let before = snapshot(&scene, &[], edl);
+    let look = cirrus_app::looks::LookDto {
+        mode: cirrus_app::looks::LookModeDto::SeeThrough,
+        opacity: None,
+        ..Default::default()
+    };
+    let still = cirrus_app::looks::RenderSettingsDto::default();
+    let before = snapshot(&scene, &[], edl, &look, &still);
+    assert_eq!(before.look.as_ref(), Some(&look));
     let revision = scene.revision;
     let path = dir.path().join("scenes").join("site.cirrus-scene");
     save_to(&path, before.clone()).unwrap();
@@ -299,7 +308,15 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     }
     assert!(!reopened.is_dirty());
     assert_eq!(reopened.clouds[0].view.transform.scale, 1.02);
-    assert_eq!(snapshot(&reopened, &[], edl), before);
+    assert_eq!(file.look.as_ref(), Some(&look));
+    let (kept_look, kept_still) = (
+        file.look.clone().unwrap(),
+        file.render_still.clone().unwrap(),
+    );
+    assert_eq!(
+        snapshot(&reopened, &[], edl, &kept_look, &kept_still),
+        before
+    );
     let restored = reopened.measurements[0].world_distance(&reopened).unwrap();
     assert!((restored - distance).abs() < 1e-9);
     assert_eq!(reopened.measurements[1].kind, MeasureKind::Height);
@@ -327,7 +344,13 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     restore_cloud(&mut partial, state, saved_a);
     assert!(open_cloud(&mut manager, existing(&saved_b.output_path)).is_err());
     let unresolved = vec![saved_b.clone()];
-    let kept = snapshot(&partial, &unresolved, edl);
+    let kept = snapshot(
+        &partial,
+        &unresolved,
+        edl,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(kept.clouds.contains(saved_b));
     assert_eq!(kept.measurements, before.measurements);
     assert!(partial.measurements[0].world_distance(&partial).is_none());
@@ -360,7 +383,13 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     );
     assert_eq!(mismatched.edits.effective(id_b, "r", &[2, 2]), [2, 2]);
     assert!(mismatched.edits.incomplete(id_b).is_empty());
-    let disabled = snapshot(&mismatched, &[], edl);
+    let disabled = snapshot(
+        &mismatched,
+        &[],
+        edl,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(!disabled.layers[1].enabled && disabled.layers[0].enabled);
     assert_eq!(mismatched.clouds[1].view.point_size, 7.5);
     assert!(mismatched.measurements[0]
@@ -411,7 +440,11 @@ fn unresolved_cloud_keeps_its_folder_slot() {
     scene.tree.new_folder("Nave", &[id_b]);
     let edl = EdlSettings::default();
     let path = dir.path().join("site.cirrus-scene");
-    save_to(&path, snapshot(&scene, &[], edl)).unwrap();
+    save_to(
+        &path,
+        snapshot(&scene, &[], edl, &Default::default(), &Default::default()),
+    )
+    .unwrap();
     let file = open_from(&path).unwrap();
 
     // b's octree moves away; it stays unresolved inside its folder.
@@ -426,7 +459,13 @@ fn unresolved_cloud_keeps_its_folder_slot() {
     let state = open_cloud(&mut manager, existing(&saved_a.output_path)).unwrap();
     restore_cloud(&mut reopened, state, saved_a);
     assert!(open_cloud(&mut manager, existing(&saved_b.output_path)).is_err());
-    let kept = snapshot(&reopened, std::slice::from_ref(saved_b), edl);
+    let kept = snapshot(
+        &reopened,
+        std::slice::from_ref(saved_b),
+        edl,
+        &Default::default(),
+        &Default::default(),
+    );
     assert_eq!(kept.tree, file.tree);
     assert_eq!(reopened.tree.roots, scene.tree.roots);
 }
@@ -442,7 +481,13 @@ fn pending_selection_is_not_saved() {
         .unwrap();
     let key = scene.clouds[0].key;
     scene.select(key, SelectOp::Add(plane()), true).unwrap();
-    let file = snapshot(&scene, &[], EdlSettings::default());
+    let file = snapshot(
+        &scene,
+        &[],
+        EdlSettings::default(),
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(file.layers.is_empty() && file.layer_data.is_empty());
     assert!(file.classes.iter().all(|entry| entry.name != "Selection"));
 }
@@ -469,7 +514,17 @@ fn unreadable_layer_file_is_skipped() {
     };
     scene.edits = EditStack::from_layers(vec![layer(1), layer(2)]);
     let path = dir.path().join("site.cirrus-scene");
-    save_to(&path, snapshot(&scene, &[], EdlSettings::default())).unwrap();
+    save_to(
+        &path,
+        snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        ),
+    )
+    .unwrap();
     std::fs::write(
         dir.path().join("site.cirrus-edits").join("2.layer"),
         b"CIRLYR01 from a development build",

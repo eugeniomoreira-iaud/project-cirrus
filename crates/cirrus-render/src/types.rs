@@ -66,6 +66,9 @@ pub struct ClipBox {
     pub active: bool,
     /// Whether its outline is drawn.
     pub shown: bool,
+    /// How strongly the box clips, 0..=1: an outside point is removed when
+    /// its hash < fade. Only read while `active`.
+    pub fade: f32,
 }
 
 impl ClipBox {
@@ -77,6 +80,7 @@ impl ClipBox {
             keep_inside,
             active: true,
             shown: true,
+            fade: 1.0,
         }
     }
 
@@ -150,6 +154,8 @@ pub struct ClassStyle {
     pub visible: bool,
     /// Drawn in its class colour in every colour mode. Ignored when hidden.
     pub highlight: bool,
+    /// Share of the class's points drawn when `visible`, 0..=1.
+    pub fade: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +172,10 @@ pub struct CloudView {
     pub section_dim: bool,
     pub color: ColorMode,
     pub point_size: f32,
+    /// Share of points drawn, 0..=1; a point draws when its hash < fade.
+    pub fade: f32,
+    /// Previous colour mode and the weight of `color` against it, 0..=1.
+    pub color_from: Option<(ColorMode, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -238,7 +248,14 @@ impl Default for EdlSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::EdlSettings;
+    use super::{ClipBox, EdlSettings};
+    use cirrus_core::Aabb;
+
+    #[test]
+    fn neutral_fades_are_the_default() {
+        let clip = ClipBox::new(Aabb::new([0.0; 3], [1.0; 3]), true);
+        assert_eq!(clip.fade, 1.0);
+    }
 
     #[test]
     fn edl_defaults_are_on_and_valid() {

@@ -26,6 +26,7 @@ use crate::scene_file::TransformDto;
 use crate::section::{next_section_name, Section, SectionKind, MIN_THICKNESS};
 use crate::transform_steps::{cloud_matrix, StepSource, TransformStep};
 use crate::undo::{ClipTarget, EditCommand, StepChange, UndoStack};
+use crate::views::ViewsState;
 
 pub struct Scene {
     pub clouds: Vec<CloudState>,
@@ -72,6 +73,8 @@ pub struct Scene {
     pub georeference: Option<GeorefRecord>,
     /// EPSG code of the world coordinates.
     pub crs: Option<u32>,
+    /// Saved camera views and the path settings.
+    pub views: ViewsState,
 }
 
 /// A named clip box kept with the scene.
@@ -414,6 +417,16 @@ impl Scene {
 
     pub fn mark_dirty(&mut self) {
         self.revision += 1;
+    }
+
+    /// Replaces the views and path settings as one undo step.
+    pub fn set_views(&mut self, after: ViewsState) {
+        if after == self.views {
+            return;
+        }
+        let before = std::mem::replace(&mut self.views, after.clone());
+        self.history.push(EditCommand::Views { before, after });
+        self.mark_dirty();
     }
 
     /// Lists the classes a cloud's classification histogram contains; a cloud
@@ -895,6 +908,7 @@ impl Scene {
         let changed = match &command {
             EditCommand::Transform { before, after, .. } => before != after,
             EditCommand::Clip { before, after, .. } => before != after,
+            EditCommand::Views { before, after } => before != after,
             EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => true,
             EditCommand::Group(commands) => commands.iter().any(|command| {
                 matches!(command, EditCommand::Transform { before, after, .. } if before != after)
@@ -1024,6 +1038,10 @@ impl Scene {
             }
             return;
         }
+        if let EditCommand::Views { before, after } = command {
+            self.views = if undo { before } else { after }.clone();
+            return;
+        }
         if let Some((key, layer_id, active)) = layer {
             let state = if active {
                 LayerState::Active
@@ -1074,7 +1092,10 @@ impl Scene {
                     }
                 }
             }
-            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } | EditCommand::Group(_) => {
+            EditCommand::AddLayer { .. }
+            | EditCommand::Restore { .. }
+            | EditCommand::Views { .. }
+            | EditCommand::Group(_) => {
                 unreachable!("handled above")
             }
         }
@@ -1625,6 +1646,8 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
         section_dim: false,
         color,
         point_size: 2.0,
+        fade: 1.0,
+        color_from: None,
     };
     let octree = result.octree;
     (
@@ -1756,6 +1779,8 @@ pub(crate) mod tests {
                 clip: None,
                 color: ColorMode::Elevation,
                 point_size: 2.0,
+                fade: 1.0,
+                color_from: None,
             },
         }
     }
@@ -1788,6 +1813,7 @@ pub(crate) mod tests {
             section_dim: false,
             georeference: None,
             crs: None,
+            views: Default::default(),
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
     }
@@ -1850,6 +1876,15 @@ pub(crate) mod tests {
             assert!(scene.sections[0].lines.is_empty() && scene.sections[0].points.is_none());
         }
         assert_eq!(scene.sections[0].id, id);
+    }
+
+    #[test]
+    fn neutral_fades_are_the_default() {
+        for view in two_cloud_scene().cloud_views() {
+            assert_eq!((view.fade, view.color_from), (1.0, None));
+        }
+        let styles = crate::classes::ClassTable::default().styles();
+        assert!(styles.iter().all(|style| style.fade == 1.0));
     }
 
     #[test]
@@ -2562,6 +2597,7 @@ pub(crate) mod tests {
                 shown: true,
                 bounds,
                 keep_inside: true,
+                fade: 1.0,
             });
             assert!(scene.set_clip(key(1), clip).is_err());
         }
@@ -2573,7 +2609,8 @@ pub(crate) mod tests {
                     active: true,
                     shown: true,
                     bounds: local,
-                    keep_inside: true
+                    keep_inside: true,
+                    fade: 1.0,
                 })
             )
             .is_err());
@@ -2798,7 +2835,13 @@ pub(crate) mod tests {
         assert!(scene.undo());
         assert_history_matches(&scene);
 
-        let file = crate::scene_file::snapshot(&scene, &[], EdlSettings::default());
+        let file = crate::scene_file::snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
         let json = serde_json::to_string(&file).unwrap();
         let file: crate::scene_file::SceneFileV1 = serde_json::from_str(&json).unwrap();
         let opened = crate::scene_file::scene_from_file(&file);
@@ -2989,6 +3032,7 @@ pub(crate) mod tests {
             keep_inside: true,
             active: true,
             shown: true,
+            fade: 1.0,
         }
     }
 

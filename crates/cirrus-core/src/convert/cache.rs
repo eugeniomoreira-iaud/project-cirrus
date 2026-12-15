@@ -1,7 +1,7 @@
 //! Cache policy for octrees stored beside their source files.
 
 use crate::convert::progress::{CancelToken, ProgressFn};
-use crate::convert::{convert, ConvertOptions};
+use crate::convert::{convert, ConvertOptions, NormalsMode};
 use crate::format::metadata::{Metadata, SourceFingerprint};
 use crate::reader::Octree;
 use crate::Result;
@@ -35,11 +35,18 @@ fn open_matching_cache(
     octree_dir: &Path,
     inputs: &[SourceFingerprint],
     spacing: Option<f64>,
+    normals: NormalsMode,
 ) -> Option<Octree> {
     let metadata = Metadata::read(&octree_dir.join("metadata.json")).ok()?;
     let requested_spacing = spacing.unwrap_or_else(|| metadata.cube_edge() / 128.0);
     if metadata.sources != inputs || metadata.spacing != requested_spacing {
         return None;
+    }
+    let has_normals = metadata.attributes.iter().any(|a| a.name == "normal");
+    match normals {
+        NormalsMode::Off => {}
+        NormalsMode::Estimate if has_normals => {}
+        NormalsMode::Estimate | NormalsMode::Recompute => return None,
     }
     open_validated(octree_dir)
 }
@@ -62,6 +69,7 @@ pub fn open_or_convert(
         memory_budget: None,
         threads: None,
         force: true,
+        normals: NormalsMode::Off,
     });
     let source_fingerprint = SourceFingerprint::of(source)?;
     let input_fingerprints = opts
@@ -80,7 +88,12 @@ pub fn open_or_convert(
     }
 
     if !explicitly_forced {
-        if let Some(octree) = open_matching_cache(&opts.output, &input_fingerprints, opts.spacing) {
+        if let Some(octree) = open_matching_cache(
+            &opts.output,
+            &input_fingerprints,
+            opts.spacing,
+            opts.normals,
+        ) {
             log::debug!("cache hit: {}", opts.output.display());
             return Ok(octree);
         }
@@ -498,7 +511,40 @@ mod tests {
             memory_budget: None,
             threads: Some(1),
             force,
+            normals: NormalsMode::Off,
         }
+    }
+
+    #[test]
+    fn cache_without_normals_misses_when_normals_requested() {
+        use crate::convert::Pass;
+        use std::sync::Mutex;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bbox = crate::format::node::Aabb::new([0.0, 0.0, 0.0], [50.0, 50.0, 50.0]);
+        let pts = crate::convert::test_support::random_points(5_000, 41, bbox);
+        let src = dir.path().join("cloud.las");
+        write_test_las(&src, &pts);
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let ignore = |_p: Progress| {};
+        drop(open_or_convert(&src, None, &ignore, &cancel).unwrap());
+
+        let passes = Mutex::new(Vec::new());
+        let sink = |p: Progress| passes.lock().unwrap().push(p.pass);
+        let mut opts = options(&src, &octree_path_for(&src), None, false);
+        opts.normals = NormalsMode::Estimate;
+        let octree = open_or_convert(&src, Some(opts.clone()), &sink, &cancel).unwrap();
+        assert!(octree.layout().normal.is_some());
+        assert!(passes.lock().unwrap().contains(&Pass::Normals));
+        drop(octree);
+
+        passes.lock().unwrap().clear();
+        drop(open_or_convert(&src, Some(opts.clone()), &sink, &cancel).unwrap());
+        assert!(passes.lock().unwrap().is_empty(), "second call must hit");
+
+        opts.normals = NormalsMode::Recompute;
+        drop(open_or_convert(&src, Some(opts), &sink, &cancel).unwrap());
+        assert!(passes.lock().unwrap().contains(&Pass::Normals));
     }
 
     fn write_test_las(path: &Path, pts: &[crate::convert::test_support::TestPt]) {

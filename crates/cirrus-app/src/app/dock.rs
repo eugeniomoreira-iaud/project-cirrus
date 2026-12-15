@@ -30,6 +30,8 @@ pub enum Panel {
     Pairs,
     FineAlign,
     ControlPoints,
+    Look,
+    Views,
 }
 
 impl Panel {
@@ -58,6 +60,8 @@ impl Panel {
             Panel::Pairs => "Pairs",
             Panel::FineAlign => "Fine align",
             Panel::ControlPoints => "Control points",
+            Panel::Look => "Look",
+            Panel::Views => "Views",
         }
     }
 
@@ -74,12 +78,17 @@ impl Panel {
             Panel::Pairs => icons::LIST_NUMBERS,
             Panel::FineAlign => icons::MAGNET,
             Panel::ControlPoints => icons::MAP_PIN_AREA,
+            Panel::Look => icons::CAMERA,
+            Panel::Views => icons::FILM_STRIP,
         }
     }
 
     /// Contextual panels follow their tool; the user cannot close them.
     pub fn closable(self) -> bool {
-        !matches!(self, Panel::Pairs | Panel::FineAlign | Panel::ControlPoints)
+        !matches!(
+            self,
+            Panel::Pairs | Panel::FineAlign | Panel::ControlPoints | Panel::Look | Panel::Views
+        )
     }
 }
 
@@ -276,6 +285,8 @@ impl CirrusApp {
             Panel::Pairs => self.pairs_dialog_ui(ui),
             Panel::FineAlign => self.register_panel(ui),
             Panel::ControlPoints => self.control_points_ui(ui),
+            Panel::Look => self.look_panel(ui),
+            Panel::Views => self.views_panel(ui),
         }
     }
 
@@ -392,6 +403,8 @@ impl CirrusApp {
                 Panel::ControlPoints,
                 self.tool == Tool::Georeference && self.georef.is_some(),
             ),
+            (Panel::Look, self.tool == Tool::Render),
+            (Panel::Views, self.tool == Tool::Render),
             (Panel::Charts, self.charts.is_some()),
         ];
         // The viewport, once the side panels are placed.
@@ -810,7 +823,7 @@ mod tests {
             app: harness.state_mut(),
             active: Vec::new(),
         };
-        for panel in [Panel::Pairs, Panel::FineAlign] {
+        for panel in [Panel::Pairs, Panel::FineAlign, Panel::Look, Panel::Views] {
             assert!(!viewer.is_closeable(&panel));
             assert!(!Panel::MENU.contains(&panel));
         }

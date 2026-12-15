@@ -4,6 +4,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FolderId(pub u64);
 
+/// Marks a folder with no saved ID; [`CloudTree::from_roots`] numbers it.
+pub const UNNUMBERED: FolderId = FolderId(u64::MAX);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TreeNode {
     /// A persistent cloud ID.
@@ -53,18 +56,36 @@ impl TreeNode {
 }
 
 impl CloudTree {
-    /// A tree of `roots` with fresh folder IDs.
+    /// A tree of `roots`: folders keep their ID, and those marked
+    /// [`UNNUMBERED`] get fresh ones above every kept ID.
     pub fn from_roots(roots: Vec<TreeNode>) -> Self {
+        fn highest(nodes: &[TreeNode]) -> Option<u64> {
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    TreeNode::Folder(f) => highest(&f.children)
+                        .into_iter()
+                        .chain((f.id != UNNUMBERED).then_some(f.id.0))
+                        .max(),
+                    TreeNode::Cloud(_) => None,
+                })
+                .max()
+        }
         fn number(nodes: &mut [TreeNode], next: &mut u64) {
             for node in nodes {
                 if let TreeNode::Folder(folder) = node {
-                    folder.id = FolderId(*next);
-                    *next += 1;
+                    if folder.id == UNNUMBERED {
+                        folder.id = FolderId(*next);
+                        *next += 1;
+                    }
                     number(&mut folder.children, next);
                 }
             }
         }
-        let mut tree = CloudTree { roots, next_id: 0 };
+        let mut tree = CloudTree {
+            next_id: highest(&roots).map_or(0, |id| id + 1),
+            roots,
+        };
         number(&mut tree.roots, &mut tree.next_id);
         tree
     }
@@ -297,7 +318,7 @@ mod tests {
     fn nested() -> CloudTree {
         CloudTree::from_roots(vec![
             c(1),
-            folder(9, vec![c(2), folder(9, vec![c(3)])]),
+            folder(UNNUMBERED.0, vec![c(2), folder(UNNUMBERED.0, vec![c(3)])]),
             c(4),
         ])
     }
@@ -312,6 +333,25 @@ mod tests {
     }
 
     #[test]
+    fn folder_ids_survive_and_fill_gaps() {
+        let mut tree = CloudTree::from_roots(vec![
+            folder(7, vec![]),
+            folder(UNNUMBERED.0, vec![]),
+            folder(2, vec![]),
+        ]);
+        let ids: Vec<_> = tree
+            .roots
+            .iter()
+            .map(|node| match node {
+                TreeNode::Folder(f) => f.id.0,
+                TreeNode::Cloud(_) => unreachable!(),
+            })
+            .collect();
+        assert_eq!(ids, [7, 8, 2]);
+        assert_eq!(tree.new_folder("N", &[]), FolderId(9));
+    }
+
+    #[test]
     fn insert_is_idempotent_and_remove_finds_nested_clouds() {
         let mut tree = nested();
         tree.insert(3);
@@ -323,7 +363,10 @@ mod tests {
     #[test]
     fn folder_off_hides_descendants() {
         // G{F{a, b}}
-        let mut tree = CloudTree::from_roots(vec![folder(0, vec![folder(0, vec![c(1), c(2)])])]);
+        let mut tree = CloudTree::from_roots(vec![folder(
+            UNNUMBERED.0,
+            vec![folder(UNNUMBERED.0, vec![c(1), c(2)])],
+        )]);
         assert!(!tree.hidden_by_folder(1));
         tree.folder_mut(FolderId(0)).unwrap().visible = false;
         assert!(tree.hidden_by_folder(1) && tree.hidden_by_folder(2));

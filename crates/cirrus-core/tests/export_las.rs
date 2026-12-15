@@ -29,6 +29,7 @@ fn fixture(points: &[TestPoint], spacing: f64) -> (tempfile::TempDir, Octree) {
         memory_budget: None,
         threads: Some(2),
         force: false,
+        normals: Default::default(),
     };
     convert(&options, &|_| {}, &cancel()).unwrap();
     (directory, Octree::open(&output).unwrap())

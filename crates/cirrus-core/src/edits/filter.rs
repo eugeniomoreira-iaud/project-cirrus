@@ -417,19 +417,37 @@ fn mean_distances(
 }
 
 /// Sorted distances from point `i` to its `k` nearest others in `points`
-/// (fewer if the region holds fewer), searching shells of cells outward until
-/// the k-th distance is within the searched cube.
+/// (fewer if the region holds fewer).
 fn nearest(points: &[RegionPoint], grid: &Grid, cell: f64, i: usize, k: usize) -> Vec<f64> {
-    let p = points[i].position;
+    k_nearest(|j| points[j].position, points.len(), grid, cell, i, k)
+        .into_iter()
+        .map(|(d, _)| d)
+        .collect()
+}
+
+/// `(distance, index)` of the `k` nearest others to point `i` of `len`
+/// points, sorted ascending with ties to the lower index (fewer if there are
+/// fewer), searching shells of cells outward until the k-th distance is
+/// within the searched cube.
+pub(crate) fn k_nearest(
+    position: impl Fn(usize) -> [f64; 3],
+    len: usize,
+    grid: &Grid,
+    cell: f64,
+    i: usize,
+    k: usize,
+) -> Vec<(f64, usize)> {
+    let order = |a: &(f64, usize), b: &(f64, usize)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+    let p = position(i);
     let c = key(p, cell);
-    let mut d = Vec::new();
+    let mut d: Vec<(f64, usize)> = Vec::new();
     for ring in 0i64.. {
         // ponytail: past the occupied cell count a shell scan costs more than
         // reading the whole region.
         if ((2 * ring + 1) as usize).pow(3) > grid.len() {
-            d = (0..points.len())
+            d = (0..len)
                 .filter(|&j| j != i)
-                .map(|j| distance2(p, points[j].position).sqrt())
+                .map(|j| (distance2(p, position(j)).sqrt(), j))
                 .collect();
             break;
         }
@@ -445,7 +463,7 @@ fn nearest(points: &[RegionPoint], grid: &Grid, cell: f64, i: usize, k: usize) -
                         .flatten()
                     {
                         if j as usize != i {
-                            d.push(distance2(p, points[j as usize].position).sqrt());
+                            d.push((distance2(p, position(j as usize)).sqrt(), j as usize));
                         }
                     }
                 }
@@ -453,17 +471,16 @@ fn nearest(points: &[RegionPoint], grid: &Grid, cell: f64, i: usize, k: usize) -
         }
         // Unsearched points lie more than `ring` cells away.
         if d.len() >= k
-            && *d.select_nth_unstable_by(k - 1, f64::total_cmp).1
-                <= ring as f64 * cell * (1.0 - 1e-9)
+            && d.select_nth_unstable_by(k - 1, order).1 .0 <= ring as f64 * cell * (1.0 - 1e-9)
         {
             break;
         }
     }
     if d.len() > k {
-        d.select_nth_unstable_by(k - 1, f64::total_cmp);
+        d.select_nth_unstable_by(k - 1, order);
         d.truncate(k);
     }
-    d.sort_by(f64::total_cmp);
+    d.sort_by(order);
     d
 }
 
@@ -476,9 +493,13 @@ fn push(hits: &mut Hits, node: Arc<str>, index: u32) {
 }
 
 fn grid(points: &[RegionPoint], cell: f64) -> Grid {
+    grid_by(|i| points[i].position, points.len(), cell)
+}
+
+pub(crate) fn grid_by(position: impl Fn(usize) -> [f64; 3], len: usize, cell: f64) -> Grid {
     let mut grid = Grid::new();
-    for (i, p) in points.iter().enumerate() {
-        grid.entry(key(p.position, cell))
+    for i in 0..len {
+        grid.entry(key(position(i), cell))
             .or_default()
             .push(i as u32);
     }
@@ -492,4 +513,33 @@ pub(crate) fn key(p: [f64; 3], cell: f64) -> [i64; 3] {
 fn distance2(p: [f64; 3], q: [f64; 3]) -> f64 {
     let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+}
+
+#[cfg(test)]
+mod k_nearest_tests {
+    use super::*;
+
+    #[test]
+    fn k_nearest_matches_brute_force() {
+        let mut state = 12345u64;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let pts: Vec<[f64; 3]> = (0..500).map(|_| [next(), next(), next()]).collect();
+        let cell = 0.1;
+        let grid = grid_by(|i| pts[i], pts.len(), cell);
+        for i in 0..pts.len() {
+            let got = k_nearest(|j| pts[j], pts.len(), &grid, cell, i, 16);
+            let mut want: Vec<(f64, usize)> = (0..pts.len())
+                .filter(|&j| j != i)
+                .map(|j| (distance2(pts[i], pts[j]).sqrt(), j))
+                .collect();
+            want.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            want.truncate(16);
+            assert_eq!(got, want, "point {i}");
+        }
+    }
 }

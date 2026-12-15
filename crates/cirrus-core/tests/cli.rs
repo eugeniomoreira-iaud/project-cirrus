@@ -62,3 +62,26 @@ fn invalid_memory_size_is_a_usage_error() {
         .unwrap();
     assert_eq!(status.code(), Some(2));
 }
+
+#[test]
+fn cli_normals_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let bbox = cirrus_core::format::node::Aabb::new([0.0; 3], [50.0, 50.0, 50.0]);
+    let input = dir.path().join("in.las");
+    write_las(&input, &random_cloud(5_000, 43, bbox));
+    let output = dir.path().join("out.octree");
+    let status = Command::new(env!("CARGO_BIN_EXE_cirrus-convert"))
+        .arg(&input)
+        .arg("-o")
+        .arg(&output)
+        .arg("--normals")
+        .status()
+        .unwrap();
+    assert!(status.success(), "exit status {status:?}");
+    let octree = cirrus_core::Octree::open(&output).unwrap();
+    assert!(octree
+        .metadata()
+        .attributes
+        .iter()
+        .any(|a| a.name == "normal"));
+}

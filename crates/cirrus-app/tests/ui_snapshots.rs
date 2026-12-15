@@ -222,3 +222,29 @@ fn performance_popover_stays_open_while_editing() {
         "popover closed after a budget click"
     );
 }
+
+#[test]
+#[ignore]
+fn snapshot_look_panel() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Render").click();
+    h.run();
+    h.get_by_label("Look").click();
+    h.run();
+    snap(&mut h, "look_panel");
+}
+
+#[test]
+#[ignore]
+fn snapshot_views_panel() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(1.0);
+    h.get_by_label("Render").click();
+    h.run();
+    for _ in 0..2 {
+        h.get_by_label("Add view").click();
+        h.run();
+    }
+    snap(&mut h, "views_panel");
+}

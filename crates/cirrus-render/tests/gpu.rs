@@ -17,7 +17,7 @@ use common::{classified_octree, point_octree, real_device, test_octree, view};
 
 #[test]
 fn gpu_record_has_exact_budgeted_size() {
-    assert_eq!(size_of::<GpuPoint>(), 36);
+    assert_eq!(size_of::<GpuPoint>(), 40);
 }
 
 #[test]
@@ -368,6 +368,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
         color: [170; 3],
         visible: true,
         highlight: false,
+        fade: 1.0,
     }; 256];
     styles[2].color = [255, 0, 0];
     styles[6].color = [0, 255, 0];
@@ -469,6 +470,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
             color: [170; 3],
             visible: true,
             highlight: false,
+            fade: 1.0,
         };
         300
     ];
@@ -485,6 +487,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
         color: [255, 0, 0],
         visible: true,
         highlight: false,
+        fade: 1.0,
     };
     wide[280].color = [0, 0, 255];
     engine.set_class_styles(&wide);

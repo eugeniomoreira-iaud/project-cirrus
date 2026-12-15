@@ -1,6 +1,7 @@
 use cirrus_render::{ClipBox, CloudKey, Transform};
 
 use crate::transform_steps::TransformStep;
+use crate::views::ViewsState;
 
 /// History steps a transform command appended (`added`) and removed
 /// (`dropped`) at the end of its cloud's steps.
@@ -34,6 +35,11 @@ pub enum EditCommand {
     AddLayer { key: CloudKey, layer_id: u64 },
     /// An edit layer was restored (disabled); undo enables it again.
     Restore { key: CloudKey, layer_id: u64 },
+    /// The saved views or path settings changed.
+    Views {
+        before: ViewsState,
+        after: ViewsState,
+    },
     /// Several clouds' `Transform` commands as one step (a handle drag).
     Group(Vec<EditCommand>),
 }
@@ -64,6 +70,7 @@ impl EditCommand {
     /// cloud of its inner commands.
     pub fn touches(&self, key: CloudKey) -> bool {
         match self {
+            Self::Views { .. } => false,
             Self::Clip { target, .. } => *target == ClipTarget::Cloud(key),
             Self::Transform { key: own, .. }
             | Self::AddLayer { key: own, .. }

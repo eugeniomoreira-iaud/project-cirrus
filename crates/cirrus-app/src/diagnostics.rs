@@ -65,6 +65,21 @@ pub struct LaunchOptions {
     /// Start with this tool active; used for real-app captures.
     #[arg(long, value_enum)]
     pub tool: Option<crate::app::Tool>,
+    /// Scene file to open at startup.
+    #[arg(long)]
+    pub open_scene: Option<PathBuf>,
+    /// Render a still of the opened scene or octrees to this PNG, then quit.
+    #[arg(long)]
+    pub render: Option<PathBuf>,
+    /// Saved view to apply before the `--render` still.
+    #[arg(long, requires = "render")]
+    pub view: Option<String>,
+}
+
+/// `--render` needs something to render.
+pub fn render_options_error(options: &LaunchOptions) -> Option<String> {
+    (options.render.is_some() && options.open.is_empty() && options.open_scene.is_none())
+        .then(|| "--render needs --open-scene or --open".to_owned())
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -589,5 +604,16 @@ mod tests {
             launch.open,
             [std::path::PathBuf::from("a"), std::path::PathBuf::from("b")]
         );
+    }
+
+    #[test]
+    fn render_hook_needs_a_scene_or_octree() {
+        let error = |args: &[&str]| {
+            let args = ["cirrus-app"].into_iter().chain(args.iter().copied());
+            super::render_options_error(&super::LaunchOptions::try_parse_from(args).unwrap())
+        };
+        assert!(error(&["--render", "x.png"]).is_some());
+        assert!(error(&["--open-scene", "a.json", "--render", "x.png"]).is_none());
+        assert!(error(&["--open", "a.octree", "--render", "x.png"]).is_none());
     }
 }

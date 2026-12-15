@@ -67,7 +67,7 @@ pub fn cell_index(cx: u32, cy: u32, cz: u32, level: u32) -> usize {
     ((cx as usize * cells_per_axis) + cy as usize) * cells_per_axis + cz as usize
 }
 
-fn cell_coords(index: usize, level: u32) -> (u32, u32, u32) {
+pub(crate) fn cell_coords(index: usize, level: u32) -> (u32, u32, u32) {
     let cells_per_axis = 1usize << level;
     let cz = index % cells_per_axis;
     let cy = (index / cells_per_axis) % cells_per_axis;
@@ -281,6 +281,13 @@ impl AttrStats {
             seen_intensity: false,
             seen_normal: false,
         }
+    }
+
+    /// Estimated normals report the nominal range instead of their own.
+    pub fn set_estimated_normals(&mut self) {
+        self.seen_normal = true;
+        self.normal_min = [-1.0; 3];
+        self.normal_max = [1.0; 3];
     }
 
     pub fn add_position(&mut self, position: [f64; 3]) {
@@ -514,12 +521,8 @@ fn chunk_one(
                 detail: format!("missing in {}", path.display()),
             });
         }
-        if layout.normal.is_some() && batch.normals.is_none() {
-            return Err(Error::Attr {
-                name: "normal".to_string(),
-                detail: format!("missing in {}", path.display()),
-            });
-        }
+        // A layout gains `normal` without the sources having it only when the
+        // normals pass estimates them; their slots stay zero until then.
         let extra_map: Vec<usize> = layout
             .extras
             .iter()

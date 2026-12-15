@@ -18,7 +18,7 @@ pub const MOVING_TARGET: Duration = Duration::from_millis(33);
 pub const MIN_MOVING_CAP: u64 = 20_000;
 /// Lowest point budget the user can pick.
 pub const MIN_BUDGET: u64 = 50_000;
-/// GPU bytes allowed per budgeted point. A point is 36 bytes, but nodes are
+/// GPU bytes allowed per budgeted point. A point is 40 bytes, but nodes are
 /// resident whole while the blend draws only part of the next band, and the
 /// LRU keeps recent nodes plus staging: the --dev-log measured 90 to 124 bytes
 /// per selected point. 128 keeps the budget inside the tier's GPU memory.
@@ -99,6 +99,14 @@ impl Tier {
             Tier::High => 0.5,
             Tier::Medium => 0.35,
             Tier::Low => 0.25,
+        }
+    }
+
+    /// Texels per side of the still's shadow map (R77).
+    pub fn shadow_map(self) -> u32 {
+        match self {
+            Tier::High | Tier::Medium => 4096,
+            Tier::Low => 2048,
         }
     }
 
@@ -272,6 +280,18 @@ impl Performance {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tier_shadow_map_defaults() {
+        assert_eq!(Tier::High.shadow_map(), 4096);
+        assert_eq!(Tier::Medium.shadow_map(), 4096);
+        assert_eq!(Tier::Low.shadow_map(), 2048);
+        let bad = crate::looks::RenderSettingsDto {
+            shadow_map: Some(3000),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+    }
+
     use super::*;
 
     const GIB: u64 = 1024 * MIB;

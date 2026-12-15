@@ -11,6 +11,7 @@ Each tool group on the rail has a page here:
 - [Classify](classify.md) manages point classes and deleted points.
 - [Filters](filters.md) finds noise and outliers.
 - [Export](export.md) writes LAS or LAZ files and a processing report.
+- [Render](render.md) sets the look and saves still images.
 - [Results](../results.md) lists registrations and sections.
 
 Registration has its own chapter: [Registration](../registration/index.md).

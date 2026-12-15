@@ -12,7 +12,7 @@ pub mod section;
 pub mod source;
 
 pub use convert::{
-    convert, CancelToken, ConvertOptions, ConvertReport, Pass, Progress, ProgressFn,
+    convert, CancelToken, ConvertOptions, ConvertReport, NormalsMode, Pass, Progress, ProgressFn,
 };
 pub use error::{Error, Result};
 pub use format::node::{Aabb, Node, NodeId};

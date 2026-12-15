@@ -490,6 +490,8 @@ mod tests {
                 clip: None,
                 color: crate::ColorMode::Rgb,
                 point_size: 1.0,
+                fade: 1.0,
+                color_from: None,
             };
             view.transform.scale = scale;
             projected_metrics(&node, &view, &camera, [1920, 1080]).unwrap()

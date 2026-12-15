@@ -24,6 +24,8 @@ pub enum Command {
     ExportSection,
     ExportOrtho,
     ExportReport,
+    RenderStill,
+    RenderPath,
     Quit,
     Undo,
     Redo,
@@ -78,6 +80,8 @@ impl Command {
             Self::ExportSection => "Export section…".into(),
             Self::ExportOrtho => "Export orthophoto…".into(),
             Self::ExportReport => "Export processing report…".into(),
+            Self::RenderStill => "Render still…".into(),
+            Self::RenderPath => "Render path…".into(),
             Self::Quit => "Quit".into(),
             Self::Undo => "Undo".into(),
             Self::Redo => "Redo".into(),
@@ -125,6 +129,7 @@ impl Command {
                 Tool::AlignPairs => "Align by pairs",
                 Tool::Register => "Fine align (ICP)",
                 Tool::Georeference => "Georeference",
+                Tool::Render => "Render",
             }
             .into(),
             Self::TransformMode(TransformMode::Move) => "Move".into(),
@@ -226,6 +231,8 @@ impl Command {
             Self::ExportSection => icons::BLUEPRINT,
             Self::ExportOrtho => icons::IMAGE_SQUARE,
             Self::ExportReport => icons::FILE_TEXT,
+            Self::RenderStill => icons::CAMERA,
+            Self::RenderPath => icons::FILM_STRIP,
             Self::Undo => icons::ARROW_U_UP_LEFT,
             Self::Redo => icons::ARROW_U_UP_RIGHT,
             Self::OpenLogFolder => icons::FOLDER_OPEN,
@@ -248,6 +255,7 @@ impl Command {
             Self::Tool(Tool::AlignPairs) => icons::CROSSHAIR,
             Self::Tool(Tool::Register) => icons::MAGNET,
             Self::Tool(Tool::Georeference) => icons::MAP_PIN_AREA,
+            Self::Tool(Tool::Render) => icons::CAMERA,
             Self::Filter(0) => icons::FUNNEL,
             Self::Filter(1) => icons::CIRCLE_DASHED,
             Self::Filter(2) => icons::CIRCLES_THREE,
@@ -340,6 +348,9 @@ pub const MENUS: &[Menu] = &[
             I(C::ExportOrtho),
             I(C::ExportReport),
             S,
+            I(C::RenderStill),
+            I(C::RenderPath),
+            S,
             I(C::Quit),
         ],
     },
@@ -411,6 +422,7 @@ pub const MENUS: &[Menu] = &[
             I(C::Tool(Tool::AlignPairs)),
             I(C::Tool(Tool::Register)),
             I(C::Tool(Tool::Georeference)),
+            I(C::Tool(Tool::Render)),
         ],
     },
     Menu {
@@ -467,6 +479,7 @@ pub enum RailGroup {
     Filters,
     Classify,
     Export,
+    Render,
 }
 
 impl RailGroup {
@@ -481,6 +494,7 @@ impl RailGroup {
             Self::Filters => "filters",
             Self::Classify => "classify",
             Self::Export => "export",
+            Self::Render => "render",
         }
     }
 
@@ -567,6 +581,7 @@ pub const RAIL_GROUPS: &[(RailGroup, &[Command])] = &[
             C::ExportReport,
         ],
     ),
+    (RailGroup::Render, &[C::Tool(Tool::Render)]),
 ];
 
 /// Each group's first member, as a fresh layout shows it.
@@ -604,6 +619,9 @@ pub fn member_id(command: Command) -> Option<&'static str> {
         C::ExportSection => "export_section",
         C::ExportOrtho => "export_ortho",
         C::ExportReport => "export_report",
+        C::Tool(Tool::Render) => "render",
+        C::RenderStill => "render_still",
+        C::RenderPath => "render_path",
         _ => return None,
     })
 }
@@ -652,6 +670,15 @@ mod tests {
             key => key.symbol_or_name(),
         });
         parts.join(" ")
+    }
+
+    #[test]
+    fn render_tool_is_on_the_rail() {
+        assert!(RAIL_GROUPS.iter().any(|(group, members)| {
+            *group == RailGroup::Render && *members == [C::Tool(Tool::Render)]
+        }));
+        assert!(RailGroup::Render.is_tool());
+        assert_eq!(Command::Tool(Tool::Render).shortcut(), None);
     }
 
     #[test]
@@ -718,6 +745,8 @@ mod tests {
             C::KeyboardShortcuts => 33,
             C::ExportLas => 34,
             C::ExportReport => 35,
+            C::RenderStill => 43,
+            C::RenderPath => 44,
             C::ExportSection => 41,
             C::ExportOrtho => 42,
             C::TransformMode(_) => 36,
@@ -766,6 +795,8 @@ mod tests {
             C::ExportSection,
             C::ExportOrtho,
             C::ExportReport,
+            C::RenderStill,
+            C::RenderPath,
             C::ToggleDebugMode,
             C::OpenLogFolder,
             C::TransformMode(TransformMode::Move),
@@ -787,6 +818,7 @@ mod tests {
             Tool::AlignPairs,
             Tool::Register,
             Tool::Georeference,
+            Tool::Render,
         ];
         let mut seen = std::collections::HashSet::new();
         for command in all.into_iter().chain(tools.map(C::Tool)) {
@@ -795,7 +827,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 43);
+        assert_eq!(seen.len(), 45);
     }
 
     #[test]
@@ -835,6 +867,8 @@ mod tests {
             C::ExportSection,
             C::ExportOrtho,
             C::ExportReport,
+            C::RenderStill,
+            C::RenderPath,
             C::Tool(Tool::Navigate),
             C::Tool(Tool::Transform),
             C::TransformMode(TransformMode::Move),
@@ -852,6 +886,7 @@ mod tests {
             C::Tool(Tool::AlignPairs),
             C::Tool(Tool::Register),
             C::Tool(Tool::Georeference),
+            C::Tool(Tool::Render),
             C::TogglePanelIcons,
             C::ResetLayout,
         ];
@@ -904,7 +939,22 @@ mod tests {
         assert_eq!(at(C::ExportLas) + 1, at(C::ExportSection));
         assert_eq!(at(C::ExportLas) + 2, at(C::ExportOrtho));
         assert_eq!(at(C::ExportLas) + 3, at(C::ExportReport));
-        assert_eq!(at(C::ExportReport) + 1, at(C::Quit));
+        assert_eq!(at(C::ExportReport) + 1, at(C::RenderStill));
+        assert_eq!(at(C::RenderStill) + 1, at(C::RenderPath));
+        assert_eq!(at(C::RenderPath) + 1, at(C::Quit));
+    }
+
+    #[test]
+    fn render_still_is_in_the_file_menu() {
+        assert_eq!(Command::RenderStill.label(), "Render still…");
+        let file = MENUS[0].items;
+        let at = |command| {
+            file.iter()
+                .position(|item| matches!(item, MenuItem::Command(c) if *c == command))
+                .unwrap()
+        };
+        assert!(at(C::ExportReport) < at(C::RenderStill));
+        assert_eq!(member_id(C::RenderStill), Some("render_still"));
     }
 
     #[test]

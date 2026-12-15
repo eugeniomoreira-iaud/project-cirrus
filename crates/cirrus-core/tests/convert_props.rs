@@ -35,6 +35,7 @@ fn check_convert(n: usize, seed: u64, edge: f64, origin: [f64; 3]) {
         memory_budget: None,
         threads: Some(2),
         force: false,
+        normals: Default::default(),
     };
     let cancel: CancelToken = Arc::new(AtomicBool::new(false));
     let report = convert(&opts, &(|_progress: Progress| {}), &cancel).unwrap();

@@ -14,11 +14,13 @@ pub mod health;
 pub mod icons;
 pub mod input;
 pub mod layout;
+pub mod looks;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 pub mod measurements;
 pub mod open_jobs;
 pub mod ortho;
+pub mod path;
 pub mod performance;
 pub mod register_tool;
 pub mod registration;
@@ -32,6 +34,7 @@ pub mod transform_steps;
 pub mod undo;
 pub mod view_cube;
 pub mod viewport;
+pub mod views;
 
 #[cfg(test)]
 mod test_support;

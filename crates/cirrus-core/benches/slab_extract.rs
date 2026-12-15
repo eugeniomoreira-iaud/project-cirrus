@@ -54,6 +54,7 @@ fn bench(c: &mut Criterion) {
         memory_budget: None,
         threads: None,
         force: true,
+        normals: Default::default(),
     };
     convert(&options, &|_| {}, &cancel).unwrap();
     let octree = Octree::open(&output).unwrap();

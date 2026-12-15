@@ -9,6 +9,7 @@ pub(crate) mod chunker;
 pub mod indexer;
 mod memory;
 pub(crate) mod merge;
+pub(crate) mod normals;
 pub mod progress;
 pub mod sampler;
 pub(crate) mod writer;
@@ -558,6 +559,20 @@ pub struct ConvertOptions {
     pub memory_budget: Option<u64>,
     pub threads: Option<usize>,
     pub force: bool,
+    /// Whether to estimate a PCA normal per point.
+    pub normals: NormalsMode,
+}
+
+/// When the converter estimates normals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NormalsMode {
+    /// Keep source normals if every input has them; estimate none.
+    #[default]
+    Off,
+    /// Keep source normals if every input has them, else estimate them all.
+    Estimate,
+    /// Estimate normals even when the sources have them.
+    Recompute,
 }
 
 /// Summary of a published octree.
@@ -770,7 +785,13 @@ fn convert_in_pool(
         .map(|path| open_source(path))
         .collect::<Result<Vec<_>>>()?;
     let infos: Vec<SourceInfo> = sources.iter().map(|source| source.info().clone()).collect();
-    let attrs = AttributeSet::intersect(&infos);
+    let mut attrs = AttributeSet::intersect(&infos);
+    let estimate_normals = match opts.normals {
+        NormalsMode::Off => false,
+        NormalsMode::Estimate => !attrs.normals,
+        NormalsMode::Recompute => true,
+    };
+    attrs.normals |= estimate_normals;
     let mut attributes = attrs.to_attributes();
     let layout = RecordLayout::from_attributes(&attributes)?;
 
@@ -862,6 +883,19 @@ fn convert_in_pool(
             cancel,
         )?;
         check_cancel(cancel)?;
+    }
+
+    if estimate_normals {
+        normals::normals_pass(
+            &chunks,
+            &cube_local,
+            &layout,
+            &quantizer,
+            &MemoryGate::new(budget),
+            cancel,
+            progress,
+        )?;
+        chunks.stats.set_estimated_normals();
     }
 
     let writer = OctreeWriter::new(partial)?;

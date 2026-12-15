@@ -1531,6 +1531,8 @@ mod tests {
             clip: None,
             color: crate::ColorMode::Elevation,
             point_size: 2.0,
+            fade: 1.0,
+            color_from: None,
         };
         let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0);
         let workers = WorkerSystem::start(1 << 20);

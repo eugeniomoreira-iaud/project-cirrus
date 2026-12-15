@@ -36,10 +36,18 @@ there.
 
 ## Conversion settings
 
-The **Advanced** section of the Open dialog has two settings:
+The **Advanced** section of the Open dialog has these settings:
 
 - **Memory limit** (GiB): how much memory the conversion may use.
 - **Threads**: how many processor cores it may use.
+- **Estimate normals** (on by default): estimates a surface normal for every
+  point when the source has none. Lighting in the [Render](tools/render.md)
+  tool needs normals. Without it the cloud converts as before and renders flat.
+- **Recompute normals**: estimates them even when the source has normals.
+
+From the command line, `cirrus-convert --normals` estimates normals and
+`--recompute-normals` replaces the source's own. A cache converted without
+normals is converted again once when normals are requested.
 
 Cirrus suggests values when it starts: memory is the smaller of 60 % of the
 computer's total memory and 80 % of the memory free right now; threads is the

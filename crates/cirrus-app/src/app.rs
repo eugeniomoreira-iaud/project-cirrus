@@ -38,18 +38,25 @@ mod export_dialog;
 mod filter_dialog;
 mod georef_panel;
 mod history_panel;
+mod look_panel;
 pub(crate) mod menu_model;
 mod ortho_export;
 mod palette;
 mod panels;
+mod path_job;
+pub(crate) mod preview;
 mod register_panel;
+mod render_dialog;
+mod render_job;
 mod results_panel;
 mod section_output;
 mod section_tool;
 mod select_dialog;
 mod split;
 mod states;
+mod timeline;
 mod transform_handles;
+mod views_panel;
 
 pub use dock::Panel;
 
@@ -134,6 +141,8 @@ pub enum Tool {
     /// Fine align (ICP).
     Register,
     Georeference,
+    /// The Look panel and the viewport preview.
+    Render,
 }
 
 /// What a shape does to the selection when no modifier is held.
@@ -260,6 +269,8 @@ pub struct CirrusApp {
     dock_width: f32,
     /// `layout.json`; none under `--screenshot` and in tests.
     layout_path: Option<PathBuf>,
+    /// Saved look presets; in memory only under `--screenshot` and in tests.
+    saved_looks: crate::looks::SavedLooks,
     /// The text last written to `layout_path`.
     layout_written: Option<String>,
     /// A layout command ran; check the file even without a pointer release.
@@ -271,6 +282,18 @@ pub struct CirrusApp {
     /// The member each rail group's button shows and runs.
     rail_shown: HashMap<crate::commands::RailGroup, Command>,
     edl: EdlSettings,
+    /// The scene's look; `None` values are Auto.
+    pub(crate) look: crate::looks::LookDto,
+    /// The scene's still render settings.
+    pub(crate) render_still: crate::looks::RenderSettingsDto,
+    /// The scene's path render settings.
+    pub(crate) render_path: crate::looks::RenderSettingsDto,
+    /// `--view`: the saved view `--render` applies first.
+    render_view: Option<String>,
+    /// False when the scene had no look; `--render` then uses Draft.
+    pub(crate) look_from_file: bool,
+    /// False when the scene had no still settings; `--render` then uses 16 samples.
+    pub(crate) render_still_from_file: bool,
     /// Where the scene was last saved or opened from.
     scene_path: Option<PathBuf>,
     scene_save: Option<SceneSave>,
@@ -321,6 +344,22 @@ pub struct CirrusApp {
     /// Set only by `--screenshot`: output path, when to capture, and
     /// when the capture was last requested.
     screenshot: Option<(PathBuf, Instant, Option<Instant>)>,
+    /// The running still render.
+    render_job: Option<render_job::RenderRun>,
+    path_run: Option<path_job::PathRun>,
+    /// The Render tool's accumulating preview.
+    preview: preview::PreviewState,
+    look_panel: look_panel::LookPanel,
+    views_panel: views_panel::ViewsPanel,
+    timeline: timeline::TimelineState,
+    /// The path state the timeline scrubs to, for this frame only.
+    scrub: Option<crate::path::FrameState>,
+    /// Set only by `--render`: output path and launch time.
+    render_hook: Option<(PathBuf, Instant)>,
+    /// Scene file `--open-scene` opens on the first frame.
+    open_scene: Option<PathBuf>,
+    /// The last render's report line.
+    render_message: Option<String>,
     performance: Performance,
     /// Set only by `--dev-log`.
     dev_log: Option<DevLog>,
@@ -391,6 +430,10 @@ enum DialogKind {
     OrthoFile,
     /// Where to write the processing report.
     SaveReport,
+    /// Where to write the rendered still.
+    RenderStill,
+    /// The folder a path render writes its frames to.
+    PathFolder,
     /// Save a cloud's transform history as CSV.
     TransformHistory {
         cloud: u64,
@@ -497,6 +540,7 @@ impl CirrusApp {
                 section_dim: false,
                 georeference: None,
                 crs: None,
+                views: Default::default(),
                 tree: Default::default(),
             },
             startup_error,
@@ -538,6 +582,7 @@ impl CirrusApp {
             reset_width: false,
             dock_width: crate::theme::DOCK_WIDTH,
             layout_path: None,
+            saved_looks: Default::default(),
             layout_written: None,
             layout_dirty: false,
             clamp_windows: false,
@@ -547,6 +592,12 @@ impl CirrusApp {
                 enabled: performance.tier().edl_default(),
                 ..Default::default()
             },
+            look: look_panel::built_in_look("Classic").unwrap_or_default(),
+            render_still: Default::default(),
+            render_path: path_render_default(),
+            render_view: None,
+            look_from_file: false,
+            render_still_from_file: false,
             scene_path: None,
             scene_save: None,
             scene_load: None,
@@ -575,6 +626,16 @@ impl CirrusApp {
             after_save: None,
             acceptance: None,
             screenshot: None,
+            render_job: None,
+            path_run: None,
+            preview: Default::default(),
+            look_panel: Default::default(),
+            views_panel: Default::default(),
+            timeline: Default::default(),
+            scrub: None,
+            render_hook: None,
+            open_scene: None,
+            render_message: None,
             performance,
             dev_log: None,
             edit_tool: EditTool::default(),
@@ -616,6 +677,9 @@ impl CirrusApp {
             let at = Instant::now() + std::time::Duration::from_secs(options.screenshot_after);
             (path, at, None)
         });
+        app.render_hook = options.render.map(|path| (path, Instant::now()));
+        app.render_view = options.view;
+        app.open_scene = options.open_scene;
         if let Some(path) = &options.dev_log {
             match DevLog::create(path) {
                 Ok(log) => app.dev_log = Some(log),
@@ -630,6 +694,11 @@ impl CirrusApp {
         app.log_startup();
         if app.screenshot.is_none() {
             app.load_layout();
+            let (saved, message) = crate::looks::SavedLooks::load(crate::looks::looks_path());
+            app.saved_looks = saved;
+            if message.is_some() {
+                app.edit_tool.message = message;
+            }
             #[cfg(target_os = "macos")]
             match crate::macos_menu::NativeMenuBar::new(&cc.egui_ctx, &app.menu_model()) {
                 Ok(bar) => {
@@ -897,6 +966,13 @@ impl CirrusApp {
                             .set_title("Report folder")
                             .pick_folder()
                     }
+                    DialogKind::RenderStill => rfd::FileDialog::new()
+                        .add_filter("PNG", &["png"])
+                        .set_file_name("render.png")
+                        .save_file(),
+                    DialogKind::PathFolder => rfd::FileDialog::new()
+                        .set_title("Path folder")
+                        .pick_folder(),
                     DialogKind::TransformHistory { .. } => rfd::FileDialog::new()
                         .add_filter("CSV", &["csv"])
                         .set_file_name(history_name)
@@ -979,6 +1055,8 @@ impl CirrusApp {
                 DialogKind::SectionFolder => self.section_export.folder = Some(path),
                 DialogKind::OrthoFile => self.ortho_dialog.file = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
+                DialogKind::RenderStill => self.render_picked(path),
+                DialogKind::PathFolder => self.views_panel.folder = Some(path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
                 DialogKind::GeorefReport => self.save_georef_report(&path),
                 DialogKind::TransformHistory { cloud } => {
@@ -1822,6 +1900,8 @@ impl CirrusApp {
             {
                 Err("Open a cloud first")
             }
+            Command::RenderPath if self.scene.views.views.is_empty() => Err("Add a view first"),
+            Command::RenderPath if self.render_busy() => Err("A render is running"),
             Command::ExportLas if self.export.is_some() => Err("An export is running"),
             Command::ExportSection if self.export_section_targets().is_empty() => {
                 Err("Select or apply a section")
@@ -1853,6 +1933,8 @@ impl CirrusApp {
         if self.command_state(command).is_err() {
             return;
         }
+        // The last render's report stays until the next command.
+        self.render_message = None;
         let key = self.scene.selected().map(|cloud| cloud.key);
         let mut edit = Ok(());
         match command {
@@ -1872,6 +1954,14 @@ impl CirrusApp {
             Command::ExportSection => self.open_export_section(self.export_section_targets()),
             Command::ExportOrtho => self.open_export_ortho(),
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
+            Command::RenderStill => {
+                self.set_tool(Tool::Render);
+                self.look_panel.open_output = true;
+            }
+            Command::RenderPath => {
+                self.set_tool(Tool::Render);
+                self.views_panel.scroll_to_path = true;
+            }
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
@@ -1991,6 +2081,29 @@ impl CirrusApp {
         }
     }
 
+    /// What the look's Auto values are worked out from right now.
+    pub(crate) fn auto_inputs(&self) -> crate::looks::AutoInputs {
+        self.auto_inputs_for(&self.scene.camera)
+    }
+
+    /// Auto inputs as seen from `camera`, with the live engine's stats.
+    pub(crate) fn auto_inputs_for(&self, camera: &Camera) -> crate::looks::AutoInputs {
+        let stats = self.engine.as_ref().map(|engine| engine.stats());
+        crate::looks::AutoInputs {
+            target_distance: camera.distance as f32,
+            visible_points: stats.as_ref().map_or(0, |stats| stats.visible_points),
+            viewport: self.viewport,
+            target: camera.target.to_array(),
+            view_azimuth: (-camera.yaw.sin()).atan2(-camera.yaw.cos()).to_degrees() as f32,
+            visible_bounds: stats.as_ref().and_then(|stats| stats.visible_bounds),
+            finest_spacing: stats.map_or(0.0, |stats| stats.finest_spacing),
+        }
+    }
+
+    fn render_busy(&self) -> bool {
+        self.render_job.is_some() || self.path_run.is_some()
+    }
+
     fn scene_busy(&self) -> bool {
         self.scene_save.is_some()
             || self.scene_load.is_some()
@@ -2044,6 +2157,7 @@ impl CirrusApp {
             || self.palette.is_some()
             || self.shortcut_sheet
             || self.export_dialog.open
+            || self.render_busy()
     }
 
     /// The scene file's name, for the menu bar and dialogs.
@@ -2113,7 +2227,14 @@ impl CirrusApp {
             return;
         }
         self.scene.commit_preview();
-        let file = snapshot(&self.scene, &self.unresolved_clouds, self.edl);
+        let mut file = snapshot(
+            &self.scene,
+            &self.unresolved_clouds,
+            self.edl,
+            &self.look,
+            &self.render_still,
+        );
+        file.render_path = Some(self.render_path.clone());
         let revision = self.scene.revision;
         let target = path.clone();
         let repaint = ctx.clone();
@@ -2268,6 +2389,16 @@ impl CirrusApp {
             self.transient_error = Some(file.layer_errors.join(" "));
         }
         self.edl = edl_settings(&file.edl);
+        self.look_from_file = file.look.is_some();
+        self.render_still_from_file = file.render_still.is_some();
+        self.look = file
+            .look
+            .clone()
+            .unwrap_or_else(|| look_panel::built_in_look("Classic").unwrap_or_default());
+        self.look_panel = Default::default();
+        self.views_panel = Default::default();
+        self.render_still = file.render_still.clone().unwrap_or_default();
+        self.render_path = file.render_path.clone().unwrap_or_else(path_render_default);
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
         self.unresolved_clouds = file.clouds;
         self.scene_path = Some(path);
@@ -2526,6 +2657,7 @@ impl CirrusApp {
             Tool::Inspect => "Click a displayed point".to_owned(),
             Tool::AlignPairs | Tool::Register => self.register_hint(),
             Tool::Georeference => self.georef_hint(),
+            Tool::Render => "Edit the look in the Look panel".to_owned(),
         }
     }
 
@@ -2555,6 +2687,12 @@ impl CirrusApp {
         if self.scene_load.is_some() || self.replacing.is_some() {
             return "Opening scene".to_owned();
         }
+        if let Some(run) = &self.render_job {
+            return run.status();
+        }
+        if let Some(run) = &self.path_run {
+            return run.status();
+        }
         if let Some((_, status)) = self.jobs.iter().next() {
             return match status.fraction {
                 Some(fraction) => {
@@ -2580,6 +2718,9 @@ impl CirrusApp {
                 "Applying edit — {:.0}%",
                 done as f64 * 100.0 / total.max(1) as f64
             );
+        }
+        if let Some(message) = &self.render_message {
+            return message.clone();
         }
         // The other tools' hints live in the options bar only.
         if matches!(self.tool, Tool::Lasso | Tool::Plane | Tool::Measure) {
@@ -2655,17 +2796,28 @@ impl eframe::App for CirrusApp {
         self.poll_section_job();
         self.poll_register();
         self.poll_engine_events();
+        if let Some(path) = self.open_scene.take() {
+            self.start_scene_load(ctx, path);
+        }
+        self.poll_render(ctx);
+        self.poll_path(ctx);
+        self.scrub = self.scrub_state(ctx);
         self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
         // covers table edits, scene replacement and engine rebuilds.
-        if let Some(engine) = &mut self.engine {
-            engine.set_class_styles(&self.scene.classes.styles());
+        if let Some(engine) = self.engine.as_mut().filter(|_| self.path_run.is_none()) {
+            let styles = match &self.scrub {
+                Some(state) => state.classes.clone(),
+                None => self.scene.classes.styles(),
+            };
+            engine.set_class_styles(&styles);
         }
         self.poll_scene_files(ctx);
         self.finish_scene_replace(ctx);
         self.submit_scene_clouds();
         let camera_before = self.scene.camera.clone();
         let edl_before = self.edl;
+        let look_before = (self.look.clone(), self.render_still.clone());
         let choice_before = self.performance.choice;
         self.tool_changed = false;
         // Shortcuts never fire while a text field has focus, but Ctrl K and Ctrl / do.
@@ -2722,6 +2874,7 @@ impl eframe::App for CirrusApp {
         if !self.dock_icons && !exact && !self.reset_width {
             self.dock_width = side.response.rect.width();
         }
+        self.timeline_strip(ctx);
         if std::mem::take(&mut self.clamp_windows) {
             crate::layout::clamp_windows(&mut self.dock, bounds);
         }
@@ -2739,6 +2892,7 @@ impl eframe::App for CirrusApp {
         self.select_dialog(ctx);
         self.clip_dialog(ctx);
         self.export_dialog_ui(ctx);
+        self.render_dialog_ui(ctx);
         self.export_section_dialog_ui(ctx);
         self.export_ortho_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
@@ -2799,7 +2953,11 @@ impl eframe::App for CirrusApp {
         self.sync_budget();
         let edl_after_tier = self.edl.enabled;
         let (draw_cap, coarse_for) = self.performance.draw_cap(frame_begin);
-        if let Some(engine) = &mut self.engine {
+        if let Some(engine) = self
+            .engine
+            .as_mut()
+            .filter(|_| self.render_job.is_none() && self.path_run.is_none())
+        {
             engine.set_draw_cap(draw_cap);
         }
         if let Some(wait) = coarse_for {
@@ -2809,7 +2967,10 @@ impl eframe::App for CirrusApp {
 
         // With the views below, so no frame draws Scalar without its values.
         self.sync_residual_map();
-        let mut cloud_views = self.scene.cloud_views();
+        let mut cloud_views = match &self.scrub {
+            Some(state) => state.clouds.clone(),
+            None => self.scene.cloud_views(),
+        };
         let (register_step, pair_marks) = match self.session() {
             Some(session) => {
                 session.display(&self.scene, &mut cloud_views);
@@ -2949,13 +3110,21 @@ impl eframe::App for CirrusApp {
             if let Err(error) = engine.set_edl(self.edl) {
                 self.transient_error = Some(error);
             }
-            engine.set_adaptive_points(self.performance.adaptive_points);
-            engine.set_background(crate::theme::viewport_clear());
+            if self.render_job.is_none() && self.path_run.is_none() {
+                engine.set_adaptive_points(self.performance.adaptive_points);
+                engine.set_background(crate::theme::viewport_clear());
+            }
         }
         let render_view = self.ortho_render_view();
         let (cloud_views, selection_edges) = self
             .ortho_preview()
             .unwrap_or((cloud_views, selection_edges));
+        let previewing = self.tool == Tool::Render && !self.render_busy();
+        let preview_look = previewing.then(|| match &self.scrub {
+            Some(state) => state.look.clone(),
+            None => self.look.resolve(&self.auto_inputs()),
+        });
+        let scrub_time = self.timeline.time.map(f64::to_bits);
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -2963,7 +3132,9 @@ impl eframe::App for CirrusApp {
             &cloud_views,
             overlay,
             &marks,
-            self.engine.as_mut(),
+            self.engine
+                .as_mut()
+                .filter(|_| self.render_job.is_none() && self.path_run.is_none()),
             self.render_state.as_ref(),
             &mut self.viewport_texture,
             self.performance.moving_cap(),
@@ -2974,10 +3145,16 @@ impl eframe::App for CirrusApp {
             &pair_marks,
             gizmo.as_ref(),
             Some(&clip_view),
+            preview_look
+                .as_ref()
+                .map(|look| (look, &mut self.preview, self.render_still.size, scrub_time)),
             section_view.as_ref(),
             render_view,
         );
         self.advance_ortho(ctx);
+        if let Some(error) = viewport_frame.preview_error.clone() {
+            self.transient_error = Some(error);
+        }
         self.viewport_rect = viewport_frame.rect;
         self.state_cards(ctx, viewport_frame.area);
         if viewport_frame.lasso_released {
@@ -3065,7 +3242,10 @@ impl eframe::App for CirrusApp {
                 camera.projection,
             )
         };
-        if view(&camera_before) != view(&self.scene.camera) || self.edl != edl_before {
+        if view(&camera_before) != view(&self.scene.camera)
+            || self.edl != edl_before
+            || look_before != (self.look.clone(), self.render_still.clone())
+        {
             self.scene.mark_dirty();
             // Overlays change the camera after this frame's render.
             ctx.request_repaint();
@@ -3172,6 +3352,14 @@ pub(super) fn click_modifiers(ctx: &egui::Context) -> egui::Modifiers {
             })
             .unwrap_or(input.modifiers)
     })
+}
+
+/// Path renders start at 16 samples per frame.
+fn path_render_default() -> crate::looks::RenderSettingsDto {
+    crate::looks::RenderSettingsDto {
+        samples: 16,
+        ..Default::default()
+    }
 }
 
 fn limits_json(limits: RenderLimits) -> serde_json::Value {

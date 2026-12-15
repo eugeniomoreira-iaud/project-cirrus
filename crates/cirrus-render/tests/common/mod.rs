@@ -45,6 +45,8 @@ pub fn view(cloud: u64) -> CloudView {
         clip: None,
         color: ColorMode::Uniform([1.0; 3]),
         point_size: 2.0,
+        fade: 1.0,
+        color_from: None,
     }
 }
 
@@ -190,6 +192,52 @@ pub fn point_octree(points: &[[f64; 3]]) -> TestOctree {
         layout.write_record(&mut data, quantizer.quantize(*point), None, None, None, &[]);
     }
     std::fs::write(path.join("octree.bin"), data).unwrap();
+    TestOctree {
+        octree: Arc::new(Octree::open(&path).unwrap()),
+        directory,
+    }
+}
+
+/// Like `point_octree`, with the same `normal` on every record.
+pub fn normal_octree(points: &[[f64; 3]], normal: [f32; 3]) -> TestOctree {
+    let points = points.iter().map(|p| (*p, normal)).collect::<Vec<_>>();
+    normals_octree(&points)
+}
+
+/// Like `point_octree`, with a `normal` per record.
+pub fn normals_octree(points: &[([f64; 3], [f32; 3])]) -> TestOctree {
+    let positions = points.iter().map(|(p, _)| *p).collect::<Vec<_>>();
+    let TestOctree { directory, octree } = point_octree(&positions);
+    drop(octree);
+    let path = directory.path().join("test.octree");
+    let attributes = RecordLayout::standard_attributes(false, false, true, &[]);
+    let layout = RecordLayout::from_attributes(&attributes).unwrap();
+    let quantizer = Quantizer {
+        offset: [0.0; 3],
+        scale: [0.001; 3],
+    };
+    let mut data = Vec::new();
+    for (point, normal) in points {
+        layout.write_record(
+            &mut data,
+            quantizer.quantize(*point),
+            None,
+            None,
+            Some(*normal),
+            &[],
+        );
+    }
+    let tree = TreeNode {
+        num_points: points.len() as u32,
+        byte_offset: 0,
+        byte_size: data.len() as i64,
+        children: Default::default(),
+    };
+    std::fs::write(path.join("hierarchy.bin"), encode_hierarchy(&tree, 8).bytes).unwrap();
+    std::fs::write(path.join("octree.bin"), data).unwrap();
+    let mut metadata = Metadata::read(&path.join("metadata.json")).unwrap();
+    metadata.attributes = attributes;
+    metadata.write(&path.join("metadata.json")).unwrap();
     TestOctree {
         octree: Arc::new(Octree::open(&path).unwrap()),
         directory,

@@ -187,6 +187,7 @@ fn real_adapter_picks_the_nearest_visible_unclipped_record() -> Result<(), Strin
         shown: true,
         bounds: Aabb::new([-1.0; 3], [1.0, 1.0, 0.0]),
         keep_inside: true,
+        fade: 1.0,
     });
     harness.set_view(VIEWPORT);
     harness.settle(3)?;
