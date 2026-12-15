@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use cirrus_core::field::FieldFile;
 use cirrus_render::{CloudKey, ScalarOverlay};
@@ -11,7 +12,7 @@ use eframe::egui;
 use super::panels::view_bar_style;
 use super::register_panel::ramp_bar;
 use super::CirrusApp;
-use crate::analysis::{clamp_text, stale_text};
+use crate::analysis::{clamp_text, histogram, histogram_range, stale_text};
 use crate::registration::mm;
 use crate::theme;
 
@@ -20,8 +21,6 @@ type NodeValues = Arc<Mutex<HashMap<String, Arc<[f32]>>>>;
 /// Height the residual legend takes at the same corner.
 const RESIDUAL_LEGEND_HEIGHT: f32 = 90.0;
 
-// `values` and `histogram` are read by the histogram panel.
-#[allow(dead_code)]
 pub(super) struct FieldView {
     pub field: u64,
     /// Values of nodes read under this overlay, by node name; pruned to the
@@ -29,6 +28,94 @@ pub(super) struct FieldView {
     pub values: NodeValues,
     /// Loaded set it was built from, bins.
     pub histogram: Option<(Vec<String>, Vec<u32>)>,
+    /// When the histogram was last checked for a changed loaded set.
+    pub checked: Option<Instant>,
+}
+
+/// Display popover state for the selected cloud's scalar fields.
+pub(super) struct ScalarControls {
+    /// (id, name), newest first.
+    pub fields: Vec<(u64, String)>,
+    pub shown: Option<u64>,
+    pub clamp: [f32; 2],
+    /// `histogram_range` of the shown field.
+    pub range: [f32; 2],
+    pub bins: Option<Vec<u32>>,
+}
+
+const HISTOGRAM_HEIGHT: f32 = 48.0;
+const HANDLE_GRAB: f32 = 8.0;
+
+/// `Field` chooser, `Low` / `High` and the histogram with draggable clamp
+/// handles. Dragging writes `clamp` every frame; the caller applies it.
+pub(super) fn scalar_controls(ui: &mut egui::Ui, controls: &mut ScalarControls) {
+    let name = controls
+        .fields
+        .iter()
+        .find(|(id, _)| Some(*id) == controls.shown)
+        .map_or("", |(_, name)| name.as_str());
+    egui::ComboBox::from_label("Field")
+        .selected_text(name)
+        .show_ui(ui, |ui| {
+            for (id, name) in &controls.fields {
+                ui.selectable_value(&mut controls.shown, Some(*id), name);
+            }
+        });
+    let [low, high] = controls.clamp;
+    let speed = (high - low) / 200.0;
+    ui.scope(|ui| {
+        ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
+        let [low, high] = &mut controls.clamp;
+        for (label, value) in [("Low", low), ("High", high)] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                ui.add(egui::DragValue::new(value).speed(speed).fixed_decimals(3));
+            });
+        }
+    });
+    let size = egui::vec2(theme::POPOVER_WIDTH - 24.0, HISTOGRAM_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let [start, end] = controls.range;
+    let span = end - start;
+    if let Some(bins) = &controls.bins {
+        let peak = bins.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let step = rect.width() / bins.len() as f32;
+        for (index, count) in bins.iter().enumerate() {
+            let left = rect.left() + index as f32 * step;
+            let top = rect.bottom() - rect.height() * *count as f32 / peak;
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(left, top),
+                egui::pos2(left + step, rect.bottom()),
+            );
+            ui.painter().rect_filled(bar, 0.0, theme::INK_3);
+        }
+    }
+    for side in 0..2 {
+        let x = rect.left() + (controls.clamp[side] - start) / span * rect.width();
+        let grab = egui::Rect::from_center_size(
+            egui::pos2(x, rect.center().y),
+            egui::vec2(HANDLE_GRAB, rect.height()),
+        );
+        let response = ui
+            .interact(
+                grab,
+                ui.id().with(("clamp_handle", side)),
+                egui::Sense::drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        let mut x = x;
+        if let (true, Some(pointer)) = (response.dragged(), response.interact_pointer_pos()) {
+            let value = start + (pointer.x - rect.left()) / rect.width() * span;
+            let mut clamp = controls.clamp;
+            clamp[side] = value;
+            if clamp[0] < clamp[1] {
+                controls.clamp = clamp;
+                x = pointer.x;
+            }
+        }
+        ui.painter()
+            .vline(x, rect.y_range(), egui::Stroke::new(2.0_f32, theme::ACCENT));
+    }
 }
 
 /// Reads the node's values from `file` and keeps a copy in `values`. A
@@ -114,9 +201,49 @@ impl CirrusApp {
                     field,
                     values,
                     histogram: None,
+                    checked: None,
                 },
             );
         }
+    }
+
+    /// Bins of the cloud's shown field over its loaded nodes. Rebuilt when
+    /// the loaded set changed, checked at most every 250 ms.
+    pub(super) fn field_histogram(&mut self, cloud: CloudKey) -> Option<Vec<u32>> {
+        let view = self.fields_shown.get_mut(&cloud)?;
+        let cached = |view: &FieldView| view.histogram.as_ref().map(|(_, bins)| bins.clone());
+        if view
+            .checked
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+        {
+            return cached(view);
+        }
+        view.checked = Some(Instant::now());
+        let mut loaded = self.engine.as_ref()?.loaded_nodes(cloud);
+        loaded.sort();
+        if view
+            .histogram
+            .as_ref()
+            .is_some_and(|(set, _)| *set == loaded)
+        {
+            return cached(view);
+        }
+        let record = self
+            .scene
+            .analysis
+            .fields
+            .iter()
+            .find(|record| record.id == view.field)?;
+        // ponytail: rescans loaded values; per-node bins if it shows in frame time.
+        let mut values = view.values.lock().ok()?;
+        values.retain(|name, _| loaded.binary_search(name).is_ok());
+        let bins = histogram(
+            values.values().flat_map(|node| node.iter().copied()),
+            histogram_range(record.clamp),
+        );
+        drop(values);
+        view.histogram = Some((loaded, bins.clone()));
+        Some(bins)
     }
 
     /// The selected cloud's legend at the viewport's bottom left (above the
@@ -223,6 +350,41 @@ mod tests {
         short.positions.pop();
         all_nan(overlay(&name, &short), count - 1);
         all_nan(overlay("r999", &data), count);
+    }
+
+    #[test]
+    fn handle_drag_moves_the_clamp() {
+        let mut controls = ScalarControls {
+            fields: vec![(1, "F".into())],
+            shown: Some(1),
+            clamp: [-0.1, 0.1],
+            range: [-0.2, 0.2],
+            bins: None,
+        };
+        let rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            scalar_controls(ui, &mut controls);
+            rect.set(ui.min_rect());
+        });
+        harness.run();
+        // Histogram rect: last allocated block above the bottom of the ui.
+        let width = theme::POPOVER_WIDTH - 24.0;
+        let rect = rect.get();
+        let bottom = rect.bottom();
+        let (left, centre) = (rect.left(), bottom - HISTOGRAM_HEIGHT / 2.0);
+        let high = egui::pos2(left + width * 0.75, centre);
+        harness.drag_at(high);
+        harness.run();
+        harness.hover_at(egui::pos2(left + width * 0.5, centre));
+        harness.run();
+        harness.drop_at(egui::pos2(left + width * 0.5, centre));
+        harness.run();
+        drop(harness);
+        assert!(
+            (controls.clamp[1] - 0.0).abs() < 1e-3,
+            "{:?}",
+            controls.clamp
+        );
     }
 
     #[test]

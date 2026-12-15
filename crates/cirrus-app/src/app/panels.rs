@@ -8,10 +8,12 @@ use egui_phosphor::regular as icons;
 use glam::DVec3;
 
 use super::dialogs::RemoveTarget;
+use super::fields::{scalar_controls, ScalarControls};
 use super::menu_model::native_shortcut;
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
 };
+use crate::analysis::histogram_range;
 use crate::cloud_tree::{DropAt, Folder, FolderId, NodeRef, TreeNode};
 use crate::commands::{
     filter_commands, group_of, next_in_group, Command, MenuItem, RailGroup, DIAGNOSTICS, KEYED,
@@ -2102,7 +2104,34 @@ impl CirrusApp {
             })
             .inner;
         let adaptive_before = self.performance.adaptive_points;
-        Popup::from_toggle_button_response(&display)
+        let popup = Popup::from_toggle_button_response(&display);
+        let open = popup.is_open();
+        let selected_id = self
+            .scene
+            .selected()
+            .map(|c| (c.key, c.persistent_cloud_id));
+        let mut scalar = selected_id.map(|(key, id)| {
+            let fields = self.scene.cloud_fields(id);
+            let shown = self.scene.analysis.shown.get(&id).copied();
+            let record = shown
+                .and_then(|s| fields.iter().find(|f| f.id == s.field))
+                .or(fields.first());
+            let controls = ScalarControls {
+                fields: fields.iter().map(|f| (f.id, f.name.clone())).collect(),
+                shown: shown.map(|s| s.field),
+                clamp: shown.map_or(record.map_or([-0.1, 0.1], |f| f.clamp), |s| [s.low, s.high]),
+                range: record.map_or([-0.2, 0.2], |f| histogram_range(f.clamp)),
+                bins: None,
+            };
+            (key, id, controls)
+        });
+        if let (true, Some((key, _, controls))) = (open, scalar.as_mut()) {
+            if controls.shown.is_some() {
+                controls.bins = self.field_histogram(*key);
+            }
+        }
+        let before = scalar.as_ref().map(|(_, _, c)| (c.shown, c.clamp));
+        popup
             .align(egui::RectAlign::TOP)
             .width(theme::POPOVER_WIDTH)
             .frame(theme::popover_frame())
@@ -2119,15 +2148,30 @@ impl CirrusApp {
                 display_controls(
                     ui,
                     selected,
+                    scalar.as_mut().map(|(_, _, c)| c),
                     &mut self.edl,
                     &mut self.performance.adaptive_points,
                 );
             });
+        let mut field_edit = false;
+        if let (Some((_, id, controls)), Some((shown, clamp))) = (&scalar, before) {
+            if controls.shown != shown {
+                field_edit = true;
+                if let Some(field) = controls.shown {
+                    if let Err(error) = self.scene.show_field(field) {
+                        self.transient_error = Some(error);
+                    }
+                }
+            } else if controls.clamp != clamp {
+                self.scene
+                    .set_clamp(*id, controls.clamp[0], controls.clamp[1]);
+            }
+        }
         if self.performance.adaptive_points != adaptive_before {
             ctx.request_repaint();
         }
         if let (Some((key, _, mode, size, ..)), Some((new_mode, new_size))) = (&cloud, edited) {
-            let mode_edit = if new_mode != *mode {
+            let mode_edit = if new_mode != *mode && !field_edit {
                 self.scene.set_color_mode(new_mode)
             } else {
                 Ok(())
@@ -2376,6 +2420,7 @@ fn performance_controls(ui: &mut egui::Ui, performance: &mut Performance, total_
 fn display_controls(
     ui: &mut egui::Ui,
     cloud: Option<(&mut ColorMode, &mut f32, ColorAvailability, bool)>,
+    mut scalar: Option<&mut ScalarControls>,
     edl: &mut EdlSettings,
     adaptive: &mut bool,
 ) {
@@ -2424,7 +2469,29 @@ fn display_controls(
             if ui.add_enabled(selected, button).clicked() {
                 *color = ColorMode::Uniform(uniform);
             }
+            let is_scalar = matches!(color, ColorMode::Scalar { .. });
+            let button =
+                egui::Button::selectable(is_scalar, "Scalar").min_size(egui::vec2(width, 0.0));
+            let has_fields = scalar.as_ref().is_some_and(|s| !s.fields.is_empty());
+            let response = ui.add_enabled(selected && has_fields, button);
+            if response.clicked() {
+                if let Some(scalar) = scalar.as_deref_mut() {
+                    scalar.shown.get_or_insert(scalar.fields[0].0);
+                    *color = ColorMode::Scalar {
+                        low: scalar.clamp[0],
+                        high: scalar.clamp[1],
+                    };
+                }
+            }
+            if selected {
+                response.on_disabled_hover_text("No scalar fields: run an Analyse command");
+            }
         });
+    if let (Some(scalar), true) = (scalar, matches!(*color, ColorMode::Scalar { .. })) {
+        if scalar.shown.is_some() {
+            scalar_controls(ui, scalar);
+        }
+    }
     // Inline: a colour button's popup would replace this popover's popup.
     if selected && matches!(*color, ColorMode::Uniform(_)) {
         let mut hsva = egui::ecolor::Hsva::from_srgb(uniform.map(|c| (c * 255.0).round() as u8));
@@ -2545,7 +2612,7 @@ mod tests {
         };
         let mut adaptive = true;
         let mut harness = egui_kittest::Harness::new_ui(|ui| {
-            display_controls(ui, None, &mut edl, &mut adaptive);
+            display_controls(ui, None, None, &mut edl, &mut adaptive);
         });
         harness.run();
         harness.get_by_label("Select one cloud first");
@@ -2560,6 +2627,72 @@ mod tests {
             .is_disabled());
     }
 
+    fn scalar_controls_for(fields: &[(u64, &str)]) -> ScalarControls {
+        ScalarControls {
+            fields: fields
+                .iter()
+                .map(|(id, name)| (*id, (*name).into()))
+                .collect(),
+            shown: None,
+            clamp: [-0.1, 0.1],
+            range: [-0.2, 0.2],
+            bins: None,
+        }
+    }
+
+    #[test]
+    fn scalar_entry_greys_without_fields() {
+        let (mut mode, mut size) = (ColorMode::Rgb, 2.0);
+        let (mut edl, mut adaptive) = (EdlSettings::default(), true);
+        let mut controls = scalar_controls_for(&[]);
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            let cloud = Some((&mut mode, &mut size, ColorAvailability::default(), false));
+            display_controls(ui, cloud, Some(&mut controls), &mut edl, &mut adaptive);
+        });
+        harness.run();
+        let scalar = harness.get_by_label("Scalar");
+        assert!(scalar.accesskit_node().is_disabled());
+        scalar.hover();
+        harness.run();
+        harness.get_by_label("No scalar fields: run an Analyse command");
+    }
+
+    #[test]
+    fn scalar_entry_chooser_and_clamp() {
+        let (mut mode, mut size) = (ColorMode::Rgb, 2.0);
+        let (mut edl, mut adaptive) = (EdlSettings::default(), true);
+        let mut controls = scalar_controls_for(&[(7, "Newer"), (3, "Older")]);
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            let cloud = Some((&mut mode, &mut size, ColorAvailability::default(), false));
+            display_controls(ui, cloud, Some(&mut controls), &mut edl, &mut adaptive);
+        });
+        harness.run();
+        harness.get_by_label("Scalar").click();
+        harness.run();
+        harness.get_by_label("Field").click();
+        harness.run();
+        harness.get_by_label("Older");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        let high = harness
+            .get_all_by_role(egui::accesskit::Role::SpinButton)
+            .nth(1)
+            .unwrap();
+        high.click();
+        harness.run();
+        harness
+            .get_all_by_role(egui::accesskit::Role::SpinButton)
+            .nth(1)
+            .unwrap()
+            .type_text("0.05");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        drop(harness);
+        assert_eq!(controls.shown, Some(7));
+        assert!(matches!(mode, ColorMode::Scalar { .. }));
+        assert_eq!(controls.clamp[1], 0.05);
+    }
+
     #[test]
     fn uniform_colour_picker_is_inline() {
         let height = |mut mode: ColorMode| {
@@ -2567,7 +2700,7 @@ mod tests {
             let (mut size, mut edl, mut adaptive) = (2.0, EdlSettings::default(), true);
             let mut harness = egui_kittest::Harness::new_ui(|ui| {
                 let cloud = Some((&mut mode, &mut size, ColorAvailability::default(), false));
-                display_controls(ui, cloud, &mut edl, &mut adaptive);
+                display_controls(ui, cloud, None, &mut edl, &mut adaptive);
                 height = ui.min_rect().height();
             });
             harness.run();

@@ -1918,6 +1918,11 @@ pub(crate) mod tests {
         let key = scene.clouds[0].key;
         scene.selected_clouds = vec![key];
         scene.show_field(ids[0].0).unwrap();
+        assert_eq!(scene.analysis.shown[&1].field, ids[0].0);
+        assert!(matches!(
+            scene.clouds[0].view.color,
+            ColorMode::Scalar { .. }
+        ));
         let color = |scene: &Scene| scene.clouds[0].view.color;
         assert_eq!(
             color(&scene),
