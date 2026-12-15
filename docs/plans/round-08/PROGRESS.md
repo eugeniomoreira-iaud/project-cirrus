@@ -65,7 +65,7 @@ File: [02-c2c.md](02-c2c.md)
 | 6 | Analyse menu, distance dialog and the job in the app | done | 5e25a64 |
 | 7 | Visible part preview in memory | done | 76982c1, 4b50d2f |
 | 8 | Recompute and field files on save | done | 78fb47f |
-| 9 | Design system, manual and snapshot | done | |
+| 9 | Design system, manual and snapshot | done | 6a56f7a |
 
 ### Plan 02 owner check (owed)
 
