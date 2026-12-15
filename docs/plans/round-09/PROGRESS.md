@@ -1,0 +1,38 @@
+# Round 09 Progress
+
+Spec: [classify.md](../../specs/round-09/classify.md).
+Plans are written one at a time, in the order of the spec's section 13.
+Plans 01 and 03 run on branch `r09-ground`; 02 and 04 need round 08
+finished and are written after it merges.
+
+Update the row's status and short SHA in the same commit as the task.
+
+Rulings (what — why — cost if wrong) are recorded under each plan.
+
+| Plan | Title | Status |
+|---|---|---|
+| 01 | [Ground](01-ground.md) | in progress |
+| 02 | Height above ground and vegetation | not written |
+| 03 | Contours | not written |
+| 04 | Geometric segmentation and round acceptance | not written |
+
+## Plan 01 — Ground
+
+File: [01-ground.md](01-ground.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Terrain raster and cloth | todo | |
+| 2 | Ground filter and the synthetic terrain scene | todo | |
+| 3 | Ground model record, scene file, Results row and report | todo | |
+| 4 | Ground in the filter dialog and the ground model job | todo | |
+| 5 | Bench and the 10 M accuracy fixture | todo | |
+| 6 | Design system, manual and snapshot | todo | |
+
+### Plan 01 rulings
+
+- Ruling R1: Ground runs on the selected cloud in its own file frame, like every filter, not one cloth over all visible clouds in the world frame (spec 4) — it reuses `FilterSpec`, edit jobs and layers unchanged, and the edit layer is per cloud — a multi-cloud site needs one run per cloud and keeps only the last ground model; a world-frame cloth over several octrees is additive later.
+- Ruling R2: the terrain raster is the cloth height, not the mean of ground points (reverses D4, using its own fallback) — the ground model job then needs only the coarse level, not a second full-resolution pass — contours are smoothed by the cloth's rigidness; the mean needs a full pass in the model job.
+- Ruling R3: the cloth extent is the octree's bounding box in plan, not the eligible points' box — the box is known before the raster pass, so nothing is collected first — a clip box over a small part of a large cloud allocates unused cells and meets the 16 M cap sooner.
+- Ruling R4: no "Preview · coarse" pass; the edit job's progress starts within the raster pass — existing filters have no preview and filter selections skip the loaded-node pass — the user waits for the full pass (about a minute at 2B) to see the result; a loaded-node preview is a later edit-job change.
+- Ruling R5: report counts and the residual histogram come from the coarse sample level, labelled as such; the full-resolution ground count is the pending selection's — avoids a second full pass — shares differ slightly from full resolution.
