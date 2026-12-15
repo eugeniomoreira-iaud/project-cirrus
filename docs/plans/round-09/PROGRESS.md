@@ -12,9 +12,9 @@ Rulings (what — why — cost if wrong) are recorded under each plan.
 | Plan | Title | Status |
 |---|---|---|
 | 01 | [Ground](01-ground.md) | done |
-| 02 | Height above ground and vegetation | not written |
+| 02 | [Height above ground and vegetation](02-hag-and-vegetation.md) | in progress |
 | 03 | [Contours](03-contours.md) | done |
-| 04 | Geometric segmentation and round acceptance | not written |
+| 04 | Geometric segmentation and round acceptance | on main, see PROGRESS-plan04.md |
 
 ## Plan 01 — Ground
 
@@ -56,3 +56,25 @@ File: [03-contours.md](03-contours.md)
 - Ruling R7: the viewport skips contours above 200,000 vertices and says so in the dialog — egui paints line segments on the CPU each frame, and a fine interval on a 16 M-cell raster gives millions — a user who wants fine contours on screen sees none; a GPU line pass in the renderer is the upgrade.
 - Ruling R9: the Export contours settings (interval, index, range, shown) live on the ground model and are saved with the scene — the spec says contours show "until the dialog's toggle is cleared", and keeping that state on the model lets a reopened scene (and the real-app screenshot) show them — a new ground run inherits the old settings, which the user may not expect.
 - Ruling R10: contour tracing runs on the UI thread, capped at 2,000 levels, and the raster is read on the UI thread when the dialog opens or a scene with shown contours opens — tracing 16 M cells takes about 0.1 s and the read is one file of at most 64 MB — a slow disk gives a one-off hitch; a background job is the upgrade.
+
+## Plan 02 — Height above ground and vegetation
+
+File: [02-hag-and-vegetation.md](02-hag-and-vegetation.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Terrain registry and the HAG filter | todo | |
+| 2 | PCA eigenvalue features | todo | |
+| 3 | Vegetation filter and calibration | todo | |
+| 4 | HAG and Vegetation dialogs | todo | |
+| 5 | Height above ground as a scalar field | todo | |
+| 6 | Vegetation report and benches | todo | |
+| 7 | Docs and snapshots | todo | |
+
+### Plan 02 rulings
+
+- Ruling R11: filters find the terrain through a process-wide registry in `cirrus_core::ground`, keyed by the ground model's `created` id that the specs carry — `run_filter` and edit jobs have no terrain parameter, and threading one through every caller is a wide change — a pending (incomplete) layer whose model was replaced fails with "Run Ground first"; committed layers keep their stored members.
+- Ruling R12: the ∞ upper bound of the High and All bands is stored as 1000 m and shown as `∞` — serde_json cannot write an infinite f64 — terrain features over 1 km above ground are not vegetation.
+- Ruling R13: the Assign suggestion is the Enter class (`edit_tool.last_class`) set to 3, 4 or 5 after a vegetation run — there is no other suggestion mechanism — a user who pressed Enter expecting their previous class gets the vegetation class.
+- Ruling R14: the HAG field uses the existing diverging ramp with a default clamp of −10 to 10 m, not a new sequential ramp — a ramp flag touches `ColorMode::Scalar` in about twenty places and the shader — the 0 to 10 m half reads white to red, and points below ground read blue, which flags noise.
+- Ruling R15: the stale-model check compares transforms only — plan 01 records no octree identity — a cloud rebuilt from a new scan with the same transform is not flagged.
