@@ -59,8 +59,8 @@ File: [02-c2c.md](02-c2c.md)
 |---|---|---|---|
 | 1 | Shared hash grid | done | df10234 |
 | 2 | Point-level C2C and normal orientation | done | 7141294 |
-| 3 | C2C over tiles with margin, loaded-node preview, test generator | done | |
-| 4 | `c2c` bench and the CPU throughput record | todo | |
+| 3 | C2C over tiles with margin, loaded-node preview, test generator | done | b7d2fb2 |
+| 4 | `c2c` bench and the CPU throughput record | done | |
 | 5 | The C2C job: run, statistics, records, charts, report | todo | |
 | 6 | Analyse menu, distance dialog and the job in the app | todo | |
 | 7 | Visible part preview in memory | todo | |
@@ -69,7 +69,9 @@ File: [02-c2c.md](02-c2c.md)
 
 ### Plan 02 measurements
 
-Filled by task 4 (decision 7 input for plan 03).
+- C2C CPU, criterion median: 1 M → 3.2 M pts/s, 10 M → 2.8 M pts/s; QEMU Virtual CPU version 2.5+, 64 cores / 64 threads, 512 GB; cutoff 0.10 m, 1 cm spacing; this machine has no GPU and is not the RTX 4050 laptop.
+- Below 50 M pts/s by about 18x; plan 03 rules the GPU gate (decision 7) from this number or re-measures on the laptop.
+- Worst gap between progress ticks (one tile) in the 10 M run: 452 ms (below 500 ms), so cancel latency is under half a second on this machine.
 
 ### Plan 02 rulings
 

@@ -56,3 +56,7 @@ harness = false
 [[bench]]
 name = "slab_extract"
 harness = false
+
+[[bench]]
+name = "c2c"
+harness = false
