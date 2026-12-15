@@ -405,6 +405,14 @@ impl CirrusApp {
             &self.scene.classes,
             None,
         );
+        let text = match crate::report::crs_row(self.scene.crs) {
+            Some((key, value)) => text.replacen(
+                "\n\n## Sources",
+                &format!("\n\n- {key}: {value}\n\n## Sources"),
+                1,
+            ),
+            None => text,
+        };
         if let Err(error) = std::fs::write(path, text) {
             self.transient_error = Some(format!("Report not saved: {error}"));
         }

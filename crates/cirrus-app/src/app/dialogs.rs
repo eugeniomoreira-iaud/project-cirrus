@@ -845,6 +845,7 @@ mod tests {
         let (mut harness, _trees) = export_harness();
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("report.md");
+        harness.state_mut().scene.crs = Some(25829);
         harness.state_mut().save_report(&path);
         let text = std::fs::read_to_string(path).unwrap();
         assert!(text.starts_with("# Processing report — Untitled scene"));
