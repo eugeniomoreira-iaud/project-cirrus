@@ -2199,7 +2199,7 @@ mod tests {
         press(&mut harness, Key::Escape);
         let ctx = harness.ctx.clone();
         let app = harness.state_mut();
-        for panel in &Panel::MENU[..6] {
+        for panel in &Panel::MENU[..7] {
             app.run_command(&ctx, Command::TogglePanel(*panel));
         }
         app.run_command(&ctx, Command::TogglePanelIcons);

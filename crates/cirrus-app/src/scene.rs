@@ -10,7 +10,9 @@ use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::{Aabb, Octree};
-use cirrus_render::{Camera, ClipBox, CloudKey, CloudView, ColorMode, RenderLimits, Transform};
+use cirrus_render::{
+    Camera, ClipBox, CloudKey, CloudView, ColorMode, Projection, RenderLimits, Transform,
+};
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
 use crate::classes::ClassTable;
@@ -20,6 +22,7 @@ use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::registration::RegistrationRecord;
 use crate::scene_file::TransformDto;
+use crate::section::{next_section_name, Section, SectionKind, MIN_THICKNESS};
 use crate::transform_steps::{cloud_matrix, StepSource, TransformStep};
 use crate::undo::{ClipTarget, EditCommand, StepChange, UndoStack};
 
@@ -60,6 +63,10 @@ pub struct Scene {
     pub saved_boxes: Vec<SavedBox>,
     /// The Clouds panel's folders; a cloud shows only while they are all on.
     pub tree: CloudTree,
+    /// Saved sections; at most one is applied.
+    pub sections: Vec<Section>,
+    /// Draw the clipped-away points dimmed; not saved.
+    pub section_dim: bool,
 }
 
 /// A named clip box kept with the scene.
@@ -328,12 +335,19 @@ impl Scene {
         cloud.view.visible && !self.tree.hidden_by_folder(cloud.persistent_cloud_id)
     }
 
-    /// The renderer's views: scene clip applied, folder-hidden clouds off.
+    /// The renderer's views: scene clip and applied section slab applied,
+    /// folder-hidden clouds off.
     pub fn cloud_views(&self) -> Vec<CloudView> {
+        let section_clip = self
+            .applied_section()
+            .zip(self.all_bounds())
+            .map(|(section, bounds)| section.clip_box(bounds));
         self.clouds
             .iter()
             .map(|cloud| CloudView {
                 scene_clip: self.scene_clip,
+                section_clip,
+                section_dim: self.section_dim,
                 visible: self.shown(cloud),
                 ..cloud.view.clone()
             })
@@ -476,6 +490,69 @@ impl Scene {
         if self.clouds.len() != count {
             self.mark_dirty();
         }
+    }
+
+    /// Union of every open cloud's transformed bounds.
+    pub fn all_bounds(&self) -> Option<Aabb> {
+        self.clouds.iter().map(transformed_bounds).reduce(|a, b| {
+            Aabb::new(
+                std::array::from_fn(|i| a.min[i].min(b.min[i])),
+                std::array::from_fn(|i| a.max[i].max(b.max[i])),
+            )
+        })
+    }
+
+    /// Numbers each section above every current ID, names and dates it, and
+    /// applies the first when `apply`. Returns the new IDs.
+    pub fn add_sections(&mut self, sections: Vec<Section>, apply: bool) -> Vec<u64> {
+        let created = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let mut ids = Vec::new();
+        for mut section in sections {
+            section.id = self
+                .sections
+                .iter()
+                .map(|s| s.id)
+                .max()
+                .map_or(1, |m| m + 1);
+            section.name = next_section_name(&self.sections);
+            section.created = created;
+            section.applied = false;
+            ids.push(section.id);
+            self.sections.push(section);
+        }
+        if let (true, Some(first)) = (apply, ids.first().copied()) {
+            self.apply_section(Some(first));
+        }
+        self.mark_dirty();
+        ids
+    }
+
+    /// Applies `id`, or none; clears every other `applied`.
+    pub fn apply_section(&mut self, id: Option<u64>) {
+        for section in &mut self.sections {
+            section.applied = Some(section.id) == id;
+        }
+        self.mark_dirty();
+    }
+
+    pub fn applied_section(&self) -> Option<&Section> {
+        self.sections.iter().find(|section| section.applied)
+    }
+
+    /// Replaces the section of the same ID, thickness kept at least 1 mm.
+    pub fn update_section(&mut self, mut section: Section) {
+        section.thickness = section.thickness.max(MIN_THICKNESS);
+        if let Some(old) = self.sections.iter_mut().find(|s| s.id == section.id) {
+            *old = section;
+            self.mark_dirty();
+        }
+    }
+
+    pub fn remove_section(&mut self, id: u64) {
+        self.sections.retain(|section| section.id != id);
+        self.mark_dirty();
     }
 
     /// Numbers `record` above every current ID, then replaces the record of
@@ -1243,6 +1320,47 @@ impl Scene {
         };
     }
 
+    /// Orthographic, facing the plane from its view side, framed on the slab.
+    /// False when the section is unknown or no cloud is open.
+    pub fn look_along(&mut self, id: u64, viewport: [u32; 2]) -> bool {
+        let Some(section) = self.sections.iter().find(|s| s.id == id) else {
+            return false;
+        };
+        let Some(scene) = self.all_bounds() else {
+            return false;
+        };
+        let slab = section.clip_box(scene);
+        let (min, max) = (
+            DVec3::from_array(slab.bounds.min),
+            DVec3::from_array(slab.bounds.max),
+        );
+        let (centre, rotation) = ((min + max) / 2.0, DQuat::from_rotation_z(slab.yaw));
+        let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+        for corner in 0..8 {
+            let pick = |axis: usize| {
+                if corner & (1 << axis) == 0 {
+                    min[axis]
+                } else {
+                    max[axis]
+                }
+            };
+            let world = centre + rotation * (DVec3::new(pick(0), pick(1), pick(2)) - centre);
+            lo = lo.min(world);
+            hi = hi.max(world);
+        }
+        match section.kind {
+            SectionKind::Horizontal => self.top(),
+            SectionKind::Vertical => {
+                let normal = section.normal();
+                self.camera.yaw = normal.y.atan2(normal.x);
+                self.camera.pitch = 0.0;
+            }
+        }
+        self.camera.projection = Projection::Orthographic;
+        self.fit(Aabb::new(lo.to_array(), hi.to_array()), viewport);
+        true
+    }
+
     /// Looks down -Z; yaw -90 degrees makes the analytic screen-up +Y.
     pub fn top(&mut self) {
         self.camera.yaw = -FRAC_PI_2;
@@ -1465,6 +1583,8 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
         transform: Transform::identity(pivot),
         clip: None,
         scene_clip: None,
+        section_clip: None,
+        section_dim: false,
         color,
         point_size: 2.0,
     };
@@ -1590,6 +1710,8 @@ pub(crate) mod tests {
             persistent_cloud_id: id,
             view: CloudView {
                 scene_clip: None,
+                section_clip: None,
+                section_dim: false,
                 key,
                 visible: true,
                 transform: Transform::identity(DVec3::splat((max - min) * 0.5)),
@@ -1624,8 +1746,103 @@ pub(crate) mod tests {
             registrations: Vec::new(),
             reference: None,
             transform_steps: Vec::new(),
+            sections: Vec::new(),
+            section_dim: false,
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
+    }
+
+    #[test]
+    fn one_section_applied_at_a_time() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        let flat = |z| Section::horizontal(DVec3::new(0.0, 0.0, z), 0.05);
+        let ids = scene.add_sections(vec![flat(1.0), flat(2.0)], true);
+        assert_eq!(scene.applied_section().map(|s| s.id), Some(ids[0]));
+        scene.apply_section(Some(ids[1]));
+        assert_eq!(scene.sections.iter().filter(|s| s.applied).count(), 1);
+        assert_eq!(scene.applied_section().map(|s| s.id), Some(ids[1]));
+        scene.saved_revision = scene.revision;
+        scene.apply_section(None);
+        assert!(scene.applied_section().is_none());
+        assert!(scene.is_dirty());
+    }
+
+    #[test]
+    fn cloud_views_carry_the_applied_section() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        assert!(scene.cloud_views().iter().all(|v| v.section_clip.is_none()));
+        let flat = Section::horizontal(DVec3::new(0.0, 0.0, 1.2), 0.05);
+        scene.add_sections(vec![flat], true);
+        let expected = scene
+            .applied_section()
+            .unwrap()
+            .clip_box(scene.all_bounds().unwrap());
+        let views = scene.cloud_views();
+        assert_eq!(views.len(), 2);
+        assert!(views.iter().all(|v| v.section_clip == Some(expected)));
+        assert!(views.iter().all(|v| !v.section_dim));
+        scene.section_dim = true;
+        assert!(scene.cloud_views().iter().all(|v| v.section_dim));
+    }
+
+    #[test]
+    fn look_along_a_vertical_section_faces_its_normal() {
+        use crate::section::Section;
+        use cirrus_render::Projection;
+        use std::f64::consts::FRAC_PI_2;
+        let mut scene = two_cloud_scene();
+        let mut v = Section::vertical(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0), 0.05).unwrap();
+        scene.add_sections(vec![v.clone()], true);
+        assert!(scene.look_along(1, [800, 600]));
+        let camera = &scene.camera;
+        assert_eq!(camera.projection, Projection::Orthographic);
+        assert!((camera.yaw - FRAC_PI_2).abs() < 1e-12 && camera.pitch == 0.0);
+        let slab = scene.sections[0]
+            .clip_box(scene.all_bounds().unwrap())
+            .bounds;
+        for axis in 0..3 {
+            let centre = (slab.min[axis] + slab.max[axis]) / 2.0;
+            assert!((camera.target[axis] - centre).abs() < 1e-9);
+        }
+        v.flip = true;
+        scene.add_sections(vec![v], false);
+        assert!(scene.look_along(2, [800, 600]));
+        assert!((scene.camera.yaw + FRAC_PI_2).abs() < 1e-12);
+        assert!(!scene.look_along(9, [800, 600]));
+    }
+
+    #[test]
+    fn look_along_a_horizontal_section_is_the_top_view() {
+        use crate::section::Section;
+        use cirrus_render::Projection;
+        use std::f64::consts::FRAC_PI_2;
+        let mut scene = two_cloud_scene();
+        scene.add_sections(
+            vec![Section::horizontal(DVec3::new(0.0, 0.0, 1.0), 0.05)],
+            true,
+        );
+        assert!(scene.look_along(1, [800, 600]));
+        assert_eq!(scene.camera.projection, Projection::Orthographic);
+        assert_eq!(
+            (scene.camera.yaw, scene.camera.pitch),
+            (-FRAC_PI_2, FRAC_PI_2)
+        );
+    }
+
+    #[test]
+    fn closing_every_cloud_drops_the_slab() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        let flat = Section::horizontal(DVec3::new(0.0, 0.0, 1.2), 0.05);
+        scene.add_sections(vec![flat], true);
+        for key in scene.clouds.iter().map(|c| c.key).collect::<Vec<_>>() {
+            scene.remove_cloud(key);
+        }
+        assert!(scene.cloud_views().is_empty());
+        assert!(scene.all_bounds().is_none());
+        assert!(scene.applied_section().is_some());
     }
 
     fn key(id: u64) -> CloudKey {

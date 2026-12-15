@@ -180,6 +180,8 @@ pub fn lattice_cloud(dir: &Path, id: u64, points: &[[f64; 3]]) -> (CloudState, A
         persistent_cloud_id: id,
         view: CloudView {
             scene_clip: None,
+            section_clip: None,
+            section_dim: false,
             key,
             visible: true,
             transform: Transform::identity(default_pivot(&metadata)),

@@ -1,0 +1,227 @@
+//! Sections: a horizontal or vertical slab that clips the view.
+
+use cirrus_core::Aabb;
+use cirrus_render::ClipBox;
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+pub const MIN_THICKNESS: f64 = 0.001;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionKind {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Section {
+    pub id: u64,
+    pub name: String,
+    /// Unix seconds, UTC.
+    pub created: i64,
+    pub kind: SectionKind,
+    /// Horizontal: a point on the plane (z = height). Vertical: pick A.
+    pub origin: [f64; 3],
+    /// Vertical: direction A to B about Z, radians. 0 for horizontal.
+    pub yaw: f64,
+    pub thickness: f64,
+    /// Vertical: |AB|. 0 for horizontal.
+    pub length: f64,
+    pub flip: bool,
+    pub applied: bool,
+    /// Last extracted point count; `None` until it is extracted.
+    #[serde(default)]
+    pub points: Option<u64>,
+}
+
+impl Section {
+    pub fn horizontal(point: DVec3, thickness: f64) -> Section {
+        Section {
+            id: 0,
+            name: String::new(),
+            created: 0,
+            kind: SectionKind::Horizontal,
+            origin: point.to_array(),
+            yaw: 0.0,
+            thickness,
+            length: 0.0,
+            flip: false,
+            applied: false,
+            points: None,
+        }
+    }
+
+    /// `None` when A and B are less than 1 mm apart in plan.
+    pub fn vertical(a: DVec3, b: DVec3, thickness: f64) -> Option<Section> {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let length = dx.hypot(dy);
+        if length.is_nan() || length < 0.001 {
+            return None;
+        }
+        Some(Section {
+            kind: SectionKind::Vertical,
+            origin: a.to_array(),
+            yaw: dy.atan2(dx),
+            length,
+            ..Section::horizontal(a, thickness)
+        })
+    }
+
+    /// Unit normal toward the view side.
+    pub fn normal(&self) -> DVec3 {
+        match self.kind {
+            SectionKind::Horizontal => DVec3::Z,
+            SectionKind::Vertical => {
+                let normal = DVec3::new(-self.yaw.sin(), self.yaw.cos(), 0.0);
+                if self.flip {
+                    -normal
+                } else {
+                    normal
+                }
+            }
+        }
+    }
+
+    /// The slab as a world-frame box over `scene`, grown by 1 m.
+    pub fn clip_box(&self, scene: Aabb) -> ClipBox {
+        let grown = |axis: usize| (scene.min[axis] - 1.0, scene.max[axis] + 1.0);
+        let half = self.thickness / 2.0;
+        let (min, max) = match self.kind {
+            SectionKind::Horizontal => {
+                let (x0, x1) = grown(0);
+                let (y0, y1) = grown(1);
+                let z = self.origin[2];
+                ([x0, y0, z - half], [x1, y1, z + half])
+            }
+            SectionKind::Vertical => {
+                let origin = DVec3::from_array(self.origin);
+                let along = DVec3::new(self.yaw.cos(), self.yaw.sin(), 0.0);
+                let (z0, z1) = grown(2);
+                let centre = origin + along * (self.length / 2.0);
+                let centre = DVec3::new(centre.x, centre.y, (z0 + z1) / 2.0);
+                let half = DVec3::new(self.length / 2.0, half, (z1 - z0) / 2.0);
+                ((centre - half).to_array(), (centre + half).to_array())
+            }
+        };
+        ClipBox {
+            bounds: Aabb::new(min, max),
+            yaw: self.yaw,
+            keep_inside: true,
+            active: true,
+            shown: false,
+        }
+    }
+
+    /// A copy with the plane moved along its normal.
+    pub fn moved(&self, distance: f64) -> Section {
+        let mut moved = self.clone();
+        moved.origin = (DVec3::from_array(self.origin) + self.normal() * distance).to_array();
+        moved
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        let finite = self.origin.iter().all(|v| v.is_finite())
+            && self.yaw.is_finite()
+            && self.thickness.is_finite()
+            && self.length.is_finite();
+        if !finite {
+            return Err("a value is not finite".to_owned());
+        }
+        if self.thickness <= 0.0 {
+            return Err("thickness must be above 0".to_owned());
+        }
+        if self.length < 0.0 {
+            return Err("length must not be negative".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// `count` copies of `first`, each `step` further along its normal.
+pub fn series(first: &Section, step: f64, count: u32) -> Vec<Section> {
+    (0..count)
+        .map(|i| first.moved(f64::from(i) * step))
+        .collect()
+}
+
+/// `Section N` with the lowest unused N.
+pub fn next_section_name(sections: &[Section]) -> String {
+    let number = (1..)
+        .find(|n| !sections.iter().any(|s| s.name == format!("Section {n}")))
+        .unwrap_or(1);
+    format!("Section {number}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::FRAC_PI_2;
+
+    fn near(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "{a} != {b}");
+    }
+
+    #[test]
+    fn series_steps_along_the_normal() {
+        let flat = series(
+            &Section::horizontal(DVec3::new(0.0, 0.0, 1.0), 0.05),
+            0.5,
+            3,
+        );
+        for (s, z) in flat.iter().zip([1.0, 1.5, 2.0]) {
+            near(s.origin[2], z);
+        }
+        let mut v = Section::vertical(DVec3::ZERO, DVec3::X, 0.05).unwrap();
+        v.flip = true;
+        for (s, y) in series(&v, 0.5, 3).iter().zip([0.0, -0.5, -1.0]) {
+            near(s.origin[1], y);
+        }
+    }
+
+    #[test]
+    fn section_clip_box_spans_the_scene() {
+        let scene = Aabb::new([0.0; 3], [10.0, 4.0, 3.0]);
+        let flat = Section::horizontal(DVec3::new(5.0, 2.0, 1.2), 0.05).clip_box(scene);
+        for (got, want) in flat.bounds.min.iter().zip([-1.0, -1.0, 1.175]) {
+            near(*got, want);
+        }
+        for (got, want) in flat.bounds.max.iter().zip([11.0, 5.0, 1.225]) {
+            near(*got, want);
+        }
+        assert_eq!(flat.yaw, 0.0);
+        assert!(flat.keep_inside && flat.active && !flat.shown);
+        let upright = Section::vertical(DVec3::new(1.0, 1.0, 0.0), DVec3::new(1.0, 5.0, 0.0), 0.05)
+            .unwrap()
+            .clip_box(scene);
+        near(upright.yaw, FRAC_PI_2);
+        let b = upright.bounds;
+        for axis in 0..3 {
+            let centre = (b.min[axis] + b.max[axis]) / 2.0;
+            let half = (b.max[axis] - b.min[axis]) / 2.0;
+            near(centre, [1.0, 3.0, 1.5][axis]);
+            near(half, [2.0, 0.025, 2.5][axis]);
+        }
+    }
+
+    #[test]
+    fn vertical_normal_points_left_and_flips() {
+        let (a, b) = (DVec3::ZERO, DVec3::X);
+        let mut section = Section::vertical(a, b, 0.05).unwrap();
+        assert!(section.normal().abs_diff_eq(DVec3::Y, 1e-12));
+        section.flip = true;
+        assert!(section.normal().abs_diff_eq(-DVec3::Y, 1e-12));
+        assert!(Section::vertical(a, a, 0.05).is_none());
+    }
+
+    #[test]
+    fn next_section_name_takes_the_lowest_free_number() {
+        let named = |name: &str| Section {
+            name: name.to_owned(),
+            ..Section::horizontal(DVec3::ZERO, 0.05)
+        };
+        assert_eq!(next_section_name(&[]), "Section 1");
+        let list = [named("Section 1"), named("Section 3")];
+        assert_eq!(next_section_name(&list), "Section 2");
+    }
+}

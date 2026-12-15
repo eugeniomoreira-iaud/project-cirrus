@@ -255,6 +255,8 @@ mod tests {
             persistent_cloud_id: 1,
             view: cirrus_render::CloudView {
                 scene_clip: None,
+                section_clip: None,
+                section_dim: false,
                 key,
                 visible: true,
                 transform: cirrus_render::Transform::identity(glam::DVec3::ZERO),

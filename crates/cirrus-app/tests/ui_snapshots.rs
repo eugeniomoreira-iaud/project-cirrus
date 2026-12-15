@@ -99,6 +99,16 @@ fn lasso_tool() {
 
 #[test]
 #[ignore]
+fn section_options_bar() {
+    use eframe::egui::Key;
+    let mut h = harness(1.0);
+    h.key_press(Key::S);
+    h.run();
+    snap(&mut h, "section_options_bar");
+}
+
+#[test]
+#[ignore]
 fn rail_buttons_are_labelled() {
     use egui_kittest::kittest::Queryable;
     let h = harness(1.0);

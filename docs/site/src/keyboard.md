@@ -50,7 +50,8 @@ Single-letter keys do nothing while the cursor is in a text field.
 | Navigate | Esc | |
 | Lasso select | L | Shift L |
 | Plane | P | Shift P |
-| Clip box | C | |
+| Clip box | C | Shift C |
+| Section | S | Shift C |
 | Transform (Move, Rotate) | T | Shift T |
 | Measure | M | Shift M |
 | Inspect | I | Shift I |

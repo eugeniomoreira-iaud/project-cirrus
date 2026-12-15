@@ -8,7 +8,7 @@ use cirrus_core::Aabb;
 use cirrus_core::NodeData;
 use cirrus_render::gpu::{normalize_intensity, pack_node, GpuPoint};
 use cirrus_render::{
-    Camera, ClassStyle, ColorMode, EdlSettings, Projection, RenderEvent, RenderLimits,
+    Camera, ClassStyle, ClipBox, ColorMode, EdlSettings, Projection, RenderEvent, RenderLimits,
     ScalarOverlay, ViewerEngine, SCALAR_NONE, SCALAR_RAMP,
 };
 use glam::DVec3;
@@ -612,6 +612,89 @@ fn background_uses_the_set_clear_colour() -> Result<(), String> {
             assert!(got.abs_diff(want) <= 1, "edl {enabled}: {:?}", &pixels[..3]);
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn section_dim_darkens_outside_points() -> Result<(), String> {
+    let (info, device, queue) = real_device()?;
+    eprintln!("adapter: {info:?}");
+    let fixture = classified_octree(&[(LEFT, 2)]);
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        RenderLimits::default(),
+    );
+    engine
+        .set_edl(EdlSettings {
+            enabled: false,
+            ..EdlSettings::default()
+        })
+        .unwrap();
+    let camera = Camera {
+        target: DVec3::ZERO,
+        yaw: -std::f64::consts::FRAC_PI_2,
+        pitch: std::f64::consts::FRAC_PI_2 - 1e-6,
+        distance: 4.0,
+        vertical_fov: std::f64::consts::FRAC_PI_4,
+        ortho_height: 4.0,
+        projection: Projection::Perspective,
+    };
+    let mut cloud = cirrus_render::CloudView {
+        point_size: 6.0,
+        color: ColorMode::Uniform([1.0, 1.0, 1.0]),
+        ..view(1)
+    };
+    engine.attach(cloud.key, Arc::clone(&fixture.octree));
+    let mut render = |cloud: &cirrus_render::CloudView| -> Result<Vec<u8>, String> {
+        engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            engine.prepare_frame(&device, &queue, &mut encoder);
+            queue.submit([encoder.finish()]);
+            engine.after_submit(&queue);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|error| error.to_string())?;
+            let stats = engine.stats();
+            if stats.visible_points == 1 && stats.pending_loads == 0 && stats.pending_uploads == 0 {
+                return read_colors(&device, &queue, &engine);
+            }
+            if Instant::now() >= deadline {
+                return Err(format!("engine did not settle: {stats:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let relative = DVec3::from_array(LEFT) - camera.origin();
+    let clip = camera.view_projection(CLASS_VIEWPORT) * relative.extend(1.0);
+    let ndc = clip.truncate() / clip.w;
+    let x = ((ndc.x + 1.0) * 0.5 * f64::from(CLASS_VIEWPORT[0])) as usize;
+    let y = ((1.0 - ndc.y) * 0.5 * f64::from(CLASS_VIEWPORT[1])) as usize;
+    let at = (y * CLASS_VIEWPORT[0] as usize + x) * 4;
+
+    let full = render(&cloud)?;
+    let background = full[..3].to_vec();
+    assert_ne!(full[at..at + 3], background[..]);
+    // A thin slab above the point: the point is outside it.
+    cloud.section_clip = Some(ClipBox::new(
+        Aabb::new([-2.0, -2.0, 0.3], [2.0, 2.0, 0.35]),
+        true,
+    ));
+    let hidden = render(&cloud)?;
+    assert_eq!(hidden[at..at + 3], background[..], "slab only hides it");
+    cloud.section_dim = true;
+    let dimmed = render(&cloud)?;
+    assert_ne!(dimmed[at..at + 3], background[..], "dimmed still draws");
+    assert!(
+        f32::from(dimmed[at]) <= 0.3 * f32::from(full[at]),
+        "dimmed {:?} full {:?}",
+        &dimmed[at..at + 3],
+        &full[at..at + 3]
+    );
     Ok(())
 }
 

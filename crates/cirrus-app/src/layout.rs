@@ -278,13 +278,13 @@ mod tests {
         assert!(reason.is_some_and(|reason| reason.contains("key must be a string")));
         assert_eq!(tabs(&layout.dock), default_tabs);
 
-        let bad = good.to_string().replace("\"scene\"", "\"results\"");
+        let bad = good.to_string().replace("\"scene\"", "\"bogus\"");
         let text = format!(
             r#"{{"version": 1, "dock": {bad}, "icons": true, "dock_width": 350.0,
                 "shown": {{"select": "plane"}}}}"#
         );
         let (layout, reason) = parse(&text);
-        assert!(reason.is_some_and(|reason| reason.contains("results")));
+        assert!(reason.is_some_and(|reason| reason.contains("bogus")));
         assert_eq!(tabs(&layout.dock), default_tabs);
         assert!(layout.icons);
         assert_eq!(layout.dock_width, 350.0);

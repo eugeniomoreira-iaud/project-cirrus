@@ -230,6 +230,61 @@ fn real_adapter_hides_points_in_a_turned_scene_box() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires a real graphics adapter"]
+fn real_adapter_hides_points_outside_the_section_slab() -> Result<(), String> {
+    let fixture = point_octree(&[NEAR, FAR, SIDE]);
+    let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;
+    harness.settle(3)?;
+    let side = harness.pixel_of(SIDE, VIEWPORT);
+    // Thin in X and long in Y around (0.6, 0, 0): SIDE, 0.3 off on Y, is in
+    // it; turned a quarter, the box is thin in Y and SIDE is out.
+    let mut slab = ClipBox::new(Aabb::new([0.55, -0.4, -0.1], [0.65, 0.4, 0.1]), false);
+    let side_index = |hit: Option<cirrus_render::PickHit>| hit.map(|hit| hit.point.record_index);
+    harness.cloud.section_clip = Some(slab);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_ne!(side_index(harness.pick(1, side)?), Some(2), "kept outside");
+    slab.yaw = std::f64::consts::FRAC_PI_2;
+    harness.cloud.section_clip = Some(slab);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_record(harness.pick(2, side)?, "r", 2, SIDE);
+    slab.active = false;
+    slab.yaw = 0.0;
+    harness.cloud.section_clip = Some(slab);
+    harness.set_view(VIEWPORT);
+    harness.settle(3)?;
+    assert_record(harness.pick(3, side)?, "r", 2, SIDE);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_dimmed_context_draws_but_is_not_picked() -> Result<(), String> {
+    let fixture = point_octree(&[NEAR, FAR, SIDE]);
+    let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;
+    harness.settle(3)?;
+    let side = harness.pixel_of(SIDE, VIEWPORT);
+    let side_index = |hit: Option<cirrus_render::PickHit>| hit.map(|hit| hit.point.record_index);
+    // Keeps only NEAR's neighbourhood; SIDE is outside.
+    harness.cloud.section_clip = Some(ClipBox::new(
+        Aabb::new([-0.1, -0.1, 0.4], [0.1, 0.1, 0.6]),
+        true,
+    ));
+    for (request, dim) in [(1, true), (2, false)] {
+        harness.cloud.section_dim = dim;
+        harness.set_view(VIEWPORT);
+        harness.settle(3)?;
+        assert_ne!(
+            side_index(harness.pick(request, side)?),
+            Some(2),
+            "dim {dim}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
 fn real_adapter_hides_points_in_a_turned_cloud_box() -> Result<(), String> {
     let fixture = point_octree(&[NEAR, FAR, SIDE]);
     let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;

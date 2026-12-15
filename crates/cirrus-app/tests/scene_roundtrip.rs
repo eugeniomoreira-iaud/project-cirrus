@@ -101,6 +101,8 @@ fn new_scene() -> Scene {
         registrations: Vec::new(),
         reference: None,
         transform_steps: Vec::new(),
+        sections: Vec::new(),
+        section_dim: false,
         tree: Default::default(),
     }
 }

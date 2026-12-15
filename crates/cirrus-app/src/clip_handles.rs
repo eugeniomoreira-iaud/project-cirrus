@@ -174,7 +174,12 @@ pub fn grip_at(
 
 /// Parameter along the line `point + s · axis` (unit `axis`) of its point
 /// closest to the ray `origin + t · direction`.
-fn line_parameter(point: DVec3, axis: DVec3, origin: DVec3, direction: DVec3) -> Option<f64> {
+pub(crate) fn line_parameter(
+    point: DVec3,
+    axis: DVec3,
+    origin: DVec3,
+    direction: DVec3,
+) -> Option<f64> {
     let w = point - origin;
     let (b, c) = (axis.dot(direction), direction.dot(direction));
     let denominator = c - b * b;
