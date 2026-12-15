@@ -248,8 +248,8 @@ File: [10-section-output.md](10-section-output.md)
 |---|---|---|---|
 | 1 | RANSAC line fit in core, with bench | done | 91b0423 |
 | 2 | Slab extraction job and Fit lines | done | a6cf85c |
-| 3 | Fitted lines display and click removal | done | |
-| 4 | DXF R12 writer | todo | |
+| 3 | Fitted lines display and click removal | done | a1721a8 |
+| 4 | DXF R12 writer | done | |
 | 5 | Export section dialog, files and report | todo | |
 | 6 | Charts panel shows Results charts | todo | |
 | 7 | Design system, manual and snapshots | todo | |
