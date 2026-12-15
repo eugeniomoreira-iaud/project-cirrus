@@ -1,0 +1,373 @@
+//! Ground filter: a cloth simulation (CSF) over a terrain raster of the
+//! cloud's lowest points, in the cloud's global (file) coordinates.
+
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::convert::CancelToken;
+use crate::m3c2::core_level;
+use crate::{Error, NodeData, Octree, Result};
+
+/// Most grid nodes a cloth may have.
+pub const MAX_CELLS: u64 = 16_000_000;
+const MAX_ITERATIONS: u32 = 500;
+const STOP: f64 = 0.005;
+const BINS: usize = 48;
+
+type Eligible<'a> = &'a (dyn Fn(&str, &NodeData) -> Vec<bool> + Sync);
+
+/// A regular height grid: node `(c, r)` is at `origin + (c, r) · cell`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Terrain {
+    pub origin: [f64; 2],
+    pub cell: f64,
+    pub cols: usize,
+    pub rows: usize,
+    pub z: Vec<f32>,
+}
+
+impl Terrain {
+    /// Bilinear height at (x, y); None outside the grid; exact at nodes.
+    pub fn height(&self, x: f64, y: f64) -> Option<f64> {
+        if self.cols < 2 || self.rows < 2 {
+            return None;
+        }
+        let u = (x - self.origin[0]) / self.cell;
+        let v = (y - self.origin[1]) / self.cell;
+        if !(0.0..=(self.cols - 1) as f64).contains(&u)
+            || !(0.0..=(self.rows - 1) as f64).contains(&v)
+        {
+            return None;
+        }
+        let c = (u as usize).min(self.cols - 2);
+        let r = (v as usize).min(self.rows - 2);
+        let (fu, fv) = (u - c as f64, v - r as f64);
+        let at = |c: usize, r: usize| self.z[r * self.cols + c] as f64;
+        let bottom = at(c, r) * (1.0 - fu) + at(c + 1, r) * fu;
+        let top = at(c, r + 1) * (1.0 - fu) + at(c + 1, r + 1) * fu;
+        Some(bottom * (1.0 - fv) + top * fv)
+    }
+
+    /// One line of JSON, `\n`, then the heights as little-endian f32.
+    pub fn write(&self, path: &Path) -> Result<()> {
+        let head = serde_json::json!({
+            "origin": self.origin, "cell": self.cell, "cols": self.cols, "rows": self.rows,
+        });
+        let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+        writeln!(out, "{head}")?;
+        for z in &self.z {
+            out.write_all(&z.to_le_bytes())?;
+        }
+        Ok(out.flush()?)
+    }
+
+    pub fn read(path: &Path) -> Result<Terrain> {
+        let bad = |detail: &str| Error::Format {
+            path: path.to_path_buf(),
+            detail: detail.into(),
+        };
+        let bytes = std::fs::read(path)?;
+        let end = bytes
+            .iter()
+            .position(|&b| b == b'\n')
+            .ok_or_else(|| bad("no header"))?;
+        let head: serde_json::Value =
+            serde_json::from_slice(&bytes[..end]).map_err(|e| bad(&e.to_string()))?;
+        let num = |k: &str| head[k].as_f64().ok_or_else(|| bad(k));
+        let (cols, rows) = (num("cols")? as usize, num("rows")? as usize);
+        let origin = [head["origin"][0].as_f64(), head["origin"][1].as_f64()];
+        let (Some(ox), Some(oy)) = (origin[0], origin[1]) else {
+            return Err(bad("origin"));
+        };
+        let body = &bytes[end + 1..];
+        if body.len() as u64 != cols as u64 * rows as u64 * 4 {
+            return Err(bad("heights have the wrong size"));
+        }
+        let z = body
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        Ok(Terrain {
+            origin: [ox, oy],
+            cell: num("cell")?,
+            cols,
+            rows,
+            z,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClothStats {
+    pub cols: usize,
+    pub rows: usize,
+    pub iterations: u32,
+    pub level: u32,
+    pub level_spacing: f64,
+    pub sample_points: u64,
+    pub sample_ground: u64,
+    /// 48 bins of height over the cloth, `max distance / 4` wide from
+    /// `-2 · max distance`; outliers clamp into the end bins.
+    pub residuals: Vec<u64>,
+    pub raster_seconds: f64,
+    pub cloth_seconds: f64,
+}
+
+/// Smallest cell (rounded up to 0.01 m) that keeps the grid within `MAX_CELLS`.
+fn smallest_cell(w: f64, h: f64) -> f64 {
+    let m = MAX_CELLS as f64;
+    let t = (-(w + h) + ((w + h).powi(2) + 4.0 * w * h * (m - 1.0)).sqrt()) / (2.0 * w * h);
+    ((1.0 / t) / 0.01 - 1e-9).ceil() * 0.01
+}
+
+/// Runs the cloth simulation on the eligible points of the octree's coarse
+/// levels (`cell / 4` spacing); `rigidness` is 1 (steep) to 3 (flat).
+/// `progress` counts raster-pass sample points of all depth `<= L` points.
+pub fn cloth(
+    octree: &Octree,
+    rigidness: u32,
+    cell: f64,
+    max_distance: f64,
+    eligible: Eligible,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<(Terrain, ClothStats)> {
+    if !(1..=3).contains(&rigidness) || cell <= 0.0 || max_distance <= 0.0 {
+        return Err(Error::Invalid(format!(
+            "ground parameters out of range: rigidness {rigidness}, cell {cell}, max distance {max_distance}"
+        )));
+    }
+    let m = octree.metadata();
+    let (min, max) = (m.bounding_box.min, m.bounding_box.max);
+    let (w, h) = (max[0] - min[0], max[1] - min[1]);
+    let cols = (w / cell).ceil() as usize + 1;
+    let rows = (h / cell).ceil() as usize + 1;
+    if cols as u64 * rows as u64 > MAX_CELLS {
+        return Err(Error::Invalid(format!(
+            "The cloth would have {} cells, more than 16 M. Use a cloth cell of at least {:.2} m.",
+            cols as u64 * rows as u64,
+            smallest_cell(w, h)
+        )));
+    }
+    let level = core_level(octree, cell / 4.0)?;
+    let mut nodes = Vec::new();
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        if octree.node(id).num_points > 0 {
+            nodes.push(id);
+        }
+        if (octree.node_name(id).len() as u32) <= level {
+            stack.extend(octree.try_children(id)?);
+        }
+    }
+    let total: u64 = nodes
+        .iter()
+        .map(|&id| octree.node(id).num_points as u64)
+        .sum();
+    let offset = m.offset;
+    let (origin, n) = ([min[0], min[1]], cols * rows);
+    let terrain_of = |z: Vec<f32>| Terrain {
+        origin,
+        cell,
+        cols,
+        rows,
+        z,
+    };
+
+    // Raster pass: lowest eligible z per nearest grid node.
+    let start = Instant::now();
+    let lowest = Mutex::new(vec![f64::NAN; n]);
+    let done = AtomicU64::new(0);
+    let sample_points = AtomicU64::new(0);
+    nodes.par_iter().try_for_each(|&id| -> Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let data = octree.read_node(id)?;
+        let keep = eligible(&octree.node_name(id), &data);
+        let mut hits = Vec::new();
+        for (p, _) in data.positions.iter().zip(&keep).filter(|(_, &k)| k) {
+            let c = (((p[0] as f64 + offset[0] - origin[0]) / cell)
+                .round()
+                .max(0.0) as usize)
+                .min(cols - 1);
+            let r = (((p[1] as f64 + offset[1] - origin[1]) / cell)
+                .round()
+                .max(0.0) as usize)
+                .min(rows - 1);
+            hits.push((r * cols + c, p[2] as f64 + offset[2]));
+        }
+        sample_points.fetch_add(hits.len() as u64, Ordering::Relaxed);
+        let mut lowest = lowest.lock().unwrap();
+        for (i, z) in hits {
+            if lowest[i].is_nan() || z < lowest[i] {
+                lowest[i] = z;
+            }
+        }
+        drop(lowest);
+        let seen = done.fetch_add(data.len() as u64, Ordering::AcqRel) + data.len() as u64;
+        progress(seen, total);
+        Ok(())
+    })?;
+    let raster_seconds = start.elapsed().as_secs_f64();
+    let s: Vec<f64> = lowest.into_inner().unwrap().iter().map(|z| -z).collect();
+
+    // Cloth on inverted heights.
+    let start = Instant::now();
+    let finite = || s.iter().copied().filter(|v| v.is_finite());
+    if finite().next().is_none() {
+        return Err(Error::Invalid(
+            "No eligible points to build the cloth.".into(),
+        ));
+    }
+    let floor = finite().fold(f64::INFINITY, f64::min);
+    let top = finite().fold(f64::NEG_INFINITY, f64::max) + 1.0;
+    let (mut h, mut prev) = (vec![top; n], vec![top; n]);
+    let mut fixed = vec![false; n];
+    let mut iterations = 0;
+    while iterations < MAX_ITERATIONS {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        iterations += 1;
+        let mut next = vec![0.0; n];
+        next.par_chunks_mut(cols).enumerate().for_each(|(r, row)| {
+            for (c, out) in row.iter_mut().enumerate() {
+                let i = r * cols + c;
+                *out = if fixed[i] {
+                    h[i]
+                } else {
+                    (h[i] + 0.99 * (h[i] - prev[i]) - 0.2 * 0.65 * 0.65).max(floor)
+                };
+            }
+        });
+        for i in 0..n {
+            if !fixed[i] && s[i].is_finite() && next[i] <= s[i] {
+                next[i] = s[i];
+                fixed[i] = true;
+            }
+        }
+        for _ in 0..rigidness {
+            let old = next.clone();
+            next.par_chunks_mut(cols).enumerate().for_each(|(r, row)| {
+                for (c, out) in row.iter_mut().enumerate() {
+                    let i = r * cols + c;
+                    if fixed[i] {
+                        continue;
+                    }
+                    let (mut sum, mut k) = (0.0, 0.0);
+                    let mut add = |j: usize| {
+                        sum += old[j] - old[i];
+                        k += 1.0;
+                    };
+                    if c > 0 {
+                        add(i - 1);
+                    }
+                    if c + 1 < cols {
+                        add(i + 1);
+                    }
+                    if r > 0 {
+                        add(i - cols);
+                    }
+                    if r + 1 < rows {
+                        add(i + cols);
+                    }
+                    *out += 0.5 * sum / k;
+                }
+            });
+        }
+        let moved = (0..n)
+            .into_par_iter()
+            .filter(|&i| !fixed[i])
+            .map(|i| (next[i] - h[i]).abs())
+            .reduce(|| 0.0, f64::max);
+        prev = std::mem::replace(&mut h, next);
+        if moved < STOP {
+            break;
+        }
+    }
+    let terrain = terrain_of(h.iter().map(|&v| (-v) as f32).collect());
+    let cloth_seconds = start.elapsed().as_secs_f64();
+
+    // Second pass: height of the sample points over the settled cloth.
+    let width = max_distance / 4.0;
+    let bins = Mutex::new(vec![0u64; BINS]);
+    let ground = AtomicU64::new(0);
+    nodes.par_iter().try_for_each(|&id| -> Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let data = octree.read_node(id)?;
+        let keep = eligible(&octree.node_name(id), &data);
+        let mut local = vec![0u64; BINS];
+        let mut near = 0;
+        for (p, _) in data.positions.iter().zip(&keep).filter(|(_, &k)| k) {
+            let (x, y) = (p[0] as f64 + offset[0], p[1] as f64 + offset[1]);
+            let Some(t) = terrain.height(x, y) else {
+                continue;
+            };
+            let over = p[2] as f64 + offset[2] - t;
+            near += (over.abs() <= max_distance) as u64;
+            let bin = ((over + 2.0 * max_distance) / width)
+                .floor()
+                .clamp(0.0, (BINS - 1) as f64);
+            local[bin as usize] += 1;
+        }
+        ground.fetch_add(near, Ordering::Relaxed);
+        let mut bins = bins.lock().unwrap();
+        bins.iter_mut().zip(local).for_each(|(b, l)| *b += l);
+        Ok(())
+    })?;
+    let stats = ClothStats {
+        cols,
+        rows,
+        iterations,
+        level,
+        level_spacing: m.level_spacing(level),
+        sample_points: sample_points.into_inner(),
+        sample_ground: ground.into_inner(),
+        residuals: bins.into_inner().unwrap(),
+        raster_seconds,
+        cloth_seconds,
+    };
+    Ok((terrain, stats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid() -> Terrain {
+        Terrain {
+            origin: [10.0, 20.0],
+            cell: 2.0,
+            cols: 2,
+            rows: 2,
+            z: vec![0.0, 1.0, 2.0, 3.0],
+        }
+    }
+
+    #[test]
+    fn height_is_bilinear_and_none_outside() {
+        let t = grid();
+        assert_eq!(t.height(11.0, 21.0), Some(1.5));
+        assert_eq!(t.height(10.0, 20.0), Some(0.0));
+        assert_eq!(t.height(12.0, 22.0), Some(3.0));
+        assert_eq!(t.height(12.001, 21.0), None);
+        assert_eq!(t.height(9.9, 21.0), None);
+    }
+
+    #[test]
+    fn raster_file_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("g.raster");
+        grid().write(&path).unwrap();
+        assert_eq!(Terrain::read(&path).unwrap(), grid());
+    }
+}

@@ -22,7 +22,7 @@ File: [01-ground.md](01-ground.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Terrain raster and cloth | todo | |
+| 1 | Terrain raster and cloth | done | |
 | 2 | Ground filter and the synthetic terrain scene | todo | |
 | 3 | Ground model record, scene file, Results row and report | todo | |
 | 4 | Ground in the filter dialog and the ground model job | todo | |
