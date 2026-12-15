@@ -60,3 +60,7 @@ harness = false
 [[bench]]
 name = "c2c"
 harness = false
+
+[[bench]]
+name = "m3c2"
+harness = false

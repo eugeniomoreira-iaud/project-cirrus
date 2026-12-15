@@ -115,17 +115,24 @@ File: [04-m3c2.md](04-m3c2.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Point-level M3C2 | done | da47ccb |
-| 2 | M3C2 over tiles with core fill, loaded-node preview | done | |
-| 3 | `m3c2` bench and the throughput record | todo | |
+| 2 | M3C2 over tiles with core fill, loaded-node preview | done | 67be6e1 |
+| 3 | `m3c2` bench and the throughput record | done | |
 | 4 | M3C2 in the distance job: run, records, charts, report, core CSV | todo | |
 | 5 | M3C2 in the Analyse menu and the distance dialog | todo | |
 | 6 | Design system, manual and snapshot | todo | |
+
+### Plan 04 measurements
+
+- M3C2 CPU, criterion median: 1 M points (69,037 cores) → 248 k core points/s; 10 M points (1,377,869 cores) → 438 k core points/s; default `M3c2Params`, 1 cm spacing; QEMU Virtual CPU version 2.5+, 64 cores / 64 threads, 512 GB; this machine has no GPU and is not the RTX 4050 laptop.
+- Meets the 200 k core points/s target of spec 14 at both sizes. One 10 M run: read 3.2 s, query 22.0 s (summed over tiles; normals, cylinders and fill), so the query dominates.
+- Worst gap between progress ticks (one chunk of parallel tiles) at 10 M: 3.3 s, so cancel latency is a few seconds (see rulings).
 
 ### Plan 04 rulings
 
 See the plan's Rulings section.
 
 - Ruling: M3C2 `C2cStats.signed` is always true — every M3C2 value is signed by its core normal, whatever the reference stores — a consumer that reads `signed` as "reference has normals" would mislabel; one line.
+- Ruling: no per-core cancel check inside `m3c2_cores`, and no test that a compared point beyond 2x core spacing of every core gets NaN — the check needs a `cancel` parameter on public `m3c2_cores` (6 test callers), and an isolated far point lands at a shallow octree depth and so is itself a core — cancel waits for the running tile chunk (worst progress gap 3.3 s at 10 M); one atomic argument if that proves too slow.
 - Ruling: M3C2 `C2cStats.grid` stays zero; normal, cylinder and fill grids are timed under `query` — `m3c2_cores` builds its grids inside — the timings table shows no grid time for M3C2; split `m3c2_cores` if it matters.
 
 ### Owed to the owner
