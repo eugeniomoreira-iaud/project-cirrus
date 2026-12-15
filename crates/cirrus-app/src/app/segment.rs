@@ -9,7 +9,8 @@ use eframe::egui;
 use super::dialogs::{dialog_title, footer, DialogChoice, Footer};
 use super::{format_count, CirrusApp};
 use crate::classes::suggest_class;
-use crate::planes_job::{self, PlanesParams};
+use crate::planes_job::{self, table, PlanesParams};
+use crate::report::{Block, Cell, OperationReport};
 use crate::{icons, theme};
 
 #[derive(Default)]
@@ -19,7 +20,6 @@ pub(super) struct SegmentDialog {
     /// One label per plane of the run.
     pub labels: Vec<Label>,
     /// `label_planes` time, for the report.
-    #[allow(dead_code)] // read by the report in task 4
     pub seconds: f64,
 }
 
@@ -177,6 +177,91 @@ impl CirrusApp {
         }
     }
 
+    /// The report of the dialog's labels; `None` without its run.
+    pub(super) fn segment_report(&self) -> Option<OperationReport> {
+        let dialog = &self.segment_dialog;
+        let run = self
+            .scene
+            .analysis
+            .runs
+            .iter()
+            .find(|r| Some(r.id) == dialog.run)?;
+        let (_, summary, cloud) = planes_job::parts(run)?;
+        let planes = &summary.planes;
+        let text = |s: &str| Cell::Text(s.to_owned());
+        let labels = Label::ALL
+            .into_iter()
+            .map(|label| {
+                let of: Vec<_> = (0..planes.len())
+                    .filter(|&i| dialog.labels.get(i) == Some(&label))
+                    .collect();
+                vec![
+                    text(label.name()),
+                    Cell::Num(of.len() as f64),
+                    Cell::Num(of.iter().map(|&i| planes[i].plane.count).sum::<u64>() as f64),
+                    Cell::Num(of.iter().map(|&i| planes[i].area).sum()),
+                ]
+            })
+            .collect();
+        let rows = planes
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                vec![
+                    Cell::Num((i + 1) as f64),
+                    text(dialog.labels.get(i).map_or("", |l| l.name())),
+                    Cell::Num(p.area),
+                    Cell::Num(cirrus_core::segment::tilt(p)),
+                    Cell::Num(p.plane.centre[2]),
+                    Cell::Num(p.plane.count as f64),
+                ]
+            })
+            .collect();
+        let metadata = [
+            ("Planes run", run.title.as_str()),
+            (
+                "Rules",
+                "wall over 80°, roof 10–80° or nothing above, ceiling 1.8 m or more over the level below",
+            ),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .to_vec();
+        Some(OperationReport {
+            title: format!("Segment planes · {cloud}"),
+            metadata,
+            blocks: vec![
+                Block::Table(table(
+                    "Labels",
+                    "labels",
+                    &["label", "planes", "points", "area_m2"],
+                    labels,
+                )),
+                Block::Table(table(
+                    "Planes",
+                    "planes",
+                    &["plane", "label", "area_m2", "tilt_deg", "z", "inliers"],
+                    rows,
+                )),
+                Block::Table(table(
+                    "Timings",
+                    "timings",
+                    &["phase", "seconds"],
+                    vec![vec![text("segment"), Cell::Num(dialog.seconds)]],
+                )),
+            ],
+        })
+    }
+
+    pub(super) fn save_segment_report(&mut self, folder: &std::path::Path) {
+        let result = self
+            .segment_report()
+            .ok_or_else(|| "the Planes run no longer exists".to_owned())
+            .and_then(|report| report.write(folder));
+        if let Err(error) = result {
+            self.transient_error = Some(format!("Report not saved: {error}"));
+        }
+    }
+
     pub(super) fn segment_dialog_ui(&mut self, ctx: &egui::Context) {
         if !self.segment_dialog.open {
             return;
@@ -195,7 +280,7 @@ impl CirrusApp {
             && !ctx.wants_keyboard_input()
             && !egui::Popup::is_any_open(ctx)
             && ctx.input(|input| input.key_pressed(egui::Key::Escape));
-        let (mut select, mut frame) = (None, None);
+        let (mut select, mut frame, mut export) = (None, None, false);
         let labels = &mut self.segment_dialog.labels;
         let mut order: Vec<usize> = (0..planes.len()).collect();
         order.sort_by(|&a, &b| planes[b].area.total_cmp(&planes[a].area));
@@ -258,15 +343,17 @@ impl CirrusApp {
                 ui.add_space(theme::DIALOG_PADDING.into());
                 let footer_row = Footer {
                     note: None,
-                    secondary: &[],
+                    secondary: &["Export report…"],
                     cancel: false,
                     primary: "Close",
                     primary_state: Ok(()),
                     primary_hint: None,
                     destructive: false,
                 };
-                if footer(ui, &footer_row) == Some(DialogChoice::Primary) {
-                    close = true;
+                match footer(ui, &footer_row) {
+                    Some(DialogChoice::Primary) => close = true,
+                    Some(DialogChoice::Secondary(_)) => export = true,
+                    _ => {}
                 }
             });
         if let Some(label) = select {
@@ -276,6 +363,9 @@ impl CirrusApp {
         }
         if let Some(i) = frame {
             self.frame_plane(i);
+        }
+        if export {
+            self.start_picker(ctx, super::DialogKind::SegmentReport);
         }
         if close {
             self.segment_dialog.open = false;
@@ -365,6 +455,38 @@ mod tests {
         };
         assert_eq!(walls(app), 1);
         assert_eq!(app.edit_tool.last_class, Some(70));
+    }
+
+    #[test]
+    fn report_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = opened(dir.path());
+        let app = harness.state_mut();
+        let roof = app
+            .segment_dialog
+            .labels
+            .iter()
+            .position(|&l| l == Label::Roof)
+            .unwrap();
+        app.segment_dialog.labels[roof] = Label::Floor;
+        let out = dir.path().join("report");
+        std::fs::create_dir(&out).unwrap();
+        app.save_segment_report(&out);
+        assert!(app.transient_error.is_none());
+        let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+        assert_eq!(read("labels.csv").lines().count(), 5);
+        let planes = read("planes.csv");
+        assert_eq!(planes.lines().count(), 4);
+        assert!(planes
+            .lines()
+            .next()
+            .unwrap()
+            .starts_with("plane,label,area_m2,tilt_deg,z,inliers"));
+        assert!(planes.contains(",Floor,"));
+        assert_eq!(read("timings.csv").lines().count(), 2);
+        let report = app.segment_report().unwrap();
+        let keys: Vec<_> = report.metadata.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["Planes run", "Rules"]);
     }
 
     #[test]

@@ -29,6 +29,7 @@ Status: design, 2026-12-13. Implemented by round 06 plan 02 (updated 2026-12-13)
 | Analyse | Cloud-to-cloud distance… | `GIT_DIFF` | custom `cloud-distance` (U+F003) | Custom; dots as in Phosphor `DOTS_NINE` (MIT) | Two clouds as dot rows and the distance between them. GIT_DIFF read as version control. |
 | Analyse | M3C2 distance… | `ARROWS_VERTICAL` | custom `m3c2` (U+F004) | Custom; dots as in Phosphor `DOTS_NINE` (MIT) | The same two clouds with M3C2's projection cylinder. |
 | Analyse | Detect planes… | `SQUARES_FOUR` | `STACK_SIMPLE` | Phosphor, MIT | Parallel planes. Four squares read as an app grid. |
+| Analyse | Segment planes… | n/a | `BUILDINGS` | Phosphor, MIT | A building: walls, floors, roofs. |
 | Analyse | Flatness and verticality | `LINE_VERTICAL` | custom `level` (U+F005) | Custom on Phosphor grid | A spirit level, the builder's check for level and plumb. A bare line read as a divider. |
 | Export | Export section… | `LINE_SEGMENTS` | `BLUEPRINT` | Phosphor, MIT | A section leaves as a drawing. |
 

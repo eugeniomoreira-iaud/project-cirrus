@@ -483,6 +483,8 @@ enum DialogKind {
     AnalysisReport {
         id: u64,
     },
+    /// The empty folder for the segment planes report.
+    SegmentReport,
     /// The control points CSV Georeference imports.
     ControlPointsCsv,
 }
@@ -1015,6 +1017,7 @@ impl CirrusApp {
                         .save_file(),
                     DialogKind::RegistrationReport { .. }
                     | DialogKind::GeorefReport
+                    | DialogKind::SegmentReport
                     | DialogKind::AnalysisReport { .. } => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
@@ -1072,6 +1075,7 @@ impl CirrusApp {
                     | DialogKind::SaveReport
                     | DialogKind::RegistrationReport { .. }
                     | DialogKind::GeorefReport
+                    | DialogKind::SegmentReport
                     | DialogKind::AnalysisReport { .. }
                     | DialogKind::TransformHistory { .. }
                     | DialogKind::ControlPointsCsv
@@ -1113,6 +1117,7 @@ impl CirrusApp {
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
                 DialogKind::GeorefReport => self.save_georef_report(&path),
                 DialogKind::AnalysisReport { id } => self.save_analysis_report(id, &path),
+                DialogKind::SegmentReport => self.save_segment_report(&path),
                 DialogKind::TransformHistory { cloud } => {
                     self.save_transform_history(cloud, &path);
                 }

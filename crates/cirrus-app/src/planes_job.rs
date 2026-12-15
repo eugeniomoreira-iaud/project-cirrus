@@ -105,7 +105,7 @@ pub fn record(work: &PlanesWork, summary: &PlanesSummary, created: i64) -> Analy
 }
 
 /// Params, summary and cloud name of a Planes run.
-fn parts(run: &AnalysisRun) -> Option<(PlanesParams, PlanesSummary, String)> {
+pub(crate) fn parts(run: &AnalysisRun) -> Option<(PlanesParams, PlanesSummary, String)> {
     if run.kind != KIND {
         return None;
     }
@@ -210,7 +210,7 @@ pub fn outlines(run: &AnalysisRun, now: &[[f64; 4]; 4]) -> Vec<Vec<[DVec3; 2]>> 
         .collect()
 }
 
-fn table(title: &str, name: &str, columns: &[&str], rows: Vec<Vec<Cell>>) -> Table {
+pub(crate) fn table(title: &str, name: &str, columns: &[&str], rows: Vec<Vec<Cell>>) -> Table {
     Table {
         title: title.to_owned(),
         name: name.to_owned(),
