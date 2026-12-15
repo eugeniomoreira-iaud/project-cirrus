@@ -116,7 +116,42 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 
 ## Plan 03 — Normals and light
 
-Not written.
+File: [03-normals-and-light.md](03-normals-and-light.md)
+
+| # | Task | Model | Status | Commit |
+|---|---|---|---|---|
+| 1 | PCA normals with a halo | sonnet | todo | |
+| 2 | Normals pass in the converter, CLI and app option | opus | todo | |
+| 3 | Normal upload and two-sided G-buffer normals | opus | todo | |
+| 4 | Sun, sky and soft sun shadows | opus | todo | |
+| 5 | Ambient occlusion | opus | todo | |
+| 6 | Light in looks, presets, Look panel and docs | sonnet | todo | |
+
+### Plan 03 rulings (owner to review)
+
+- R66: Normals are a separate converter pass (`Pass::Normals`) between chunking and indexing that rewrites each chunk file in place — indexing deletes chunk files as it goes, so halos cannot be read there; positions are rewritten byte-identical, so concurrent halo reads stay correct — one extra read and write of all chunk data plus the halo reads.
+- R67: Halo margin starts at cell edge / 64 and doubles while an owned point's 16th neighbour is farther than its distance to the chunk face, up to edge / 4 or a halo of 2 × the chunk's points — filter.rs's regrow rule with bounded memory — points in very sparse areas near a face get normals from a partial neighbourhood.
+- R68: k = 16 includes the point itself; fewer than 3 points or zero spread stores `[0, 0, 0]` ("no normal") — matches the spike — none.
+- R69: `Estimate` keeps source normals only when every input has them, else estimates every point; `Recompute` always estimates; the library default is `Off` (today's behaviour) — one rule, no per-file mixing — mixed inputs lose their source normals.
+- R70: Estimated normals report metadata min −1 and max 1 per axis — no stats pass — readers that scale by min/max see the nominal range.
+- R71: A cache without a `normal` attribute misses when normals are requested, and `Recompute` always misses — otherwise app caches never gain normals — every existing app cache reconverts once after the upgrade.
+- R72: GPU normal is octahedral, two unorm16 in one `u32`, 0 reserved for "no normal"; `GpuPoint` grows by 4 bytes in the live view too — better precision than snorm8 with a free sentinel, one vertex format — about 4 B per point more live GPU memory.
+- R73: Missing normals (whole cloud or single point) become the camera-facing normal in the vertex stage — no per-cloud uniform — none.
+- R74: `lit = albedo · (sky · ao + sun · max(n·l, 0) · shadow · mix(1, ao, 0.5))` (spike) and `colour = mix(flat, lit, lighting)` — `lighting 0` stays bit-identical to plan 01/02 — occlusion has no effect on flat looks (Classic, Draft).
+- R75: Shadow map `Depth32Float`, points drawn at 2.5 shadow texels, normal offset 2 texels, depth bias 2e-4 — spike values — acne or detached shadows in other scenes; tune.
+- R76: Shadow area is the edge in metres of a square centred on the camera target that the sun's orthographic view covers; depth range from the selected nodes' bounds; Auto = smallest target-centred square containing the visible bounds, capped at 8 × target distance (no bounds: 8 × target distance) — shadow texels go where the camera looks — geometry outside the area casts no shadow.
+- R77: Shadow map default High and Medium 4096, Low 2048; the preview always uses min(setting, 2048) instead of a smaller map while moving — no reallocation on every camera move — preview shadows are softer than the still's.
+- R78: Soft shadows jitter the sun direction per sample inside the softness angle (halton 11 and 13, spike) — reuses the accumulation loop — soft shadows are noisy at low sample counts.
+- R79: Occlusion is 16-tap screen-space AO on G-buffer depth and normals, rotated per sample, solid mode only (spike) — no extra pass — misses occluders off screen.
+- R80: Auto sun azimuth is view azimuth + 140° (40° from straight behind, towards the left), elevation 35° — the spec's "40° to the left of and behind" — mirror the sign if it reads the other way.
+- R81: See-through lighting is per point: sky plus sun `n·l`, no shadows or occlusion — no depth buffer to test against — X-ray looks flatter than the spike's d-xray.
+- R82: X-ray and X-ray white also get `lighting 1` — spec 6.1 says "lit" — none.
+- R83: Light defaults are the spike's: lighting 0, sun 1.6 white, sky 0.35 white, shadow strength 1, softness 0.5°, occlusion strength 1; render-side fallbacks sun az 225, shadow area 100 m, occlusion radius 0.4 m; Studio white uses sky 1.0, softness 6°, shadow strength 0.5 — tuned on the church — other scenes may want other values.
+- R84: Looks saved before this plan load with `lighting 0` via `#[serde(default)]` — they render exactly as before — none.
+- R85: "Estimate normals" (on) and "Recompute normals" sit in the Open dialog's Advanced section — conversion options already live there — users who never open Advanced do not see the option is on.
+- R86: Shadow map size reaches the renderer as a `render_sample` parameter and a `StillSettings` field, not a `Look` field — spec 5.2 makes it a render setting — none.
+- R87: Auto inputs for shadow area and occlusion come from `RenderStats.visible_bounds` and `finest_spacing` over the selected nodes — the engine already holds the selection — in perspective, far selected nodes widen the bounds until the R76 cap.
+- R88: The no-normals message shows only while `lighting > 0` — irrelevant for flat looks — none.
 
 ## Plan 04 — Views and path
 
