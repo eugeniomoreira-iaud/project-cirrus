@@ -1,9 +1,293 @@
 //! Cloud-to-cloud distance: nearest reference point, signed by its normal.
 
-use crate::grid::{build_grid, nearest};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::convert::CancelToken;
+use crate::edits::{region, tiles, Members, RegionPoint, Tile};
+use crate::grid::{build_grid, nearest, Grid};
+use crate::register::linalg::{invert_similarity, transform_point};
+use crate::{Aabb, Error, NodeData, Octree, Result};
 use rayon::prelude::*;
 
 pub type Vec3 = [f64; 3];
+
+/// A cloud placed in the world.
+pub struct C2cCloud<'a> {
+    pub octree: &'a Octree,
+    /// Column-major, local metres to world, as `ExportCloud::local_to_world`.
+    pub local_to_world: [[f64; 4]; 4],
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct C2cStats {
+    /// Points queried.
+    pub compared: u64,
+    pub with_value: u64,
+    /// The reference has normals.
+    pub signed: bool,
+    pub tiles: usize,
+    pub read: Duration,
+    pub grid: Duration,
+    pub query: Duration,
+}
+
+/// World AABB of `b`'s 8 corners through `m`.
+fn world_box(m: &[[f64; 4]; 4], b: &Aabb) -> Aabb {
+    let mut out = Aabb::new([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for i in 0..8 {
+        let c = std::array::from_fn(|k| if i >> k & 1 == 1 { b.max[k] } else { b.min[k] });
+        let w = transform_point(m, c);
+        for k in 0..3 {
+            out.min[k] = out.min[k].min(w[k]);
+            out.max[k] = out.max[k].max(w[k]);
+        }
+    }
+    out
+}
+
+/// `b` (global, as node boxes) in the local frame, or back with `sign` +1.
+fn shift(octree: &Octree, b: &Aabb, sign: f64) -> Aabb {
+    let o = octree.metadata().offset;
+    let f = |p: Vec3| std::array::from_fn(|k| p[k] + sign * o[k]);
+    Aabb::new(f(b.min), f(b.max))
+}
+
+fn root_world(cloud: &C2cCloud) -> Aabb {
+    let root = cloud.octree.node(cloud.octree.root()).bbox;
+    world_box(&cloud.local_to_world, &shift(cloud.octree, &root, -1.0))
+}
+
+/// `w − centre`, rounded to `f32`.
+fn rel(w: Vec3, centre: Vec3) -> Vec3 {
+    std::array::from_fn(|k| (w[k] - centre[k]) as f32 as f64)
+}
+
+/// A local normal in the world: the linear part, normalised.
+fn world_normal(m: &[[f64; 4]; 4], n: [f32; 3]) -> Vec3 {
+    let v: Vec3 = std::array::from_fn(|r| (0..3).map(|c| m[c][r] * f64::from(n[c])).sum());
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if l > 0.0 {
+        v.map(|c| c / l)
+    } else {
+        v
+    }
+}
+
+fn axis(reference: &C2cCloud) -> [f64; 2] {
+    let c = root_world(reference).center();
+    [c[0], c[1]]
+}
+
+/// Streams compared tiles of at most `tile_points`; for each, reads the
+/// reference inside the tile's world box grown by `cutoff` (8 corners
+/// through the reference's inverse transform, `region` margin 0), queries
+/// with `distances` around the tile's world centre, and hands `write` runs
+/// of consecutive indices per node. `keep` limits the queried points;
+/// others are not written. `progress` gets points done so far.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn c2c(
+    compared: &C2cCloud,
+    reference: &C2cCloud,
+    cutoff: f64,
+    tile_points: u64,
+    keep: Option<&Members>,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64) + Sync),
+    write: &mut dyn FnMut(&str, u32, &[f32]) -> Result<()>,
+) -> Result<C2cStats> {
+    let tiles = tiles(compared.octree, tile_points)?;
+    let signed = reference.octree.layout().normal.is_some();
+    let mut stats = C2cStats {
+        signed,
+        tiles: tiles.len(),
+        ..Default::default()
+    };
+    let axis = axis(reference);
+    let to_reference = invert_similarity(&reference.local_to_world);
+    let kept = |name: &str, data: &NodeData| -> Vec<bool> {
+        let n = data.positions.len();
+        match keep.map(|m| m.get(name)) {
+            None => vec![true; n],
+            Some(None) => vec![false; n],
+            Some(Some(m)) => (0..n as u32).map(|i| m.contains(i)).collect(),
+        }
+    };
+    for tile in &tiles {
+        let t = Instant::now();
+        let points: Vec<RegionPoint> = region(compared.octree, tile, 0.0, &kept, cancel)?
+            .into_iter()
+            .filter(|p| p.owned)
+            .collect();
+        if points.is_empty() {
+            stats.read += t.elapsed();
+            continue;
+        }
+        let world = world_box(
+            &compared.local_to_world,
+            &shift(compared.octree, &tile.bbox, -1.0),
+        );
+        let centre = world.center();
+        // ponytail: an AABB of a rotated box overreads at 45°; an oriented
+        // box test in `region` if it shows in timings.
+        let box_local = world_box(&to_reference, &world.expanded(cutoff));
+        let reference_tile = Tile {
+            bbox: shift(reference.octree, &box_local, 1.0),
+        };
+        let node_normals = Mutex::new(HashMap::new());
+        let all = |name: &str, data: &NodeData| {
+            if let Some(n) = &data.normals {
+                node_normals
+                    .lock()
+                    .unwrap()
+                    .insert(name.to_string(), n.clone());
+            }
+            vec![true; data.positions.len()]
+        };
+        let found = region(reference.octree, &reference_tile, 0.0, &all, cancel)?;
+        let node_normals = node_normals.into_inner().unwrap();
+        let m = &reference.local_to_world;
+        let targets: Vec<Vec3> = found
+            .iter()
+            .map(|p| rel(transform_point(m, p.position), centre))
+            .collect();
+        let normals: Option<Vec<Vec3>> = signed.then(|| {
+            found
+                .iter()
+                .map(|p| world_normal(m, node_normals[&*p.node][p.index as usize]))
+                .collect()
+        });
+        let queries: Vec<Vec3> = points
+            .iter()
+            .map(|p| {
+                rel(
+                    transform_point(&compared.local_to_world, p.position),
+                    centre,
+                )
+            })
+            .collect();
+        stats.read += t.elapsed();
+        let t = Instant::now();
+        let grid = build_grid(&targets, cutoff);
+        stats.grid += t.elapsed();
+        let t = Instant::now();
+        let axis = [axis[0] - centre[0], axis[1] - centre[1]];
+        let values = query(&grid, &queries, &targets, normals.as_deref(), axis, cutoff);
+        stats.query += t.elapsed();
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let mut start = 0;
+        for i in 1..=points.len() {
+            let (a, b) = (&points[i - 1], points.get(i));
+            if b.is_none_or(|b| b.node != a.node || b.index != a.index + 1) {
+                let s = &points[start];
+                write(&s.node, s.index, &values[start..i])?;
+                start = i;
+            }
+        }
+        stats.compared += points.len() as u64;
+        stats.with_value += values.iter().filter(|v| !v.is_nan()).count() as u64;
+        progress(stats.compared);
+    }
+    Ok(stats)
+}
+
+/// `names`' nodes of `octree` with their data, in `names` order; names the
+/// octree lacks are skipped. Walks from the root into prefixes of a name.
+fn read_named(
+    octree: &Octree,
+    names: &[String],
+    cancel: &CancelToken,
+) -> Result<Vec<(String, NodeData)>> {
+    let prefixes: HashSet<&str> = names
+        .iter()
+        .flat_map(|n| (1..=n.len()).map(move |k| &n[..k]))
+        .collect();
+    let mut ids = HashMap::new();
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        let name = octree.node_name(id);
+        if prefixes.contains(name.as_str()) {
+            stack.extend(octree.try_children(id)?);
+            ids.insert(name, id);
+        }
+    }
+    let mut out = Vec::new();
+    for name in names {
+        if let Some(&id) = ids.get(name) {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            out.push((name.clone(), octree.read_node(id)?));
+        }
+    }
+    Ok(out)
+}
+
+/// One query over the named nodes of each cloud (the viewer's loaded set),
+/// centred on the compared root box's world centre. (node, values) in
+/// compared-name order; names the octree lacks are skipped.
+#[allow(clippy::type_complexity)]
+pub fn c2c_loaded(
+    compared: &C2cCloud,
+    reference: &C2cCloud,
+    cutoff: f64,
+    compared_nodes: &[String],
+    reference_nodes: &[String],
+    cancel: &CancelToken,
+) -> Result<(Vec<(String, Vec<f32>)>, C2cStats)> {
+    let t = Instant::now();
+    let signed = reference.octree.layout().normal.is_some();
+    let centre = root_world(compared).center();
+    let world = |m: &[[f64; 4]; 4], data: &NodeData| -> Vec<Vec3> {
+        data.positions
+            .iter()
+            .map(|p| rel(transform_point(m, p.map(f64::from)), centre))
+            .collect()
+    };
+    let (mut targets, mut normals) = (Vec::new(), Vec::new());
+    for (_, data) in read_named(reference.octree, reference_nodes, cancel)? {
+        targets.extend(world(&reference.local_to_world, &data));
+        if let Some(n) = &data.normals {
+            normals.extend(
+                n.iter()
+                    .map(|&n| world_normal(&reference.local_to_world, n)),
+            );
+        }
+    }
+    let nodes = read_named(compared.octree, compared_nodes, cancel)?;
+    let mut queries = Vec::new();
+    for (_, data) in &nodes {
+        queries.extend(world(&compared.local_to_world, data));
+    }
+    let mut stats = C2cStats {
+        compared: queries.len() as u64,
+        signed,
+        tiles: 1,
+        read: t.elapsed(),
+        ..Default::default()
+    };
+    let t = Instant::now();
+    let grid = build_grid(&targets, cutoff);
+    stats.grid = t.elapsed();
+    let t = Instant::now();
+    let a = axis(reference);
+    let a = [a[0] - centre[0], a[1] - centre[1]];
+    let normals = signed.then_some(normals.as_slice());
+    let mut values = query(&grid, &queries, &targets, normals, a, cutoff);
+    stats.query = t.elapsed();
+    stats.with_value = values.iter().filter(|v| !v.is_nan()).count() as u64;
+    let mut out = Vec::new();
+    for (name, data) in nodes.into_iter().rev() {
+        let rest = values.split_off(values.len() - data.positions.len());
+        out.push((name, rest));
+    }
+    out.reverse();
+    Ok((out, stats))
+}
 
 /// +Z when |n_z| >= 0.5, else horizontally away from `axis` (x, y)
 /// through `q`; a zero horizontal dot keeps `n`.
@@ -32,10 +316,22 @@ pub fn distances(
     cutoff: f64,
 ) -> Vec<f32> {
     let grid = build_grid(reference, cutoff);
+    query(&grid, compared, reference, normals, axis, cutoff)
+}
+
+/// `distances` over a prebuilt `grid` of `reference` (cell `cutoff`).
+fn query(
+    grid: &Grid,
+    compared: &[Vec3],
+    reference: &[Vec3],
+    normals: Option<&[Vec3]>,
+    axis: [f64; 2],
+    cutoff: f64,
+) -> Vec<f32> {
     compared
         .par_iter()
         .map(|&p| {
-            let Some(j) = nearest(&grid, cutoff, reference, p, cutoff) else {
+            let Some(j) = nearest(grid, cutoff, reference, p, cutoff) else {
                 return f32::NAN;
             };
             let q = reference[j];

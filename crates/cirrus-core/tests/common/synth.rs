@@ -5,7 +5,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use cirrus_core::convert::{convert, ConvertOptions};
+use cirrus_core::convert::{convert, ConvertOptions, NormalsMode};
 use cirrus_core::register::{CloudPoints, Similarity, Vec3};
 use cirrus_core::Octree;
 
@@ -142,8 +142,65 @@ pub fn trees(n: usize, seed: u64) -> Vec<Vec3> {
         .collect()
 }
 
+/// `n` random points on z = 0.2·sin(x/3)·cos(y/2) over [0, side]² for the
+/// reference, `n` more for the compared cloud raised by `offset` in z.
+pub fn offset_pair(n: usize, side: f64, offset: f64, seed: u64) -> (Vec<Vec3>, Vec<Vec3>) {
+    let mut rng = Rng::new(seed);
+    let mut cloud = |dz: f64| -> Vec<Vec3> {
+        (0..n)
+            .map(|_| {
+                let (x, y) = (rng.next_unit() * side, rng.next_unit() * side);
+                [x, y, 0.2 * (x / 3.0).sin() * (y / 2.0).cos() + dz]
+            })
+            .collect()
+    };
+    let reference = cloud(0.0);
+    (reference, cloud(offset))
+}
+
+/// A vertical wall: origin + a·along + b·Z, a in [0, width], b in [0, height],
+/// on a `spacing` grid, jittered by Gaussian `noise` along the wall normal.
+pub fn wall(
+    origin: Vec3,
+    along: Vec3,
+    width: f64,
+    height: f64,
+    spacing: f64,
+    noise: f64,
+    seed: u64,
+) -> Vec<Vec3> {
+    let mut rng = Rng::new(seed);
+    let normal = [along[1], -along[0], 0.0];
+    let na = (width / spacing).round() as usize;
+    let nb = (height / spacing).round() as usize;
+    let mut points = Vec::with_capacity((na + 1) * (nb + 1));
+    for i in 0..=na {
+        for j in 0..=nb {
+            let (a, b) = (i as f64 * spacing, j as f64 * spacing);
+            let e = noise * gauss(&mut rng);
+            points.push(std::array::from_fn(|k| {
+                origin[k] + a * along[k] + if k == 2 { b } else { 0.0 } + e * normal[k]
+            }));
+        }
+    }
+    points
+}
+
+/// As `octree`, with `NormalsMode::Estimate` (unoriented PCA normals).
+pub fn octree_normals(points: &[Vec3], spacing: f64) -> (tempfile::TempDir, Octree) {
+    convert_points(points, spacing, NormalsMode::Estimate)
+}
+
 /// Converts `points` into an octree of root spacing `spacing`.
 pub fn octree(points: &[Vec3], spacing: f64) -> (tempfile::TempDir, Octree) {
+    convert_points(points, spacing, NormalsMode::Off)
+}
+
+fn convert_points(
+    points: &[Vec3],
+    spacing: f64,
+    normals: NormalsMode,
+) -> (tempfile::TempDir, Octree) {
     let directory = tempfile::tempdir().unwrap();
     let input = directory.path().join("in.las");
     let points: Vec<TestPoint> = points
@@ -163,7 +220,7 @@ pub fn octree(points: &[Vec3], spacing: f64) -> (tempfile::TempDir, Octree) {
         memory_budget: None,
         threads: Some(2),
         force: false,
-        normals: Default::default(),
+        normals,
     };
     convert(&options, &|_| {}, &Arc::new(AtomicBool::new(false))).unwrap();
     (directory, Octree::open(&output).unwrap())
