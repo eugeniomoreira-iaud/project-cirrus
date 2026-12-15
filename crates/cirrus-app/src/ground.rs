@@ -11,7 +11,7 @@ use crate::report::{Block, Cell, Chart, Kind, OperationReport, Series, Table};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GroundModel {
-    /// Unix ms, as the other records.
+    /// Unix seconds, as the other records.
     pub created: i64,
     /// Persistent id of the cloud the model was found on.
     pub cloud: u64,
@@ -91,10 +91,7 @@ impl GroundModel {
             n => format!("rigidness {n}"),
         };
         let metadata = [
-            (
-                "Date",
-                format!("{} UTC", utc_date_time(self.created / 1000)),
-            ),
+            ("Date", format!("{} UTC", utc_date_time(self.created))),
             ("Cloud", self.cloud_name.clone()),
             ("Terrain", terrain),
             ("Cloth cell", format!("{cell:.2} m")),
@@ -172,7 +169,7 @@ pub(crate) mod tests {
 
     pub(crate) fn model() -> GroundModel {
         GroundModel {
-            created: 1_700_000_000_000,
+            created: 1_700_000_000,
             cloud: 1,
             cloud_name: "Scan 1".into(),
             local_to_world: [[0.0; 4]; 4],

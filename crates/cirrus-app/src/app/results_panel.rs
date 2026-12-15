@@ -48,7 +48,7 @@ pub(crate) fn result_rows(scene: &Scene) -> Vec<ResultRow> {
             scene
                 .ground
                 .iter()
-                .map(|model| (model.created / 1000, ResultRow::Ground)),
+                .map(|model| (model.created, ResultRow::Ground)),
         )
         .collect();
     rows.sort_by_key(|row| row.0);
@@ -487,7 +487,7 @@ mod tests {
         let mut scene = two_cloud_scene();
         scene.registrations = vec![record(1, 30, 1), record(2, 10, 2)];
         let mut model = crate::ground::tests::model();
-        model.created = 20_000;
+        model.created = 20;
         scene.ground = Some(model);
         assert_eq!(
             result_rows(&scene),

@@ -126,6 +126,8 @@ struct SceneSave {
     /// The revision it captured and the scene it belongs to.
     revision: u64,
     epoch: u64,
+    /// The ground raster path the saved model had.
+    ground: Option<String>,
     started: Instant,
 }
 
@@ -2274,6 +2276,7 @@ impl CirrusApp {
         );
         file.render_path = Some(self.render_path.clone());
         let revision = self.scene.revision;
+        let ground = file.ground.as_ref().map(|ground| ground.path.clone());
         let target = path.clone();
         let repaint = ctx.clone();
         match FileJob::spawn(
@@ -2286,6 +2289,7 @@ impl CirrusApp {
                     path,
                     revision,
                     epoch: self.scene_epoch,
+                    ground,
                     started: Instant::now(),
                 })
             }
@@ -2326,9 +2330,12 @@ impl CirrusApp {
                             field.path = path;
                         }
                     }
+                    // Only the model that was saved moves to the saved raster.
                     if let Some(ground) = &mut self.scene.ground {
-                        if let Some(path) = crate::scene_file::saved_ground_raster(&save.path) {
-                            ground.path = path;
+                        if save.ground.as_deref() == Some(ground.path.as_str()) {
+                            if let Some(path) = crate::scene_file::saved_ground_raster(&save.path) {
+                                ground.path = path;
+                            }
                         }
                     }
                     // Edits made while saving keep the scene dirty.
@@ -4152,6 +4159,7 @@ mod tests {
             path: PathBuf::new(),
             revision: 0,
             epoch: 0,
+            ground: None,
             started: std::time::Instant::now(),
         });
         for command in [
