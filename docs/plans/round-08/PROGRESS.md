@@ -108,6 +108,23 @@ This machine has no GPU, so the real-app check is owed: open two registered scan
 - Ruling: the `c2c` bench measures the core pass only (random samples on a wavy surface, 1 cm mean spacing, compared raised 2 cm, cutoff 0.10 m, no field file) on this machine, which has no GPU and is not the RTX 4050 laptop — decision 7 needs a CPU number before plan 03; the field write adds about 4 bytes per point of sequential I/O — plan 03 may need to re-measure on the laptop before ruling the 50 M pts/s gate.
 - Ruling: the Commit cell of task N is filled in task N+1's commit, task 9's in a final docs commit — as plan 01 — none.
 
+## Plan 04 — M3C2
+
+File: [04-m3c2.md](04-m3c2.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Point-level M3C2 | todo | |
+| 2 | M3C2 over tiles with core fill, loaded-node preview | todo | |
+| 3 | `m3c2` bench and the throughput record | todo | |
+| 4 | M3C2 in the distance job: run, records, charts, report, core CSV | todo | |
+| 5 | M3C2 in the Analyse menu and the distance dialog | todo | |
+| 6 | Design system, manual and snapshot | todo | |
+
+### Plan 04 rulings
+
+See the plan's Rulings section.
+
 ### Owed to the owner
 
 - Plan 03 (GPU C2C) is deferred: write and verify it on a machine with a GPU, or first try smaller query cells (see plan 02 measurements); the 50 M pts/s gate stands.
