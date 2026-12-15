@@ -10,9 +10,9 @@ struct GBuffer {
 
 @fragment
 fn fragment_gbuffer(input: VertexOutput) -> GBuffer {
-    discard_masked(input);
+    let shade = clip_shade(input);
     var output: GBuffer;
-    output.colour = vec4<f32>(srgb_to_linear(clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    output.colour = vec4<f32>(srgb_to_linear(shade * clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
     // Camera-facing until point normals arrive; stored as n * 0.5 + 0.5.
     output.normal = vec4<f32>(0.5, 0.5, 1.0, 0.0);
     // 0..1 depth; the shade pass turns it into a view distance.
@@ -23,8 +23,8 @@ fn fragment_gbuffer(input: VertexOutput) -> GBuffer {
 // Blended with the opacity as constant, so the target sums (α·colour, α).
 @fragment
 fn fragment_see_through(input: VertexOutput) -> @location(0) vec4<f32> {
-    discard_masked(input);
-    return vec4<f32>(srgb_to_linear(clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    let shade = clip_shade(input);
+    return vec4<f32>(srgb_to_linear(shade * clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
 }
 
 struct Quality {
