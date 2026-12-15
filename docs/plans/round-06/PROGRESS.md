@@ -239,3 +239,17 @@ GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots of the dock
 - Ruling: the `results_panel` snapshot is an in-crate ignored test (the scene and `test_support` are private to the crate) — `tests/ui_snapshots.rs` cannot build the scene — none.
 - Ruling: parked minors — section ids reuse max+1 after removing the highest; `update_section` does not enforce one-applied (no caller passes it); re-placing keeps `flip` across a kind change; Esc does not cancel a handle drag; dimmed context writes depth, so a click through it picks the slab point behind; untested: handle drag, vertical re-place, rename, duplicate ids, horizontal look-along framing — judged not merge-blocking — small follow-ups.
 - Ruling: the Inspector and the Thickness field show thickness with 3 decimals; Results rows keep 2 per the plan's copy — the 0.001 m minimum read 0.00 m — a one-digit mismatch between Results and Inspector.
+
+## Plan 10 — Section extraction, line fitting and DXF
+
+File: [10-section-output.md](10-section-output.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | RANSAC line fit in core, with bench | todo | |
+| 2 | Slab extraction job and Fit lines | todo | |
+| 3 | Fitted lines display and click removal | todo | |
+| 4 | DXF R12 writer | todo | |
+| 5 | Export section dialog, files and report | todo | |
+| 6 | Charts panel shows Results charts | todo | |
+| 7 | Design system, manual and snapshots | todo | |
