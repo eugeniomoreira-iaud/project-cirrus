@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cirrus_core::edits::FilterSpec;
 use cirrus_core::CancelToken;
 use eframe::egui;
-use glam::DVec3;
+use glam::{DMat4, DVec3};
 
 use super::{format_count, CirrusApp, JobStatus, GROUND_JOB};
 use crate::ground::{run_job, GroundModel, JobInput};
@@ -26,10 +26,6 @@ impl CirrusApp {
     /// Runs the cloth over the selected cloud in the background; on success
     /// the result replaces `scene.ground`.
     pub(super) fn start_ground_model(&mut self, ctx: &egui::Context, spec: FilterSpec) {
-        if self.ground_run.is_some() {
-            self.edit_tool.message = Some("A ground job is already running.".to_owned());
-            return;
-        }
         let Some(cloud) = self.scene.selected() else {
             return;
         };
@@ -66,11 +62,9 @@ impl CirrusApp {
             created: (ms / 1000) as i64,
             cloud: input.cloud,
             cloud_name: cloud.name.clone(),
-            local_to_world: cloud
-                .view
-                .transform
-                .local_to_world_matrix(offset)
-                .to_cols_array_2d(),
+            file_to_world: (cloud.view.transform.local_to_world_matrix(offset)
+                * DMat4::from_translation(-offset))
+            .to_cols_array_2d(),
             spec,
             stats: Default::default(),
             path: path.to_string_lossy().into_owned(),

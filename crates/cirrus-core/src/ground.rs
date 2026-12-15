@@ -198,7 +198,8 @@ pub fn cloth(
 
     // Raster pass: lowest eligible z per nearest grid node.
     let start = Instant::now();
-    let lowest = Mutex::new(vec![f64::NAN; n]);
+    // Local z (f32) keeps this array 4 B per cell; the offset is added back at the end.
+    let lowest = Mutex::new(vec![f32::NAN; n]);
     let done = AtomicU64::new(0);
     let sample_points = AtomicU64::new(0);
     nodes.par_iter().try_for_each(|&id| -> Result<()> {
@@ -217,7 +218,7 @@ pub fn cloth(
                 .round()
                 .max(0.0) as usize)
                 .min(rows - 1);
-            hits.push((r * cols + c, p[2] as f64 + offset[2]));
+            hits.push((r * cols + c, p[2]));
         }
         sample_points.fetch_add(hits.len() as u64, Ordering::Relaxed);
         let mut lowest = lowest.lock().unwrap();
@@ -232,83 +233,81 @@ pub fn cloth(
         Ok(())
     })?;
     let raster_seconds = start.elapsed().as_secs_f64();
-    let s: Vec<f64> = lowest.into_inner().unwrap().iter().map(|z| -z).collect();
+    let mut s = lowest.into_inner().unwrap();
 
-    // Cloth on inverted heights.
+    // Cloth on inverted heights, relative to the highest sample so f32 keeps
+    // its precision whatever the global z. `s` becomes height above the lowest
+    // inverted sample (NaN: no sample); a settled node is marked by INFINITY.
     let start = Instant::now();
-    let finite = || s.iter().copied().filter(|v| v.is_finite());
-    if finite().next().is_none() {
+    let zmax = s
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(f32::NEG_INFINITY, f32::max);
+    if zmax == f32::NEG_INFINITY {
         return Err(Error::Invalid(
             "No eligible points to build the cloth.".into(),
         ));
     }
-    let floor = finite().fold(f64::INFINITY, f64::min);
-    let top = finite().fold(f64::NEG_INFINITY, f64::max) + 1.0;
-    let (mut h, mut prev) = (vec![top; n], vec![top; n]);
-    let mut fixed = vec![false; n];
+    s.par_iter_mut().for_each(|v| *v = zmax - *v);
+    let top = s
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(0.0, f32::max)
+        + 1.0;
+    // Three height buffers: current, previous and a spare; the step runs in
+    // place over `p`, rigidness ping-pongs between `p` and `spare`.
+    let (mut h, mut p, mut spare) = (vec![top; n], vec![top; n], vec![0.0f32; n]);
     let mut iterations = 0;
     while iterations < MAX_ITERATIONS {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
         iterations += 1;
-        let mut next = vec![0.0; n];
-        next.par_chunks_mut(cols).enumerate().for_each(|(r, row)| {
-            for (c, out) in row.iter_mut().enumerate() {
-                let i = r * cols + c;
-                *out = if fixed[i] {
-                    h[i]
+        p.par_iter_mut()
+            .zip(h.par_iter())
+            .zip(s.par_iter_mut())
+            .for_each(|((p, &h), s)| {
+                if *s == f32::INFINITY {
+                    *p = h;
+                    return;
+                }
+                let v = (h + 0.99 * (h - *p) - 0.2 * 0.65 * 0.65).max(0.0);
+                if v <= *s {
+                    *p = *s;
+                    *s = f32::INFINITY;
                 } else {
-                    (h[i] + 0.99 * (h[i] - prev[i]) - 0.2 * 0.65 * 0.65).max(floor)
-                };
-            }
-        });
-        for i in 0..n {
-            if !fixed[i] && s[i].is_finite() && next[i] <= s[i] {
-                next[i] = s[i];
-                fixed[i] = true;
-            }
-        }
-        for _ in 0..rigidness {
-            let old = next.clone();
-            next.par_chunks_mut(cols).enumerate().for_each(|(r, row)| {
-                for (c, out) in row.iter_mut().enumerate() {
-                    let i = r * cols + c;
-                    if fixed[i] {
-                        continue;
-                    }
-                    let (mut sum, mut k) = (0.0, 0.0);
-                    let mut add = |j: usize| {
-                        sum += old[j] - old[i];
-                        k += 1.0;
-                    };
-                    if c > 0 {
-                        add(i - 1);
-                    }
-                    if c + 1 < cols {
-                        add(i + 1);
-                    }
-                    if r > 0 {
-                        add(i - cols);
-                    }
-                    if r + 1 < rows {
-                        add(i + cols);
-                    }
-                    *out += 0.5 * sum / k;
+                    *p = v;
                 }
             });
+        let mut in_p = true;
+        for _ in 0..rigidness {
+            if in_p {
+                smooth(&p, &mut spare, &s, cols, rows);
+            } else {
+                smooth(&spare, &mut p, &s, cols, rows);
+            }
+            in_p = !in_p;
         }
+        let next = if in_p { &p } else { &spare };
         let moved = (0..n)
             .into_par_iter()
-            .filter(|&i| !fixed[i])
-            .map(|i| (next[i] - h[i]).abs())
+            .filter(|&i| s[i] != f32::INFINITY)
+            .map(|i| (next[i] - h[i]).abs() as f64)
             .reduce(|| 0.0, f64::max);
-        prev = std::mem::replace(&mut h, next);
+        if in_p {
+            std::mem::swap(&mut h, &mut p);
+        } else {
+            std::mem::swap(&mut h, &mut spare);
+            std::mem::swap(&mut spare, &mut p);
+        }
         if moved < STOP {
             break;
         }
     }
-    let terrain = terrain_of(h.iter().map(|&v| (-v) as f32).collect());
+    let base = offset[2] + zmax as f64;
+    let terrain = terrain_of(h.iter().map(|&v| (base - v as f64) as f32).collect());
     let cloth_seconds = start.elapsed().as_secs_f64();
 
     // Second pass: height of the sample points over the settled cloth.
@@ -353,6 +352,38 @@ pub fn cloth(
         cloth_seconds,
     };
     Ok((terrain, stats))
+}
+
+/// One rigidness pass: each unsettled node moves half way to the mean of its
+/// neighbours; settled nodes (`s` INFINITY) keep their height.
+fn smooth(src: &[f32], dst: &mut [f32], s: &[f32], cols: usize, rows: usize) {
+    dst.par_chunks_mut(cols).enumerate().for_each(|(r, row)| {
+        for (c, out) in row.iter_mut().enumerate() {
+            let i = r * cols + c;
+            if s[i] == f32::INFINITY {
+                *out = src[i];
+                continue;
+            }
+            let (mut sum, mut k) = (0.0, 0.0);
+            let mut add = |j: usize| {
+                sum += src[j] - src[i];
+                k += 1.0;
+            };
+            if c > 0 {
+                add(i - 1);
+            }
+            if c + 1 < cols {
+                add(i + 1);
+            }
+            if r > 0 {
+                add(i - cols);
+            }
+            if r + 1 < rows {
+                add(i + cols);
+            }
+            *out = src[i] + 0.5 * sum / k;
+        }
+    });
 }
 
 /// The points of `octree` within `max_distance` of `terrain`, eligible

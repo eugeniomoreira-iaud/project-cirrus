@@ -23,7 +23,9 @@ pub struct GroundModel {
     /// Persistent id of the cloud the model was found on.
     pub cloud: u64,
     pub cloud_name: String,
-    pub local_to_world: [[f64; 4]; 4],
+    /// File (global) coordinates to world: `local_to_world_matrix(offset) *
+    /// translate(-offset)`, since the raster is in file coordinates.
+    pub file_to_world: [[f64; 4]; 4],
     /// Always `FilterSpec::Ground`.
     pub spec: FilterSpec,
     pub stats: ClothStats,
@@ -245,7 +247,7 @@ pub(crate) mod tests {
             created: 1_700_000_000,
             cloud: 1,
             cloud_name: "Scan 1".into(),
-            local_to_world: [[0.0; 4]; 4],
+            file_to_world: [[0.0; 4]; 4],
             spec: FilterSpec::Ground {
                 rigidness: 2,
                 cell: 0.5,

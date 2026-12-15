@@ -123,6 +123,10 @@ impl CirrusApp {
             if close {
                 dialog.kind = None;
             }
+            if run.is_some() && kind == 3 && self.ground_run.is_some() {
+                self.edit_tool.message = Some("A ground job is already running.".to_owned());
+                run = None;
+            }
             if let Some((spec, modifiers)) = run {
                 let (op, replace) = op_for(
                     LayerKind::Filter(spec.clone()),

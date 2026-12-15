@@ -2449,6 +2449,11 @@ impl CirrusApp {
         if let Some(run) = &self.c2c_run {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        // Likewise a ground job: its model belongs to the old scene.
+        if let Some(run) = self.ground_run.take() {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.jobs.remove(&GROUND_JOB);
+        }
         self.edit_tool.progress = None;
         self.scene = scene;
         self.fields_shown.clear();
@@ -3368,6 +3373,7 @@ impl eframe::App for CirrusApp {
         if self.export.is_some()
             || self.register.as_ref().is_some_and(|s| s.running())
             || self.c2c_run.is_some()
+            || self.ground_run.is_some()
         {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));
