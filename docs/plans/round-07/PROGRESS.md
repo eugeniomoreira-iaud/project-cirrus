@@ -125,7 +125,7 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 | 3 | Normal upload and two-sided G-buffer normals | opus | done | df66902 |
 | 4 | Sun, sky and soft sun shadows | opus | done | cbbe25f |
 | 5 | Ambient occlusion | opus | done | fea8ee9 (review fix 6dad440) |
-| 6 | Light in looks, presets, Look panel and docs | sonnet | done | see git log |
+| 6 | Light in looks, presets, Look panel and docs | sonnet | done | 3a0b5ae |
 
 ### Plan 03 rulings (owner to review)
 
@@ -179,4 +179,28 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 
 ## Plan 04 — Views and path
 
-Not written.
+File: [04-views-and-path.md](04-views-and-path.md)
+
+| # | Task | Model | Status | Commit |
+|---|---|---|---|---|
+| 1 | Views and folder ids in the scene file | sonnet | todo | |
+| 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | todo | |
+| 3 | Path interpolation | opus | todo | |
+| 4 | Path render, resume and ffmpeg | sonnet | todo | |
+| 5 | Views panel and Render path… | sonnet | todo | |
+| 6 | Timeline strip, scrubbed preview, docs and round close | sonnet | todo | |
+
+### Plan 04 rulings (owner to review)
+
+- R113: Video is made by shelling out to `ffmpeg` on `PATH` (`std::process::Command`, checked with `ffmpeg -version`, run on a background thread) with the spec's exact arguments; the PNG sequence is always written and kept, and is the fallback when `ffmpeg` is absent or fails (the report shows the command) — no new heavy native dependency, the spec names this route — users without `ffmpeg` get frames only and must encode by hand.
+- R114: Auto values in a path are resolved per key from the key's camera plus the live engine's stats (visible points, finest spacing); Auto shadow area is the largest per-key value, with visible bounds taken as the union of the bounds of clouds shown in any key — no pre-pass, one fixed shadow-map scale for the whole path (spec 6.2) — Auto X-ray opacity in a path can differ from a still rendered at the same key.
+- R115: A solid/see-through cross-fade renders the frame twice (two `StillJob`s) and mixes the two finished 8-bit images on the CPU in linear RGB — no extra accumulation target or shader path — 8-bit rounding in the mix; invisible at video bit depth.
+- R116: Easing per step: smoothstep when both ends stop (first key, last key or a held key), `u²(2 − u)` start-only, `1 − (1 − u)²(1 + u)` end-only, linear otherwise; fades use the same eased u — continuous speed into and out of keys that are passed through — speed can still change between consecutive steps of different length or duration.
+- R117: The rendered preview shows the nearer mode during a mode cross-fade instead of mixing — the preview accumulates one look — the cross-fade is only seen in the final render.
+- R118: Applying a view is not an undo step (like applying a preset); editing the view list and timings is — spec 9 lists only view and path edits — Ctrl+Z after Apply does not restore the previous camera and visibility.
+- R119: Scrubbing writes the camera into `scene.camera` and sends fades, class styles and look to the preview only; any camera interaction detaches the playhead — navigation keeps working from the scrubbed pose — the live view briefly shows a scrubbed camera with live visibility.
+- R120: Step duration (into a view) and hold are stored on each `ViewDto`; `PathDto` holds only the frame rate — reordering keeps each view's timing and no parallel arrays drift — a reorder moves a step duration with its view.
+- R121: The path output folder, name and Resume are not stored in the scene — the still's output file is not stored either — the folder is picked again each session.
+- R122: "Colour ranges" interpolate only where a stored value exists; no stored colour mode has a range today (`Scalar` is display-only) — nothing to interpolate — none.
+- R123: Each path frame uses a fresh plan 01 `StillJob`, which releases the quality targets after the frame — reuse, no job rework — targets are re-created per frame; add a keep-targets flag if frame time shows it.
+- R124: Path sizes round down to even, at least 2 — rounding up could pass the texture limit — one pixel row or column less than asked.
