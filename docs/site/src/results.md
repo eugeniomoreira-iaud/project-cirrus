@@ -13,6 +13,7 @@ Results tab; Window > Results adds it.
 | Georeference | Georeference · 4 points · EPSG:25829 | the RMS of the control points, in mm |
 | Analysis | C2C · Scan 3 to Scan 1 | the run's metric, or Not current in amber when a cloud moved since |
 | Section | Section 1 · horizontal 3.200 m, or Section 2 · vertical 0.05 m | a dash until the section has been extracted |
+| Ground model | Ground model · cell 0.50 m · 61 % ground | the share of points that are ground |
 
 The tab title shows the count ("Results 3").
 
@@ -29,6 +30,8 @@ The tab title shows the count ("Results 3").
   significant cores as their metric, **Recompute** (only when Not
   current; disabled with a reason when it cannot run) or **Remove**. Ctrl Z restores a removed run with its
   field. Hovering a Not current row says which cloud moved.
+- **Ground model:** right-click for **Show chart** (the residual histogram) and
+  **Export report…**; see [Filters](tools/filters.md#ground).
 - **Section:** click a row to apply it, click again to turn it off. Ctrl or
   Shift click adds rows to a selection for **Export section…** without changing
   the applied one. Right-click

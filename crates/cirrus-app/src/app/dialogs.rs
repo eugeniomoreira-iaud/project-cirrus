@@ -1013,6 +1013,19 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn ground_dialog() {
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        harness.state_mut().filter_dialog.open(3);
+        harness.run();
+        harness.snapshot_options(
+            "ground_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
     fn snapshot_welcome() {
         let mut harness = app_harness();
         harness.state_mut().startup_error = None;

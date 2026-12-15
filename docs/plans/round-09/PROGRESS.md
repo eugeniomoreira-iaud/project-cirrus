@@ -26,8 +26,8 @@ File: [01-ground.md](01-ground.md)
 | 2 | Ground filter and the synthetic terrain scene | done (total error 0.56 %, constants unchanged) | 591aaec |
 | 3 | Ground model record, scene file, Results row and report | done | 60e5bbd, 772b4f4 |
 | 4 | Ground in the filter dialog and the ground model job | done | de4430f, 811fd1c |
-| 5 | Bench and the 10 M accuracy fixture | done (10m 27.3 M pts/s vs 30 M target, 1m 9.4 M pts/s, 64 rayon threads; 10 M error 0.90 %, 0.4 s) | this commit |
-| 6 | Design system, manual and snapshot | todo | |
+| 5 | Bench and the 10 M accuracy fixture | done (10m 27.3 M pts/s vs 30 M target, 1m 9.4 M pts/s, 64 rayon threads; 10 M error 0.90 %, 0.4 s) | 0f17194 |
+| 6 | Design system, manual and snapshot | done | this commit |
 
 ### Plan 01 rulings
 
@@ -36,3 +36,4 @@ File: [01-ground.md](01-ground.md)
 - Ruling R3: the cloth extent is the octree's bounding box in plan, not the eligible points' box — the box is known before the raster pass, so nothing is collected first — a clip box over a small part of a large cloud allocates unused cells and meets the 16 M cap sooner.
 - Ruling R4: no "Preview · coarse" pass; the edit job's progress starts within the raster pass — existing filters have no preview and filter selections skip the loaded-node pass — the user waits for the full pass (about a minute at 2B) to see the result; a loaded-node preview is a later edit-job change.
 - Ruling R5: report counts and the residual histogram come from the coarse sample level, labelled as such; the full-resolution ground count is the pending selection's — avoids a second full pass — shares differ slightly from full resolution.
+- Ruling R6: the 10m bench reads 27.3 M pts/s, under the 30 M target; accepted for now — at 10 M the fixed cloth time weighs more than at 2B, and the target binds on the 2B+ acceptance project (plan 04) — if the acceptance run misses it, the classify pass moves to a dedicated pool or a compute shader (D1).
