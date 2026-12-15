@@ -24,8 +24,9 @@ The tab title shows the count ("Results 3").
   [Charts](registration/charts.md) for it. A selected section row shows its
   line-fit residuals there once lines are fitted.
 - **Analysis:** right-click for **Colour by this** (when the run has a scalar
-  field), **Recompute** (only when Not current, and available once an
-  operation supports it) or **Remove**. Ctrl Z restores a removed run with its
+  field), **Show chart** and **Export report…** (cloud-to-cloud runs; see
+  [Cloud-to-cloud distance](tools/distance.md)), **Recompute** (only when Not
+  current; disabled with a reason when it cannot run) or **Remove**. Ctrl Z restores a removed run with its
   field. Hovering a Not current row says which cloud moved.
 - **Section:** click a row to apply it, click again to turn it off. Ctrl or
   Shift click adds rows to a selection for **Export section…** without changing

@@ -64,8 +64,12 @@ File: [02-c2c.md](02-c2c.md)
 | 5 | The C2C job: run, statistics, records, charts, report | done | 0a88231 |
 | 6 | Analyse menu, distance dialog and the job in the app | done | 5e25a64 |
 | 7 | Visible part preview in memory | done | 76982c1, 4b50d2f |
-| 8 | Recompute and field files on save | done | |
-| 9 | Design system, manual and snapshot | todo | |
+| 8 | Recompute and field files on save | done | 78fb47f |
+| 9 | Design system, manual and snapshot | done | |
+
+### Plan 02 owner check (owed)
+
+This machine has no GPU, so the real-app check is owed: open two registered scans, run Whole cloud and Visible part, check the heatmap, the legend (`unsigned …` without normals), Charts, the report folder, Recompute after a nudge, Save then reopen; `cargo run -p cirrus-app -- --open <a> --open <b> --screenshot .shots/c2c.png`; compare one run with CloudCompare's C2C at the same cutoff.
 
 ### Plan 02 measurements
 

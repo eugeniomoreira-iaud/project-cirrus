@@ -509,6 +509,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_c2c_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two_clouds(dir.path());
+        harness.snapshot_options(
+            "c2c_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn whole_cloud_job_adds_a_run_and_shows_it() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = two_clouds(dir.path());

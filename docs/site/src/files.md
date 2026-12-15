@@ -60,6 +60,10 @@ edits folder, one little-endian 32-bit float per point, NaN meaning no value.
 Removing an analysis run keeps its `.field` file while Ctrl Z or Ctrl Shift Z
 can still bring the run back; the next save deletes files no run uses.
 
+A new field starts as `cirrus-fields/c2c-<time>.field` in the system temp
+folder. Save and Save As copy it into the edits folder as `<id>.field`, so each
+scene keeps its own copy. A Visible part preview is never written.
+
 Scenes saved by this version may contain history steps (Move, Rotate) that
 earlier builds cannot read.
 
