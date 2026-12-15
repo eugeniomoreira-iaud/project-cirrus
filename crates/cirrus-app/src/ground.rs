@@ -1,10 +1,17 @@
 //! The ground model: the cloth found by the Ground filter, kept with the
 //! scene and listed in Results.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
-use cirrus_core::edits::FilterSpec;
+use cirrus_core::edits::{ClassIndex, CloudClip, FilterSpec};
 use cirrus_core::ground::ClothStats;
+use cirrus_core::{CancelToken, Octree};
+
+use crate::edits::{eligible_mask, EditStack};
 
 use crate::registration::utc_date_time;
 use crate::report::{Block, Cell, Chart, Kind, OperationReport, Series, Table};
@@ -161,6 +168,59 @@ impl GroundModel {
             ],
         }
     }
+}
+
+/// What the ground job needs from the scene.
+pub struct JobInput {
+    pub octree: Arc<Octree>,
+    pub stack: EditStack,
+    pub cloud: u64,
+    pub visible: HashSet<ClassIndex>,
+    pub clip: Option<CloudClip>,
+    pub spec: FilterSpec,
+    /// Where the raster is written.
+    pub path: PathBuf,
+}
+
+/// The job body: the cloth over the cloud's eligible points, its raster
+/// written to `input.path`. `progress` counts raster-pass points.
+pub fn run_job(
+    input: &JobInput,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> cirrus_core::Result<ClothStats> {
+    let FilterSpec::Ground {
+        rigidness,
+        cell,
+        max_distance,
+    } = input.spec
+    else {
+        return Err(cirrus_core::Error::Invalid("Not a ground filter.".into()));
+    };
+    let eligible = |node: &str, data: &cirrus_core::NodeData| {
+        eligible_mask(
+            &input.stack,
+            input.cloud,
+            &input.visible,
+            input.clip,
+            node,
+            data,
+        )
+    };
+    let (terrain, stats) = cirrus_core::ground::cloth(
+        &input.octree,
+        rigidness,
+        cell,
+        max_distance,
+        &eligible,
+        cancel,
+        progress,
+    )?;
+    if let Some(dir) = input.path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    terrain.write(&input.path)?;
+    Ok(stats)
 }
 
 #[cfg(test)]

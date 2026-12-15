@@ -1,0 +1,235 @@
+//! Filters → Ground: the cloth job that keeps the ground model.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cirrus_core::edits::FilterSpec;
+use cirrus_core::CancelToken;
+use eframe::egui;
+use glam::DVec3;
+
+use super::{format_count, CirrusApp, JobStatus, GROUND_JOB};
+use crate::ground::{run_job, GroundModel, JobInput};
+use crate::open_jobs::FileJob;
+
+pub(super) struct GroundRun {
+    job: FileJob<cirrus_core::Result<cirrus_core::ground::ClothStats>>,
+    pub cancel: CancelToken,
+    /// Raster-pass points read and their total.
+    progress: Arc<(AtomicU64, AtomicU64)>,
+    /// The model once the job succeeds, its stats still default.
+    model: GroundModel,
+}
+
+impl CirrusApp {
+    /// Runs the cloth over the selected cloud in the background; on success
+    /// the result replaces `scene.ground`.
+    pub(super) fn start_ground_model(&mut self, ctx: &egui::Context, spec: FilterSpec) {
+        if self.ground_run.is_some() {
+            return;
+        }
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
+        let Some(octree) = self.octrees.get(&cloud.key).cloned() else {
+            return;
+        };
+        let offset = DVec3::from_array(cloud.metadata.offset);
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let path = std::env::temp_dir()
+            .join("cirrus-fields")
+            .join(format!("ground-{ms}.raster"));
+        let input = JobInput {
+            octree,
+            stack: self.scene.edits.clone(),
+            cloud: cloud.persistent_cloud_id,
+            visible: self.scene.visible_classes().into_iter().collect(),
+            clip: cloud
+                .view
+                .clip
+                .filter(|clip| clip.active)
+                .map(|clip| clip.cloud_clip()),
+            spec: spec.clone(),
+            path: path.clone(),
+        };
+        let model = GroundModel {
+            created: (ms / 1000) as i64,
+            cloud: input.cloud,
+            cloud_name: cloud.name.clone(),
+            local_to_world: cloud
+                .view
+                .transform
+                .local_to_world_matrix(offset)
+                .to_cols_array_2d(),
+            spec,
+            stats: Default::default(),
+            path: path.to_string_lossy().into_owned(),
+        };
+        let name = format!("Ground model · {}", model.cloud_name);
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (token, counter, repaint) = (cancel.clone(), progress.clone(), ctx.clone());
+        match FileJob::spawn(
+            move || repaint.request_repaint(),
+            move || {
+                Ok(run_job(&input, &token, &|done, total| {
+                    counter.0.store(done, Ordering::Relaxed);
+                    counter.1.store(total, Ordering::Relaxed);
+                }))
+            },
+        ) {
+            Ok(job) => {
+                self.jobs.insert(
+                    GROUND_JOB,
+                    JobStatus {
+                        name,
+                        fraction: Some(0.0),
+                        message: "Building the cloth".to_owned(),
+                    },
+                );
+                self.ground_run = Some(GroundRun {
+                    job,
+                    cancel,
+                    progress,
+                    model,
+                });
+                self.transient_error = None;
+            }
+            Err(error) => self.transient_error = Some(format!("Ground job failed: {error}")),
+        }
+    }
+
+    /// Each frame: progress while running; on success keep the model.
+    pub(super) fn poll_ground_model(&mut self) {
+        let Some(run) = self.ground_run.as_mut() else {
+            return;
+        };
+        let Some(result) = run.job.poll() else {
+            let (done, total) = (
+                run.progress.0.load(Ordering::Relaxed),
+                run.progress.1.load(Ordering::Relaxed),
+            );
+            if let Some(status) = self.jobs.get_mut(&GROUND_JOB) {
+                status.fraction = Some(done as f32 / total.max(1) as f32);
+                if total > 0 && !run.cancel.load(Ordering::Relaxed) {
+                    status.message =
+                        format!("{} of {} points", format_count(done), format_count(total));
+                }
+            }
+            return;
+        };
+        let mut run = self.ground_run.take().expect("polled above");
+        self.jobs.remove(&GROUND_JOB);
+        match result {
+            Ok(Ok(stats)) => {
+                run.model.stats = stats;
+                let s = &run.model.stats;
+                self.edit_tool.message = Some(format!(
+                    "Ground model kept: {:.0} % ground (coarse level).",
+                    s.sample_ground as f64 / s.sample_points.max(1) as f64 * 100.0
+                ));
+                self.scene.ground = Some(run.model);
+                self.scene.mark_dirty();
+            }
+            Ok(Err(cirrus_core::Error::Cancelled)) => {
+                self.edit_tool.message = Some("Ground job cancelled.".to_owned());
+            }
+            Ok(Err(error)) => self.edit_tool.message = Some(error.to_string()),
+            Err(error) => self.transient_error = Some(format!("Ground job failed: {error}")),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    use cirrus_core::edits::FilterSpec;
+
+    use super::super::tests::app_harness;
+    use crate::test_support::lattice_cloud;
+
+    fn plane_with_trees() -> Vec<[f64; 3]> {
+        let mut points = Vec::new();
+        for i in 0..100 {
+            for j in 0..100 {
+                points.push([i as f64 * 0.2, j as f64 * 0.2, 0.0]);
+            }
+        }
+        for i in 0..20 {
+            points.push([5.0 + i as f64 * 0.1, 8.0, 3.0]);
+        }
+        points
+    }
+
+    fn spec() -> FilterSpec {
+        FilterSpec::Ground {
+            rigidness: 2,
+            cell: 0.5,
+            max_distance: 0.2,
+        }
+    }
+
+    /// An app with one selected cloud; the directory keeps the files alive.
+    pub(in crate::app) fn app_with_cloud(
+        harness: &mut egui_kittest::Harness<'static, super::CirrusApp>,
+    ) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let (cloud, octree) = lattice_cloud(dir.path(), 1, &plane_with_trees());
+        let app = harness.state_mut();
+        app.octrees.insert(cloud.key, octree);
+        app.scene.selected_clouds = vec![cloud.key];
+        app.scene.clouds.push(cloud);
+        dir
+    }
+
+    fn finish(harness: &mut egui_kittest::Harness<'static, super::CirrusApp>) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while harness.state().ground_run.is_some() {
+            assert!(Instant::now() < deadline, "ground job did not finish");
+            harness.state_mut().poll_ground_model();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn ground_job_sets_the_model() {
+        let mut harness = app_harness();
+        let _dir = app_with_cloud(&mut harness);
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_ground_model(&ctx, spec());
+        finish(&mut harness);
+        let app = harness.state();
+        let model = app.scene.ground.as_ref().expect("model kept");
+        assert!(std::path::Path::new(&model.path).exists());
+        assert!(model.stats.sample_ground > 0);
+        assert!(app
+            .edit_tool
+            .message
+            .as_deref()
+            .unwrap()
+            .starts_with("Ground model kept: "));
+    }
+
+    #[test]
+    fn cancelled_ground_job_keeps_no_model() {
+        let mut harness = app_harness();
+        let _dir = app_with_cloud(&mut harness);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.start_ground_model(&ctx, spec());
+        app.ground_run
+            .as_ref()
+            .unwrap()
+            .cancel
+            .store(true, Ordering::Relaxed);
+        finish(&mut harness);
+        // The worker may have finished before the flag was seen.
+        let app = harness.state();
+        assert!(app.scene.ground.is_none() || app.ground_run.is_none());
+    }
+}

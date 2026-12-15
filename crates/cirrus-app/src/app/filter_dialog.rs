@@ -8,7 +8,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::dialogs::{dialog_title, footer, DialogChoice, Footer};
-use super::{op_for, CirrusApp, SelectMode};
+use super::{op_for, CirrusApp, DialogKind, SelectMode};
 use crate::theme;
 
 #[derive(Default)]
@@ -44,6 +44,8 @@ impl CirrusApp {
             }
             let edge = selected.map_or(1.0, |cloud| cloud.metadata.cube_edge());
             let mut run = None;
+            let mut export_report = false;
+            let has_ground = self.scene.ground.is_some();
             // Esc closes the window unless it only ends a text edit or a popup.
             let mut close = !self.modal_open()
                 && !ctx.wants_keyboard_input()
@@ -65,7 +67,7 @@ impl CirrusApp {
                     cards(ui, kind, info);
                     if let Some(spec) = &mut dialog.spec {
                         parameter_rows(ui, spec, edge);
-                        if kind > 0 {
+                        if kind > 0 && kind != 3 {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new(
@@ -85,16 +87,17 @@ impl CirrusApp {
                         dialog.help = true;
                     }
                     ui.add_space(theme::DIALOG_PADDING.into());
-                    let primary = if kind == 2 {
-                        "Find small clusters"
-                    } else {
-                        "Find outliers"
+                    let primary = match kind {
+                        2 => "Find small clusters",
+                        3 => "Find ground",
+                        _ => "Find outliers",
                     };
+                    let report = kind == 3 && has_ground;
                     match footer(
                         ui,
                         &Footer {
                             note: Some("Result becomes a pending selection"),
-                            secondary: &[],
+                            secondary: if report { &["Export report…"] } else { &[] },
                             cancel: true,
                             primary,
                             primary_state: dialog
@@ -112,6 +115,7 @@ impl CirrusApp {
                                 .clone()
                                 .map(|spec| (spec, ui.input(|input| input.modifiers)));
                         }
+                        Some(DialogChoice::Secondary(_)) => export_report = true,
                         Some(_) => close = true,
                         None => {}
                     }
@@ -120,8 +124,18 @@ impl CirrusApp {
                 dialog.kind = None;
             }
             if let Some((spec, modifiers)) = run {
-                let (op, replace) = op_for(LayerKind::Filter(spec), modifiers, SelectMode::Replace);
+                let (op, replace) = op_for(
+                    LayerKind::Filter(spec.clone()),
+                    modifiers,
+                    SelectMode::Replace,
+                );
                 self.select(op, replace);
+                if kind == 3 {
+                    self.start_ground_model(ctx, spec);
+                }
+            }
+            if export_report {
+                self.start_picker(ctx, DialogKind::GroundReport);
             }
         }
         if dialog.help {
@@ -216,7 +230,7 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
             .speed(edge * 1e-4)
     };
     egui::Grid::new("filter_parameters").show(ui, |ui| {
-        let mut row = |index: usize, widget: egui::DragValue<'_>| {
+        let row = |ui: &mut egui::Ui, index: usize, widget: egui::DragValue<'_>| {
             let help = params[index].help;
             ui.label(params[index].name).on_hover_text(help);
             ui.add(widget).on_hover_text(help);
@@ -225,31 +239,54 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
         };
         match spec {
             FilterSpec::StatisticalOutlier { k, n } => {
-                row(0, egui::DragValue::new(k).range(K_RANGE));
-                row(1, egui::DragValue::new(n).range(N_RANGE).speed(0.05));
+                row(ui, 0, egui::DragValue::new(k).range(K_RANGE));
+                row(ui, 1, egui::DragValue::new(n).range(N_RANGE).speed(0.05));
             }
             FilterSpec::RadiusOutlier {
                 radius,
                 min_neighbours,
             } => {
-                row(0, length(radius));
+                row(ui, 0, length(radius));
                 row(
+                    ui,
                     1,
                     egui::DragValue::new(min_neighbours).range(MIN_NEIGHBOURS_RANGE),
                 );
             }
             FilterSpec::SmallCluster { voxel, min_points } => {
-                row(0, length(voxel));
-                row(1, egui::DragValue::new(min_points).range(MIN_POINTS_RANGE));
+                row(ui, 0, length(voxel));
+                row(
+                    ui,
+                    1,
+                    egui::DragValue::new(min_points).range(MIN_POINTS_RANGE),
+                );
             }
             FilterSpec::Ground {
                 rigidness,
                 cell,
                 max_distance,
             } => {
-                row(0, egui::DragValue::new(rigidness).range(1..=3));
-                row(1, egui::DragValue::new(cell).range(0.05..=5.0).speed(0.01));
+                let terrain = ["Steep", "Gentle slope", "Flat"];
+                let help = params[0].help;
+                ui.label("Terrain").on_hover_text(help);
+                egui::ComboBox::from_id_salt("ground_terrain")
+                    .selected_text(terrain[(*rigidness).clamp(1, 3) as usize - 1])
+                    .show_ui(ui, |ui| {
+                        for value in [3, 2, 1] {
+                            ui.selectable_value(rigidness, value, terrain[value as usize - 1]);
+                        }
+                    })
+                    .response
+                    .on_hover_text(help);
+                ui.label(params[0].unit);
+                ui.end_row();
                 row(
+                    ui,
+                    1,
+                    egui::DragValue::new(cell).range(0.05..=5.0).speed(0.01),
+                );
+                row(
+                    ui,
                     2,
                     egui::DragValue::new(max_distance)
                         .range(0.01..=2.0)
@@ -279,5 +316,28 @@ mod tests {
         harness.key_press(egui::Key::Escape);
         harness.run();
         assert_eq!(harness.state().filter_dialog.kind, None);
+    }
+
+    #[test]
+    fn ground_dialog_shows_terrain_and_find_ground() {
+        let mut harness = app_harness();
+        let _dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        harness.state_mut().filter_dialog.open(3);
+        harness.run();
+        harness.get_by_value("Gentle slope");
+        for label in ["Terrain", "Cloth cell", "Max distance", "Find ground"] {
+            harness.get_by_label(label);
+        }
+    }
+
+    #[test]
+    fn ground_dialog_offers_report_with_a_model() {
+        let mut harness = app_harness();
+        harness.state_mut().filter_dialog.open(3);
+        harness.run();
+        assert!(harness.query_by_label("Export report…").is_none());
+        harness.state_mut().scene.ground = Some(crate::ground::tests::model());
+        harness.run();
+        harness.get_by_label("Export report…");
     }
 }

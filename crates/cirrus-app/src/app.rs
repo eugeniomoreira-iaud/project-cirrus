@@ -39,6 +39,7 @@ mod export_dialog;
 mod fields;
 mod filter_dialog;
 mod georef_panel;
+mod ground_job;
 mod history_panel;
 mod look_panel;
 pub(crate) mod menu_model;
@@ -75,6 +76,8 @@ const SECTION_JOB: u64 = u64::MAX - 2;
 const ORTHO_JOB: u64 = u64::MAX - 3;
 /// The running distance job's key in `jobs`; the lowest reserved key.
 const C2C_JOB: u64 = u64::MAX - 4;
+/// The running ground job's key in `jobs`.
+const GROUND_JOB: u64 = u64::MAX - 5;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -406,6 +409,8 @@ pub struct CirrusApp {
     results_selected: Vec<results_panel::ResultRow>,
     /// The section row being renamed and its new name.
     results_renaming: Option<(u64, String)>,
+    /// The running ground job, with its row in `jobs` under `GROUND_JOB`.
+    ground_run: Option<ground_job::GroundRun>,
 }
 
 struct PickerJob {
@@ -689,6 +694,7 @@ impl CirrusApp {
             section_edit: Default::default(),
             results_selected: Vec::new(),
             results_renaming: None,
+            ground_run: None,
         }
     }
 
@@ -1172,6 +1178,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling distance job"
+        } else if job == GROUND_JOB {
+            if let Some(run) = &self.ground_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling ground job"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -2858,6 +2869,7 @@ impl eframe::App for CirrusApp {
         self.poll_export();
         self.poll_section_job();
         self.poll_c2c_job();
+        self.poll_ground_model();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
