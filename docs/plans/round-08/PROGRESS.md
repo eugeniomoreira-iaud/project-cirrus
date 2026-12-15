@@ -114,8 +114,8 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Plane primitives and the straightedge | done | |
-| 2 | Flatness over a selection, streamed | todo | |
+| 1 | Plane primitives and the straightedge | done | 1fbd49b |
+| 2 | Flatness over a selection, streamed | done | |
 | 3 | Local plane snapping | todo | |
 | 4 | The flatness job: run, records, charts, report | todo | |
 | 5 | Flatness in the app: job and Inspector section | todo | |
@@ -136,6 +136,9 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 - Ruling: azimuths are whole degrees clockwise from +Y towards +X, as compass bearings when georeferenced (grid north of the scene's CRS, not true north) — decision 15 — grid convergence is ignored.
 - Ruling: residual sign uses `eye = scene.camera.origin()` at command time, stored in the run's params, and the report states the side — decision 14 — the sign flips when run from the other side.
 - Ruling: the Inspector shows the Plane fit section while the selected Results row is a Flatness run, and a finished run selects its row — the Inspector has no other anchor for an analysis result — the section hides when another row is selected.
+- Ruling: raster step uses `sqrt(12·sqrt(spread[0]·spread[1]) / 1e6)` — the plan's `sqrt(12·s0 · 12·s1 / 1e6)` is not a length, and `spread` holds variances — about 1 M cells as intended; a wrong area makes the step too fine or coarse.
+- Ruling: `floor_level_and_fall` asserts `gap < 2e-3`, not `< 1e-6` — LAS test data quantises to 1 mm, so a noise-free ramp reads about one step — the test no longer proves a perfect plane reads zero.
+- Ruling: the straightedge window centre is `s + (window - 1) / 2` (task 1 review) — cells `s..s+window-1` — none.
 - Ruling: snapping gathers points from every visible open cloud's loaded nodes (every node when there is no engine, as in tests) and runs synchronously on the pick event — spec 10 says "points of loaded nodes" and decision 24 allows planes from two clouds — a slow disk could stall one frame beyond the 50 ms target.
 - Ruling: RANSAC uses `spacing = sqrt(π r² / n)`, 256 samples from a fixed seed, at least `max(30, n/20)` inliers, and two PCA refits (the second on points within 3 × the first refit's RMS) — spec 10 gives only "2 × local spacing" and "PCA refit"; the second refit drops the neighbouring planes' edge strips that bias a corner — a fixed seed means a hard pick fails the same way every time.
 - Ruling: in Plane intersection, one plane found falls back to the nearest point (not the plane), a third plane under 20° to the others is dropped (edge only), and any result farther than the radius from the pick falls back — spec 10 lists only too few points and near-parallel — a user wanting the plane picks Snap to Plane.

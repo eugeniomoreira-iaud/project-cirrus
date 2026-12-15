@@ -1,7 +1,14 @@
 //! Plane fit from streamed sums, orientation rules and the straightedge gap.
 
-use crate::register::linalg::sym_eigen;
+use crate::c2c::C2cCloud;
+use crate::convert::CancelToken;
+use crate::edits::Members;
+use crate::register::linalg::{sym_eigen, transform_point};
+use crate::{Error, NodeId, Octree, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 pub type Vec3 = [f64; 3];
 
@@ -147,7 +154,7 @@ pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
             hull.push(p);
         }
         // Edge spanning the centre; the nearest edge when the valued cells do not.
-        let xc = s as f64 + window as f64 / 2.0;
+        let xc = s as f64 + (window as f64 - 1.0) / 2.0;
         let e = hull
             .windows(2)
             .position(|w| xc <= w[1].0)
@@ -159,6 +166,268 @@ pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
         }
     }
     (worst, windows)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Flatness {
+    pub points: u64,
+    /// Normal oriented.
+    pub plane: Plane,
+    pub wall: bool,
+    /// Radians.
+    pub tilt: f64,
+    /// Metres.
+    pub span: f64,
+    /// `span × tan(tilt)`.
+    pub offset: f64,
+    pub direction: Option<[f64; 2]>,
+    pub rms: f64,
+    pub p95: f64,
+    pub max_abs: f64,
+    pub min: f64,
+    pub max: f64,
+    pub straightedge: f64,
+    pub gap: f64,
+    pub windows: u64,
+    pub step: f64,
+    /// 64 over `[-range, range]`.
+    pub bins: Vec<u64>,
+    /// `max(3 × rms, 0.001)`.
+    pub range: f64,
+    /// (position m, mean residual m).
+    pub profile: Vec<[f64; 2]>,
+    /// Sums, residuals, straightedge.
+    pub seconds: [f64; 3],
+}
+
+/// Name → id of the named nodes; walks from the root into name prefixes.
+pub(crate) fn node_ids(octree: &Octree, names: &[&str]) -> Result<Vec<(String, NodeId)>> {
+    let prefixes: HashSet<&str> = names
+        .iter()
+        .flat_map(|n| (1..=n.len()).map(move |k| &n[..k]))
+        .collect();
+    let mut ids = HashMap::new();
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        let name = octree.node_name(id);
+        if prefixes.contains(name.as_str()) {
+            stack.extend(octree.try_children(id)?);
+            ids.insert(name, id);
+        }
+    }
+    Ok(names
+        .iter()
+        .filter_map(|n| ids.get(*n).map(|&id| (n.to_string(), id)))
+        .collect())
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+
+/// Pass 1: PlaneSums over the selected points of each node of `keep` (read
+/// node by node). Pass 2: residuals; `write` gets runs of consecutive
+/// selected indices per node; statistics; sparse raster (mean residual
+/// per cell). `progress` counts pass 1 then pass 2 points (2 × total).
+#[allow(clippy::type_complexity)]
+pub fn flatness(
+    cloud: &C2cCloud,
+    keep: &Members,
+    eye: Vec3,
+    straightedge_length: f64,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64) + Sync),
+    write: &mut dyn FnMut(&str, u32, &[f32]) -> Result<()>,
+) -> Result<Flatness> {
+    let names: Vec<&str> = keep.nodes().collect();
+    let ids = node_ids(cloud.octree, &names)?;
+    let m = &cloud.local_to_world;
+    // Selected points of one node: index and world position.
+    let read = |name: &str, id: NodeId| -> Result<Vec<(u32, Vec3)>> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let data = cloud.octree.read_node(id)?;
+        let sel = keep.get(name).expect("named from keep");
+        Ok(sel
+            .iter()
+            .filter_map(|i| {
+                let p = data.positions.get(i as usize)?;
+                Some((i, transform_point(m, p.map(f64::from))))
+            })
+            .collect())
+    };
+
+    let t = Instant::now();
+    let mut sums = PlaneSums::default();
+    for (name, id) in &ids {
+        for (_, p) in read(name, *id)? {
+            sums.add(p);
+        }
+        progress(sums.count);
+    }
+    let plane = sums
+        .fit()
+        .ok_or_else(|| Error::Invalid("plane fit needs at least 3 non-collinear points".into()))?;
+    let mut seconds = [t.elapsed().as_secs_f64(), 0.0, 0.0];
+    let (normal, wall) = orient_plane(plane.normal, plane.centre, eye);
+    let plane = Plane { normal, ..plane };
+    let (u, v) = if wall {
+        let u = cross([0.0, 0.0, 1.0], normal);
+        let l = dot(u, u).sqrt();
+        let u = u.map(|c| c / l);
+        (u, cross(normal, u))
+    } else {
+        (plane.axes[0], cross(normal, plane.axes[0]))
+    };
+    let finest = ids
+        .iter()
+        .map(|(n, _)| cloud.octree.metadata().spacing / f64::from(1u32 << (n.len() - 1)))
+        .fold(f64::INFINITY, f64::min);
+    // `spread` holds variances; a uniform side L has variance L²/12.
+    let area = 12.0 * (plane.spread[0] * plane.spread[1]).sqrt();
+    let step = finest
+        .max(straightedge_length / 200.0)
+        .max((area / 1e6).sqrt());
+
+    let t = Instant::now();
+    let hi = (8.0 * plane.rms).max(1e-12);
+    let range = (3.0 * plane.rms).max(0.001);
+    let (mut fine, mut bins) = (vec![0u64; 4096], vec![0u64; 64]);
+    let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut amin, mut amax) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut cells: HashMap<(i64, i64), (f64, u32)> = HashMap::new();
+    let mut done = sums.count;
+    for (name, id) in &ids {
+        let pts = read(name, *id)?;
+        let (mut run, mut start) = (Vec::new(), 0);
+        for (k, &(i, p)) in pts.iter().enumerate() {
+            let d = [
+                p[0] - plane.centre[0],
+                p[1] - plane.centre[1],
+                p[2] - plane.centre[2],
+            ];
+            let r = dot(normal, d);
+            let (a, b) = (dot(u, d), dot(v, d));
+            (min, max) = (min.min(r), max.max(r));
+            (amin, amax) = (amin.min(a), amax.max(a));
+            fine[((r.abs() / hi * 4096.0) as usize).min(4095)] += 1;
+            bins[(((r + range) / (2.0 * range) * 64.0).max(0.0) as usize).min(63)] += 1;
+            let c = cells
+                .entry(((a / step).floor() as i64, (b / step).floor() as i64))
+                .or_default();
+            c.0 += r;
+            c.1 += 1;
+            if run.is_empty() {
+                start = i;
+            }
+            run.push(r as f32);
+            if pts.get(k + 1).is_none_or(|n| n.0 != i + 1) {
+                write(name, start, &run)?;
+                run.clear();
+            }
+        }
+        done += pts.len() as u64;
+        progress(done);
+    }
+    seconds[1] = t.elapsed().as_secs_f64();
+
+    let t = Instant::now();
+    let points = sums.count;
+    let max_abs = min.abs().max(max.abs());
+    let mut acc = 0;
+    let p95 = (0..4096)
+        .find(|&k| {
+            acc += fine[k];
+            acc as f64 >= 0.95 * points as f64
+        })
+        .map_or(max_abs, |k| ((k + 1) as f64 * hi / 4096.0).min(max_abs));
+    // Lines of cell means: rows (constant v index) and columns (constant u index).
+    let mut rows: BTreeMap<i64, Vec<(i64, f64)>> = BTreeMap::new();
+    let mut cols: BTreeMap<i64, Vec<(i64, f64)>> = BTreeMap::new();
+    for (&(i, j), &(s, c)) in &cells {
+        let mean = s / f64::from(c);
+        rows.entry(j).or_default().push((i, mean));
+        cols.entry(i).or_default().push((j, mean));
+    }
+    let window = ((straightedge_length / step).round() as usize).max(2);
+    let (mut gap, mut windows) = (0.0_f64, 0);
+    for lines in [&mut rows, &mut cols] {
+        for line in lines.values_mut() {
+            line.sort_by_key(|c| c.0);
+            let first = line[0].0;
+            let mut dense = vec![f64::NAN; (line[line.len() - 1].0 - first + 1) as usize];
+            for &(k, v) in line.iter() {
+                dense[(k - first) as usize] = v;
+            }
+            // ponytail: O(cells × window), capped by the step rule at 1 M cells
+            // and 200 cells per window; a monotone-queue hull if it shows in timings.
+            let (g, w) = straightedge(&dense, window);
+            gap = gap.max(g);
+            windows += w;
+        }
+    }
+    let lines = if wall { &rows } else { &cols };
+    let profile = lines
+        .iter()
+        .map(|(&k, line)| {
+            let pos = (k as f64 + 0.5) * step;
+            let pos = if wall {
+                plane.centre[2] + pos * v[2]
+            } else {
+                pos
+            };
+            [
+                pos,
+                line.iter().map(|c| c.1).sum::<f64>() / line.len() as f64,
+            ]
+        })
+        .collect();
+    seconds[2] = t.elapsed().as_secs_f64();
+
+    let tilt = if wall {
+        normal[2].abs().asin()
+    } else {
+        normal[2].abs().acos()
+    };
+    let span = if wall {
+        let [lo, hi] = sums.z_range();
+        hi - lo
+    } else {
+        amax - amin
+    };
+    let hl = normal[0].hypot(normal[1]);
+    let sign = if wall { -normal[2].signum() } else { 1.0 };
+    Ok(Flatness {
+        points,
+        plane,
+        wall,
+        tilt,
+        span,
+        offset: span * tilt.tan(),
+        direction: (hl >= 1e-12).then(|| [sign * normal[0] / hl, sign * normal[1] / hl]),
+        rms: plane.rms,
+        p95,
+        max_abs,
+        min,
+        max,
+        straightedge: straightedge_length,
+        gap,
+        windows,
+        step,
+        bins,
+        range,
+        profile,
+        seconds,
+    })
 }
 
 #[cfg(test)]
