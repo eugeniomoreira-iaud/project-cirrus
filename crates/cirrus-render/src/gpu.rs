@@ -3207,11 +3207,11 @@ mod tests {
         let limits = RenderLimits {
             point_budget: 1,
             cpu_bytes: 64 << 20,
-            gpu_bytes: 256 + 40 * (10 * points as u64 + 9),
+            gpu_bytes: 512 + 40 * (10 * points as u64 + 9),
         };
         let cpu = Budget::new(limits.cpu_bytes);
         let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
-        assert_eq!(state.uniform_stride, 256);
+        assert_eq!(state.uniform_stride, 512);
         state.set_metadata(view.key, test_metadata([0.0, 1.0]));
         for node in 0..10 {
             state.enqueue(vec![Arc::new(DecodedNode {

@@ -124,7 +124,7 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
     let _directory = fixture.directory;
     let cloud = view(1).key;
     let uniform_alignment = u64::from(device.limits().min_uniform_buffer_offset_alignment);
-    let uniform_stride = 256_u64.div_ceil(uniform_alignment) * uniform_alignment;
+    let uniform_stride = 512_u64.div_ceil(uniform_alignment) * uniform_alignment;
     let point_buffer_bytes = 4 * size_of::<GpuPoint>() as u64;
     let minimum_gpu_bytes =
         uniform_stride + uniform_stride + point_buffer_bytes + size_of::<GpuPoint>() as u64;
