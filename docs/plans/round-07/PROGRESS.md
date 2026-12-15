@@ -190,7 +190,7 @@ File: [04-views-and-path.md](04-views-and-path.md)
 | 3 | Path interpolation | opus | done | ba1578c |
 | 4 | Path render, resume and ffmpeg | sonnet | done | db017e5 |
 | 5 | Views panel and Render path… | sonnet | done | 53ca8a3 |
-| 6 | Timeline strip, scrubbed preview, docs and round close | sonnet | done | |
+| 6 | Timeline strip, scrubbed preview, docs and round close | sonnet | done | eff17dd |
 
 ### Plan 04 rulings (owner to review)
 
