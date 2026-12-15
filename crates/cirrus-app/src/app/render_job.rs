@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cirrus_render::quality::{JobReport, JobStep, Look, StillJob, StillSettings};
+use cirrus_render::Camera;
 use eframe::egui;
 
 use super::CirrusApp;
@@ -53,6 +54,7 @@ impl CirrusApp {
     pub(super) fn start_render(
         &mut self,
         path: PathBuf,
+        camera: Camera,
         look: Look,
         settings: StillSettings,
         exit: bool,
@@ -62,13 +64,7 @@ impl CirrusApp {
         };
         let max = state.device.limits().max_texture_dimension_2d;
         let samples = settings.samples;
-        let job = StillJob::new(
-            self.scene.camera.clone(),
-            self.scene.cloud_views(),
-            look,
-            settings,
-            max,
-        );
+        let job = StillJob::new(camera, self.scene.cloud_views(), look, settings, max);
         match job {
             Ok(job) => {
                 self.render_job = Some(RenderRun {
@@ -102,7 +98,8 @@ impl CirrusApp {
                     };
                     let look = look.resolve(&self.auto_inputs());
                     self.render_hook = None;
-                    self.start_render(path, look, settings, true);
+                    let camera = self.scene.camera.clone();
+                    self.start_render(path, camera, look, settings, true);
                 } else if launched.elapsed() > HOOK_WAIT {
                     eprintln!("Render not started: the scene was not ready within 120 s.");
                     std::process::exit(2);

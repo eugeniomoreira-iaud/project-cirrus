@@ -844,12 +844,12 @@ impl ViewerEngine {
         Ok(())
     }
 
-    /// The quality output (`Rgba8UnormSrgb`, `TEXTURE_BINDING | COPY_SRC`)
-    /// and a counter that changes whenever the targets are recreated.
+    /// The quality output as an `Rgba8Unorm` view of the `Rgba8UnormSrgb`
+    /// texture (as `color_view`, so egui shows the same colours) and a counter that changes whenever the targets are recreated.
     pub fn preview_view(&self) -> Option<(&wgpu::TextureView, u64)> {
         self.quality
             .as_ref()
-            .map(|quality| (&quality.output_view, quality.generation))
+            .map(|quality| (&quality.sample_view, quality.generation))
     }
 
     /// Drops the quality targets and buffers.

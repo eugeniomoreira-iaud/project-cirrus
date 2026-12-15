@@ -46,7 +46,9 @@ pub(crate) struct QualityState {
     /// `[i]` reads `means[i]`.
     finish_groups: [wgpu::BindGroup; 2],
     output: wgpu::Texture,
-    pub(crate) output_view: wgpu::TextureView,
+    output_view: wgpu::TextureView,
+    /// `output` as `Rgba8Unorm`, for the viewport preview.
+    pub(crate) sample_view: wgpu::TextureView,
     /// Distinct for every `QualityState` created in this process.
     pub(crate) generation: u64,
     params: wgpu::Buffer,
@@ -267,12 +269,28 @@ impl QualityState {
             )
         };
         let means = [0, 1].map(|_| view(texture("cirrus quality mean", MEAN, read)));
-        let output = texture(
-            "cirrus quality output",
-            OUTPUT,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-        );
+        let output = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cirrus quality output"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OUTPUT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            // Sampled as raw bytes like the live colour target.
+            view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
+        });
         let output_view = output.create_view(&Default::default());
+        let sample_view = output.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            ..Default::default()
+        });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cirrus quality parameters"),
             size: PARAMS_BYTES,
@@ -313,6 +331,7 @@ impl QualityState {
             finish_groups,
             output,
             output_view,
+            sample_view,
             generation: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             params,
             uniforms: create_uniform_buffer(device, gpu.uniform_stride),

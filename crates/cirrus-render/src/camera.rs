@@ -12,7 +12,7 @@ pub enum Projection {
     Orthographic,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     pub target: DVec3,
     pub yaw: f64,

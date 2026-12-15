@@ -42,6 +42,7 @@ impl CirrusApp {
         let budget = self.performance.tier().max_budget(self.performance.memory);
         let look = self.look.resolve(&self.auto_inputs());
         let settings = self.render_still.still(budget);
-        self.start_render(path, look, settings, false);
+        let camera = super::preview::frame_camera(&self.scene.camera, self.viewport, settings.size);
+        self.start_render(path, camera, look, settings, false);
     }
 }

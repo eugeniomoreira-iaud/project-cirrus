@@ -209,8 +209,16 @@ impl CirrusApp {
             .as_deref()
             .is_some_and(|n| self.saved_looks.presets.iter().any(|p| p.name == n));
         let text = match &selected {
-            Some(name) if self.preset_look(name).as_ref() == Some(&self.look) => name.as_str(),
-            _ => "Custom",
+            Some(name) if self.preset_look(name).as_ref() == Some(&self.look) => name.clone(),
+            Some(_) => "Custom".to_owned(),
+            // Nothing picked yet: name the first preset the look matches.
+            None => BUILT_INS
+                .iter()
+                .map(|b| b.name)
+                .chain(self.saved_looks.presets.iter().map(|p| p.name.as_str()))
+                .find(|name| self.preset_look(name).as_ref() == Some(&self.look))
+                .unwrap_or("Custom")
+                .to_owned(),
         };
         let mut pick = None;
         egui::ComboBox::from_id_salt("look_preset")

@@ -79,8 +79,8 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 | 2 | Looks and still settings in the scene file and the `--render` hook | done | `b534cd9` |
 | 3 | Saved presets in `looks.json` | done | `61fcbd2` |
 | 4 | Engine preview output | done | `bb68e3f` |
-| 5 | Render tool and Look panel | done | |
-| 6 | Rendered preview and frame guide | pending | |
+| 5 | Render tool and Look panel | done | `6786ccc` |
+| 6 | Rendered preview and frame guide | done | |
 
 ### Plan 02 rulings (owner to review)
 
@@ -103,6 +103,13 @@ File: [02-looks-and-presets.md](02-looks-and-presets.md)
 - R53: Existing UI snapshots are not re-recorded for the new rail button: all stay inside the 300-pixel tolerance and the harness only rewrites failing ones — they show no camera icon until next re-record.
 - R54: `Render` is also listed in the Tools menu after Fine align (the menu test requires every command in one menu) — none.
 - R55: Load timeout is not exposed in the panel (not in the Output list); it keeps its default or the scene's value — none.
+- R56: The preview is drawn inside `viewport::show` right after the live `prepare_frame`, not next to `poll_render` — the sample and the texture swap land in the same frame as the live view they replace — none.
+- R57: The quality output gains an `Rgba8Unorm` view (`view_formats`) and `preview_view` returns it, as `color_view` does for the live target — egui then shows the preview with the live view's colours — preview colours would be off by the sRGB curve.
+- R58: `Camera` derives `PartialEq` for the preview key — smallest way to detect a moved view — none.
+- R59: The guide scrim is `theme::BACKDROP` (INK 25 %, the dialog backdrop); the design system has no other scrim — the guide edge is faint over a dark viewport; add a darker token if the owner wants it.
+- R60: The preview restarts whenever the quality targets are not resident (a finished or cancelled still releases them) — a still cannot leave a stale or wrongly sized image in the viewport — none.
+- R61: `leaving_the_render_tool_releases_quality` builds a real wgpu engine in the harness and is `#[ignore]`d with the GPU tests — the default harness has no engine — it only runs with `--ignored`.
+- R62: Real-app check (Render tool, X-ray preview inside the guide) is pending for the owner: no CLI flag selects the tool — none.
 
 ## Plan 03 — Normals and light
 

@@ -14,6 +14,7 @@
   - [Classify](tools/classify.md)
   - [Filters](tools/filters.md)
   - [Export](tools/export.md)
+  - [Render](tools/render.md)
 - [Registration](registration/index.md)
   - [Concepts](registration/concepts.md)
   - [Workflow A: TLS to TLS](registration/workflow-tls.md)

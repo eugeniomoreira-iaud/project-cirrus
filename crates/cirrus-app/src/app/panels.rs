@@ -134,6 +134,11 @@ impl CirrusApp {
             if self.tool == Tool::Clip {
                 self.discard_clip_draft();
             }
+            if self.tool == Tool::Render && self.render_job.is_none() {
+                if let Some(engine) = self.engine.as_mut() {
+                    engine.release_quality();
+                }
+            }
             // A pending clip or transform edit ends when the tool changes.
             self.scene.commit_preview();
             self.edit_cancelled = false;

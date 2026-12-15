@@ -41,6 +41,7 @@ mod look_panel;
 pub(crate) mod menu_model;
 mod palette;
 mod panels;
+pub(crate) mod preview;
 mod register_panel;
 mod render_dialog;
 mod render_job;
@@ -316,6 +317,8 @@ pub struct CirrusApp {
     screenshot: Option<(PathBuf, Instant, Option<Instant>)>,
     /// The running still render.
     render_job: Option<render_job::RenderRun>,
+    /// The Render tool's accumulating preview.
+    preview: preview::PreviewState,
     look_panel: look_panel::LookPanel,
     /// Set only by `--render`: output path and launch time.
     render_hook: Option<(PathBuf, Instant)>,
@@ -562,6 +565,7 @@ impl CirrusApp {
             acceptance: None,
             screenshot: None,
             render_job: None,
+            preview: Default::default(),
             look_panel: Default::default(),
             render_hook: None,
             open_scene: None,
@@ -2919,6 +2923,8 @@ impl eframe::App for CirrusApp {
                 engine.set_background(crate::theme::viewport_clear());
             }
         }
+        let previewing = self.tool == Tool::Render && self.render_job.is_none();
+        let preview_look = previewing.then(|| self.look.resolve(&self.auto_inputs()));
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -2937,7 +2943,13 @@ impl eframe::App for CirrusApp {
             &pair_marks,
             gizmo.as_ref(),
             Some(&clip_view),
+            preview_look
+                .as_ref()
+                .map(|look| (look, &mut self.preview, self.render_still.size)),
         );
+        if let Some(error) = viewport_frame.preview_error.clone() {
+            self.transient_error = Some(error);
+        }
         self.viewport_rect = viewport_frame.rect;
         self.state_cards(ctx, viewport_frame.area);
         if viewport_frame.lasso_released {
