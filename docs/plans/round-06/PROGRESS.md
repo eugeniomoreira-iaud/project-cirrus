@@ -282,7 +282,7 @@ File: [11-orthophoto-export.md](11-orthophoto-export.md)
 | 5 | Ortho frame and world file writer | done | 48ef8fa |
 | 6 | Export orthophoto dialog, preview, job and report | done | 2adfab9 |
 | 7 | Section PNG option | done | cd85065, 6d7aead |
-| 8 | Design system, manual and snapshots | done | |
+| 8 | Design system, manual and snapshots | done | 334fd15 |
 
 GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots refreshed (`menu_file_open`, `export_section_dialog`, new `export_ortho_dialog`); only the known failures remain (`performance_popover`, two Potree tests needing `lion.octree`, `real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`). The app screenshot run exits 2 on this disconnected desktop, so the GPU export path is unverified in the real app. Owner real-app check pending: export a top-plan orthophoto and insert it in CAD with its world file; export a vertical section with PNG and check the PNG overlays the DXF; Beyond the plane facade.
 
