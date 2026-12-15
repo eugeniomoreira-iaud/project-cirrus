@@ -51,6 +51,50 @@ File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
 - Field files are never copied into the edits folder on first save or Save As; plan 02's move-on-save must copy into the target edits folder and rewrite `path`, or A's next save can prune B's files.
 - On Windows a `FieldFile::values` read can race the `.tmp` to `.field` rename (retry or tolerate); orphaned `*.field.tmp` files after a crash are never pruned.
 
+## Plan 02 — C2C on the CPU
+
+File: [02-c2c.md](02-c2c.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Shared hash grid | todo | |
+| 2 | Point-level C2C and normal orientation | todo | |
+| 3 | C2C over tiles with margin, loaded-node preview, test generator | todo | |
+| 4 | `c2c` bench and the CPU throughput record | todo | |
+| 5 | The C2C job: run, statistics, records, charts, report | todo | |
+| 6 | Analyse menu, distance dialog and the job in the app | todo | |
+| 7 | Visible part preview in memory | todo | |
+| 8 | Recompute and field files on save | todo | |
+| 9 | Design system, manual and snapshot | todo | |
+
+### Plan 02 measurements
+
+Filled by task 4 (decision 7 input for plan 03).
+
+### Plan 02 rulings
+
+- Ruling: the shared grid is `cirrus_core::grid` (crate-private) holding `Grid`, `key`, `build_grid`, `around` and `nearest`; the filters keep `k_nearest` and `grid_by` — spec 3 places `build_grid`, `around`, `nearest` in `register/align.rs`, but `Grid` and `key` already live in `edits/filter.rs` and registration imports them from there — none; one module, no behaviour change.
+- Ruling: the test generator (`offset_pair`, `wall`, `octree_normals`) goes in `crates/cirrus-core/tests/common/synth.rs`, and the `c2c` bench includes `tests/common` by `#[path]` — spec 16 names `convert/test_support.rs`, which is `#[cfg(test)] pub(crate)` and unreachable from integration tests and benches; `synth.rs` already holds the synthetic building and an octree builder — plan 05's walls and floors land there too; moving them is a file move.
+- Ruling: the CPU path rounds positions to `f32` relative to the tile's world-box centre, then runs the `f64` grid on those values — spec 6 and decision 8 ask for tile-relative `f32` on both paths so the GPU can match — distances differ from pure `f64` world arithmetic by up to about 1 µm on 100 m tiles; tiled and one-pass results are compared within 1e-6.
+- Ruling: the reference read for a tile is the AABB of the compared tile's world box grown by the cutoff, mapped corner by corner through the reference's inverse transform, read with `region` at margin 0 — exact (a superset of every point within the cutoff) without a new reader — reads up to about twice the needed points when the clouds are rotated near 45° to each other.
+- Ruling: Whole cloud and Selection query every compared point (Selection: the pending selection's members) against every reference point, ignoring class visibility and clip boxes — spec 6 is silent; distance is geometry, and the field covers the whole cloud — hidden noise classes can be nearest neighbours; a visible-classes option is one `eligible` closure.
+- Ruling: Selection means the compared cloud's pending selection and needs its job complete; otherwise Compute distances is disabled with `Select points on <compared> first` or `Wait for the selection to finish` — selections are per cloud and members fill in as the job runs — none.
+- Ruling: the dialog has no Method row until plan 04 — spec 6 lists Nearest point | M3C2, but M3C2 is plan 04 — plan 04 adds the row.
+- Ruling: the tolerance (default 5.0 mm) is typed in the dialog, stored in the run's params, and its share is counted exactly during the job — spec 6 says "a tolerance band the user types" without saying where; a Charts-panel field would need values or fine bins kept per run — changing the tolerance means a rerun.
+- Ruling: statistics stream: mean of signed `d`, RMS of `d`, median and p95 of `|d|` from 4,096 bins of `|d|` over `[0, cutoff]` with linear interpolation inside a bin — a 2B-point run cannot be sorted in memory — median and p95 are off by at most cutoff/4096 (24 µm at 0.10 m); exact percentiles need a second pass.
+- Ruling: the Charts panel shows the statistics in the chart's legend (series name `RMS … · median … · p95 … · mean …`, marker label `±5.0 mm: 93.2 % within`) and the tolerance as two vertical markers — `Chart` has no caption and its `band` is horizontal only — none; a caption field is a later change.
+- Ruling: `AnalysisRun` gains `summary: serde_json::Value` (`#[serde(default)]`), and charts and the report are rebuilt from it as registration rebuilds its report from its record — Export report… after reopening a scene needs the numbers — about 1 KB per run in the scene file.
+- Ruling: `FieldRecord` gains `note: Option<String>`, drawn as a legend line (`unsigned (no normals in Scan 1)`; plan 04's `from core points at 5 cm`) — spec 6 and 7 put these lines on the legend and plan 01's record has no slot — none.
+- Ruling: unsigned fields keep the symmetric `±cutoff` clamp — spec 5 and decision 4's stated cost — the ramp uses only its upper half.
+- Ruling: jobs always write `<temp>/cirrus-fields/c2c-<unix ms>.field` (first free name); every Save and Save As copies each field file not already in the target edits folder to `<edits>/<id>.field` and rewrites the record's path in the saved file and the open scene — a job writing into the edits folder could finish between a save's snapshot and its prune and lose its file; one copy path also settles handoff items 3 (provisional names) and 4 (Save As) — the first save after a large run copies gigabytes; temp files are never cleaned.
+- Ruling: a preview (Visible part) run is never saved (`snapshot` drops `VisiblePart` fields and runs left with only them), its values sit in `field_previews` until the scene resets, and any new C2C run on the same compared cloud drops it without undo — spec 4: previews are memory-only and replaced by a whole-cloud run — a preview vanishes on reopen, and Ctrl Z after its replacement does not bring it back.
+- Ruling: Visible part uses the engine's loaded nodes of both clouds when the job starts; nodes loaded later draw grey — spec 6 defines the preview as loaded nodes — zooming in after a preview shows grey until the next run.
+- Ruling: Recompute reruns with the run's params, adds a new run (new field id) and, on success, removes the old run with `remove_run` (one undo step brings it back); a Selection run recomputes on the compared cloud's current pending selection — handoff item 2 forbids rewriting a field file; Results would otherwise keep a stale twin — a recomputed Selection run can cover different points than the original.
+- Ruling: run titles add ` · Visible part` or ` · Selection` for those coverages — Results rows otherwise read the same for a preview and a whole-cloud run — none.
+- Ruling: one distance job at a time (`C2C_JOB = u64::MAX - 4`); tiles run one after another, queries in parallel inside a tile — spec 14 budgets two tiles plus a grid — throughput depends on rayon inside one tile.
+- Ruling: the `c2c` bench measures the core pass only (random samples on a wavy surface, 1 cm mean spacing, compared raised 2 cm, cutoff 0.10 m, no field file) on this machine, which has no GPU and is not the RTX 4050 laptop — decision 7 needs a CPU number before plan 03; the field write adds about 4 bytes per point of sequential I/O — plan 03 may need to re-measure on the laptop before ruling the 50 M pts/s gate.
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 9's in a final docs commit — as plan 01 — none.
+
 ### Owed to the owner
 
 - Real-app check for plan 01 (no GPU on the task 8 machine): see the task 8 "Owner, real app" step in the plan and the Owner real-app checklist in `docs/design/divergences.md`.
