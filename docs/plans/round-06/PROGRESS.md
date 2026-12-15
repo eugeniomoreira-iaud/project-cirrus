@@ -268,3 +268,18 @@ GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots refreshed (
 - Ruling: `live_session_wins_over_the_row` lives in register_panel.rs tests, not results_panel.rs — the Fine align harness helpers are private there — none.
 - Ruling: the Commit cell of task N is filled in task N+1's commit, task 7's in a final docs commit — a commit cannot hold its own SHA — none.
 - Ruling: parked minors — a fit job finishing after a geometry edit writes old-slab lines; a line is removed on press, so a drag starting on a line deletes it; fitted lines draw only in the Section tool; thin() runs before the cancel checks (about 1 s on 10M+ slabs); the report's Write time omits the report itself and the Activity text stays "Extracting" through fit and write; with other sections selected, the Inspector's Export section exports the selection; Charts shows the last-selected row on multi-select — judged not merge-blocking — small follow-ups.
+
+## Plan 11 — Orthophoto export
+
+File: [11-orthophoto-export.md](11-orthophoto-export.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Section frame runs left to right from the view side | todo | |
+| 2 | Offscreen tile render and readback | todo | |
+| 3 | LOD rule and lifted budget for export tiles | todo | |
+| 4 | Assembly, hole fill, coverage mask, size cap | todo | |
+| 5 | Ortho frame and world file writer | todo | |
+| 6 | Export orthophoto dialog, preview, job and report | todo | |
+| 7 | Section PNG option | todo | |
+| 8 | Design system, manual and snapshots | todo | |
