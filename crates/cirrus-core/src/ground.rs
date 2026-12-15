@@ -222,7 +222,7 @@ pub fn cloth(
             hits.push((r * cols + c, p[2]));
         }
         sample_points.fetch_add(hits.len() as u64, Ordering::Relaxed);
-        let mut lowest = lowest.lock().unwrap();
+        let mut lowest = lowest.lock().unwrap_or_else(|e| e.into_inner());
         for (i, z) in hits {
             if lowest[i].is_nan() || z < lowest[i] {
                 lowest[i] = z;
@@ -336,7 +336,7 @@ pub fn cloth(
             local[bin as usize] += 1;
         }
         ground.fetch_add(near, Ordering::Relaxed);
-        let mut bins = bins.lock().unwrap();
+        let mut bins = bins.lock().unwrap_or_else(|e| e.into_inner());
         bins.iter_mut().zip(local).for_each(|(b, l)| *b += l);
         Ok(())
     })?;
@@ -393,7 +393,7 @@ static TERRAINS: LazyLock<Mutex<HashMap<i64, Arc<Terrain>>>> = LazyLock::new(Def
 /// ponytail: process-wide map; thread terrains through EditJobs if a
 /// second scene ever runs in one process.
 pub fn set_terrain(model: i64, terrain: Option<Arc<Terrain>>) {
-    let mut map = TERRAINS.lock().unwrap();
+    let mut map = TERRAINS.lock().unwrap_or_else(|e| e.into_inner());
     match terrain {
         Some(t) => map.insert(model, t),
         None => map.remove(&model),
@@ -401,11 +401,17 @@ pub fn set_terrain(model: i64, terrain: Option<Arc<Terrain>>) {
 }
 
 pub fn terrain(model: i64) -> Option<Arc<Terrain>> {
-    TERRAINS.lock().unwrap().get(&model).cloned()
+    TERRAINS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&model)
+        .cloned()
 }
 
 /// Cloud local to ground file frame; `None` = the ground model's own cloud
-/// (local + offset).
+/// (local + offset). `Some` = `inverse(file_to_world) · local_to_world(transform,
+/// offset)`, column-major `m[col][row]` with the translation in `m[3]`,
+/// applied to local positions.
 pub type ToGround = Option<[[f64; 4]; 4]>;
 
 /// The points of `octree` whose height above `terrain` is within `range`

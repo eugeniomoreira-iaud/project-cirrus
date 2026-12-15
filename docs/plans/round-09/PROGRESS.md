@@ -63,8 +63,8 @@ File: [02-hag-and-vegetation.md](02-hag-and-vegetation.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Terrain registry and the HAG filter | done | |
-| 2 | PCA eigenvalue features | todo | |
+| 1 | Terrain registry and the HAG filter | done | f42aa10 |
+| 2 | PCA eigenvalue features | done | |
 | 3 | Vegetation filter and calibration | todo | |
 | 4 | HAG and Vegetation dialogs | todo | |
 | 5 | Height above ground as a scalar field | todo | |
