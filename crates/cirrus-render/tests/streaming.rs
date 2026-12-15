@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use cirrus_core::{Aabb, NodeData, NodeId};
 use cirrus_render::{
-    decoded_charge, Camera, CloudKey, NodeKey, RenderEvent, RenderLimits, ScalarOverlay,
-    ViewerEngine,
+    decoded_charge, Camera, CloudKey, NodeKey, Projection, RenderEvent, RenderLimits,
+    ScalarOverlay, ViewerEngine,
 };
 use glam::DQuat;
 
@@ -660,4 +660,60 @@ fn corrupt_hierarchy_is_not_retried_until_a_new_cloud_lifetime() {
             node: NodeId(2),
         })
     });
+}
+
+/// A `wide_test_octree(3, 8)` engine under an orthographic top view whose
+/// root spacing (0.5) is 4 px: 64 px over an ortho height of 8.
+fn ortho_floor_engine(point_budget: u64, floor: f64) -> (common::TestOctree, ViewerEngine) {
+    let fixture = wide_test_octree(3, 8);
+    let key = view(61).key;
+    let mut engine = ViewerEngine::streaming(RenderLimits {
+        point_budget,
+        cpu_bytes: 16 << 20,
+        gpu_bytes: 1 << 20,
+    });
+    engine.attach(key, Arc::clone(&fixture.octree));
+    engine.set_refine_floor(floor);
+    engine.set_view(
+        Camera {
+            target: glam::DVec3::ZERO,
+            yaw: -FRAC_PI_2,
+            pitch: FRAC_PI_2,
+            distance: 10.0,
+            vertical_fov: std::f64::consts::FRAC_PI_4,
+            ortho_height: 8.0,
+            projection: Projection::Orthographic,
+        },
+        [64, 64],
+        vec![view(61)],
+    );
+    let nodes = fixture.octree.node_count_loaded() as u32;
+    engine.set_resident_nodes(
+        (0..nodes)
+            .map(|node| NodeKey {
+                cloud: key,
+                node: NodeId(node),
+            })
+            .collect(),
+    );
+    (fixture, engine)
+}
+
+#[test]
+fn selection_stops_at_the_refine_floor() {
+    // Levels 0-2 are 1 + 8 + 64 nodes; level 2 is at 1 px, so the floor of
+    // 1 px keeps its children out. Floor 0 takes all 585 nodes.
+    for (floor, nodes) in [(1.0, 73), (0.0, 585)] {
+        let (_fixture, mut engine) = ortho_floor_engine(1 << 20, floor);
+        wait_until(|| engine.selection_done().is_some());
+        assert_eq!(engine.selection_done(), Some(false));
+        assert_eq!(engine.selected_nodes().len(), nodes, "floor {floor}");
+    }
+}
+
+#[test]
+fn selection_reports_truncation() {
+    let (_fixture, engine) = ortho_floor_engine(100, 0.0);
+    wait_until(|| engine.selection_done().is_some());
+    assert_eq!(engine.selection_done(), Some(true));
 }

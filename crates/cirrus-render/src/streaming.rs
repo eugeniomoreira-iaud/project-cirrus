@@ -119,6 +119,8 @@ pub(crate) struct ViewUpdate {
     pub viewport: [u32; 2],
     pub clouds: Vec<CloudView>,
     pub point_budget: u64,
+    /// Children of a node at most this many pixels of spacing are skipped.
+    pub refine_floor: f64,
 }
 
 #[derive(Default)]
@@ -129,6 +131,10 @@ pub(crate) struct SelectionOutput {
     /// each node's share before it first lands. `nodes` keeps only the
     /// drawable ones.
     pub wanted: Vec<DrawNode>,
+    /// The selection for `revision` has nothing left to visit.
+    pub done: bool,
+    /// The point budget cut the selection for `revision`.
+    pub truncated: bool,
 }
 
 pub(crate) struct WorkerSystem {
@@ -380,6 +386,8 @@ struct IncrementalSelection {
     /// Queued nodes the blend drew in part, still to demand from the loader.
     band: Vec<NodeSnapshot>,
     dirty: bool,
+    done: bool,
+    truncated: bool,
 }
 
 impl IncrementalSelection {
@@ -409,6 +417,8 @@ impl IncrementalSelection {
             explored: Vec::new(),
             band: Vec::new(),
             dirty: true,
+            done: false,
+            truncated: false,
         };
         for root in roots {
             let drawn = selection.draws.get(&root.key).copied().unwrap_or(0);
@@ -452,7 +462,13 @@ impl IncrementalSelection {
     }
 
     fn expanded(&mut self, snapshot: &NodeSnapshot, children: &[NodeSnapshot], view: &ViewUpdate) {
-        if self.remaining > 0 && self.complete.contains(&snapshot.key) {
+        let above_floor = view
+            .clouds
+            .iter()
+            .find(|cloud| cloud.key == snapshot.key.cloud)
+            .and_then(|cloud| node_priority(snapshot, cloud, &view.camera, view.viewport))
+            .is_some_and(|priority| priority > view.refine_floor);
+        if above_floor && self.remaining > 0 && self.complete.contains(&snapshot.key) {
             for child in children {
                 self.enqueue(child, view);
             }
@@ -460,6 +476,15 @@ impl IncrementalSelection {
     }
 
     fn step(&mut self, clouds: &HashMap<CloudKey, CloudState>) -> Option<NodeSnapshot> {
+        let next = self.next(clouds);
+        if next.is_none() && !self.done {
+            self.done = true;
+            self.dirty = true;
+        }
+        next
+    }
+
+    fn next(&mut self, clouds: &HashMap<CloudKey, CloudState>) -> Option<NodeSnapshot> {
         if let Some(demanded) = self.band.pop() {
             return Some(demanded);
         }
@@ -500,6 +525,7 @@ impl IncrementalSelection {
     /// Trades the whole-node cut for `blend_counts` over every explored and
     /// queued node, then demands the queued ones it draws, one per step.
     fn blend(&mut self, clouds: &HashMap<CloudKey, CloudState>) -> Option<NodeSnapshot> {
+        self.truncated = true;
         let pool = self.remaining
             + self
                 .explored
@@ -540,11 +566,12 @@ impl IncrementalSelection {
         self.band.pop()
     }
 
-    /// The drawable nodes (resident ancestor chain) and every wanted node.
+    /// The drawable nodes (resident ancestor chain), every wanted node, and
+    /// whether the selection is done and was truncated.
     fn take_output(
         &mut self,
         clouds: &HashMap<CloudKey, CloudState>,
-    ) -> Option<(Vec<DrawNode>, Vec<DrawNode>)> {
+    ) -> Option<(Vec<DrawNode>, Vec<DrawNode>, bool, bool)> {
         if !self.dirty {
             return None;
         }
@@ -574,7 +601,7 @@ impl IncrementalSelection {
                     .is_some_and(|cloud| resident_ancestor_chain(cloud, node.key.node))
             })
             .collect();
-        Some((nodes, wanted))
+        Some((nodes, wanted, self.done, self.truncated))
     }
 }
 
@@ -899,7 +926,7 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                 &wake,
             );
 
-            if let Some((selected, wanted)) = incremental_selection
+            if let Some((selected, wanted, done, truncated)) = incremental_selection
                 .as_mut()
                 .and_then(|selection| selection.take_output(&clouds))
             {
@@ -922,6 +949,8 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                         output.revision = view.revision;
                         output.nodes = selected;
                         output.wanted = wanted;
+                        output.done = done;
+                        output.truncated = truncated;
                         true
                     } else {
                         false
@@ -1522,6 +1551,7 @@ mod tests {
             viewport: [640, 480],
             clouds: vec![hidden.clone()],
             point_budget: 100,
+            refine_floor: 0.0,
         });
 
         let deadline = std::time::Instant::now() + Duration::from_secs(1);
@@ -1561,6 +1591,7 @@ mod tests {
             viewport: [640, 480],
             clouds: vec![hidden],
             point_budget: 100,
+            refine_floor: 0.0,
         });
 
         gate.started.wait();

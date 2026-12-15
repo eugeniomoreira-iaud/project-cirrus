@@ -832,3 +832,69 @@ fn refinement_loads_past_the_roots_when_the_budget_holds_the_whole_tree() -> Res
         std::thread::sleep(Duration::from_millis(2));
     }
 }
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn export_tile_settles_at_the_floor() -> Result<(), String> {
+    let (_, device, queue) = real_device()?;
+    // Root spacing 0.5 is 4 px at 64 px over an ortho height of 8, so the
+    // 1 px floor stops at level 2: 1 + 8 + 64 nodes of 8 points.
+    let fixture = common::wide_test_octree(3, 8);
+    let cloud = view(1);
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        RenderLimits {
+            point_budget: 1 << 30,
+            cpu_bytes: 16 << 20,
+            gpu_bytes: 16 << 20,
+        },
+    );
+    engine.set_draw_cap(u64::MAX);
+    engine.set_refine_floor(1.0);
+    engine.attach(cloud.key, Arc::clone(&fixture.octree));
+    let mut camera = Camera {
+        target: DVec3::ZERO,
+        yaw: -std::f64::consts::FRAC_PI_2,
+        pitch: std::f64::consts::FRAC_PI_2,
+        distance: 10.0,
+        vertical_fov: std::f64::consts::FRAC_PI_4,
+        ortho_height: 8.0,
+        projection: Projection::Orthographic,
+    };
+    engine.set_view(camera.clone(), [64, 64], vec![cloud.clone()]);
+    let frame = |engine: &mut ViewerEngine| -> Result<(), String> {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        engine.prepare_frame(&device, &queue, &mut encoder);
+        queue.submit([encoder.finish()]);
+        engine.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        frame(&mut engine)?;
+        if let Some(truncated) = engine.detail_settled() {
+            assert!(!truncated);
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("tile did not settle: {:?}", engine.stats()));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        engine.stats().drawn_points,
+        73 * 8,
+        "a level 3 node was drawn"
+    );
+    // Zooming in brings level 3 above the floor; it has to load first.
+    camera.ortho_height = 4.0;
+    engine.set_view(camera, [64, 64], vec![cloud]);
+    frame(&mut engine)?;
+    assert_eq!(engine.detail_settled(), None);
+    Ok(())
+}

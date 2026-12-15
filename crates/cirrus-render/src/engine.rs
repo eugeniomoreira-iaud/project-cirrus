@@ -48,6 +48,8 @@ pub struct ViewerEngine {
     minimum_output_revisions: HashMap<CloudKey, u64>,
     last_view: Option<(Camera, [u32; 2], Vec<CloudView>)>,
     last_draws: Vec<DrawNode>,
+    /// On-screen spacing, in pixels, at which the selection stops refining.
+    refine_floor: f64,
     /// Most points drawn per frame; selection and residency ignore it.
     draw_cap: u64,
     /// Size splats from node spacing instead of the fixed point size.
@@ -94,6 +96,7 @@ impl ViewerEngine {
             minimum_output_revisions: HashMap::new(),
             last_view: None,
             last_draws: Vec::new(),
+            refine_floor: 0.0,
             draw_cap: u64::MAX,
             adaptive_points: false,
             octrees: HashMap::new(),
@@ -234,6 +237,47 @@ impl ViewerEngine {
             self.limits.point_budget = points;
             let _ = self.publish_view();
         }
+    }
+
+    /// Children of a node whose on-screen spacing is at most `pixels` are
+    /// not selected. 0 (the default) refines until the budget runs out.
+    pub fn set_refine_floor(&mut self, pixels: f64) {
+        if self.refine_floor != pixels {
+            self.refine_floor = pixels;
+            let _ = self.publish_view();
+        }
+    }
+
+    /// `Some(truncated)` once the selection for the current view has nothing
+    /// left to visit; `truncated` when the point budget cut it. `None` while
+    /// it is still running.
+    pub fn selection_done(&self) -> Option<bool> {
+        let output = self
+            .workers
+            .selection
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        (output.done && output.revision == self.view_revision.load(Ordering::Acquire))
+            .then_some(output.truncated)
+    }
+
+    /// After `prepare_frame`: `Some(truncated)` when the last frame drew
+    /// every node the selection for the current view wants, in full, the
+    /// selection is done and nothing is loading or uploading; `truncated`
+    /// when the point budget cut the selection. `None` otherwise.
+    pub fn detail_settled(&self) -> Option<bool> {
+        let truncated = self.selection_done()?;
+        let stats = self.stats();
+        if stats.pending_loads > 0 || stats.pending_uploads > 0 {
+            return None;
+        }
+        let wanted = self.wanted_counts();
+        (wanted.len() == self.last_draws.len()
+            && self
+                .last_draws
+                .iter()
+                .all(|node| wanted.get(&node.key) == Some(&node.count)))
+        .then_some(truncated)
     }
 
     /// Sets viewport-wide eye-dome lighting from the next frame on. Invalid
@@ -796,6 +840,7 @@ impl ViewerEngine {
             viewport: *viewport,
             clouds: clouds.clone(),
             point_budget: self.limits.point_budget,
+            refine_floor: self.refine_floor,
         });
         Some(revision)
     }
