@@ -12,10 +12,13 @@ use eframe::egui;
 use super::panels::view_bar_style;
 use super::register_panel::ramp_bar;
 use super::CirrusApp;
-use crate::analysis::{clamp_text, histogram, histogram_range, stale_text, Coverage};
+use crate::analysis::{clamp_text, histogram, histogram_range, stale_text, Coverage, HAG_FIELD};
 use crate::c2c_job::{C2cParams, C2cWork};
 use crate::registration::mm;
 use crate::theme;
+
+/// Ground model id and the cloud's local-to-raster matrix a HAG overlay was built from.
+pub(super) type HagKey = (i64, [[f64; 4]; 4]);
 
 type NodeValues = Arc<Mutex<HashMap<String, Arc<[f32]>>>>;
 
@@ -24,6 +27,7 @@ const RESIDUAL_LEGEND_HEIGHT: f32 = 90.0;
 
 pub(super) struct FieldView {
     pub field: u64,
+    pub hag: Option<HagKey>,
     /// Values of nodes read under this overlay, by node name; pruned to the
     /// loaded set every 250 ms by `sync_fields`.
     pub values: NodeValues,
@@ -152,6 +156,38 @@ pub(super) fn field_overlay(source: FieldSource, values: NodeValues) -> ScalarOv
     })
 }
 
+/// Height above `terrain` per point: local positions mapped by `to` into the
+/// raster's frame, `z - height`; NaN outside the raster, without a terrain or
+/// when the matrix is NaN. Keeps a copy in `values` like `field_overlay`.
+pub(super) fn hag_overlay(
+    terrain: Option<Arc<cirrus_core::ground::Terrain>>,
+    to: [[f64; 4]; 4],
+    values: NodeValues,
+) -> ScalarOverlay {
+    Arc::new(move |name, data| {
+        let hag: Arc<[f32]> = data
+            .positions
+            .iter()
+            .map(|p| {
+                let g: [f64; 3] = std::array::from_fn(|r| {
+                    to[0][r] * f64::from(p[0])
+                        + to[1][r] * f64::from(p[1])
+                        + to[2][r] * f64::from(p[2])
+                        + to[3][r]
+                });
+                terrain
+                    .as_ref()
+                    .and_then(|t| t.height(g[0], g[1]))
+                    .map_or(f32::NAN, |h| (g[2] - h) as f32)
+            })
+            .collect();
+        if let Ok(mut values) = values.lock() {
+            values.insert(name.to_owned(), hag.clone());
+        }
+        Some(hag.to_vec())
+    })
+}
+
 /// Drops values of nodes no longer loaded.
 fn prune_values(values: &NodeValues, loaded: &[String]) {
     let loaded: HashSet<&String> = loaded.iter().collect();
@@ -204,20 +240,27 @@ impl CirrusApp {
     /// released. Each change: `set_scalar_overlay` then `reload_nodes(loaded)`.
     pub(super) fn sync_fields(&mut self) {
         let residual = self.residual_shown.map(|(key, _)| key);
-        let wanted: HashMap<CloudKey, u64> = self
+        let ground = self.scene.ground.as_ref();
+        let wanted: HashMap<CloudKey, (u64, Option<HagKey>)> = self
             .scene
             .clouds
             .iter()
             .filter(|cloud| Some(cloud.key) != residual)
             .filter_map(|cloud| {
                 let shown = self.scene.analysis.shown.get(&cloud.persistent_cloud_id)?;
-                Some((cloud.key, shown.field))
+                if shown.field != HAG_FIELD {
+                    return Some((cloud.key, (shown.field, None)));
+                }
+                // Saved as shown without a model: not shown.
+                let model = ground?;
+                let to = model.to_ground(cloud).unwrap_or([[f64::NAN; 4]; 4]);
+                Some((cloud.key, (HAG_FIELD, Some((model.created, to)))))
             })
             .collect();
         let stale: Vec<CloudKey> = self
             .fields_shown
             .iter()
-            .filter(|(key, view)| wanted.get(key) != Some(&view.field))
+            .filter(|(key, view)| wanted.get(key) != Some(&(view.field, view.hag)))
             .map(|(key, _)| *key)
             .collect();
         for key in stale {
@@ -233,8 +276,28 @@ impl CirrusApp {
                 engine.reload_nodes(key, &engine.loaded_nodes(key));
             }
         }
-        for (key, field) in wanted {
+        for (key, (field, hag)) in wanted {
             if self.fields_shown.contains_key(&key) {
+                continue;
+            }
+            if let Some((model, to)) = hag {
+                let values = NodeValues::default();
+                let terrain = cirrus_core::ground::terrain(model);
+                if let Some(engine) = &mut self.engine {
+                    engine.set_scalar_overlay(key, Some(hag_overlay(terrain, to, values.clone())));
+                    engine.reload_nodes(key, &engine.loaded_nodes(key));
+                }
+                self.fields_shown.insert(
+                    key,
+                    FieldView {
+                        field,
+                        hag,
+                        values,
+                        pruned: None,
+                        histogram: None,
+                        checked: None,
+                    },
+                );
                 continue;
             }
             let record = self
@@ -267,6 +330,7 @@ impl CirrusApp {
                 key,
                 FieldView {
                     field,
+                    hag: None,
                     values,
                     pruned: None,
                     histogram: None,
@@ -338,15 +402,19 @@ impl CirrusApp {
         let Some(view) = self.fields_shown.get(&cloud.key) else {
             return;
         };
-        let (Some(shown), Some(record)) = (
-            self.scene.analysis.shown.get(&cloud.persistent_cloud_id),
-            self.scene
-                .analysis
-                .fields
-                .iter()
-                .find(|record| record.id == view.field),
-        ) else {
+        let Some(shown) = self.scene.analysis.shown.get(&cloud.persistent_cloud_id) else {
             return;
+        };
+        let record = self
+            .scene
+            .analysis
+            .fields
+            .iter()
+            .find(|record| record.id == view.field);
+        let (name, unit) = match record {
+            Some(record) => (record.name.as_str(), record.unit.as_str()),
+            None if view.field == HAG_FIELD => ("Height above ground", "m"),
+            None => return,
         };
         let lift = if self.residual_shown.is_some() {
             RESIDUAL_LEGEND_HEIGHT
@@ -364,9 +432,9 @@ impl CirrusApp {
                 theme::view_bar_frame().show(ui, |ui| {
                     view_bar_style(ui);
                     ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(&record.name).color(theme::viewport_text()));
+                        ui.label(egui::RichText::new(name).color(theme::viewport_text()));
                         ramp_bar(ui);
-                        let range = clamp_text(shown.low, shown.high, &record.unit);
+                        let range = clamp_text(shown.low, shown.high, unit);
                         ui.label(
                             theme::mono(range, theme::CHROME_TEXT).color(theme::viewport_text()),
                         );
@@ -379,13 +447,22 @@ impl CirrusApp {
                                     .color(theme::viewport_text()),
                             );
                         });
-                        if let Some(note) = &record.note {
+                        let note = record.and_then(|record| record.note.as_ref());
+                        if let Some(note) = note {
                             ui.label(egui::RichText::new(note).color(theme::viewport_text()));
                         }
-                        if let Some(text) = stale_text(&self.scene, record) {
+                        let stale = match record {
+                            Some(record) => stale_text(&self.scene, record),
+                            None => self
+                                .scene
+                                .ground
+                                .as_ref()
+                                .and_then(|g| g.stale(&self.scene)),
+                        };
+                        if let Some(text) = stale {
                             ui.label(egui::RichText::new(text).color(theme::WARNING));
                         }
-                        if let Some(lod) = record.lod {
+                        if let Some(lod) = record.and_then(|record| record.lod) {
                             ui.label(
                                 egui::RichText::new(format!("LoD95 {} mm", mm(lod)))
                                     .color(theme::viewport_text()),
@@ -518,6 +595,89 @@ mod tests {
         assert!(app.fields_shown.is_empty());
         app.scene.show_field(field).unwrap();
         app.residual_shown = Some((key, cirrus_core::register::Similarity::IDENTITY));
+        app.sync_fields();
+        assert!(app.fields_shown.is_empty());
+    }
+
+    fn flat_terrain(z: f32) -> cirrus_core::ground::Terrain {
+        cirrus_core::ground::Terrain {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            cols: 3,
+            rows: 3,
+            z: vec![z; 9],
+        }
+    }
+
+    const IDENTITY: [[f64; 4]; 4] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+
+    #[test]
+    fn hag_overlay_matches_the_filter() {
+        let overlay = hag_overlay(
+            Some(Arc::new(flat_terrain(1.0))),
+            IDENTITY,
+            NodeValues::default(),
+        );
+        let data = cirrus_core::reader::NodeData {
+            positions: vec![[1.0, 1.0, 3.5], [1.5, 0.5, 0.0], [9.0, 1.0, 3.0]],
+            ..Default::default()
+        };
+        let values = overlay("r", &data).unwrap();
+        assert_eq!(values[..2], [2.5, -1.0]);
+        assert!(values[2].is_nan());
+    }
+
+    fn app_with_ground() -> egui_kittest::Harness<'static, CirrusApp> {
+        let mut harness = crate::app::tests::app_harness();
+        let app = harness.state_mut();
+        app.scene = two_cloud_scene();
+        let key = app.scene.clouds[0].key;
+        app.scene.selected_clouds = vec![key];
+        harness
+    }
+
+    fn set_model(app: &mut CirrusApp, created: i64, z: f32) {
+        let mut model = crate::ground::tests::model();
+        model.created = created;
+        cirrus_core::ground::set_terrain(created, Some(Arc::new(flat_terrain(z))));
+        app.scene.ground = Some(model);
+    }
+
+    #[test]
+    fn hag_field_is_offered_with_a_model() {
+        let mut harness = app_with_ground();
+        let app = harness.state_mut();
+        assert_eq!(
+            app.scene.show_field(HAG_FIELD),
+            Err("Run Ground first".into())
+        );
+        set_model(app, 1_800_000_101, 0.0);
+        app.scene.show_field(HAG_FIELD).unwrap();
+        assert_eq!(app.scene.analysis.shown[&1].field, HAG_FIELD);
+        assert_eq!(app.scene.analysis.shown[&1].low, -10.0);
+        // Never a stored or exported record.
+        assert!(app.scene.analysis.fields.is_empty());
+    }
+
+    #[test]
+    fn hag_field_follows_the_model() {
+        let mut harness = app_with_ground();
+        let app = harness.state_mut();
+        set_model(app, 1_800_000_102, 0.0);
+        app.scene.show_field(HAG_FIELD).unwrap();
+        app.sync_fields();
+        let key = app.scene.clouds[0].key;
+        assert_eq!(app.fields_shown[&key].hag.unwrap().0, 1_800_000_102);
+        set_model(app, 1_800_000_103, 1.0);
+        app.sync_fields();
+        assert_eq!(app.fields_shown[&key].hag.unwrap().0, 1_800_000_103);
+        // Saved as shown, then no model: not shown.
+        app.scene.ground = None;
         app.sync_fields();
         assert!(app.fields_shown.is_empty());
     }

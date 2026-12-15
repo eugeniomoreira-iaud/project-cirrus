@@ -109,14 +109,16 @@ impl CirrusApp {
     /// raster is read again when the model or its path changes; an unreadable
     /// raster registers nothing.
     pub(super) fn sync_terrain(&mut self) {
-        let want = self
-            .scene
-            .ground
-            .as_ref()
-            .map(|g| (g.created, g.path.clone()));
-        if want == self.terrain_key {
+        let want = self.scene.ground.as_ref().map(|g| (g.created, &g.path));
+        let same = match (&want, &self.terrain_key) {
+            (Some((id, path)), Some((key, held))) => id == key && *path == held,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
             return;
         }
+        let want = want.map(|(id, path)| (id, path.clone()));
         if let Some((id, _)) = self.terrain_key.take() {
             cirrus_core::ground::set_terrain(id, None);
         }

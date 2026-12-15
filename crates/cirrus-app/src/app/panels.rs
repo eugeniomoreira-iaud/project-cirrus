@@ -13,7 +13,7 @@ use super::menu_model::native_shortcut;
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
 };
-use crate::analysis::histogram_range;
+use crate::analysis::{histogram_range, HAG_CLAMP, HAG_FIELD};
 use crate::cloud_tree::{DropAt, Folder, FolderId, NodeRef, TreeNode};
 use crate::commands::{
     filter_commands, group_of, next_in_group, Command, MenuItem, RailGroup, DIAGNOSTICS, KEYED,
@@ -2150,11 +2150,20 @@ impl CirrusApp {
             let record = shown
                 .and_then(|s| fields.iter().find(|f| f.id == s.field))
                 .or(fields.first());
+            let hag = shown.is_some_and(|s| s.field == HAG_FIELD);
+            let mut chooser: Vec<(u64, String)> =
+                fields.iter().map(|f| (f.id, f.name.clone())).collect();
+            if self.scene.ground.is_some() {
+                chooser.push((HAG_FIELD, "Height above ground".to_owned()));
+            }
             let controls = ScalarControls {
-                fields: fields.iter().map(|f| (f.id, f.name.clone())).collect(),
+                fields: chooser,
                 shown: shown.map(|s| s.field),
                 clamp: shown.map_or(record.map_or([-0.1, 0.1], |f| f.clamp), |s| [s.low, s.high]),
-                range: record.map_or([-0.2, 0.2], |f| histogram_range(f.clamp)),
+                range: match record {
+                    _ if hag => histogram_range(HAG_CLAMP),
+                    record => record.map_or([-0.2, 0.2], |f| histogram_range(f.clamp)),
+                },
                 bins: None,
             };
             (key, id, controls)

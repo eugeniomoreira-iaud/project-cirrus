@@ -170,8 +170,18 @@ impl CirrusApp {
                     SelectMode::Replace,
                 );
                 self.select(op, replace);
-                if suggestion.is_some() {
+                if let Some(code) = suggestion {
                     self.edit_tool.last_class = suggestion;
+                    // A fresh scene has only class 0: add the standard class.
+                    let table = &mut self.scene.classes;
+                    if !table.entries().any(|entry| entry.index == code) {
+                        let name = crate::classes::las_class_name(code as u8);
+                        if let Some((code, color)) = crate::classes::suggest_class(&name, table) {
+                            if table.add_class(&name, code, color).is_ok() {
+                                self.scene.mark_dirty();
+                            }
+                        }
+                    }
                 }
                 if kind == 3 {
                     self.start_ground_model(ctx, spec);
@@ -588,5 +598,11 @@ mod tests {
         harness.get_by_label("Find vegetation").click();
         harness.run();
         assert_eq!(harness.state().edit_tool.last_class, Some(5));
+        let classes = &harness.state().scene.classes;
+        let high = classes.entries().find(|entry| entry.index == 5);
+        assert_eq!(
+            high.map(|e| e.name.as_str()),
+            Some(crate::classes::las_class_name(5).as_str())
+        );
     }
 }

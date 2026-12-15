@@ -129,6 +129,10 @@ pub fn clamp_text(low: f32, high: f32, unit: &str) -> String {
     format!("{} … {} {unit}", signed(low), signed(high))
 }
 
+/// Virtual field id of height above ground: computed from the ground model, never stored or exported.
+pub const HAG_FIELD: u64 = u64::MAX;
+pub const HAG_CLAMP: [f32; 2] = [-10.0, 10.0];
+
 pub const HISTOGRAM_BINS: usize = 64;
 
 /// The default clamp widened by half its span on each side.

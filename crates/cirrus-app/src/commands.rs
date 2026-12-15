@@ -277,6 +277,8 @@ impl Command {
             Self::Filter(1) => icons::CIRCLE_DASHED,
             Self::Filter(2) => icons::CIRCLES_THREE,
             Self::Filter(3) => icons::MOUNTAINS,
+            Self::Filter(4) => icons::HEIGHT_ABOVE_GROUND,
+            Self::Filter(5) => icons::TREE,
             Self::AssignLastClass => icons::TAG,
             Self::RestoreAllDeleted => icons::ARROW_COUNTER_CLOCKWISE,
             Self::FitSelected => icons::FRAME_CORNERS,
