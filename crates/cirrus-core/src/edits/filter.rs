@@ -560,22 +560,15 @@ pub(crate) fn search(
     eligible: Eligible,
     cancel: &CancelToken,
 ) -> Result<Option<Search>> {
-    let root = octree.node(octree.root()).bbox;
-    let offset = octree.metadata().offset;
-    let points = region(octree, tile, margin, eligible, cancel)?;
-    if !points.iter().any(|p| p.owned) {
+    let Some(Search {
+        points, low, high, ..
+    }) = bounded(octree, tile, margin, eligible, cancel)?
+    else {
         return Ok(None);
-    }
-    let grown = tile.bbox.expanded(margin);
-    let (mut low, mut high) = ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+    };
+    let (grown, root) = (tile.bbox.expanded(margin), octree.node(octree.root()).bbox);
     let mut volume = 1.0;
     for a in 0..3 {
-        if grown.min[a] > root.min[a] {
-            low[a] = grown.min[a] - offset[a];
-        }
-        if grown.max[a] < root.max[a] {
-            high[a] = grown.max[a] - offset[a];
-        }
         volume *= grown.max[a].min(root.max[a]) - grown.min[a].max(root.min[a]);
     }
     // Mean spacing over the region's box, halved while cells average more
@@ -596,6 +589,40 @@ pub(crate) fn search(
         points,
         grid,
         cell,
+        low,
+        high,
+    }))
+}
+
+/// The region of `tile` at `margin` with its bounding faces but no grid
+/// (`cell` 0); `None` when the tile owns no point.
+pub(crate) fn bounded(
+    octree: &Octree,
+    tile: &Tile,
+    margin: f64,
+    eligible: Eligible,
+    cancel: &CancelToken,
+) -> Result<Option<Search>> {
+    let root = octree.node(octree.root()).bbox;
+    let offset = octree.metadata().offset;
+    let points = region(octree, tile, margin, eligible, cancel)?;
+    if !points.iter().any(|p| p.owned) {
+        return Ok(None);
+    }
+    let grown = tile.bbox.expanded(margin);
+    let (mut low, mut high) = ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+    for a in 0..3 {
+        if grown.min[a] > root.min[a] {
+            low[a] = grown.min[a] - offset[a];
+        }
+        if grown.max[a] < root.max[a] {
+            high[a] = grown.max[a] - offset[a];
+        }
+    }
+    Ok(Some(Search {
+        points,
+        grid: Grid::new(),
+        cell: 0.0,
         low,
         high,
     }))

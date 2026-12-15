@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::convert::normals::{pca_eigenvalues, shape, NORMAL_K};
 use crate::convert::CancelToken;
-use crate::edits::filter::{k_nearest, search, Eligible, FILTER_THREADS};
-use crate::edits::{tiles, FilterSpec, Members, Tile};
+use crate::edits::filter::{bounded, Eligible, FILTER_THREADS};
+use crate::edits::{tiles, FilterSpec, Members, RegionPoint, Tile};
 use crate::ground::{ground_point, Terrain};
 use crate::{Error, Octree, Result};
 
@@ -60,8 +60,136 @@ impl VegetationStats {
 /// The selected points of a tile, by node.
 type Hits = HashMap<Arc<str>, Vec<u32>>;
 
-/// Runs `spec` (a `FilterSpec::Vegetation`) over `terrain`, tile by tile on
-/// at most `FILTER_THREADS` threads. Neighbourhoods are the 16 nearest
+/// An owned point's outcome: outside the HAG range, short of neighbours
+/// within the region (by how far), or a candidate's HAG and shape.
+#[derive(Clone, Copy)]
+enum Found {
+    Skip,
+    Short(f64),
+    Shape(f64, Option<(f64, f64)>),
+}
+
+/// Splits `order` (and its `axis` slots) at its middle on the widest axis,
+/// then each half, in parallel.
+fn build(points: &[RegionPoint], order: &mut [u32], axis: &mut [u8]) {
+    if order.len() <= LEAF {
+        return;
+    }
+    let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for &j in order.iter() {
+        let p = points[j as usize].position;
+        for a in 0..3 {
+            (min[a], max[a]) = (min[a].min(p[a]), max[a].max(p[a]));
+        }
+    }
+    let a = (0..3)
+        .max_by(|&x, &y| (max[x] - min[x]).total_cmp(&(max[y] - min[y])))
+        .unwrap_or(0);
+    let mid = order.len() / 2;
+    order.select_nth_unstable_by(mid, |&x, &y| {
+        points[x as usize].position[a].total_cmp(&points[y as usize].position[a])
+    });
+    axis[mid] = a as u8;
+    let (order_lo, order_hi) = order.split_at_mut(mid);
+    let (axis_lo, axis_hi) = axis.split_at_mut(mid);
+    rayon::join(
+        || build(points, order_lo, axis_lo),
+        || build(points, &mut order_hi[1..], &mut axis_hi[1..]),
+    );
+}
+
+/// Points per k-d tree leaf.
+const LEAF: usize = 8;
+
+/// A k-d tree over a region: a permutation of its points, each range split
+/// at its middle element on the axis `axis[middle]`. Unlike one hash grid it
+/// stays fast where density varies (trunks among sparse terrain).
+struct KdTree<'a> {
+    points: &'a [RegionPoint],
+    order: Vec<u32>,
+    axis: Vec<u8>,
+    /// Positions in `order`, for locality.
+    at: Vec<[f64; 3]>,
+}
+
+impl<'a> KdTree<'a> {
+    fn new(points: &'a [RegionPoint]) -> KdTree<'a> {
+        let mut order: Vec<u32> = (0..points.len() as u32).collect();
+        let mut axis = vec![0; points.len()];
+        build(points, &mut order, &mut axis);
+        let at = order.iter().map(|&j| points[j as usize].position).collect();
+        KdTree {
+            points,
+            order,
+            axis,
+            at,
+        }
+    }
+
+    /// The same as `k_nearest`: `(distance, index)` of the `k` nearest others
+    /// to point `i`, ascending with ties to the lower index.
+    fn nearest(&self, i: usize, k: usize, best: &mut Vec<(f64, usize)>) {
+        best.clear();
+        self.visit(0, self.order.len(), self.points[i].position, i, k, best);
+    }
+
+    fn offer(&self, slot: usize, p: [f64; 3], i: usize, k: usize, best: &mut Vec<(f64, usize)>) {
+        let j = self.order[slot] as usize;
+        if j == i {
+            return;
+        }
+        let q = self.at[slot];
+        let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+        let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        // Clearly farther than the k-th: skip the square root.
+        if best.len() == k && d2 > best[k - 1].0 * best[k - 1].0 * (1.0 + 1e-12) {
+            return;
+        }
+        let c = (d2.sqrt(), j);
+        let order = |a: &(f64, usize)| a.0.total_cmp(&c.0).then(a.1.cmp(&c.1));
+        if best.len() == k && order(&best[k - 1]).is_lt() {
+            return;
+        }
+        let at = best.partition_point(|b| order(b).is_lt());
+        best.insert(at, c);
+        best.truncate(k);
+    }
+
+    fn visit(
+        &self,
+        lo: usize,
+        hi: usize,
+        p: [f64; 3],
+        i: usize,
+        k: usize,
+        best: &mut Vec<(f64, usize)>,
+    ) {
+        if hi - lo <= LEAF {
+            for slot in lo..hi {
+                self.offer(slot, p, i, k, best);
+            }
+            return;
+        }
+        let mid = (lo + hi) / 2;
+        let a = self.axis[mid] as usize;
+        let diff = p[a] - self.at[mid][a];
+        let (near, far) = if diff < 0.0 {
+            ((lo, mid), (mid + 1, hi))
+        } else {
+            ((mid + 1, hi), (lo, mid))
+        };
+        self.visit(near.0, near.1, p, i, k, best);
+        self.offer(mid, p, i, k, best);
+        // Points beyond the split are at least |diff| away, computed as the
+        // distances are; equal ones may still win a tie.
+        if best.len() < k || (diff * diff).sqrt() <= best[k - 1].0 {
+            self.visit(far.0, far.1, p, i, k, best);
+        }
+    }
+}
+
+/// Runs `spec` (a `FilterSpec::Vegetation`) over `terrain`, at most
+/// `FILTER_THREADS` tiles at once. Neighbourhoods are the 16 nearest
 /// eligible points, the candidate included. `progress` counts owned points.
 pub fn vegetation(
     octree: &Octree,
@@ -91,43 +219,80 @@ pub fn vegetation(
     let merged = Mutex::new((Hits::new(), VegetationStats::empty()));
     let tile_job = |tile: &Tile| -> Result<()> {
         let mut margin = margin;
-        let (hits, stats, owned) = 'grow: loop {
-            let Some(s) = search(octree, tile, margin, NORMAL_K - 1, eligible, cancel)? else {
+        // Owned points come in the same order at every margin; results found
+        // within a smaller region stand.
+        let mut before: Vec<Found> = Vec::new();
+        let (hits, stats, owned) = loop {
+            let Some(s) = bounded(octree, tile, margin, eligible, cancel)? else {
                 break (Hits::new(), VegetationStats::empty(), 0);
             };
-            let (mut hits, mut stats, mut owned) = (Hits::new(), VegetationStats::empty(), 0);
-            for (i, p) in s.points.iter().enumerate().filter(|(_, p)| p.owned) {
-                if cancel.load(Ordering::Acquire) {
-                    return Err(Error::Cancelled);
-                }
-                owned += 1;
-                let g = ground_point(offset, &to_ground, p.position);
-                let Some(hag) = terrain.height(g[0], g[1]).map(|t| g[2] - t) else {
+            let tree = KdTree::new(&s.points);
+            let owned: Vec<usize> = (0..s.points.len()).filter(|&i| s.points[i].owned).collect();
+            let found = owned
+                .par_iter()
+                .enumerate()
+                .map_init(
+                    || (Vec::with_capacity(NORMAL_K), Vec::with_capacity(NORMAL_K)),
+                    |(others, near), (n, &i)| -> Result<Found> {
+                        if let Some(f) = before.get(n).filter(|f| !matches!(f, Found::Short(_))) {
+                            return Ok(*f);
+                        }
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(Error::Cancelled);
+                        }
+                        let p = s.points[i].position;
+                        let g = ground_point(offset, &to_ground, p);
+                        let Some(hag) = terrain.height(g[0], g[1]).map(|t| g[2] - t) else {
+                            return Ok(Found::Skip);
+                        };
+                        if !(low..=high).contains(&hag) {
+                            return Ok(Found::Skip);
+                        }
+                        tree.nearest(i, NORMAL_K - 1, others);
+                        // A missing 15th neighbour is infinitely far, as in SOR.
+                        let far = others.get(NORMAL_K - 2).map_or(f64::INFINITY, |o| o.0);
+                        let short = far - s.boundary(p) * (1.0 - 1e-9);
+                        if short > 0.0 {
+                            return Ok(Found::Short(short));
+                        }
+                        if others.len() < NORMAL_K - 1 {
+                            return Ok(Found::Shape(hag, None));
+                        }
+                        near.clear();
+                        near.push(p);
+                        near.extend(others.iter().map(|&(_, j)| s.points[j].position));
+                        Ok(Found::Shape(hag, shape(pca_eigenvalues(near))))
+                    },
+                )
+                .collect::<Result<Vec<_>>>()?;
+            // A short region grows by the largest shortfall (more points only
+            // bring neighbours closer), at least doubling so rounding cannot
+            // stall it; a missing neighbour (infinite shortfall) just doubles.
+            let short = found.iter().fold(0.0, |m, f| match f {
+                Found::Short(d) => f64::max(m, *d),
+                _ => m,
+            });
+            if short > 0.0 {
+                let grown = margin + 1.01 * short;
+                margin = if grown.is_finite() {
+                    grown.max(2.0 * margin)
+                } else {
+                    2.0 * margin
+                };
+                before = found;
+                continue;
+            }
+            let (mut hits, mut stats) = (Hits::new(), VegetationStats::empty());
+            for (&i, f) in owned.iter().zip(found) {
+                let Found::Shape(hag, shape) = f else {
                     continue;
                 };
-                if !(low..=high).contains(&hag) {
-                    continue;
-                }
                 stats.candidates += 1;
-                let position = |j: usize| s.points[j].position;
-                let others = k_nearest(position, s.points.len(), &s.grid, s.cell, i, NORMAL_K - 1);
-                // A missing 15th neighbour is infinitely far, as in SOR.
-                let far = others.get(NORMAL_K - 2).map_or(f64::INFINITY, |o| o.0);
-                // ponytail: one far point regrows the whole tile, as SOR does.
-                if far > s.boundary(p.position) * (1.0 - 1e-9) {
-                    margin *= 2.0;
-                    continue 'grow;
-                }
-                if others.len() < NORMAL_K - 1 {
-                    continue;
-                }
-                let near: Vec<[f64; 3]> = std::iter::once(p.position)
-                    .chain(others.iter().map(|&(_, j)| position(j)))
-                    .collect();
-                let Some((planarity, scatter)) = shape(pca_eigenvalues(&near)) else {
+                let Some((planarity, scatter)) = shape else {
                     continue;
                 };
                 if scatter > scatter_over && planarity < planarity_under {
+                    let p = &s.points[i];
                     hits.entry(p.node.clone()).or_default().push(p.index);
                     stats.bands[BAND_TOPS.iter().filter(|&&top| hag >= top).count()] += 1;
                     let bin = |v: f64| ((v * BINS as f64) as usize).min(BINS - 1);
@@ -135,7 +300,7 @@ pub fn vegetation(
                     stats.planarity[bin(planarity)] += 1;
                 }
             }
-            break (hits, stats, owned);
+            break (hits, stats, owned.len() as u64);
         };
         progress(done.fetch_add(owned, Ordering::AcqRel) + owned, total);
         let mut merged = merged.lock().unwrap_or_else(|e| e.into_inner());
@@ -146,11 +311,11 @@ pub fn vegetation(
         Ok(())
     };
     let tiles = tiles(octree, tile_points)?;
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(FILTER_THREADS.min(rayon::current_num_threads()))
-        .build()
-        .map_err(std::io::Error::other)?
-        .install(|| tiles.par_iter().try_for_each(tile_job))?;
+    // Tiles hold the memory, so at most `FILTER_THREADS` at once; the points
+    // of a tile run on every core.
+    for chunk in tiles.chunks(FILTER_THREADS) {
+        chunk.par_iter().try_for_each(tile_job)?;
+    }
     let (by_node, mut stats) = merged.into_inner().unwrap_or_else(|e| e.into_inner());
     let mut points = HashMap::new();
     let mut stack = vec![octree.root()];

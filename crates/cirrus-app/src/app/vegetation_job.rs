@@ -13,6 +13,8 @@ use super::{format_count, CirrusApp, JobStatus, VEGETATION_JOB};
 use crate::ground::{run_vegetation, vegetation_report, JobInput};
 use crate::open_jobs::FileJob;
 
+const CANCELLED: &str = "Report cancelled.";
+
 pub(super) struct VegetationRun {
     job: FileJob<Result<(), String>>,
     pub cancel: CancelToken,
@@ -82,7 +84,7 @@ impl CirrusApp {
                         report.metadata.extend(crs);
                         report.write(&folder)
                     }
-                    Err(cirrus_core::Error::Cancelled) => Err("Report cancelled.".to_owned()),
+                    Err(cirrus_core::Error::Cancelled) => Err(CANCELLED.to_owned()),
                     Err(error) => Err(error.to_string()),
                 })
             },
@@ -128,7 +130,11 @@ impl CirrusApp {
         self.vegetation_run = None;
         self.jobs.remove(&VEGETATION_JOB);
         if let Err(error) | Ok(Err(error)) = result {
-            self.transient_error = Some(format!("Report not saved: {error}"));
+            self.transient_error = Some(if error == CANCELLED {
+                error
+            } else {
+                format!("Report not saved: {error}")
+            });
         }
     }
 }

@@ -2561,8 +2561,12 @@ impl CirrusApp {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             self.jobs.remove(&GROUND_JOB);
         }
-        // And the vegetation run's eligibility.
+        // And the vegetation run's eligibility and report.
         self.vegetation_last = None;
+        if let Some(run) = self.vegetation_run.take() {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.jobs.remove(&VEGETATION_JOB);
+        }
         self.edit_tool.progress = None;
         self.scene = scene;
         // Before the clouds attach and edit jobs replay HAG layers.
