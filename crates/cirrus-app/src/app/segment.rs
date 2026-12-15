@@ -3,10 +3,14 @@
 
 use cirrus_core::edits::{LayerKind, SelectOp};
 use cirrus_core::segment::{label_planes, Label};
+use cirrus_core::Aabb;
+use eframe::egui;
 
-use super::CirrusApp;
+use super::dialogs::{dialog_title, footer, DialogChoice, Footer};
+use super::{format_count, CirrusApp};
 use crate::classes::suggest_class;
 use crate::planes_job::{self, PlanesParams};
+use crate::{icons, theme};
 
 #[derive(Default)]
 pub(super) struct SegmentDialog {
@@ -15,6 +19,7 @@ pub(super) struct SegmentDialog {
     /// One label per plane of the run.
     pub labels: Vec<Label>,
     /// `label_planes` time, for the report.
+    #[allow(dead_code)] // read by the report in task 4
     pub seconds: f64,
 }
 
@@ -64,16 +69,22 @@ impl CirrusApp {
         };
     }
 
-    /// Class index of `label`'s class, created on first use.
+    fn existing_class(&self, label: Label) -> Option<u32> {
+        self.scene
+            .classes
+            .entries()
+            .find(|e| e.index < 256 && e.name.eq_ignore_ascii_case(label.name()))
+            .map(|e| e.index)
+    }
+
+    /// Class index of `label`'s class, created on first use; the caller has
+    /// checked that a code is free.
     pub(super) fn label_class(&mut self, label: Label) -> u32 {
+        if let Some(index) = self.existing_class(label) {
+            return index;
+        }
         let name = label.name();
         let classes = &mut self.scene.classes;
-        if let Some(entry) = classes
-            .entries()
-            .find(|e| e.index < 256 && e.name.eq_ignore_ascii_case(name))
-        {
-            return entry.index;
-        }
         let (code, _) = suggest_class(name, classes).expect("a free class code");
         classes
             .add_class(name, code, color(label))
@@ -110,6 +121,11 @@ impl CirrusApp {
         if count == 0 {
             return Err(format!("No {} planes", label.name()));
         }
+        if self.existing_class(label).is_none()
+            && suggest_class(label.name(), &self.scene.classes).is_none()
+        {
+            return Err("No free class code".to_owned());
+        }
         self.scene.select_only(key);
         let mut last = None;
         for (i, plane) in planes.into_iter().enumerate() {
@@ -124,11 +140,154 @@ impl CirrusApp {
         self.edit_tool.message = Some(format!("Selected {count} {} planes.", label.name()));
         Ok(count)
     }
+
+    /// Fits the camera on plane `index` of the dialog's run.
+    fn frame_plane(&mut self, index: usize) {
+        let Some(record) = self
+            .scene
+            .analysis
+            .runs
+            .iter()
+            .find(|r| Some(r.id) == self.segment_dialog.run)
+        else {
+            return;
+        };
+        let Ok(params) = serde_json::from_value::<PlanesParams>(record.params.clone()) else {
+            return;
+        };
+        let Some(cloud) = self
+            .scene
+            .clouds
+            .iter()
+            .find(|c| c.persistent_cloud_id == params.cloud)
+        else {
+            return;
+        };
+        let now = crate::export::local_to_world(&cloud.view.transform, cloud.metadata.offset);
+        let outline = planes_job::outlines(record, &now).into_iter().nth(index);
+        let (mut min, mut max) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for point in outline.into_iter().flatten().flatten() {
+            for k in 0..3 {
+                min[k] = min[k].min(point[k]);
+                max[k] = max[k].max(point[k]);
+            }
+        }
+        if min[0] <= max[0] {
+            self.scene.fit(Aabb::new(min, max), self.viewport);
+        }
+    }
+
+    pub(super) fn segment_dialog_ui(&mut self, ctx: &egui::Context) {
+        if !self.segment_dialog.open {
+            return;
+        }
+        let planes = self
+            .segment_dialog
+            .run
+            .and_then(|id| self.scene.analysis.runs.iter().find(|r| r.id == id))
+            .and_then(planes_job::summary)
+            .map(|s| s.planes);
+        let Some(planes) = planes.filter(|p| p.len() == self.segment_dialog.labels.len()) else {
+            self.segment_dialog.open = false;
+            return;
+        };
+        let mut close = !self.modal_open()
+            && !ctx.wants_keyboard_input()
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        let (mut select, mut frame) = (None, None);
+        let labels = &mut self.segment_dialog.labels;
+        let mut order: Vec<usize> = (0..planes.len()).collect();
+        order.sort_by(|&a, &b| planes[b].area.total_cmp(&planes[a].area));
+        egui::Window::new("Segment planes")
+            .id(egui::Id::new("segment_dialog"))
+            .frame(theme::dialog_frame())
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                dialog_title(
+                    ui,
+                    icons::BUILDINGS,
+                    &format!("Segment planes · {} planes", planes.len()),
+                );
+                egui::Grid::new("segment_labels").show(ui, |ui| {
+                    for label in Label::ALL {
+                        let of: Vec<_> =
+                            (0..planes.len()).filter(|&i| labels[i] == label).collect();
+                        let points: u64 = of.iter().map(|&i| planes[i].plane.count).sum();
+                        ui.label(label.name());
+                        ui.label(format!(
+                            "{} planes · {} points",
+                            of.len(),
+                            format_count(points)
+                        ));
+                        let button = ui
+                            .add_enabled(!of.is_empty(), egui::Button::new("Select"))
+                            .on_disabled_hover_text(format!("No {} planes", label.name()));
+                        if button.clicked() {
+                            select = Some(label);
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        for &i in &order {
+                            ui.horizontal(|ui| {
+                                let title = format!("Plane {} · {:.2} m²", i + 1, planes[i].area);
+                                if ui.add(egui::Button::new(title).frame(false)).clicked() {
+                                    frame = Some(i);
+                                }
+                                egui::ComboBox::from_id_salt(("segment_label", i))
+                                    .selected_text(labels[i].name())
+                                    .show_ui(ui, |ui| {
+                                        for label in Label::ALL {
+                                            ui.selectable_value(
+                                                &mut labels[i],
+                                                label,
+                                                label.name(),
+                                            );
+                                        }
+                                    });
+                            });
+                        }
+                    });
+                ui.add_space(theme::DIALOG_PADDING.into());
+                let footer_row = Footer {
+                    note: None,
+                    secondary: &[],
+                    cancel: false,
+                    primary: "Close",
+                    primary_state: Ok(()),
+                    primary_hint: None,
+                    destructive: false,
+                };
+                if footer(ui, &footer_row) == Some(DialogChoice::Primary) {
+                    close = true;
+                }
+            });
+        if let Some(label) = select {
+            if let Err(error) = self.select_label(label) {
+                self.transient_error = Some(error);
+            }
+        }
+        if let Some(i) = frame {
+            self.frame_plane(i);
+        }
+        if close {
+            self.segment_dialog.open = false;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
+
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
     use crate::app::planes::tests::{corner, detect, Harness};
@@ -221,5 +380,145 @@ mod tests {
         );
         assert!(app.scene.selection.is_none());
         assert_eq!(app.scene.classes.entries().count(), before);
+    }
+
+    fn open_window(harness: &mut Harness) {
+        harness.run();
+    }
+
+    /// The dialog's Select buttons in label order (a toolbar one comes first).
+    fn selects(harness: &Harness) -> Vec<egui_kittest::Node<'_>> {
+        let all: Vec<_> = harness.get_all_by_label("Select").collect();
+        all.into_iter().rev().take(4).rev().collect()
+    }
+
+    #[test]
+    fn menu_opens_the_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = corner(dir.path());
+        detect(&mut harness);
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, crate::commands::Command::SegmentPlanes);
+        open_window(&mut harness);
+        harness.get_by_label("Segment planes · 3 planes");
+        let wall = harness.get_all_by_label_contains("2 planes · ").count();
+        assert_eq!(wall, 1);
+        let floor = harness
+            .state()
+            .segment_dialog
+            .labels
+            .contains(&Label::Floor);
+        assert!(!floor);
+        let select = selects(&harness).swap_remove(1);
+        assert!(select.accesskit_node().is_disabled());
+        select.hover();
+        harness.run();
+        harness.get_by_label("No Floor planes");
+    }
+
+    #[test]
+    fn combo_moves_a_plane() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = opened(dir.path());
+        let roof = harness
+            .state()
+            .segment_dialog
+            .labels
+            .iter()
+            .position(|&l| l == Label::Roof)
+            .unwrap();
+        harness.state_mut().segment_dialog.labels[roof] = Label::Floor;
+        harness.run();
+        assert_eq!(harness.get_all_by_label_contains("1 planes · ").count(), 1);
+        let roof_select = selects(&harness).swap_remove(3);
+        assert!(roof_select.accesskit_node().is_disabled());
+    }
+
+    #[test]
+    fn plane_row_frames_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = opened(dir.path());
+        harness.run();
+        let before = harness.state().scene.camera.target;
+        let title = {
+            let app = harness.state();
+            let area = planes_job::summary(&app.scene.analysis.runs[0])
+                .unwrap()
+                .planes[0]
+                .area;
+            format!("Plane 1 · {area:.2} m²")
+        };
+        let first = harness
+            .get_all_by_label_contains("Plane ")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+            .unwrap();
+        let _ = title;
+        first.click();
+        harness.run();
+        let app = harness.state();
+        assert_ne!(app.scene.camera.target, before);
+        let now = crate::export::local_to_world(
+            &app.scene.clouds[0].view.transform,
+            app.scene.clouds[0].metadata.offset,
+        );
+        let outline = planes_job::outlines(&app.scene.analysis.runs[0], &now);
+        let mut hits = 0;
+        for segments in outline {
+            let [a, b] = segments[0];
+            let mid = (a + b) * 0.5;
+            let px = crate::handles::pixel_of(&app.scene.camera, app.viewport, mid);
+            let [w, h] = app.viewport.map(f64::from);
+            hits += px.is_some_and(|p| (0.0..=w).contains(&p.x) && (0.0..=h).contains(&p.y)) as u32;
+        }
+        assert!(hits >= 1);
+    }
+
+    #[test]
+    fn scene_replace_closes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = opened(dir.path());
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.scene.clouds.clear();
+        app.replacing = Some((
+            crate::scene_file::tests::empty_scene_file(),
+            std::path::PathBuf::from("x.cirrus"),
+            Instant::now(),
+        ));
+        app.finish_scene_replace(&ctx);
+        assert!(!app.segment_dialog.open);
+    }
+
+    #[test]
+    fn no_free_class_code_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = opened(dir.path());
+        let app = harness.state_mut();
+        for code in 64..=255u8 {
+            let _ = app
+                .scene
+                .classes
+                .add_class(&format!("c{code}"), code, [1, 2, 3]);
+        }
+        assert_eq!(
+            app.select_label(Label::Wall),
+            Err("No free class code".to_owned())
+        );
+        assert!(app.scene.selection.is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_segment_planes_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = opened(dir.path());
+        harness.state_mut().planes_dialog.open = false;
+        harness.run();
+        harness.snapshot_options(
+            "segment_planes_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 }

@@ -55,7 +55,6 @@ mod render_job;
 mod results_panel;
 mod section_output;
 mod section_tool;
-#[allow(dead_code)] // wired up by the dialog task
 mod segment;
 mod select_dialog;
 mod snapping;
@@ -359,7 +358,6 @@ pub struct CirrusApp {
     /// Metres; kept for the next plane fit.
     flat_straightedge: f64,
     planes_dialog: planes::PlanesDialog,
-    #[allow(dead_code)]
     segment_dialog: segment::SegmentDialog,
     /// The running plane detection, with its row in `jobs` under `PLANES_JOB`.
     planes_run: Option<planes::PlanesRun>,
@@ -1953,6 +1951,7 @@ impl CirrusApp {
             }
             Command::FlatnessVerticality => self.flat_reason().map(|_| ()),
             Command::DetectPlanes => self.planes_reason(),
+            Command::SegmentPlanes => self.segment_reason(),
             Command::ThinOverlaps => self.thin_reason(),
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
@@ -2129,6 +2128,7 @@ impl CirrusApp {
                 Err(reason) => self.transient_error = Some(reason),
             },
             Command::DetectPlanes => self.open_planes_dialog(),
+            Command::SegmentPlanes => self.open_segment_dialog(),
             Command::ThinOverlaps => self.open_thin_dialog(),
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
@@ -2491,6 +2491,7 @@ impl CirrusApp {
             self.jobs.remove(&job);
         }
         self.edit_tool.progress = None;
+        self.segment_dialog = Default::default();
         self.scene = scene;
         self.fields_shown.clear();
         self.field_previews.clear();
@@ -3008,6 +3009,7 @@ impl eframe::App for CirrusApp {
         self.filter_dialogs(ctx);
         self.c2c_dialog_ui(ctx);
         self.planes_dialog_ui(ctx);
+        self.segment_dialog_ui(ctx);
         self.thin_dialog_ui(ctx);
         self.matrix_dialog(ctx);
         self.transform_dialog(ctx);

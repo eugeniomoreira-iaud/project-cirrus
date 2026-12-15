@@ -57,6 +57,7 @@ pub enum Command {
     M3c2,
     FlatnessVerticality,
     DetectPlanes,
+    SegmentPlanes,
     ThinOverlaps,
     CommandPalette,
     KeyboardShortcuts,
@@ -124,6 +125,7 @@ impl Command {
             Self::M3c2 => "M3C2 distance…".into(),
             Self::FlatnessVerticality => "Flatness and verticality".into(),
             Self::DetectPlanes => "Detect planes…".into(),
+            Self::SegmentPlanes => "Segment planes…".into(),
             Self::ThinOverlaps => "Thin overlaps…".into(),
             Self::CommandPalette => "Command palette".into(),
             Self::KeyboardShortcuts => "Keyboard shortcuts".into(),
@@ -251,6 +253,7 @@ impl Command {
             Self::CloudToCloud | Self::M3c2 => icons::CLOUD_DISTANCE,
             Self::FlatnessVerticality => icons::LEVEL,
             Self::DetectPlanes => icons::POLYGON,
+            Self::SegmentPlanes => icons::BUILDINGS,
             Self::ThinOverlaps => icons::INTERSECT,
             Self::Tool(Tool::Navigate) => icons::HAND,
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
@@ -420,6 +423,7 @@ pub const MENUS: &[Menu] = &[
             I(C::M3c2),
             I(C::FlatnessVerticality),
             I(C::DetectPlanes),
+            I(C::SegmentPlanes),
         ],
     },
     Menu {
@@ -784,6 +788,7 @@ mod tests {
             C::FlatnessVerticality => 47,
             C::DetectPlanes => 48,
             C::ThinOverlaps => 49,
+            C::SegmentPlanes => 50,
         }
     }
 
@@ -823,6 +828,7 @@ mod tests {
             C::M3c2,
             C::FlatnessVerticality,
             C::DetectPlanes,
+            C::SegmentPlanes,
             C::ThinOverlaps,
             C::CommandPalette,
             C::KeyboardShortcuts,
@@ -862,7 +868,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 50);
+        assert_eq!(seen.len(), 51);
     }
 
     #[test]
@@ -900,6 +906,7 @@ mod tests {
             C::M3c2,
             C::FlatnessVerticality,
             C::DetectPlanes,
+            C::SegmentPlanes,
             C::ThinOverlaps,
             C::CommandPalette,
             C::KeyboardShortcuts,
@@ -1095,12 +1102,14 @@ mod tests {
                 MenuItem::Command(C::CloudToCloud),
                 MenuItem::Command(C::M3c2),
                 MenuItem::Command(C::FlatnessVerticality),
-                MenuItem::Command(C::DetectPlanes)
+                MenuItem::Command(C::DetectPlanes),
+                MenuItem::Command(C::SegmentPlanes)
             ]
         ));
         assert_eq!(C::CloudToCloud.label(), "Cloud-to-cloud distance…");
         assert_eq!(C::M3c2.label(), "M3C2 distance…");
         assert_eq!(C::DetectPlanes.label(), "Detect planes…");
+        assert_eq!(C::SegmentPlanes.label(), "Segment planes…");
     }
 
     #[test]
