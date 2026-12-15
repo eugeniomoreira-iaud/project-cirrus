@@ -46,6 +46,7 @@ impl CirrusApp {
             let mut run = None;
             let mut export_report = false;
             let has_ground = self.scene.ground.is_some();
+            let has_vegetation = self.vegetation_last.is_some();
             let stale = if matches!(kind, 4 | 5) {
                 self.scene
                     .ground
@@ -105,7 +106,7 @@ impl CirrusApp {
                         5 => "Find vegetation",
                         _ => "Find outliers",
                     };
-                    let report = kind == 3 && has_ground;
+                    let report = (kind == 3 && has_ground) || (kind == 5 && has_vegetation);
                     match footer(
                         ui,
                         &Footer {
@@ -185,10 +186,17 @@ impl CirrusApp {
                 }
                 if kind == 3 {
                     self.start_ground_model(ctx, spec);
+                } else if kind == 5 {
+                    self.remember_vegetation(&spec);
                 }
             }
             if export_report {
-                self.start_picker(ctx, DialogKind::GroundReport);
+                let report = if kind == 5 {
+                    DialogKind::VegetationReport
+                } else {
+                    DialogKind::GroundReport
+                };
+                self.start_picker(ctx, report);
             }
         }
         if dialog.help {

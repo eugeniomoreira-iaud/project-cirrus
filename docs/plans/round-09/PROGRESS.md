@@ -67,8 +67,8 @@ File: [02-hag-and-vegetation.md](02-hag-and-vegetation.md)
 | 2 | PCA eigenvalue features | done | 8fb8710 |
 | 3 | Vegetation filter and calibration | done (P 97.0 %, R 97.1 %) | e635e72, 15f1894 |
 | 4 | HAG and Vegetation dialogs | done | 8bd53a5 |
-| 5 | Height above ground as a scalar field | done | |
-| 6 | Vegetation report and benches | todo | |
+| 5 | Height above ground as a scalar field | done | 64f1909, 14e2a3b |
+| 6 | Vegetation report and benches | done (HAG 10m 102 M pts/s vs 50 M target; vegetation 10m 30.4 s, 3.92 M candidates of 10 M = 129 K candidate pts/s, 329 K pts/s total; 1m 3.02 s, 392 K candidates = 130 K/s; 5 M target MISSED ~39x, 64 rayon threads) | |
 | 7 | Docs and snapshots | todo | |
 
 ### Plan 02 rulings

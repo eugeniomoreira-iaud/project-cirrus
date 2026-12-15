@@ -11,6 +11,7 @@ use cirrus_core::contour::Contour;
 use cirrus_core::edits::{eligible, ClassIndex, ClipFrame, CloudClip, FilterSpec};
 use cirrus_core::ground::{ClothStats, Terrain};
 use cirrus_core::section::{write_polylines_dxf, Polyline};
+use cirrus_core::vegetation::VegetationStats;
 use cirrus_core::{CancelToken, Octree};
 use glam::{DMat4, DVec3};
 
@@ -336,6 +337,7 @@ impl GroundModel {
 }
 
 /// What the ground job needs from the scene.
+#[derive(Clone)]
 pub struct JobInput {
     pub octree: Arc<Octree>,
     pub stack: EditStack,
@@ -349,6 +351,164 @@ pub struct JobInput {
     pub spec: FilterSpec,
     /// Where the raster is written.
     pub path: PathBuf,
+}
+
+/// Which points of `input`'s cloud the job may use: visible class, inside
+/// the clip and the scene clip, classes as the layers below `until` set them.
+fn eligibility(input: &JobInput) -> impl Fn(&str, &cirrus_core::NodeData) -> Vec<bool> + Sync + '_ {
+    let clip = input.clip.map(|clip| clip.frame());
+    move |node, data| {
+        let classes = input
+            .stack
+            .merged(input.cloud, node, &base_classes(data), input.until);
+        data.positions
+            .iter()
+            .zip(classes)
+            .map(|(position, class)| {
+                eligible(
+                    &input.visible,
+                    clip.as_ref(),
+                    input.scene_clip.as_ref(),
+                    position.map(f64::from),
+                    class,
+                )
+            })
+            .collect()
+    }
+}
+
+/// The vegetation job body: reruns the filter in `input.spec` over the
+/// registered terrain for its statistics; the members are dropped.
+pub fn run_vegetation(
+    input: &JobInput,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> cirrus_core::Result<VegetationStats> {
+    let FilterSpec::Vegetation { model, .. } = input.spec else {
+        return Err(cirrus_core::Error::Invalid(
+            "Not a vegetation filter.".into(),
+        ));
+    };
+    let terrain = cirrus_core::ground::terrain(model)
+        .ok_or_else(|| cirrus_core::Error::Invalid("Run Ground first".into()))?;
+    cirrus_core::vegetation::vegetation(
+        &input.octree,
+        &terrain,
+        &input.spec,
+        &eligibility(input),
+        cirrus_core::edits::TILE_POINTS,
+        cancel,
+        progress,
+    )
+    .map(|(_, stats)| stats)
+}
+
+/// The Vegetation report: bands, and the scatter and planarity of the
+/// selected points with their thresholds.
+pub fn vegetation_report(
+    stats: &VegetationStats,
+    spec: &FilterSpec,
+    cloud_name: &str,
+) -> OperationReport {
+    let FilterSpec::Vegetation {
+        low,
+        high,
+        scatter_over,
+        planarity_under,
+        ..
+    } = *spec
+    else {
+        return OperationReport {
+            title: "Vegetation".to_owned(),
+            metadata: Vec::new(),
+            blocks: Vec::new(),
+        };
+    };
+    let band = [
+        ("Low", 0.2, 0.5),
+        ("Medium", 0.5, 2.0),
+        ("High", 2.0, 1000.0),
+        ("All", 0.2, 1000.0),
+    ]
+    .iter()
+    .find(|b| (b.1, b.2) == (low, high))
+    .map_or("Custom", |b| b.0);
+    let top = if high >= 1000.0 {
+        "∞".to_owned()
+    } else {
+        format!("{high:.2}")
+    };
+    let metadata = [
+        ("Cloud", cloud_name.to_owned()),
+        ("Band", band.to_owned()),
+        ("HAG", format!("{low:.2} to {top} m")),
+        ("Scatter over", format!("{scatter_over:.2}")),
+        ("Planarity under", format!("{planarity_under:.2}")),
+    ]
+    .map(|(k, v)| (k.to_owned(), v))
+    .to_vec();
+    let text = |t: &str| Cell::Text(t.to_owned());
+    let table = |title: &str, name: &str, columns: &[&str], rows| {
+        Block::Table(Table {
+            title: title.to_owned(),
+            name: name.to_owned(),
+            columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+            rows,
+        })
+    };
+    let bands = ["Low", "Medium", "High"]
+        .iter()
+        .zip(stats.bands)
+        .map(|(name, n)| vec![text(name), Cell::Num(n as f64)])
+        .collect();
+    let timings = vec![
+        vec![text("candidates"), Cell::Num(stats.candidates as f64)],
+        vec![text("vegetation"), Cell::Num(stats.seconds)],
+    ];
+    let mut blocks = vec![table("Bands", "bands", &["band", "points"], bands)];
+    for (name, title, bins, threshold) in [
+        ("scatter", "Scatter", &stats.scatter, scatter_over),
+        ("planarity", "Planarity", &stats.planarity, planarity_under),
+    ] {
+        let edge = |i: usize| i as f64 / bins.len().max(1) as f64;
+        let mut points: Vec<[f64; 2]> = bins
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| [edge(i), n as f64])
+            .collect();
+        points.push([1.0, bins.last().map_or(0.0, |&n| n as f64)]);
+        blocks.push(Block::Chart(Chart {
+            title: title.to_owned(),
+            x_label: title.to_owned(),
+            y_label: "Selected points".to_owned(),
+            series: vec![Series {
+                name: "Selected points".to_owned(),
+                kind: Kind::Step,
+                points,
+            }],
+            markers: Some((format!("threshold {threshold:.2}"), vec![threshold])),
+            band: None,
+            y_from_zero: true,
+        }));
+        let rows = bins
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| {
+                vec![
+                    Cell::Num(edge(i)),
+                    Cell::Num(edge(i + 1)),
+                    Cell::Num(n as f64),
+                ]
+            })
+            .collect();
+        blocks.push(table(title, name, &["bin_low", "bin_high", "points"], rows));
+    }
+    blocks.push(table("Timings", "timings", &["phase", "seconds"], timings));
+    OperationReport {
+        title: "Vegetation".to_owned(),
+        metadata,
+        blocks,
+    }
 }
 
 /// The job body: the cloth over the cloud's eligible points, its raster
@@ -366,31 +526,12 @@ pub fn run_job(
     else {
         return Err(cirrus_core::Error::Invalid("Not a ground filter.".into()));
     };
-    let clip = input.clip.map(|clip| clip.frame());
-    let eligible = |node: &str, data: &cirrus_core::NodeData| {
-        let classes = input
-            .stack
-            .merged(input.cloud, node, &base_classes(data), input.until);
-        data.positions
-            .iter()
-            .zip(classes)
-            .map(|(position, class)| {
-                eligible(
-                    &input.visible,
-                    clip.as_ref(),
-                    input.scene_clip.as_ref(),
-                    position.map(f64::from),
-                    class,
-                )
-            })
-            .collect()
-    };
     let (terrain, stats) = cirrus_core::ground::cloth(
         &input.octree,
         rigidness,
         cell,
         max_distance,
-        &eligible,
+        &eligibility(input),
         cancel,
         progress,
     )?;
@@ -585,5 +726,37 @@ pub(crate) mod tests {
         // Terrain z = 0.1 x: HAG through the helper equals HAG by hand.
         let hag = got.z - 0.1 * got.x;
         assert!((hag - (by_hand[2] - 0.1 * by_hand[0])).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vegetation_report_has_tables() {
+        let stats = VegetationStats {
+            bands: [1, 2, 3],
+            scatter: vec![1; 50],
+            planarity: vec![2; 50],
+            candidates: 10,
+            seconds: 0.5,
+        };
+        let spec = FilterSpec::Vegetation {
+            model: 1,
+            low: 0.2,
+            high: 1000.0,
+            scatter_over: 0.05,
+            planarity_under: 0.5,
+            to_ground: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let report = vegetation_report(&stats, &spec, "Scan 1");
+        assert_eq!(report.title, "Vegetation");
+        assert_eq!(report.metadata[1], ("Band".to_owned(), "All".to_owned()));
+        report.write(dir.path()).unwrap();
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        for want in ["bands.csv", "scatter.csv", "planarity.csv", "timings.csv"] {
+            assert!(names.iter().any(|n| n == want), "{names:?}");
+        }
+        assert_eq!(names.iter().filter(|n| n.ends_with(".svg")).count(), 2);
     }
 }

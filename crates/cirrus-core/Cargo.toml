@@ -84,3 +84,7 @@ harness = false
 [[bench]]
 name = "ground"
 harness = false
+
+[[bench]]
+name = "vegetation"
+harness = false

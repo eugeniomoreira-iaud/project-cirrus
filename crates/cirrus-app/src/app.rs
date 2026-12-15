@@ -64,6 +64,7 @@ mod states;
 mod thin_dialog;
 mod timeline;
 mod transform_handles;
+mod vegetation_job;
 mod views_panel;
 
 pub use dock::Panel;
@@ -85,8 +86,10 @@ const C2C_JOB: u64 = u64::MAX - 4;
 const FLAT_JOB: u64 = u64::MAX - 6;
 /// The running plane detection's key in `jobs`.
 const PLANES_JOB: u64 = u64::MAX - 7;
-/// The running overlap thinning's key in `jobs`; the lowest reserved key.
+/// The running overlap thinning's key in `jobs`.
 const THIN_JOB: u64 = u64::MAX - 8;
+/// The running vegetation report's key in `jobs`; the lowest reserved key.
+const VEGETATION_JOB: u64 = u64::MAX - 9;
 /// The running ground job's key in `jobs`.
 const GROUND_JOB: u64 = u64::MAX - 5;
 
@@ -435,6 +438,9 @@ pub struct CirrusApp {
     results_renaming: Option<(u64, String)>,
     /// The running ground job, with its row in `jobs` under `GROUND_JOB`.
     ground_run: Option<ground_job::GroundRun>,
+    /// The last vegetation run's spec and eligibility, and the running report.
+    vegetation_last: Option<(crate::ground::JobInput, String)>,
+    vegetation_run: Option<vegetation_job::VegetationRun>,
     /// (model id, raster path) whose terrain is registered with the core.
     terrain_key: Option<(i64, String)>,
 }
@@ -498,6 +504,8 @@ enum DialogKind {
     GroundReport,
     /// The DXF Export contours writes.
     ContoursDxf,
+    /// The empty folder for the vegetation report.
+    VegetationReport,
 }
 
 struct JobStatus {
@@ -731,6 +739,8 @@ impl CirrusApp {
             results_selected: Vec::new(),
             results_renaming: None,
             ground_run: None,
+            vegetation_last: None,
+            vegetation_run: None,
             terrain_key: None,
         }
     }
@@ -1032,7 +1042,8 @@ impl CirrusApp {
                     DialogKind::RegistrationReport { .. }
                     | DialogKind::GeorefReport
                     | DialogKind::AnalysisReport { .. }
-                    | DialogKind::GroundReport => rfd::FileDialog::new()
+                    | DialogKind::GroundReport
+                    | DialogKind::VegetationReport => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
                     DialogKind::ContoursDxf => rfd::FileDialog::new()
@@ -1098,6 +1109,7 @@ impl CirrusApp {
                     | DialogKind::ControlPointsCsv
                     | DialogKind::GroundReport
                     | DialogKind::ContoursDxf
+                    | DialogKind::VegetationReport
             );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
@@ -1142,6 +1154,7 @@ impl CirrusApp {
                 DialogKind::ControlPointsCsv => self.import_control_points(&path),
                 DialogKind::GroundReport => self.save_ground_report(&path),
                 DialogKind::ContoursDxf => self.save_contours(&path),
+                DialogKind::VegetationReport => self.start_vegetation_report(ctx, &path),
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -1241,6 +1254,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling ground job"
+        } else if job == VEGETATION_JOB {
+            if let Some(run) = &self.vegetation_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling vegetation report"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -2543,6 +2561,8 @@ impl CirrusApp {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             self.jobs.remove(&GROUND_JOB);
         }
+        // And the vegetation run's eligibility.
+        self.vegetation_last = None;
         self.edit_tool.progress = None;
         self.scene = scene;
         // Before the clouds attach and edit jobs replay HAG layers.
@@ -2969,6 +2989,7 @@ impl eframe::App for CirrusApp {
         self.poll_planes_job();
         self.poll_thin_job();
         self.poll_ground_model();
+        self.poll_vegetation_report();
         self.sync_terrain();
         self.poll_register();
         self.poll_engine_events();
@@ -3514,6 +3535,7 @@ impl eframe::App for CirrusApp {
             || self.planes_run.is_some()
             || self.thin_run.is_some()
             || self.ground_run.is_some()
+            || self.vegetation_run.is_some()
         {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));
