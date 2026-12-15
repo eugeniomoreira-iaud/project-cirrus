@@ -9,6 +9,9 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use crate::open_jobs::FileJob;
+use crate::ortho::{
+    must_split, ortho_conflict, ortho_files, OrthoArea, OrthoFrame, OrthoRequest, OrthoView,
+};
 use crate::section_job::{
     run, section_conflict, section_files, slab_clouds, SectionExport, SectionWork,
 };
@@ -27,6 +30,10 @@ pub(super) struct SectionExportDialog {
     /// DXF point spacing, metres.
     pub spacing: f64,
     pub lines: bool,
+    /// Also write each section as a PNG with a world file.
+    pub png: bool,
+    /// PNG resolution, millimetres per pixel.
+    pub png_mm: f64,
     pub folder: Option<PathBuf>,
 }
 
@@ -38,6 +45,8 @@ impl Default for SectionExportDialog {
             points: true,
             spacing: 0.01,
             lines: true,
+            png: false,
+            png_mm: 2.0,
             folder: None,
         }
     }
@@ -84,6 +93,37 @@ impl CirrusApp {
         dialog.open = true;
     }
 
+    /// One PNG request per section, in `sections` order; None when a section has
+    /// nothing to export.
+    fn section_pngs(
+        &self,
+        folder: &std::path::Path,
+        sections: &[crate::section::Section],
+    ) -> Option<Vec<OrthoRequest>> {
+        let names: Vec<String> = sections.iter().map(|s| s.name.clone()).collect();
+        let saved = (&self.scene.camera, self.viewport);
+        section_files(folder, &names)
+            .into_iter()
+            .zip(sections)
+            .map(|((dxf, _), section)| {
+                let view = OrthoView::Section {
+                    section: section.clone(),
+                    beyond: false,
+                };
+                let gsd = self.section_export.png_mm / 1000.0;
+                let frame = OrthoFrame::new(&self.scene, view, OrthoArea::Visible, gsd, saved)?;
+                let [w, h] = frame.size_px();
+                Some(OrthoRequest {
+                    frame,
+                    split: must_split(w, h),
+                    gaps: 3,
+                    png: dxf.with_extension("png"),
+                    report: None,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn export_section_dialog_ui(&mut self, ctx: &egui::Context) {
         if !self.section_export.open {
             return;
@@ -106,6 +146,22 @@ impl CirrusApp {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 format!("{name} already exists there. Choose another folder.")
             });
+        let pngs = match (dialog.png, dialog.folder.as_deref()) {
+            (true, Some(folder)) => Some(self.section_pngs(folder, &sections)),
+            _ => None,
+        };
+        let taken = taken.or_else(|| {
+            let files: Vec<_> = pngs
+                .iter()
+                .flatten()
+                .flatten()
+                .flat_map(ortho_files)
+                .collect();
+            ortho_conflict(&files).map(|path| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                format!("{name} already exists there. Choose another folder.")
+            })
+        });
         let job_state = self.section_job_state();
         let primary_state = if dialog.folder.is_none() {
             Err("Choose a folder")
@@ -115,6 +171,10 @@ impl CirrusApp {
             Err("Select or apply a section")
         } else if let Some(taken) = taken.as_deref() {
             Err(taken)
+        } else if matches!(pngs, Some(None)) {
+            Err("Nothing to export in this area")
+        } else if dialog.png && self.ortho_run.is_some() {
+            Err("An orthophoto export is running")
         } else {
             job_state
         };
@@ -158,6 +218,16 @@ impl CirrusApp {
                     ui.checkbox(&mut dialog.lines, "Fitted lines");
                 });
                 ui.horizontal(|ui| {
+                    ui.label("PNG");
+                    ui.checkbox(&mut dialog.png, "Orthophoto, one per");
+                    ui.add(
+                        egui::DragValue::new(&mut dialog.png_mm)
+                            .range(0.1..=100.0)
+                            .speed(0.1)
+                            .suffix(" mm/px"),
+                    );
+                });
+                ui.horizontal(|ui| {
                     ui.label("Folder");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         choose_folder = ui
@@ -183,7 +253,8 @@ impl CirrusApp {
         match choice {
             Some(DialogChoice::Primary) => {
                 self.section_export.open = false;
-                self.start_export_section(ctx, sections);
+                let pngs = pngs.flatten().unwrap_or_default();
+                self.start_export_section(ctx, sections, pngs);
             }
             Some(_) => self.section_export.open = false,
             None => {}
@@ -195,7 +266,9 @@ impl CirrusApp {
         &mut self,
         ctx: &egui::Context,
         sections: Vec<crate::section::Section>,
+        pngs: Vec<OrthoRequest>,
     ) {
+        self.section_pngs = pngs;
         let dialog = &self.section_export;
         let Some(folder) = dialog.folder.clone() else {
             return;
@@ -321,14 +394,17 @@ impl CirrusApp {
         let outcomes = match result {
             Ok(Ok(outcomes)) => outcomes,
             Ok(Err(cirrus_core::Error::Cancelled)) => {
+                self.section_pngs.clear();
                 self.edit_tool.message = Some("Section job cancelled.".to_owned());
                 return;
             }
             Ok(Err(error)) => {
+                self.section_pngs.clear();
                 self.transient_error = Some(format!("Section job failed: {error}"));
                 return;
             }
             Err(error) => {
+                self.section_pngs.clear();
                 self.transient_error = Some(format!("Section job failed: {error}"));
                 return;
             }
@@ -349,8 +425,10 @@ impl CirrusApp {
             }
             self.scene.update_section(section);
         }
-        if done.is_some() {
-            self.edit_tool.message = done;
+        if let Some(done) = done {
+            self.edit_tool.message = Some(done.clone());
+            let pngs = std::mem::take(&mut self.section_pngs);
+            self.start_ortho(pngs, done);
         }
     }
 }
@@ -489,6 +567,49 @@ mod tests {
         harness.get_by_label("Export 1 section").hover();
         harness.run();
         harness.get_by_label_contains("Section 1.dxf already exists there.");
+    }
+
+    #[test]
+    fn png_row_checks_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(out.path().join("Section 1.png"), "").unwrap();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.section_export.folder = Some(out.path().to_owned());
+        app.section_export.png = true;
+        app.run_command(&ctx, Command::ExportSection);
+        harness.run();
+        harness.get_by_label("Export 1 section").hover();
+        harness.run();
+        harness.get_by_label_contains("Section 1.png already exists there.");
+    }
+
+    #[test]
+    fn section_job_queues_the_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        let out = tempfile::tempdir().unwrap();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.section_export.folder = Some(out.path().to_owned());
+        app.section_export.png = true;
+        app.run_command(&ctx, Command::ExportSection);
+        harness.run();
+        harness.get_by_label("Export 1 section").click();
+        harness.run();
+        while harness.state().ortho_run.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            harness.step();
+        }
+        let run = harness.state().ortho_run.as_ref().expect("the png waits");
+        let request = run.queue.front().unwrap();
+        assert_eq!(request.png, out.path().join("Section 1.png"));
+        assert!(matches!(
+            request.frame.view,
+            crate::ortho::OrthoView::Section { beyond: false, .. }
+        ));
     }
 
     #[test]

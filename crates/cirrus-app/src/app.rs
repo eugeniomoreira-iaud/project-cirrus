@@ -308,6 +308,8 @@ pub struct CirrusApp {
     ortho_dialog: ortho_export::OrthoDialog,
     /// The running orthophoto export, with its row in `jobs` under `ORTHO_JOB`.
     ortho_run: Option<ortho_export::OrthoRun>,
+    /// Section PNGs waiting for the section job to finish.
+    section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// The LAS file a running split writes; it opens as a cloud when done.
     split_open: Option<PathBuf>,
     /// What to continue with once the running save succeeds.
@@ -558,6 +560,7 @@ impl CirrusApp {
             section_export: Default::default(),
             ortho_dialog: Default::default(),
             ortho_run: None,
+            section_pngs: Vec::new(),
             split_open: None,
             after_save: None,
             acceptance: None,

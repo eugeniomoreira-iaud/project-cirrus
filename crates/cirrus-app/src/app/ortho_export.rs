@@ -71,7 +71,7 @@ struct WriteJob {
 pub(super) struct OrthoRun {
     pub cancel: CancelToken,
     /// The current request first.
-    queue: VecDeque<OrthoRequest>,
+    pub(super) queue: VecDeque<OrthoRequest>,
     done: String,
     outputs: Vec<PixelRect>,
     next_output: usize,

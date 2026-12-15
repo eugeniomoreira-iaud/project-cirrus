@@ -349,10 +349,10 @@ impl OrthoFrame {
         ok.then_some(OrthoFrame { view, area, gsd })
     }
 
-    /// ceil(extent / gsd) per axis.
+    /// ceil(extent / gsd) per axis, less float noise (0.1 / 0.01 is not 11).
     pub fn size_px(&self) -> [u32; 2] {
         let a = self.area;
-        [(a[2] - a[0]) / self.gsd, (a[3] - a[1]) / self.gsd].map(|n| n.ceil() as u32)
+        [(a[2] - a[0]) / self.gsd, (a[3] - a[1]) / self.gsd].map(|n| (n - 1e-9).ceil() as u32)
     }
 
     fn camera(&self, uv: [f64; 2], height: f64, scene: Aabb) -> Camera {
@@ -711,6 +711,16 @@ mod tests {
             area: [10.0, 20.0, 14.0, 23.0],
             gsd: 0.01,
         }
+    }
+
+    #[test]
+    fn size_px_ignores_float_noise() {
+        let f = OrthoFrame {
+            view: OrthoView::Top,
+            area: [1.0, 0.0, 1.1, 0.07],
+            gsd: 0.01,
+        };
+        assert_eq!(f.size_px(), [10, 7]);
     }
 
     #[test]
