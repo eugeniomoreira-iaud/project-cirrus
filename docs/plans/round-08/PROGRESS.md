@@ -207,3 +207,23 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 
 - Real-app check (this machine has no GPU): select a wall of a real scan, run Flatness and verticality from both sides, check the Inspector lines, Colour by deviation, Charts, Export report…; select a floor and check the fall direction; in Measure, snap to a room corner and a wall edge, move the cloud, Save and reopen; `cargo run -p cirrus-app -- --open <scan> --screenshot .shots/flatness.png`; compare one wall's tilt and RMS with CloudCompare's plane fit; time a 10 M point selection's report against the 2 s target (spec 14). Also in `docs/design/divergences.md`, Owner real-app checklist.
 - Snapshots `plane_fit_inspector` and `measure_snap_options` were recorded headless (no wgpu); all 33 ignored snapshots pass.
+
+## Plan 06 — Planes, thinning and acceptance
+
+File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Point-level plane detection | pending | |
+| 2 | Planes over an octree, plane selection clipped to a box | pending | |
+| 3 | `ransac_planes` and `plane_fit` benches | pending | |
+| 4 | The planes job: run, record, rows, report, selection and outlines | pending | |
+| 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | pending | |
+| 6 | Overlap thinning in core, `thin_overlaps` bench | pending | |
+| 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | pending | |
+| 8 | Round-close measurements | pending | |
+| 9 | Design system, manual, snapshots and round close | pending | |
+
+### Plan 06 rulings
+
+See the plan's Rulings section.
