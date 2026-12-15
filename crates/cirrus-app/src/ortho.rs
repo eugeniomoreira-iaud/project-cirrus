@@ -1,14 +1,17 @@
 //! Orthophoto export: tile layout, assembly, hole fill and coverage.
 
-use std::sync::atomic::Ordering;
-
 use std::f64::consts::FRAC_PI_2;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use cirrus_core::section::world_file;
 use cirrus_core::{Aabb, CancelToken, Error};
 use cirrus_render::{Camera, ClipBox, CloudView, Projection};
 use glam::{DQuat, DVec3};
 
+use crate::report::OperationReport;
 use crate::scene::Scene;
 use crate::section::{Section, SectionKind};
 
@@ -440,6 +443,232 @@ pub fn level_for(root_spacing: f64, gsd: f64) -> (u32, f64) {
     (level, spacing)
 }
 
+/// One orthophoto to write.
+#[derive(Clone, Debug)]
+pub struct OrthoRequest {
+    pub frame: OrthoFrame,
+    pub split: bool,
+    pub gaps: u32,
+    pub png: PathBuf,
+    /// The report folder, `<stem>-report`.
+    pub report: Option<PathBuf>,
+}
+
+impl OrthoRequest {
+    /// True when the request writes split tiles (asked for, or forced).
+    pub fn splits(&self) -> bool {
+        let [w, h] = self.frame.size_px();
+        self.split || must_split(w, h)
+    }
+
+    pub fn outputs(&self) -> Vec<PixelRect> {
+        let [w, h] = self.frame.size_px();
+        output_tiles(w, h, self.splits())
+    }
+
+    /// `""`, or `_<row>_<col>` (1-based) for a split tile.
+    fn suffix(&self, tile: PixelRect) -> String {
+        if self.splits() {
+            format!("_{}_{}", tile.y / SPLIT_TILE + 1, tile.x / SPLIT_TILE + 1)
+        } else {
+            String::new()
+        }
+    }
+
+    /// The PNG of output tile `tile`.
+    pub fn tile_png(&self, tile: PixelRect) -> PathBuf {
+        let stem = self.png.file_stem().unwrap_or_default().to_string_lossy();
+        self.png
+            .with_file_name(format!("{stem}{}.png", self.suffix(tile)))
+    }
+
+    /// The coverage mask of output tile `tile`, in the report folder.
+    pub fn tile_coverage(&self, tile: PixelRect) -> Option<PathBuf> {
+        let report = self.report.as_ref()?;
+        Some(report.join(format!("coverage{}.png", self.suffix(tile))))
+    }
+}
+
+/// `<stem>-report` next to `png`.
+pub fn report_folder(png: &Path) -> PathBuf {
+    let stem = png.file_stem().unwrap_or_default().to_string_lossy();
+    png.with_file_name(format!("{stem}-report"))
+}
+
+/// (png, pgw) per output tile, plus the report folder when `report`.
+pub fn ortho_files(request: &OrthoRequest) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = request
+        .outputs()
+        .into_iter()
+        .flat_map(|tile| {
+            let png = request.tile_png(tile);
+            [png.clone(), png.with_extension("pgw")]
+        })
+        .collect();
+    files.extend(request.report.clone());
+    files
+}
+
+/// The first that already exists.
+pub fn ortho_conflict(files: &[PathBuf]) -> Option<PathBuf> {
+    files.iter().find(|path| path.exists()).cloned()
+}
+
+/// The clash message for `path`.
+pub fn clash_text(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name} already exists there. Choose another file.")
+}
+
+fn create_new(path: &Path) -> cirrus_core::Result<std::fs::File> {
+    std::fs::File::create_new(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::Invalid(clash_text(path))
+        } else {
+            error.into()
+        }
+    })
+}
+
+fn write_png(
+    path: &Path,
+    pixels: &[u8],
+    rect: PixelRect,
+    color: image::ExtendedColorType,
+) -> cirrus_core::Result<()> {
+    use image::ImageEncoder as _;
+    let mut out = std::io::BufWriter::new(create_new(path)?);
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(pixels, rect.w, rect.h, color)
+        .map_err(|error| Error::Invalid(error.to_string()))?;
+    out.flush()?;
+    Ok(())
+}
+
+/// Fills, writes `png` and its world file with create_new; returns covered
+/// pixels. Removes what it wrote on any error.
+pub fn write_output(
+    mut raster: Raster,
+    frame: &OrthoFrame,
+    png: &Path,
+    gaps: u32,
+    coverage: Option<&Path>,
+    cancel: &CancelToken,
+) -> cirrus_core::Result<u64> {
+    let covered = raster.covered();
+    raster.fill_holes(gaps, cancel)?;
+    let pgw = png.with_extension("pgw");
+    let mut created: Vec<&Path> = Vec::new();
+    let mut write = || -> cirrus_core::Result<()> {
+        write_png(
+            png,
+            &raster.rgb,
+            raster.rect,
+            image::ExtendedColorType::Rgb8,
+        )?;
+        created.push(png);
+        create_new(&pgw)?.write_all(frame.world_file(raster.rect).as_bytes())?;
+        created.push(&pgw);
+        if let Some(coverage) = coverage {
+            let mask: Vec<u8> = raster.mask.iter().map(|&m| m * 255).collect();
+            write_png(coverage, &mask, raster.rect, image::ExtendedColorType::L8)?;
+        }
+        Ok(())
+    };
+    let result = write();
+    if result.is_err() {
+        for path in created {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    result.map(|()| covered)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OrthoStats {
+    pub points: u64,
+    pub covered: u64,
+    pub reduced_tiles: u32,
+    /// Cloud name, level and its spacing (metres).
+    pub levels: Vec<(String, u32, f64)>,
+    /// Render, fill, write.
+    pub timings: [Duration; 3],
+}
+
+/// Millimetres with up to 2 decimals, trailing zeros trimmed.
+pub fn mm_text(metres: f64) -> String {
+    let s = format!("{:.2}", metres * 1000.0);
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// View, Plane, Frame, GSD, Level, Points, Size, Coverage, Tiles below
+/// full detail, Render, Fill, Write.
+pub fn ortho_report(request: &OrthoRequest, stats: &OrthoStats) -> OperationReport {
+    let frame = &request.frame;
+    let seconds = |d: Duration| format!("{:.2} s", d.as_secs_f64());
+    let (view, plane) = match &frame.view {
+        OrthoView::Top => ("Top plan".to_owned(), "—".to_owned()),
+        OrthoView::Section { section, beyond } => (
+            format!(
+                "{} · {}",
+                section.name,
+                if *beyond {
+                    "Beyond the plane"
+                } else {
+                    "Slab only"
+                }
+            ),
+            section.plane_text(),
+        ),
+    };
+    let [w, h] = frame.size_px();
+    let total = (u64::from(w) * u64::from(h)).max(1);
+    let levels = stats
+        .levels
+        .iter()
+        .map(|(name, level, spacing)| format!("{name}: {level} ({} mm)", mm_text(*spacing)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let metadata = [
+        ("View", view),
+        ("Plane", plane),
+        ("Frame", frame.frame_text()),
+        ("GSD", format!("{} mm/px", mm_text(frame.gsd))),
+        ("Level", levels),
+        ("Points", crate::app::format_count(stats.points)),
+        (
+            "Size",
+            format!(
+                "{} x {} px",
+                crate::app::format_count(u64::from(w)),
+                crate::app::format_count(u64::from(h))
+            ),
+        ),
+        (
+            "Coverage",
+            format!("{:.1} %", stats.covered as f64 * 100.0 / total as f64),
+        ),
+        ("Tiles below full detail", stats.reduced_tiles.to_string()),
+        ("Render", seconds(stats.timings[0])),
+        ("Fill", seconds(stats.timings[1])),
+        ("Write", seconds(stats.timings[2])),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect();
+    let title = request
+        .png
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    OperationReport {
+        title,
+        metadata,
+        blocks: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,5 +876,99 @@ mod tests {
         r.fill_holes(2, &token()).unwrap();
         assert_eq!(r.rgb[3..6], [255, 0, 0]);
         assert_eq!(r.rgb[9..12], [0, 255, 0]);
+    }
+
+    fn request(dir: &Path, frame: OrthoFrame, split: bool) -> OrthoRequest {
+        let png = dir.join("plan.png");
+        OrthoRequest {
+            frame,
+            split,
+            gaps: 0,
+            report: Some(report_folder(&png)),
+            png,
+        }
+    }
+
+    #[test]
+    fn write_output_writes_png_pgw_and_coverage() {
+        let dir = tempfile::tempdir().unwrap();
+        let frame = top_frame();
+        let mut raster = Raster::new(rect(3, 2));
+        put(&mut raster, 4, [10, 20, 30]);
+        let (png, coverage) = (dir.path().join("plan.png"), dir.path().join("coverage.png"));
+        let covered = write_output(raster, &frame, &png, 0, Some(&coverage), &token()).unwrap();
+        assert_eq!(covered, 1);
+        let image = image::open(&png).unwrap();
+        assert_eq!(image.color(), image::ColorType::Rgb8);
+        assert_eq!((image.width(), image.height()), (3, 2));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("plan.pgw")).unwrap(),
+            frame.world_file(rect(3, 2))
+        );
+        let mask = image::open(&coverage).unwrap();
+        assert_eq!(mask.color(), image::ColorType::L8);
+        let bytes = mask.into_luma8().into_raw();
+        assert_eq!(bytes.iter().filter(|&&b| b == 255).count(), 1);
+        assert_eq!(bytes[4], 255);
+    }
+
+    #[test]
+    fn write_output_refuses_an_existing_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("plan.png");
+        std::fs::write(&png, "").unwrap();
+        let error = write_output(
+            Raster::new(rect(3, 2)),
+            &top_frame(),
+            &png,
+            0,
+            None,
+            &token(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "plan.png already exists there. Choose another file."
+        );
+        assert!(!dir.path().join("plan.pgw").exists());
+    }
+
+    #[test]
+    fn ortho_files_name_split_tiles() {
+        let dir = Path::new("out");
+        let frame = OrthoFrame {
+            view: OrthoView::Top,
+            area: [0.0, 0.0, 20_000.0, 9_000.0],
+            gsd: 1.0,
+        };
+        let names: Vec<String> = ortho_files(&request(dir, frame, true))
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        let mut want = Vec::new();
+        for row in 1..=2 {
+            for col in 1..=3 {
+                want.push(format!("plan_{row}_{col}.png"));
+                want.push(format!("plan_{row}_{col}.pgw"));
+            }
+        }
+        want.push("plan-report".to_owned());
+        assert_eq!(names, want);
+    }
+
+    #[test]
+    fn report_states_coverage() {
+        let frame = OrthoFrame {
+            view: OrthoView::Top,
+            area: [0.0, 0.0, 250.0, 4.0],
+            gsd: 1.0,
+        };
+        let stats = OrthoStats {
+            covered: 942,
+            ..Default::default()
+        };
+        let report = ortho_report(&request(Path::new("out"), frame, false), &stats);
+        let coverage = report.metadata.iter().find(|(k, _)| k == "Coverage");
+        assert_eq!(coverage.map(|(_, v)| v.as_str()), Some("94.2 %"));
     }
 }

@@ -38,6 +38,7 @@ mod export_dialog;
 mod filter_dialog;
 mod history_panel;
 pub(crate) mod menu_model;
+mod ortho_export;
 mod palette;
 mod panels;
 mod register_panel;
@@ -58,8 +59,10 @@ const SCENE_OPENS_IN_FLIGHT: usize = 8;
 const EXPORT_JOB: u64 = u64::MAX;
 /// The running refine's key in `jobs`.
 const REGISTER_JOB: u64 = u64::MAX - 1;
-/// The running section job's key in `jobs`; the lowest reserved key.
+/// The running section job's key in `jobs`.
 const SECTION_JOB: u64 = u64::MAX - 2;
+/// The running orthophoto export's key in `jobs`; the lowest reserved key.
+const ORTHO_JOB: u64 = u64::MAX - 3;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -302,6 +305,9 @@ pub struct CirrusApp {
     /// The job, its cancel token and the message shown when it succeeds.
     section_job: Option<(SectionJob, cirrus_core::CancelToken, Option<String>)>,
     section_export: section_output::SectionExportDialog,
+    ortho_dialog: ortho_export::OrthoDialog,
+    /// The running orthophoto export, with its row in `jobs` under `ORTHO_JOB`.
+    ortho_run: Option<ortho_export::OrthoRun>,
     /// The LAS file a running split writes; it opens as a cloud when done.
     split_open: Option<PathBuf>,
     /// What to continue with once the running save succeeds.
@@ -375,6 +381,8 @@ enum DialogKind {
     ExportFolder,
     /// The folder Export section writes to.
     SectionFolder,
+    /// The PNG Export orthophoto writes.
+    OrthoFile,
     /// Where to write the processing report.
     SaveReport,
     /// Save a cloud's transform history as CSV.
@@ -548,6 +556,8 @@ impl CirrusApp {
             export: None,
             section_job: None,
             section_export: Default::default(),
+            ortho_dialog: Default::default(),
+            ortho_run: None,
             split_open: None,
             after_save: None,
             acceptance: None,
@@ -860,6 +870,10 @@ impl CirrusApp {
                     DialogKind::SectionFolder => rfd::FileDialog::new()
                         .set_title("Section folder")
                         .pick_folder(),
+                    DialogKind::OrthoFile => rfd::FileDialog::new()
+                        .set_title("Orthophoto file")
+                        .add_filter("PNG", &["png"])
+                        .save_file(),
                     DialogKind::SaveReport => rfd::FileDialog::new()
                         .add_filter("Markdown", &["md"])
                         .set_file_name(report_name)
@@ -941,6 +955,7 @@ impl CirrusApp {
                 }
                 DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
                 DialogKind::SectionFolder => self.section_export.folder = Some(path),
+                DialogKind::OrthoFile => self.ortho_dialog.file = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
                 DialogKind::TransformHistory { cloud } => {
@@ -1015,6 +1030,11 @@ impl CirrusApp {
                 cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling section job"
+        } else if job == ORTHO_JOB {
+            if let Some(run) = &self.ortho_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling orthophoto"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -1775,6 +1795,7 @@ impl CirrusApp {
                 Err("Select or apply a section")
             }
             Command::ExportSection => self.section_job_state(),
+            Command::ExportOrtho => self.ortho_state(),
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
                 if color_supported(mode, a.rgb, a.intensity) {
@@ -1817,6 +1838,7 @@ impl CirrusApp {
                 self.export_dialog.open(&self.scene, folder);
             }
             Command::ExportSection => self.open_export_section(self.export_section_targets()),
+            Command::ExportOrtho => self.open_export_ortho(),
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
@@ -2684,6 +2706,7 @@ impl eframe::App for CirrusApp {
         self.clip_dialog(ctx);
         self.export_dialog_ui(ctx);
         self.export_section_dialog_ui(ctx);
+        self.export_ortho_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
             // With nothing to clear, Escape leaves the tool.
@@ -2885,6 +2908,10 @@ impl eframe::App for CirrusApp {
             engine.set_adaptive_points(self.performance.adaptive_points);
             engine.set_background(crate::theme::viewport_clear());
         }
+        let render_view = self.ortho_render_view();
+        let (cloud_views, selection_edges) = self
+            .ortho_preview()
+            .unwrap_or((cloud_views, selection_edges));
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -2904,7 +2931,9 @@ impl eframe::App for CirrusApp {
             gizmo.as_ref(),
             Some(&clip_view),
             section_view.as_ref(),
+            render_view,
         );
+        self.advance_ortho(ctx);
         self.viewport_rect = viewport_frame.rect;
         self.state_cards(ctx, viewport_frame.area);
         if viewport_frame.lasso_released {

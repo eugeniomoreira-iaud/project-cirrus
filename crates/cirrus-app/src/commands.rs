@@ -22,6 +22,7 @@ pub enum Command {
     SaveSceneAs,
     ExportLas,
     ExportSection,
+    ExportOrtho,
     ExportReport,
     Quit,
     Undo,
@@ -75,6 +76,7 @@ impl Command {
             Self::SaveSceneAs => "Save scene as…".into(),
             Self::ExportLas => "Export LAS/LAZ…".into(),
             Self::ExportSection => "Export section…".into(),
+            Self::ExportOrtho => "Export orthophoto…".into(),
             Self::ExportReport => "Export processing report…".into(),
             Self::Quit => "Quit".into(),
             Self::Undo => "Undo".into(),
@@ -221,6 +223,7 @@ impl Command {
             Self::SaveSceneAs => icons::FLOPPY_DISK_BACK,
             Self::ExportLas => icons::EXPORT,
             Self::ExportSection => icons::BLUEPRINT,
+            Self::ExportOrtho => icons::IMAGE_SQUARE,
             Self::ExportReport => icons::FILE_TEXT,
             Self::Undo => icons::ARROW_U_UP_LEFT,
             Self::Redo => icons::ARROW_U_UP_RIGHT,
@@ -332,6 +335,7 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::ExportLas),
             I(C::ExportSection),
+            I(C::ExportOrtho),
             I(C::ExportReport),
             S,
             I(C::Quit),
@@ -549,7 +553,12 @@ pub const RAIL_GROUPS: &[(RailGroup, &[Command])] = &[
     ),
     (
         RailGroup::Export,
-        &[C::ExportLas, C::ExportSection, C::ExportReport],
+        &[
+            C::ExportLas,
+            C::ExportSection,
+            C::ExportOrtho,
+            C::ExportReport,
+        ],
     ),
 ];
 
@@ -585,6 +594,7 @@ pub fn member_id(command: Command) -> Option<&'static str> {
         C::RestoreAllDeleted => "restore_all_deleted",
         C::ExportLas => "export_las",
         C::ExportSection => "export_section",
+        C::ExportOrtho => "export_ortho",
         C::ExportReport => "export_report",
         _ => return None,
     })
@@ -701,6 +711,7 @@ mod tests {
             C::ExportLas => 34,
             C::ExportReport => 35,
             C::ExportSection => 41,
+            C::ExportOrtho => 42,
             C::TransformMode(_) => 36,
             C::MeasureMode(_) => 40,
             C::TogglePanel(_) => 37,
@@ -745,6 +756,7 @@ mod tests {
             C::KeyboardShortcuts,
             C::ExportLas,
             C::ExportSection,
+            C::ExportOrtho,
             C::ExportReport,
             C::ToggleDebugMode,
             C::OpenLogFolder,
@@ -774,7 +786,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 42);
+        assert_eq!(seen.len(), 43);
     }
 
     #[test]
@@ -812,6 +824,7 @@ mod tests {
             C::KeyboardShortcuts,
             C::ExportLas,
             C::ExportSection,
+            C::ExportOrtho,
             C::ExportReport,
             C::Tool(Tool::Navigate),
             C::Tool(Tool::Transform),
@@ -865,6 +878,7 @@ mod tests {
     fn export_commands_sit_in_the_file_menu() {
         assert_eq!(Command::ExportLas.label(), "Export LAS/LAZ…");
         assert_eq!(Command::ExportSection.label(), "Export section…");
+        assert_eq!(Command::ExportOrtho.label(), "Export orthophoto…");
         assert_eq!(Command::ExportReport.label(), "Export processing report…");
         assert_eq!(Command::ExportLas.shortcut_text(), Some("Ctrl E"));
         let file: Vec<Command> = MENUS[0]
@@ -878,7 +892,8 @@ mod tests {
         let at = |command| file.iter().position(|c| *c == command).unwrap();
         assert!(at(C::SaveSceneAs) < at(C::ExportLas));
         assert_eq!(at(C::ExportLas) + 1, at(C::ExportSection));
-        assert_eq!(at(C::ExportLas) + 2, at(C::ExportReport));
+        assert_eq!(at(C::ExportLas) + 2, at(C::ExportOrtho));
+        assert_eq!(at(C::ExportLas) + 3, at(C::ExportReport));
         assert_eq!(at(C::ExportReport) + 1, at(C::Quit));
     }
 

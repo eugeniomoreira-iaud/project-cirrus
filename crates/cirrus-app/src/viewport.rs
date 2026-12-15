@@ -240,6 +240,8 @@ pub fn show(
     gizmo: Option<&GizmoView>,
     clip_view: Option<&crate::clip_handles::ClipView>,
     section: Option<&SectionView>,
+    // The camera and viewport the engine renders instead of the user's.
+    render_view: Option<(Camera, [u32; 2])>,
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -348,11 +350,12 @@ pub fn show(
 
             // Decided here, not from the previous frame: on a slow adapter one
             // frame outlasts the whole settle window.
-            if frame.interacting {
+            if frame.interacting && render_view.is_none() {
                 engine.set_draw_cap(moving_draw_cap);
             }
             let render_begin = std::time::Instant::now();
-            engine.set_view(camera.clone(), viewport, clouds.to_vec());
+            let (view_camera, view_size) = render_view.unwrap_or((camera.clone(), viewport));
+            engine.set_view(view_camera, view_size, clouds.to_vec());
             let mut encoder =
                 render_state
                     .device
