@@ -1,16 +1,235 @@
-//! Section output: the section job that extracts slabs and fits their lines.
+//! Section output: the section job that extracts slabs, fits their lines
+//! and exports them, and the Export section dialog.
 
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use eframe::egui;
+use egui_phosphor::regular as icons;
 
 use crate::open_jobs::FileJob;
-use crate::section_job::{run, slab_clouds, SectionWork};
+use crate::section_job::{
+    run, section_conflict, section_files, slab_clouds, SectionExport, SectionWork,
+};
+use crate::theme;
 
-use super::{CirrusApp, JobStatus, SECTION_JOB};
+use super::dialogs::{modal, DialogChoice, Footer};
+use super::results_panel::ResultRow;
+use super::{CirrusApp, DialogKind, JobStatus, SECTION_JOB};
+
+/// What Export section writes; everything but `open` and `sections` persists
+/// for the session.
+pub(super) struct SectionExportDialog {
+    pub open: bool,
+    pub sections: Vec<u64>,
+    pub points: bool,
+    /// DXF point spacing, metres.
+    pub spacing: f64,
+    pub lines: bool,
+    pub folder: Option<PathBuf>,
+}
+
+impl Default for SectionExportDialog {
+    fn default() -> Self {
+        Self {
+            open: false,
+            sections: Vec::new(),
+            points: true,
+            spacing: 0.01,
+            lines: true,
+            folder: None,
+        }
+    }
+}
+
+fn sections_text(count: usize) -> String {
+    format!("{count} section{}", if count == 1 { "" } else { "s" })
+}
 
 impl CirrusApp {
+    /// Section ids selected in Results, else the applied one.
+    pub(super) fn export_section_targets(&self) -> Vec<u64> {
+        let selected: Vec<u64> = self
+            .results_selected
+            .iter()
+            .filter_map(|row| match row {
+                ResultRow::Section(id) => Some(*id),
+                _ => None,
+            })
+            .filter(|id| self.scene.sections.iter().any(|s| s.id == *id))
+            .collect();
+        if !selected.is_empty() {
+            return selected;
+        }
+        self.scene
+            .sections
+            .iter()
+            .filter(|s| s.applied)
+            .map(|s| s.id)
+            .collect()
+    }
+
+    /// Opens Export section on `sections`.
+    pub(super) fn open_export_section(&mut self, sections: Vec<u64>) {
+        let dialog = &mut self.section_export;
+        dialog.sections = sections;
+        if dialog.folder.is_none() {
+            dialog.folder = self
+                .scene_path
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .map(PathBuf::from);
+        }
+        dialog.open = true;
+    }
+
+    pub(super) fn export_section_dialog_ui(&mut self, ctx: &egui::Context) {
+        if !self.section_export.open {
+            return;
+        }
+        let sections: Vec<_> = self
+            .scene
+            .sections
+            .iter()
+            .filter(|s| self.section_export.sections.contains(&s.id))
+            .cloned()
+            .collect();
+        let names: Vec<String> = sections.iter().map(|s| s.name.clone()).collect();
+        let dialog = &self.section_export;
+        // ponytail: stats the targets every frame the dialog is open, as the LAS dialog does.
+        let taken = dialog
+            .folder
+            .as_deref()
+            .and_then(|folder| section_conflict(&section_files(folder, &names)))
+            .map(|path| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                format!("{name} already exists there. Choose another folder.")
+            });
+        let job_state = self.section_job_state();
+        let primary_state = if dialog.folder.is_none() {
+            Err("Choose a folder")
+        } else if !dialog.points && !dialog.lines {
+            Err("Check points or fitted lines")
+        } else if sections.is_empty() {
+            Err("Select or apply a section")
+        } else if let Some(taken) = taken.as_deref() {
+            Err(taken)
+        } else {
+            job_state
+        };
+        let primary = format!("Export {}", sections_text(sections.len()));
+        let label = match names.as_slice() {
+            [name] => name.clone(),
+            _ => sections_text(names.len()),
+        };
+        let can_choose = self.engine.is_some() && self.picker.is_none();
+        let mut choose_folder = false;
+        let dialog = &mut self.section_export;
+        let choice = modal(
+            ctx,
+            "export_section",
+            theme::DIALOG_WIDE,
+            icons::BLUEPRINT,
+            "Export section",
+            Footer {
+                note: None,
+                secondary: &[],
+                cancel: true,
+                primary: &primary,
+                primary_state,
+                primary_hint: None,
+                destructive: false,
+            },
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Sections");
+                    ui.label(label);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("DXF");
+                    ui.checkbox(&mut dialog.points, "Points, one per");
+                    ui.add(
+                        egui::DragValue::new(&mut dialog.spacing)
+                            .range(0.001..=1.0)
+                            .speed(0.001)
+                            .suffix(" m"),
+                    );
+                    ui.checkbox(&mut dialog.lines, "Fitted lines");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Folder");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        choose_folder = ui
+                            .add_enabled(can_choose, egui::Button::new("Choose…"))
+                            .clicked();
+                        match &dialog.folder {
+                            Some(folder) => {
+                                ui.add(egui::Label::new(folder.display().to_string()).truncate());
+                            }
+                            None => {
+                                ui.label(
+                                    egui::RichText::new("No folder chosen").color(theme::INK_3),
+                                );
+                            }
+                        }
+                    });
+                });
+            },
+        );
+        if choose_folder {
+            self.start_picker(ctx, DialogKind::SectionFolder);
+        }
+        match choice {
+            Some(DialogChoice::Primary) => {
+                self.section_export.open = false;
+                self.start_export_section(ctx, sections);
+            }
+            Some(_) => self.section_export.open = false,
+            None => {}
+        }
+    }
+
+    /// Starts the export the dialog describes on `sections`.
+    fn start_export_section(
+        &mut self,
+        ctx: &egui::Context,
+        sections: Vec<crate::section::Section>,
+    ) {
+        let dialog = &self.section_export;
+        let Some(folder) = dialog.folder.clone() else {
+            return;
+        };
+        let export = SectionExport {
+            folder: folder.clone(),
+            spacing: dialog.spacing,
+            points: dialog.points,
+            lines: dialog.lines,
+        };
+        let name = match sections.as_slice() {
+            [section] => format!("{} · extracting", section.name),
+            _ => format!("{} · exporting", sections_text(sections.len())),
+        };
+        let done = format!(
+            "Exported {} to {}.",
+            sections_text(sections.len()),
+            folder.display()
+        );
+        let work = sections
+            .into_iter()
+            .map(|section| {
+                let (clouds, names) = slab_clouds(&self.scene, &self.octrees, &section);
+                SectionWork {
+                    fit: export.lines && section.lines.is_empty(),
+                    section,
+                    clouds,
+                    names,
+                }
+            })
+            .collect();
+        self.start_section_job(ctx, work, Some(export), name, Some(done));
+    }
+
     /// Err with the hover copy when no job may start.
     pub(super) fn section_job_state(&self) -> Result<(), &'static str> {
         let shown: Vec<_> = self
@@ -53,15 +272,31 @@ impl CirrusApp {
             names,
             fit: true,
         }];
+        self.start_section_job(ctx, work, None, name, None);
+    }
+
+    /// Runs `work` in the background under `SECTION_JOB`; `done` replaces the
+    /// fit message when it succeeds.
+    fn start_section_job(
+        &mut self,
+        ctx: &egui::Context,
+        work: Vec<SectionWork>,
+        export: Option<SectionExport>,
+        name: String,
+        done: Option<String>,
+    ) {
+        if self.section_job_state().is_err() {
+            return;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
         let repaint = ctx.clone();
         match FileJob::spawn(
             move || repaint.request_repaint(),
-            move || Ok(run(work, &token)),
+            move || Ok(run(work, export.as_ref(), &token)),
         ) {
             Ok(job) => {
-                self.section_job = Some((job, cancel));
+                self.section_job = Some((job, cancel, done));
                 self.jobs.insert(
                     SECTION_JOB,
                     JobStatus {
@@ -78,10 +313,10 @@ impl CirrusApp {
 
     /// Stores a finished section job's counts and lines on the sections that still exist.
     pub(super) fn poll_section_job(&mut self) {
-        let Some(result) = self.section_job.as_mut().and_then(|(job, _)| job.poll()) else {
+        let Some(result) = self.section_job.as_mut().and_then(|(job, ..)| job.poll()) else {
             return;
         };
-        self.section_job = None;
+        let done = self.section_job.take().and_then(|(.., done)| done);
         self.jobs.remove(&SECTION_JOB);
         let outcomes = match result {
             Ok(Ok(outcomes)) => outcomes,
@@ -114,15 +349,21 @@ impl CirrusApp {
             }
             self.scene.update_section(section);
         }
+        if done.is_some() {
+            self.edit_tool.message = done;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::app::dock::Panel;
     use crate::app::tests::app_harness;
     use crate::app::{CirrusApp, SECTION_JOB};
+    use crate::commands::Command;
     use crate::section::Section;
     use crate::test_support::{lattice_cloud, room_slice};
+    use eframe::egui;
     use egui_kittest::kittest::Queryable;
     use glam::DVec3;
 
@@ -185,6 +426,69 @@ mod tests {
         app.scene.remove_section(id);
         finish(&mut harness);
         assert!(harness.state().scene.sections.is_empty());
+    }
+
+    #[test]
+    fn export_section_needs_a_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        let app = harness.state_mut();
+        assert_eq!(app.command_state(Command::ExportSection), Ok(()));
+        app.scene.apply_section(None);
+        assert_eq!(
+            app.command_state(Command::ExportSection),
+            Err("Select or apply a section")
+        );
+    }
+
+    #[test]
+    fn ctrl_click_multi_selects_sections() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        let app = harness.state_mut();
+        app.scene.apply_section(None);
+        let section = Section::horizontal(DVec3::new(2.0, 1.5, 1.0), 0.2);
+        app.scene
+            .add_sections(vec![section.clone(), section], false);
+        let at = app.dock.find_tab(&Panel::Results).expect("a Results tab");
+        app.dock.set_active_tab(at);
+        harness.run();
+        harness.get_by_label_contains("Section 1 ·").click();
+        harness.run();
+        for name in ["Section 2 ·", "Section 3 ·"] {
+            harness
+                .get_by_label_contains(name)
+                .click_modifiers(egui::Modifiers::COMMAND);
+            harness.run();
+        }
+        let app = harness.state();
+        let ids: Vec<u64> = app.scene.sections.iter().map(|s| s.id).collect();
+        assert_eq!(app.export_section_targets(), ids);
+        let applied: Vec<bool> = app.scene.sections.iter().map(|s| s.applied).collect();
+        assert_eq!(applied, [true, false, false]);
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::ExportSection);
+        harness.run();
+        harness.get_by_label("3 sections");
+        harness.get_by_label("Export 3 sections");
+    }
+
+    #[test]
+    fn export_dialog_names_the_clash() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(out.path().join("Section 1.dxf"), "").unwrap();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.section_export.folder = Some(out.path().to_owned());
+        app.run_command(&ctx, Command::ExportSection);
+        harness.run();
+        harness.get_by_label("Export 1 section").hover();
+        harness.run();
+        harness.get_by_label_contains("Section 1.dxf already exists there.");
     }
 
     #[test]

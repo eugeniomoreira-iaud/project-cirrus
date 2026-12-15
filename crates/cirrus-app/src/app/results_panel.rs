@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use super::{format_count, CirrusApp};
+use crate::commands::Command;
 use crate::scene::Scene;
 use crate::section::SectionKind;
 use crate::theme;
@@ -86,6 +87,7 @@ impl CirrusApp {
         let mut remove_id = None;
         let mut look = None;
         let mut fit_id = None;
+        let mut export_section = None;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
@@ -107,7 +109,8 @@ impl CirrusApp {
             };
             let selected = match row {
                 ResultRow::Section(id) => {
-                    self.scene.sections.iter().any(|s| s.id == id && s.applied)
+                    self.results_selected.contains(&row)
+                        || self.scene.sections.iter().any(|s| s.id == id && s.applied)
                 }
                 _ => self.results_selected.contains(&row),
             };
@@ -151,8 +154,7 @@ impl CirrusApp {
                             click = Some((
                                 row,
                                 open,
-                                !matches!(row, ResultRow::Section(_))
-                                    && ui.input(|i| i.modifiers.command || i.modifiers.shift),
+                                ui.input(|i| i.modifiers.command || i.modifiers.shift),
                             ));
                         }
                         response.context_menu(|ui| match row {
@@ -174,6 +176,17 @@ impl CirrusApp {
                                     fit.on_disabled_hover_text(reason);
                                 } else if fit.clicked() {
                                     fit_id = Some(id);
+                                    ui.close();
+                                }
+                                let state = self.section_job_state();
+                                let button = ui.add_enabled(
+                                    state.is_ok(),
+                                    egui::Button::new(Command::ExportSection.label()),
+                                );
+                                if let Err(reason) = state {
+                                    button.on_disabled_hover_text(reason);
+                                } else if button.clicked() {
+                                    export_section = Some(id);
                                     ui.close();
                                 }
                                 if ui.button("Rename").clicked() {
@@ -203,12 +216,12 @@ impl CirrusApp {
                     }
                     None => self.results_selected.push(row),
                 }
+            } else if let ResultRow::Section(id) = row {
+                let applied = self.scene.sections.iter().any(|s| s.id == id && s.applied);
+                self.scene.apply_section((!applied).then_some(id));
+                self.results_selected = if applied { Vec::new() } else { vec![row] };
             } else {
                 self.results_selected = vec![row];
-                if let ResultRow::Section(id) = row {
-                    let applied = self.scene.sections.iter().any(|s| s.id == id && s.applied);
-                    self.scene.apply_section((!applied).then_some(id));
-                }
             }
             if let (Some(key), true) = (open, self.results_selected.contains(&row)) {
                 self.scene.select_only(key);
@@ -229,6 +242,15 @@ impl CirrusApp {
         }
         if let Some(id) = fit_id {
             self.start_fit_lines(ui.ctx(), id);
+        }
+        if let Some(id) = export_section {
+            // The menu's row joins the targets only when it is not among them.
+            let targets = self.export_section_targets();
+            self.open_export_section(if targets.contains(&id) {
+                targets
+            } else {
+                vec![id]
+            });
         }
         if let Some(id) = remove_id {
             self.scene.remove_section(id);

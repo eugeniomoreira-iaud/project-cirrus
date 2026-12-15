@@ -1,17 +1,33 @@
 //! The section job: extracts each section's slab points and fits their lines.
 
 use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use cirrus_core::section::{extract_slab, fit_lines, Segment, SlabCloud};
-use cirrus_core::{CancelToken, Octree};
+use cirrus_core::section::{extract_slab, fit_lines, thin, write_dxf, Segment, SlabCloud};
+use cirrus_core::{CancelToken, Error, Octree};
 use cirrus_render::CloudKey;
 use glam::DVec3;
 
 use crate::edits::LayerState;
-use crate::export::local_to_world;
+use crate::export::{file_paths, local_to_world};
+use crate::report::{Block, Cell, Chart, Kind, OperationReport, Series, Table};
 use crate::scene::Scene;
-use crate::section::Section;
+use crate::section::{Section, SectionKind};
+
+/// Width of a "Line-fit residuals" bin, in millimetres.
+const RESIDUAL_BIN_MM: f64 = 0.5;
+
+/// Where and what Export section writes.
+pub struct SectionExport {
+    pub folder: PathBuf,
+    /// Point spacing in metres: one DXF point per cell of this size.
+    pub spacing: f64,
+    pub points: bool,
+    pub lines: bool,
+}
 
 /// One section to extract, with the clouds it cuts.
 pub struct SectionWork {
@@ -83,26 +99,213 @@ pub fn slab_clouds(
         .unzip()
 }
 
-/// Extracts each section, fits when `fit`; Task 5 adds the export argument.
+/// (`<name>.dxf`, `<name>-report`) per name, unique within the list.
+pub fn section_files(folder: &Path, names: &[String]) -> Vec<(PathBuf, PathBuf)> {
+    file_paths(folder, names, false)
+        .into_iter()
+        .map(|file| {
+            let dxf = file.with_extension("dxf");
+            let stem = dxf.file_stem().unwrap_or_default().to_string_lossy();
+            let report = folder.join(format!("{stem}-report"));
+            (dxf, report)
+        })
+        .collect()
+}
+
+/// The first of the files or folders that already exists.
+pub fn section_conflict(files: &[(PathBuf, PathBuf)]) -> Option<PathBuf> {
+    files
+        .iter()
+        .flat_map(|(dxf, report)| [dxf, report])
+        .find(|path| path.exists())
+        .cloned()
+}
+
+/// "Line-fit residuals": segment counts per 0.5 mm RMS bin; empty with no lines.
+pub fn section_charts(section: &Section) -> Vec<Chart> {
+    let bins: Vec<usize> = section
+        .lines
+        .iter()
+        .map(|line| (line.rms * 1000.0 / RESIDUAL_BIN_MM) as usize)
+        .collect();
+    let Some(&last) = bins.iter().max() else {
+        return Vec::new();
+    };
+    let mut counts = vec![0u32; last + 1];
+    for bin in bins {
+        counts[bin] += 1;
+    }
+    let mut points: Vec<[f64; 2]> = counts
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| [i as f64 * RESIDUAL_BIN_MM, n as f64])
+        .collect();
+    points.push([counts.len() as f64 * RESIDUAL_BIN_MM, counts[last] as f64]);
+    vec![Chart {
+        title: "Line-fit residuals".to_owned(),
+        x_label: "Segment RMS (mm)".to_owned(),
+        y_label: "Segments".to_owned(),
+        series: vec![Series {
+            name: "Segments".to_owned(),
+            kind: Kind::Step,
+            points,
+        }],
+        markers: None,
+        band: None,
+        y_from_zero: true,
+    }]
+}
+
+/// Spec 7.3; `timings` = extract, fit, write.
+pub fn section_report(
+    section: &Section,
+    clouds: &[String],
+    timings: [Duration; 3],
+) -> OperationReport {
+    let [x, y, z] = section.origin;
+    let plane = match section.kind {
+        SectionKind::Horizontal => format!("z = {z:.3} m"),
+        SectionKind::Vertical => {
+            let (dy, dx) = section.yaw.sin_cos();
+            format!(
+                "A ({x:.3}, {y:.3}, {z:.3}), direction ({dx:.3}, {dy:.3}, 0), length {:.3} m",
+                section.length
+            )
+        }
+    };
+    let seconds = |d: Duration| format!("{:.2} s", d.as_secs_f64());
+    let metadata = [
+        ("Clouds", clouds.join(", ")),
+        ("Frame", section.frame_text()),
+        ("Plane", plane),
+        ("Thickness", format!("{:.3} m", section.thickness)),
+        (
+            "Points",
+            section
+                .points
+                .map_or("—".to_owned(), crate::app::format_count),
+        ),
+        ("Extract", seconds(timings[0])),
+        ("Fit", seconds(timings[1])),
+        ("Write", seconds(timings[2])),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect();
+    let lines = Table {
+        title: "Fitted lines".to_owned(),
+        name: "lines".to_owned(),
+        columns: [
+            "u1_m", "v1_m", "u2_m", "v2_m", "length_m", "inliers", "rms_mm",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        rows: section
+            .lines
+            .iter()
+            .map(|line| {
+                [
+                    line.u1,
+                    line.v1,
+                    line.u2,
+                    line.v2,
+                    line.length(),
+                    line.inliers as f64,
+                    line.rms * 1000.0,
+                ]
+                .map(Cell::Num)
+                .to_vec()
+            })
+            .collect(),
+    };
+    let mut blocks = vec![Block::Table(lines)];
+    blocks.extend(section_charts(section).into_iter().map(Block::Chart));
+    OperationReport {
+        title: section.name.clone(),
+        metadata,
+        blocks,
+    }
+}
+
+/// Extracts each section and fits when `fit`; with `export`, writes each
+/// section's DXF and report, removing everything it wrote on any error.
 pub fn run(
     work: Vec<SectionWork>,
+    export: Option<&SectionExport>,
     cancel: &CancelToken,
 ) -> cirrus_core::Result<Vec<SectionOutcome>> {
-    work.into_iter()
-        .map(|work| {
+    let names: Vec<String> = work.iter().map(|w| w.section.name.clone()).collect();
+    let files = export.map_or_else(Vec::new, |e| section_files(&e.folder, &names));
+    let mut created: Vec<PathBuf> = Vec::new();
+    let result: cirrus_core::Result<Vec<SectionOutcome>> = work
+        .into_iter()
+        .enumerate()
+        .map(|(index, work)| {
             let section = &work.section;
+            let start = Instant::now();
             let points = extract_slab(&work.clouds, section.uv_rows(), cancel)?;
+            let extracted = start.elapsed();
+            let start = Instant::now();
             let lines = work
                 .fit
                 .then(|| fit_lines(&points, section.tolerance, section.min_length, cancel))
                 .transpose()?;
-            Ok(SectionOutcome {
+            let fitted = start.elapsed();
+            let outcome = SectionOutcome {
                 id: section.id,
                 points: points.len() as u64,
                 lines,
-            })
+            };
+            if let (Some(export), Some((dxf, report))) = (export, files.get(index)) {
+                let start = Instant::now();
+                if let Some(path) = section_conflict(&[(dxf.clone(), report.clone())]) {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    return Err(Error::Invalid(format!(
+                        "{name} already exists there. Choose another folder."
+                    )));
+                }
+                let mut section = section.clone();
+                section.points = Some(outcome.points);
+                if let Some(lines) = &outcome.lines {
+                    section.lines = lines.clone();
+                }
+                let points = if export.points {
+                    thin(&points, export.spacing)
+                } else {
+                    Vec::new()
+                };
+                let lines: &[Segment] = if export.lines { &section.lines } else { &[] };
+                let comments = [
+                    format!("Cirrus {}", env!("CARGO_PKG_VERSION")),
+                    format!("Section: {}", section.name),
+                    format!("Frame: {}", section.frame_text()),
+                    "units: metres".to_owned(),
+                ];
+                let file = std::fs::File::create_new(dxf)?;
+                created.push(dxf.clone());
+                let mut out = std::io::BufWriter::new(file);
+                write_dxf(&mut out, &comments, &points, lines)?;
+                out.flush()?;
+                let written = start.elapsed();
+                std::fs::create_dir(report)?;
+                created.push(report.clone());
+                section_report(&section, &work.names, [extracted, fitted, written])
+                    .write(report)
+                    .map_err(Error::Invalid)?;
+            }
+            Ok(outcome)
         })
-        .collect()
+        .collect();
+    if result.is_err() {
+        for path in created {
+            let _ = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -122,10 +325,16 @@ mod tests {
         (scene, HashMap::from([(key, octree)]))
     }
 
-    fn fit_at(z: f64) -> (u64, SectionOutcome) {
+    /// Runs one fitting section at height `z` through the room, exporting to `export`.
+    fn run_at(
+        z: f64,
+        export: Option<&SectionExport>,
+        cancelled: bool,
+    ) -> (u64, cirrus_core::Result<Vec<SectionOutcome>>) {
         let dir = tempfile::tempdir().unwrap();
         let (scene, octrees) = room_scene(dir.path());
-        let section = Section::horizontal(DVec3::new(2.0, 1.5, z), 0.2);
+        let mut section = Section::horizontal(DVec3::new(2.0, 1.5, z), 0.2);
+        section.name = "Section 1".to_owned();
         let (clouds, names) = slab_clouds(&scene, &octrees, &section);
         let work = SectionWork {
             section,
@@ -134,9 +343,68 @@ mod tests {
             fit: true,
         };
         let total = octrees.values().map(|o| o.metadata().points).sum();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let mut outcomes = run(vec![work], &cancel).unwrap();
-        (total, outcomes.remove(0))
+        let cancel = Arc::new(AtomicBool::new(cancelled));
+        (total, run(vec![work], export, &cancel))
+    }
+
+    fn fit_at(z: f64) -> (u64, SectionOutcome) {
+        let (total, outcomes) = run_at(z, None, false);
+        (total, outcomes.unwrap().remove(0))
+    }
+
+    fn export_to(folder: &std::path::Path) -> SectionExport {
+        SectionExport {
+            folder: folder.to_owned(),
+            spacing: 0.01,
+            points: true,
+            lines: true,
+        }
+    }
+
+    #[test]
+    fn section_files_name_each_section() {
+        let folder = std::path::Path::new("out");
+        let names = ["Section 1", "Section 1"].map(str::to_owned);
+        let files = section_files(folder, &names);
+        let expected = [
+            ("Section 1.dxf", "Section 1-report"),
+            ("Section 1 (2).dxf", "Section 1 (2)-report"),
+        ]
+        .map(|(dxf, report)| (folder.join(dxf), folder.join(report)));
+        assert_eq!(files, expected);
+    }
+
+    #[test]
+    fn export_writes_dxf_and_report() {
+        let out = tempfile::tempdir().unwrap();
+        let (_, outcomes) = run_at(1.0, Some(&export_to(out.path())), false);
+        assert_eq!(outcomes.unwrap()[0].lines.as_ref().unwrap().len(), 5);
+        let dxf = std::fs::read_to_string(out.path().join("Section 1.dxf")).unwrap();
+        assert!(dxf.starts_with("999\n"));
+        assert_eq!(dxf.lines().filter(|line| *line == "LINE").count(), 5);
+        let report = out.path().join("Section 1-report");
+        assert!(report.join("report.md").exists());
+        let csv = std::fs::read_to_string(report.join("lines.csv")).unwrap();
+        assert_eq!(csv.lines().count(), 6);
+        assert!(report.join("chart-1-line-fit-residuals.svg").exists());
+    }
+
+    #[test]
+    fn export_refuses_an_existing_file() {
+        let out = tempfile::tempdir().unwrap();
+        std::fs::create_dir(out.path().join("Section 1-report")).unwrap();
+        let (_, outcomes) = run_at(1.0, Some(&export_to(out.path())), false);
+        let error = outcomes.unwrap_err().to_string();
+        assert!(error.contains("Section 1-report"), "{error}");
+        assert!(!out.path().join("Section 1.dxf").exists());
+    }
+
+    #[test]
+    fn cancelled_export_leaves_nothing() {
+        let out = tempfile::tempdir().unwrap();
+        let (_, outcomes) = run_at(1.0, Some(&export_to(out.path())), true);
+        assert!(matches!(outcomes, Err(cirrus_core::Error::Cancelled)));
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
     }
 
     #[test]

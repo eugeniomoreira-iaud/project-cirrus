@@ -1557,6 +1557,14 @@ impl CirrusApp {
             } else if fit.clicked() {
                 self.start_fit_lines(ui.ctx(), id);
             }
+            let export = Command::ExportSection;
+            let state = self.command_state(export);
+            let button = ui.add_enabled(state.is_ok(), egui::Button::new(export.label()));
+            if let Err(reason) = state {
+                button.on_disabled_hover_text(reason);
+            } else if button.clicked() {
+                self.run_command(ui.ctx(), export);
+            }
             ui.separator();
         }
         let tool = self.tool;

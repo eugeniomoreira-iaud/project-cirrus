@@ -249,8 +249,8 @@ File: [10-section-output.md](10-section-output.md)
 | 1 | RANSAC line fit in core, with bench | done | 91b0423 |
 | 2 | Slab extraction job and Fit lines | done | a6cf85c |
 | 3 | Fitted lines display and click removal | done | a1721a8 |
-| 4 | DXF R12 writer | done | |
-| 5 | Export section dialog, files and report | todo | |
+| 4 | DXF R12 writer | done | 82f9241 |
+| 5 | Export section dialog, files and report | done | |
 | 6 | Charts panel shows Results charts | todo | |
 | 7 | Design system, manual and snapshots | todo | |
 
@@ -259,3 +259,6 @@ Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Ta
 ### Plan 10 rulings
 
 - Ruling: geometry edits clear a section's fitted lines and point count — they describe the old slab — a re-fit after every nudge.
+- Ruling: the DXF section comment reads `Section: <name>`, not `Section <name>` — names already start with "Section", and it matches `Frame: ` — a reader keyed on the bare form.
+- Ruling: the report's `Write` time covers the DXF only — the report cannot time its own writing — report-write time is not shown.
+- Ruling: a section row's context-menu `Export section…` exports the current targets when the row is among them, else that row alone — right-clicking an unselected row must still export it — none.

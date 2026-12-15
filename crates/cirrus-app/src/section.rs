@@ -164,6 +164,20 @@ impl Section {
         }
     }
 
+    /// The drawing frame (spec 7.1), as the report and DXF comments state it.
+    pub fn frame_text(&self) -> String {
+        match self.kind {
+            SectionKind::Horizontal => "u = world X, v = world Y".to_owned(),
+            SectionKind::Vertical => {
+                let [x, y, z] = self.origin;
+                let (dy, dx) = self.yaw.sin_cos();
+                format!(
+                    "u = distance along the line from A ({x:.3}, {y:.3}, {z:.3}) towards ({dx:.3}, {dy:.3}, 0), v = world Z"
+                )
+            }
+        }
+    }
+
     /// A copy with the plane moved along its normal.
     pub fn moved(&self, distance: f64) -> Section {
         let mut moved = self.clone();
@@ -304,6 +318,17 @@ mod tests {
         assert!(section.check().is_ok());
         section.tolerance = 0.0;
         assert!(section.check().is_err());
+    }
+
+    #[test]
+    fn frame_text_states_the_frame() {
+        let horizontal = Section::horizontal(DVec3::ZERO, 0.1);
+        assert_eq!(horizontal.frame_text(), "u = world X, v = world Y");
+        let a = DVec3::new(1.0, 2.0, 3.0);
+        let vertical = Section::vertical(a, a + DVec3::X, 0.1).unwrap();
+        assert!(vertical
+            .frame_text()
+            .contains("from A (1.000, 2.000, 3.000) towards (1.000, 0.000, 0)"));
     }
 
     #[test]
