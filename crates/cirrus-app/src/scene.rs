@@ -333,12 +333,19 @@ impl Scene {
         cloud.view.visible && !self.tree.hidden_by_folder(cloud.persistent_cloud_id)
     }
 
-    /// The renderer's views: scene clip applied, folder-hidden clouds off.
+    /// The renderer's views: scene clip and applied section slab applied,
+    /// folder-hidden clouds off.
     pub fn cloud_views(&self) -> Vec<CloudView> {
+        let section_clip = self
+            .applied_section()
+            .zip(self.all_bounds())
+            .map(|(section, bounds)| section.clip_box(bounds));
         self.clouds
             .iter()
             .map(|cloud| CloudView {
                 scene_clip: self.scene_clip,
+                section_clip,
+                section_dim: self.section_dim,
                 visible: self.shown(cloud),
                 ..cloud.view.clone()
             })
@@ -1533,6 +1540,8 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
         transform: Transform::identity(pivot),
         clip: None,
         scene_clip: None,
+        section_clip: None,
+        section_dim: false,
         color,
         point_size: 2.0,
     };
@@ -1658,6 +1667,8 @@ pub(crate) mod tests {
             persistent_cloud_id: id,
             view: CloudView {
                 scene_clip: None,
+                section_clip: None,
+                section_dim: false,
                 key,
                 visible: true,
                 transform: Transform::identity(DVec3::splat((max - min) * 0.5)),
@@ -1712,6 +1723,39 @@ pub(crate) mod tests {
         scene.apply_section(None);
         assert!(scene.applied_section().is_none());
         assert!(scene.is_dirty());
+    }
+
+    #[test]
+    fn cloud_views_carry_the_applied_section() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        assert!(scene.cloud_views().iter().all(|v| v.section_clip.is_none()));
+        let flat = Section::horizontal(DVec3::new(0.0, 0.0, 1.2), 0.05);
+        scene.add_sections(vec![flat], true);
+        let expected = scene
+            .applied_section()
+            .unwrap()
+            .clip_box(scene.all_bounds().unwrap());
+        let views = scene.cloud_views();
+        assert_eq!(views.len(), 2);
+        assert!(views.iter().all(|v| v.section_clip == Some(expected)));
+        assert!(views.iter().all(|v| !v.section_dim));
+        scene.section_dim = true;
+        assert!(scene.cloud_views().iter().all(|v| v.section_dim));
+    }
+
+    #[test]
+    fn closing_every_cloud_drops_the_slab() {
+        use crate::section::Section;
+        let mut scene = two_cloud_scene();
+        let flat = Section::horizontal(DVec3::new(0.0, 0.0, 1.2), 0.05);
+        scene.add_sections(vec![flat], true);
+        for key in scene.clouds.iter().map(|c| c.key).collect::<Vec<_>>() {
+            scene.remove_cloud(key);
+        }
+        assert!(scene.cloud_views().is_empty());
+        assert!(scene.all_bounds().is_none());
+        assert!(scene.applied_section().is_some());
     }
 
     fn key(id: u64) -> CloudKey {

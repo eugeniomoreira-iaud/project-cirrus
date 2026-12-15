@@ -188,13 +188,13 @@ struct Uniforms {
     uniform_color: [f32; 4],
     intensity_range: [f32; 4],
     elevation: [f32; 4],
-    /// Local position to the unit cube of the cloud's and the scene's clip
-    /// boxes, three affine rows each.
-    clip_rows: [[f32; 4]; 6],
+    /// Local position to the unit cube of the cloud's box, the scene's box
+    /// and the applied section's slab, three affine rows each.
+    clip_rows: [[f32; 4]; 9],
     flags: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 320);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 368);
 
 struct ResidentNode {
     buffer: wgpu::Buffer,
@@ -1926,11 +1926,12 @@ impl Uniforms {
         let local_to_world = view
             .transform
             .local_to_world_matrix(DVec3::from_array(metadata.offset));
-        let mut clip_rows = [[0.0; 4]; 6];
+        let mut clip_rows = [[0.0; 4]; 9];
         let mut clip_mode = 0;
         for (slot, (clip, to_frame)) in [
             (view.clip, glam::DMat4::IDENTITY),
             (view.scene_clip, local_to_world),
+            (view.section_clip, local_to_world),
         ]
         .into_iter()
         .enumerate()
@@ -1942,6 +1943,10 @@ impl Uniforms {
                 }
                 clip_mode |= (if clip.keep_inside { 1 } else { 2 }) << (2 * slot);
             }
+        }
+        // Bit 6: the section slab dims its outside instead of hiding it.
+        if view.section_dim && clip_mode >> 4 != 0 {
+            clip_mode |= 1 << 6;
         }
         let point_size = if view.point_size.is_finite() {
             view.point_size.clamp(1.0, 256.0)
@@ -2552,6 +2557,8 @@ mod tests {
     fn test_view(color: ColorMode, point_size: f32) -> CloudView {
         CloudView {
             scene_clip: None,
+            section_clip: None,
+            section_dim: false,
             key: CloudKey {
                 id: 1,
                 generation: 1,

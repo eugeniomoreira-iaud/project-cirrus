@@ -482,6 +482,8 @@ mod tests {
             };
             let mut view = CloudView {
                 scene_clip: None,
+                section_clip: None,
+                section_dim: false,
                 key: node.key.cloud,
                 visible: true,
                 transform: crate::Transform::identity(DVec3::ZERO),

@@ -34,6 +34,8 @@ pub fn snapshot(cloud: u64, node: u32, points: u32, children: Vec<NodeKey>) -> N
 pub fn view(cloud: u64) -> CloudView {
     CloudView {
         scene_clip: None,
+        section_clip: None,
+        section_dim: false,
         key: CloudKey {
             id: cloud,
             generation: 1,

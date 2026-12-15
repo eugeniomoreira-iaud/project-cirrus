@@ -10,9 +10,9 @@ struct Uniforms {
     uniform_color: vec4<f32>,
     intensity_range: vec4<f32>,
     elevation: vec4<f32>,
-    // Local position to the unit cube of the cloud's (rows 0-2) and the
-    // scene's (rows 3-5) clip boxes.
-    clip_rows: array<vec4<f32>, 6>,
+    // Local position to the unit cube of the cloud's (rows 0-2), the
+    // scene's (rows 3-5) and the section's (rows 6-8) clip boxes.
+    clip_rows: array<vec4<f32>, 9>,
     flags: vec4<u32>,
 };
 
@@ -162,12 +162,16 @@ fn vertex_main(
 }
 
 // Shared by the color and pick passes so both keep exactly the same pixels.
-fn discard_masked(input: VertexOutput) {
+// Returns the brightness: 1.0, or 0.25 for a point outside the section slab
+// when flags.w bit 6 dims instead of hiding it. The colour pass scales the
+// display (gamma-encoded) colour, so dimmed context looks a quarter as bright.
+fn clip_shade(input: VertexOutput) -> f32 {
     if input.hidden != 0u || dot(input.circle, input.circle) > 1.0 {
         discard;
     }
     let p = vec4<f32>(input.local_position, 1.0);
-    for (var slot = 0u; slot < 2u; slot++) {
+    var shade = 1.0;
+    for (var slot = 0u; slot < 3u; slot++) {
         let mode = (uniforms.flags.w >> (2u * slot)) & 3u;
         let unit = vec3<f32>(
             dot(uniforms.clip_rows[slot * 3u], p),
@@ -176,15 +180,20 @@ fn discard_masked(input: VertexOutput) {
         );
         let inside = all(abs(unit) <= vec3<f32>(1.0));
         if (mode == 1u && !inside) || (mode == 2u && inside) {
-            discard;
+            if slot == 2u && (uniforms.flags.w & 64u) != 0u {
+                shade = 0.25;
+            } else {
+                discard;
+            }
         }
     }
+    return shade;
 }
 
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    discard_masked(input);
-    return vec4<f32>(srgb_to_linear(clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    let shade = clip_shade(input);
+    return vec4<f32>(srgb_to_linear(shade * clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
 }
 
 struct PickOutput {
@@ -194,7 +203,9 @@ struct PickOutput {
 
 @fragment
 fn fragment_pick(input: VertexOutput) -> PickOutput {
-    discard_masked(input);
+    if clip_shade(input) < 1.0 {
+        discard;
+    }
     var output: PickOutput;
     output.id = vec2<u32>(uniforms.pick_slot.x, input.record_index);
     output.depth = input.position.z;

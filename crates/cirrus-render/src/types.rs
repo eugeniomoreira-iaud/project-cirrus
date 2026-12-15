@@ -160,6 +160,10 @@ pub struct CloudView {
     pub clip: Option<ClipBox>,
     /// The scene's box, in world coordinates; clips every cloud.
     pub scene_clip: Option<ClipBox>,
+    /// The applied section's slab, world frame; clips every cloud.
+    pub section_clip: Option<ClipBox>,
+    /// Draw points outside `section_clip` at 25 % instead of hiding them.
+    pub section_dim: bool,
     pub color: ColorMode,
     pub point_size: f32,
 }

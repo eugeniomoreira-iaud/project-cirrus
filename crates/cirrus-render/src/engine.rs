@@ -973,6 +973,8 @@ fn same_clouds(left: &[CloudView], right: &[CloudView]) -> bool {
                 && left.transform == right.transform
                 && left.clip == right.clip
                 && left.scene_clip == right.scene_clip
+                && left.section_clip == right.section_clip
+                && left.section_dim == right.section_dim
                 && left.color == right.color
                 && left.point_size == right.point_size
         })
