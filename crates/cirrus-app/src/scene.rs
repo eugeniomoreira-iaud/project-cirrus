@@ -1428,6 +1428,11 @@ impl Scene {
             .filter(|(_, shown)| fields.iter().any(|field| field.id == shown.field))
             .map(|(cloud, shown)| (*cloud, *shown))
             .collect();
+        // Scenes loaded without counters must not reissue these ids.
+        let analysis = &mut self.analysis;
+        analysis.issued_run = analysis.issued_run.max(run.id);
+        let top = fields.iter().map(|f| f.id).max().unwrap_or(0);
+        analysis.issued_field = analysis.issued_field.max(top);
         let command = EditCommand::RemoveRun { run, fields, shown };
         self.commit_preview();
         self.apply(&command, false);
@@ -1981,6 +1986,25 @@ pub(crate) mod tests {
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);
         let fields: Vec<_> = scene.analysis.fields.iter().map(|f| f.id).collect();
+        assert_ne!(fields[0], fields[1]);
+    }
+
+    #[test]
+    fn legacy_scene_remove_add_undo_keeps_ids_distinct() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let dir = std::path::Path::new("d");
+        scene.analysis.runs = vec![analysis_run(1, 0)];
+        let mut record = field_record(dir, 1, &scene.clouds[0], 5);
+        record.run = 1;
+        scene.analysis.fields = vec![record];
+        assert!(scene.remove_run(1));
+        let fields = vec![field_record(dir, 0, &scene.clouds[0], 5)];
+        scene.add_run(analysis_run(0, 0), fields);
+        assert!(scene.undo());
+        let runs: Vec<_> = scene.analysis.runs.iter().map(|r| r.id).collect();
+        let fields: Vec<_> = scene.analysis.fields.iter().map(|f| f.id).collect();
+        assert_ne!(runs[0], runs[1]);
         assert_ne!(fields[0], fields[1]);
     }
 

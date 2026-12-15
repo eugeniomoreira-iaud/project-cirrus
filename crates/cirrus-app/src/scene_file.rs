@@ -1050,7 +1050,19 @@ pub fn snapshot(
         // The app fills this in, like `render_still`.
         render_path: None,
         analysis,
-        kept_fields: scene.history.removed_fields(),
+        // Files of fields trimmed above (closed cloud) stay too.
+        kept_fields: scene
+            .history
+            .removed_fields()
+            .into_iter()
+            .chain(
+                scene
+                    .analysis
+                    .fields
+                    .iter()
+                    .filter_map(|f| f.path.rsplit('/').next().map(str::to_owned)),
+            )
+            .collect(),
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -1998,6 +2010,37 @@ pub(crate) mod tests {
         }
         save(&scene);
         assert!(!file.exists(), "the command left the history");
+    }
+
+    #[test]
+    fn closed_cloud_field_file_survives_save() {
+        use crate::test_support::{analysis_run, field_record};
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let path = root.join("scene.cirrus-scene");
+        let folder = root.join("scene.cirrus-edits");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut scene = two_cloud_scene();
+        let record = field_record(Path::new(&portable(&folder)), 0, &scene.clouds[0], 5);
+        scene.add_run(analysis_run(0, 1), vec![record]);
+        std::fs::write(folder.join("0.field"), b"x").unwrap();
+        scene.clouds.remove(0);
+        scene.tree =
+            crate::cloud_tree::CloudTree::from_roots(vec![crate::cloud_tree::TreeNode::Cloud(2)]);
+        let mut file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        assert!(file.analysis.fields.is_empty());
+        for cloud in &mut file.clouds {
+            cloud.original_input = portable(&root.join("scan.las"));
+            cloud.output_path = portable(&root.join("scan.octree"));
+        }
+        save_to(&path, file).unwrap();
+        assert!(folder.join("0.field").exists());
     }
 
     #[test]
