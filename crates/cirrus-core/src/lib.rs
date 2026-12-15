@@ -13,6 +13,7 @@ pub mod plane;
 pub mod reader;
 pub mod register;
 pub mod section;
+pub mod snap;
 pub mod source;
 
 pub use convert::{

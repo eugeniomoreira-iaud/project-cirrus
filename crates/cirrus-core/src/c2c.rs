@@ -35,7 +35,7 @@ pub struct C2cStats {
 }
 
 /// World AABB of `b`'s 8 corners through `m`.
-fn world_box(m: &[[f64; 4]; 4], b: &Aabb) -> Aabb {
+pub(crate) fn world_box(m: &[[f64; 4]; 4], b: &Aabb) -> Aabb {
     let mut out = Aabb::new([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for i in 0..8 {
         let c = std::array::from_fn(|k| if i >> k & 1 == 1 { b.max[k] } else { b.min[k] });
@@ -49,7 +49,7 @@ fn world_box(m: &[[f64; 4]; 4], b: &Aabb) -> Aabb {
 }
 
 /// `b` (global, as node boxes) in the local frame, or back with `sign` +1.
-fn shift(octree: &Octree, b: &Aabb, sign: f64) -> Aabb {
+pub(crate) fn shift(octree: &Octree, b: &Aabb, sign: f64) -> Aabb {
     let o = octree.metadata().offset;
     let f = |p: Vec3| std::array::from_fn(|k| p[k] + sign * o[k]);
     Aabb::new(f(b.min), f(b.max))

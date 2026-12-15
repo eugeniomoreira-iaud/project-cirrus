@@ -115,8 +115,8 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Plane primitives and the straightedge | done | 1fbd49b |
-| 2 | Flatness over a selection, streamed | done | |
-| 3 | Local plane snapping | todo | |
+| 2 | Flatness over a selection, streamed | done | 855dbcf |
+| 3 | Local plane snapping | done | |
 | 4 | The flatness job: run, records, charts, report | todo | |
 | 5 | Flatness in the app: job and Inspector section | todo | |
 | 6 | Snapping in the Measure tool | todo | |
