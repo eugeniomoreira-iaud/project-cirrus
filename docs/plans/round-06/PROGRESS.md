@@ -216,8 +216,8 @@ File: [09-results-and-section.md](09-results-and-section.md)
 |---|---|---|---|
 | 1 | Results panel with registration rows | done | 8f72756 |
 | 2 | Section model, scene file and Results rows | done | 1405133 |
-| 3 | Third clip slot and dim bit | done | |
-| 4 | Section tool: picks, options bar, handle, status | todo | |
+| 3 | Third clip slot and dim bit | done | 8dd3a5f |
+| 4 | Section tool: picks, options bar, handle, status | done | |
 | 5 | Series | todo | |
 | 6 | Look along section and the Inspector | todo | |
 | 7 | Design system, manual and snapshots | todo | |

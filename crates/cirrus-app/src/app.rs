@@ -42,6 +42,7 @@ mod palette;
 mod panels;
 mod register_panel;
 mod results_panel;
+mod section_tool;
 mod select_dialog;
 mod split;
 mod states;
@@ -114,6 +115,7 @@ pub enum Tool {
     Navigate,
     Transform,
     Clip,
+    Section,
     Inspect,
     Measure,
     Lasso,
@@ -327,6 +329,7 @@ pub struct CirrusApp {
     matrix: Option<history_panel::MatrixDialog>,
     handles: crate::handles::HandleState,
     clip_edit: clip_tool::ClipEdit,
+    section_edit: section_tool::SectionEdit,
     results_selected: Vec<results_panel::ResultRow>,
     /// The section row being renamed and its new name.
     results_renaming: Option<(u64, String)>,
@@ -560,6 +563,7 @@ impl CirrusApp {
             matrix: None,
             handles: Default::default(),
             clip_edit: Default::default(),
+            section_edit: Default::default(),
             results_selected: Vec::new(),
             results_renaming: None,
         }
@@ -1264,6 +1268,11 @@ impl CirrusApp {
                 RenderEvent::Pick { request, hit } if self.tool == Tool::Plane => {
                     if self.inspector.is_current(request) {
                         self.plane_pick(hit);
+                    }
+                }
+                RenderEvent::Pick { request, hit } if self.tool == Tool::Section => {
+                    if self.inspector.is_current(request) {
+                        self.section_pick(hit);
                     }
                 }
                 RenderEvent::Pick { request, hit }
@@ -2170,7 +2179,7 @@ impl CirrusApp {
         // The old scene's draft went with it.
         self.clip_edit.draft = None;
         self.clip_edit.drag = None;
-        if self.tool == Tool::Clip {
+        if matches!(self.tool, Tool::Clip | Tool::Section) {
             self.set_tool(Tool::Navigate);
         }
         if !file.layer_errors.is_empty() {
@@ -2426,6 +2435,12 @@ impl CirrusApp {
                 }
             }
             .to_owned(),
+            Tool::Section => match (self.section_edit.kind, self.section_edit.pick_a) {
+                (crate::section::SectionKind::Horizontal, _) => "Click a point to cut a plan",
+                (_, None) => "Click the start of the section line",
+                (_, Some(_)) => "Click the end of the section line",
+            }
+            .to_owned(),
             Tool::Inspect => "Click a displayed point".to_owned(),
             Tool::AlignPairs | Tool::Register => self.register_hint(),
         }
@@ -2650,6 +2665,11 @@ impl eframe::App for CirrusApp {
                 if self.clip_edit.align.take().is_none() {
                     self.set_tool(Tool::Navigate);
                 }
+            } else if self.tool == Tool::Section {
+                // Esc drops the first vertical pick, then leaves.
+                if self.section_edit.pick_a.take().is_none() {
+                    self.set_tool(Tool::Navigate);
+                }
             } else if self.command_state(Command::ClearSelection).is_ok() {
                 self.run_command(ctx, Command::ClearSelection);
             } else {
@@ -2707,6 +2727,7 @@ impl eframe::App for CirrusApp {
         // Before the overlay, so the pivot cross follows this frame's drag.
         let gizmo = self.update_handles(ctx, self.viewport_rect);
         let clip_view = self.update_clip_handles(ctx, self.viewport_rect);
+        let section_view = self.update_section_handle(ctx, self.viewport_rect);
         let group = self.gizmo_group();
         let overlay = if group.len() > 1 {
             crate::handles::group_center(&group).map(|center| (center, Vec::new()))
@@ -2853,6 +2874,7 @@ impl eframe::App for CirrusApp {
             &pair_marks,
             gizmo.as_ref(),
             Some(&clip_view),
+            section_view.as_ref(),
         );
         self.viewport_rect = viewport_frame.rect;
         self.state_cards(ctx, viewport_frame.area);
@@ -2886,7 +2908,12 @@ impl eframe::App for CirrusApp {
         if let (true, true, Some(pixel), Some(engine)) = (
             matches!(
                 self.tool,
-                Tool::Inspect | Tool::Measure | Tool::Plane | Tool::Navigate | Tool::Transform
+                Tool::Inspect
+                    | Tool::Measure
+                    | Tool::Plane
+                    | Tool::Section
+                    | Tool::Navigate
+                    | Tool::Transform
             ) || register_picks
                 || (self.tool == Tool::Clip && self.clip_edit.align.is_some()),
             viewport_frame.clicked && cube_face.is_none(),
@@ -3378,6 +3405,7 @@ mod tests {
             Tool::Navigate,
             Tool::Transform,
             Tool::Clip,
+            Tool::Section,
             Tool::Inspect,
             Tool::Measure,
             Tool::Lasso,

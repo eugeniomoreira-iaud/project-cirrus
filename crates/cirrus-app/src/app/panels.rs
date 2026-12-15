@@ -134,6 +134,8 @@ impl CirrusApp {
             if self.tool == Tool::Clip {
                 self.discard_clip_draft();
             }
+            // The applied section keeps clipping.
+            self.section_edit.leave();
             // A pending clip or transform edit ends when the tool changes.
             self.scene.commit_preview();
             self.edit_cancelled = false;
@@ -156,6 +158,10 @@ impl CirrusApp {
                         crate::undo::ClipTarget::Cloud(cloud.key)
                     });
                 self.begin_clip_draft(None);
+            }
+            if let (Tool::Section, Some(section)) = (tool, self.scene.applied_section()) {
+                self.section_edit.kind = section.kind;
+                self.section_edit.thickness = section.thickness;
             }
         }
         match tool {
@@ -747,6 +753,9 @@ impl CirrusApp {
                         self.run_command(&ui.ctx().clone(), command);
                     }
                 }
+            }
+            if self.tool == Tool::Section {
+                self.section_options(ui);
             }
             if self.tool == Tool::Plane {
                 ui.separator();

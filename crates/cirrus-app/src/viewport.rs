@@ -239,6 +239,7 @@ pub fn show(
     pair_marks: &[PickMark],
     gizmo: Option<&GizmoView>,
     clip_view: Option<&crate::clip_handles::ClipView>,
+    section: Option<&SectionView>,
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -278,7 +279,8 @@ pub fn show(
             let pointer_delta = response.drag_delta();
             // A handle drag owns the left button and the wheel.
             let captured = gizmo.is_some_and(|gizmo| gizmo.captured)
-                || clip_view.is_some_and(|view| view.captured);
+                || clip_view.is_some_and(|view| view.captured)
+                || section.is_some_and(|view| view.captured);
             let wheel = if response.hovered() && !captured {
                 ctx.input(|input| input.smooth_scroll_delta.y) / 50.0
             } else {
@@ -427,11 +429,56 @@ pub fn show(
             if let Some(view) = clip_view {
                 paint_clip_view(&painter, camera, viewport, view);
             }
+            if let Some(view) = section {
+                paint_section(&painter, camera, viewport, view);
+            }
             if let Some(gizmo) = gizmo {
                 paint_gizmo(&painter, camera, viewport, gizmo, pixels_per_point);
             }
         });
     frame
+}
+
+/// The applied section's slab outline and move arrow, in the Section tool.
+pub struct SectionView {
+    pub edges: Vec<[DVec3; 2]>,
+    /// Slab centre to arrow tip.
+    pub arrow: [DVec3; 2],
+    /// The pointer is on the arrow, or drags it.
+    pub hot: bool,
+    /// An arrow drag owns the left button, through its release.
+    pub captured: bool,
+    /// Height, or the offset from the press while dragging.
+    pub label: Option<String>,
+}
+
+/// Draws the slab outline and its arrow with the label at the tip.
+fn paint_section(painter: &egui::Painter, camera: &Camera, viewport: [u32; 2], view: &SectionView) {
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    let stroke = egui::Stroke::new(1.5_f32, crate::theme::PENDING);
+    for [start, end] in &view.edges {
+        if let Some([a, b]) = project_segment(camera, viewport, *start, *end) {
+            painter.line_segment([to_screen(a), to_screen(b)], stroke);
+        }
+    }
+    let [start, end] = view.arrow;
+    let Some([a, b]) = project_segment(camera, viewport, start, end) else {
+        return;
+    };
+    let width = if view.hot { 3.0_f32 } else { 2.0 };
+    painter.arrow(
+        to_screen(a),
+        to_screen(b) - to_screen(a),
+        egui::Stroke::new(width, crate::theme::PENDING),
+    );
+    if let Some(label) = &view.label {
+        paint_label(
+            painter,
+            egui::Align2::LEFT_CENTER,
+            to_screen(b) + egui::vec2(6.0, 0.0),
+            label,
+        );
+    }
 }
 
 /// Draws the scene box outline and the grabbed face or edge.
