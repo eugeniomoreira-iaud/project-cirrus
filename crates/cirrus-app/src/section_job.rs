@@ -83,6 +83,7 @@ pub fn slab_clouds(
                         .map(|edit| edit.layer.clone())
                         .collect(),
                     local_to_world: local_to_world(&cloud.view.transform, cloud.metadata.offset),
+                    fields: Vec::new(),
                 },
                 visible: visible.clone(),
                 clip: cloud

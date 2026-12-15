@@ -137,6 +137,7 @@ fn slab_keeps_exactly_the_points_inside() {
             octree: Arc::new(octree),
             layers: Vec::new(),
             local_to_world: m,
+            fields: Vec::new(),
         },
         visible: (0..256).collect(),
         clip: Some(CloudClip {
@@ -168,6 +169,7 @@ fn slab_skips_deleted_and_hidden_classes() {
             octree: Arc::new(octree),
             layers,
             local_to_world: m,
+            fields: Vec::new(),
         },
         visible: (0..=4).collect(),
         clip: None,
@@ -189,6 +191,7 @@ fn slab_extraction_cancels() {
             octree: Arc::new(octree),
             layers: Vec::new(),
             local_to_world: m,
+            fields: Vec::new(),
         },
         visible: (0..256).collect(),
         clip: None,

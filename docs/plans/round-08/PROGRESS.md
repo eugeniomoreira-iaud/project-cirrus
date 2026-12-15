@@ -21,8 +21,8 @@ File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
 | 3 | Analysis records, scene file and "Not current" | done | 8d9fef0 |
 | 4 | Field overlay from the store and the legend | done | e017bb8 |
 | 5 | Display popover: Scalar entry, chooser, clamp, histogram | done | 96c35f3 |
-| 6 | Analysis rows in Results, Remove with undo | done | |
-| 7 | LAS extra bytes export | todo | |
+| 6 | Analysis rows in Results, Remove with undo | done | 09c4766, b06e200 |
+| 7 | LAS extra bytes export | done | |
 | 8 | Design system, manual and snapshots | todo | |
 
 ### Plan 01 rulings

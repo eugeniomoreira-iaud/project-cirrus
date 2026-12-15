@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::edits::{merge_classes, ClassIndex, Layer};
+use crate::field::FieldFile;
 use crate::{CancelToken, Error, Octree, Result};
 
 /// One cloud to export: its octree, the layers that reclassify it and where it sits.
@@ -22,6 +23,15 @@ pub struct ExportCloud {
     /// (rotation, translation and one uniform scale): the LAS step per axis
     /// is taken from the length of the matching column.
     pub local_to_world: [[f64; 4]; 4],
+    /// One per `ExportOptions::fields`; None writes NaN.
+    pub fields: Vec<Option<PathBuf>>,
+}
+
+/// A scalar field written as a float extra byte.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportField {
+    pub name: String,
+    pub description: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +40,7 @@ pub struct ExportOptions {
     pub classes: Vec<ClassIndex>,
     pub rgb: bool,
     pub laz: bool,
+    pub fields: Vec<ExportField>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +52,38 @@ pub struct ExportSummary {
 
 fn las_error(error: las::Error) -> Error {
     Error::Invalid(format!("LAS write failed: {error}"))
+}
+
+/// `text` cut to at most 32 bytes on a char boundary, NUL padded.
+fn padded_32(text: &str) -> [u8; 32] {
+    let end = (0..=32.min(text.len()))
+        .rev()
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(0);
+    let mut out = [0; 32];
+    out[..end].copy_from_slice(&text.as_bytes()[..end]);
+    out
+}
+
+/// `LASF_Spec` record 4, one 192-byte float descriptor per field.
+pub fn extra_bytes_vlr(fields: &[ExportField]) -> las::Vlr {
+    let mut data = Vec::with_capacity(fields.len() * 192);
+    for field in fields {
+        let mut raw = [0u8; 192];
+        // Data type 9 (float); options 1: the no-data value is set.
+        raw[2] = 9;
+        raw[3] = 1;
+        raw[4..36].copy_from_slice(&padded_32(&field.name));
+        raw[40..48].copy_from_slice(&f64::NAN.to_le_bytes());
+        raw[160..192].copy_from_slice(&padded_32(&field.description));
+        data.extend_from_slice(&raw);
+    }
+    las::Vlr {
+        user_id: "LASF_Spec".to_owned(),
+        record_id: 4,
+        description: String::new(),
+        data,
+    }
 }
 
 /// How a point is written: its LAS class code and whether it is withheld (deleted).
@@ -133,7 +176,11 @@ fn write_part(
     let mut builder = las::Builder::from((1, 4));
     let mut format = las::point::Format::new(if options.rgb { 7 } else { 6 }).map_err(las_error)?;
     format.is_compressed = options.laz;
+    format.extra_bytes = 4 * options.fields.len() as u16;
     builder.point_format = format;
+    if !options.fields.is_empty() {
+        builder.vlrs.push(extra_bytes_vlr(&options.fields));
+    }
     builder.generating_software = format!("Cirrus {}", env!("CARGO_PKG_VERSION"));
     let transform = |axis: usize| las::Transform {
         scale: scale[axis],
@@ -203,6 +250,13 @@ fn write_cloud(
         .collect();
     let m = &cloud.local_to_world;
     let step = octree.metadata().scale;
+    // An unreadable file writes NaN, like a missing node; the app checks files first.
+    let files: Vec<Option<FieldFile>> = (0..options.fields.len())
+        .map(|i| {
+            let path = cloud.fields.get(i)?.as_ref()?;
+            FieldFile::open(path).ok()
+        })
+        .collect();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
@@ -226,6 +280,13 @@ fn write_cloud(
             .iter()
             .any(|class| *class >= 256 && wanted.contains(class))
             .then(|| merge_classes(&base, &name, &keeping));
+        let values: Vec<Option<Vec<f32>>> = files
+            .iter()
+            .map(|file| {
+                let read = file.as_ref()?.values(&name).ok()??;
+                (read.len() == positions.len()).then_some(read)
+            })
+            .collect();
         let mut written = 0;
         for (i, q) in positions.iter().enumerate() {
             let Some(code) = export_code(classes[i], wanted, || {
@@ -246,6 +307,10 @@ fn write_cloud(
                 let [r, g, b] = data.rgb.as_ref().map_or([0; 3], |rgb| rgb[i]);
                 las::Color::new(r, g, b)
             });
+            let extra_bytes = values
+                .iter()
+                .flat_map(|v| v.as_ref().map_or(f32::NAN, |v| v[i]).to_le_bytes())
+                .collect();
             writer
                 .write_point(las::Point {
                     x: world(0),
@@ -259,6 +324,7 @@ fn write_cloud(
                     is_withheld: code.withheld,
                     gps_time: Some(0.0),
                     color,
+                    extra_bytes,
                     ..Default::default()
                 })
                 .map_err(las_error)?;
@@ -294,6 +360,25 @@ mod tests {
         fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
             self.0.seek(pos)
         }
+    }
+
+    #[test]
+    fn descriptor_truncates_long_names() {
+        let long = "a".repeat(40);
+        let accented = format!("{}é", "a".repeat(31));
+        let vlr = extra_bytes_vlr(&[
+            ExportField {
+                name: long,
+                description: String::new(),
+            },
+            ExportField {
+                name: accented,
+                description: String::new(),
+            },
+        ]);
+        let len = |raw: &[u8]| raw[4..36].iter().position(|b| *b == 0).unwrap_or(32);
+        assert_eq!(len(&vlr.data[..192]), 32);
+        assert_eq!(len(&vlr.data[192..]), 31);
     }
 
     #[test]

@@ -75,6 +75,7 @@ fn bench(c: &mut Criterion) {
                 [0.0, 0.0, 1.0, 0.0],
                 [offset[0], offset[1], offset[2], 1.0],
             ],
+            fields: Vec::new(),
         },
         visible: (0..256).collect(),
         clip: None,

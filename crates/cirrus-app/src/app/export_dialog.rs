@@ -3,12 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
-use cirrus_core::export::ExportOptions;
+use cirrus_core::export::{ExportField, ExportOptions};
+use cirrus_core::field::FieldFile;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::dialogs::{modal, DialogChoice, Footer};
 use super::{CirrusApp, DialogKind, JobStatus, EXPORT_JOB};
+use crate::analysis::{stale_text, Coverage, FieldRecord};
 use crate::classes::ClassEntry;
 use crate::export::{
     export_conflict, file_paths, report, ExportEvent, ExportJob, ExportRequest, ExportSource,
@@ -28,6 +30,8 @@ pub(super) struct ExportDialog {
     /// Point format 7 (RGB) instead of 6.
     pub rgb: bool,
     pub laz: bool,
+    /// Write the clouds' current whole-cloud scalar fields as extra bytes.
+    pub fields: bool,
     pub report: bool,
     pub folder: Option<PathBuf>,
 }
@@ -40,6 +44,7 @@ impl Default for ExportDialog {
             merged: false,
             rgb: false,
             laz: false,
+            fields: true,
             report: true,
             folder: None,
         }
@@ -73,6 +78,22 @@ fn size_text(points: u64, rgb: bool) -> String {
     } else {
         format!("{:.0} MB", bytes / (gb / 1024.0))
     }
+}
+
+/// Why `record` cannot export, before its file is looked at.
+fn field_skip(scene: &Scene, record: &FieldRecord) -> Option<&'static str> {
+    if record.coverage == Coverage::VisiblePart {
+        Some("preview only")
+    } else if stale_text(scene, record).is_some() {
+        Some("not current")
+    } else {
+        None
+    }
+}
+
+fn fields_checkbox(ui: &mut egui::Ui, on: &mut bool, available: bool) {
+    ui.add_enabled(available, egui::Checkbox::new(on, "Include scalar fields"))
+        .on_disabled_hover_text("No current whole-cloud scalar fields");
 }
 
 fn swatch(ui: &mut egui::Ui, [r, g, b]: [u8; 3]) {
@@ -146,6 +167,12 @@ impl CirrusApp {
                 size_text(points, dialog.rgb)
             )
         };
+        let has_fields =
+            chosen.iter().any(|(id, ..)| {
+                self.scene.analysis.fields.iter().any(|record| {
+                    record.cloud.id == *id && field_skip(&self.scene, record).is_none()
+                })
+            });
         let primary = format!("Export {}", files_text(files));
         let classes: Vec<ClassEntry> = self.scene.classes.entries().cloned().collect();
         let header = format!("Clouds · {} of {}", chosen.len(), listed.len());
@@ -187,6 +214,7 @@ impl CirrusApp {
                 ui.radio_value(&mut dialog.rgb, true, "LAS 1.4 PDRF 7 (RGB)");
                 ui.radio_value(&mut dialog.rgb, false, "LAS 1.4 PDRF 6");
                 ui.checkbox(&mut dialog.laz, "LAZ (compressed)");
+                fields_checkbox(ui, &mut dialog.fields, has_fields);
                 ui.label(theme::label_caps("Classes to include"));
                 egui::ScrollArea::vertical()
                     .max_height(theme::OPEN_LIST_HEIGHT)
@@ -267,6 +295,7 @@ impl CirrusApp {
                     identity: cloud.source_identity.clone(),
                     transform: cloud.view.transform,
                     offset: cloud.metadata.offset,
+                    fields: self.cloud_fields(cloud.persistent_cloud_id, &cloud.name).0,
                     registration: self
                         .scene
                         .registrations
@@ -277,6 +306,39 @@ impl CirrusApp {
                 })
             })
             .collect()
+    }
+
+    /// (usable fields, skipped lines) of cloud `id`; a field is
+    /// (name, run title, path), oldest first.
+    fn cloud_fields(&self, id: u64, cloud: &str) -> (Vec<(String, String, PathBuf)>, Vec<String>) {
+        let (mut usable, mut skipped) = (Vec::new(), Vec::new());
+        for record in self
+            .scene
+            .analysis
+            .fields
+            .iter()
+            .filter(|r| r.cloud.id == id)
+        {
+            let reason = field_skip(&self.scene, record).or_else(|| {
+                FieldFile::open(Path::new(&record.path))
+                    .is_err()
+                    .then_some("file missing")
+            });
+            match reason {
+                Some(reason) => skipped.push(format!("{} — {cloud}: {reason}", record.name)),
+                None => {
+                    let title = self
+                        .scene
+                        .analysis
+                        .runs
+                        .iter()
+                        .find(|run| run.id == record.run)
+                        .map_or_else(|| record.name.clone(), |run| run.title.clone());
+                    usable.push((record.name.clone(), title, PathBuf::from(&record.path)));
+                }
+            }
+        }
+        (usable, skipped)
     }
 
     /// Starts the export the dialog describes and closes the dialog.
@@ -291,6 +353,20 @@ impl CirrusApp {
         } else {
             sources.iter().map(|source| source.name.clone()).collect()
         };
+        let (mut fields, mut skipped) = (Vec::<ExportField>::new(), Vec::new());
+        if dialog.fields {
+            for source in &sources {
+                for (name, title, _) in &source.fields {
+                    if !fields.iter().any(|field| field.name == *name) {
+                        fields.push(ExportField {
+                            name: name.clone(),
+                            description: title.clone(),
+                        });
+                    }
+                }
+                skipped.extend(self.cloud_fields(source.id, &source.name).1);
+            }
+        }
         let request = ExportRequest {
             files: file_paths(&folder, &names, dialog.laz),
             options: ExportOptions {
@@ -303,7 +379,9 @@ impl CirrusApp {
                     .collect(),
                 rgb: dialog.rgb,
                 laz: dialog.laz,
+                fields,
             },
+            skipped,
             report: dialog.report,
             classes: self.scene.classes.clone(),
             sources,
@@ -459,5 +537,35 @@ impl CirrusApp {
         if let Err(error) = crate::georef::report(record, self.scene.crs).write(folder) {
             self.transient_error = Some(format!("Report not saved: {error}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    use super::*;
+
+    #[test]
+    fn include_scalar_fields_checkbox() {
+        let mut on = ExportDialog::default().fields;
+        assert!(on, "on by default");
+        let mut harness = egui_kittest::Harness::new_ui(|ui| fields_checkbox(ui, &mut on, false));
+        harness.run();
+        assert!(harness
+            .get_by_label("Include scalar fields")
+            .accesskit_node()
+            .is_disabled());
+        harness.get_by_label("Include scalar fields").hover();
+        harness.run();
+        harness.get_by_label("No current whole-cloud scalar fields");
+        drop(harness);
+
+        let mut harness = egui_kittest::Harness::new_ui(|ui| fields_checkbox(ui, &mut on, true));
+        harness.run();
+        assert!(!harness
+            .get_by_label("Include scalar fields")
+            .accesskit_node()
+            .is_disabled());
     }
 }

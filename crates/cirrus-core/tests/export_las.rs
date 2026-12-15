@@ -66,6 +66,7 @@ fn cloud(octree: Octree, layers: Vec<Layer>) -> ExportCloud {
         octree: Arc::new(octree),
         layers,
         local_to_world,
+        fields: Vec::new(),
     }
 }
 
@@ -74,6 +75,7 @@ fn all_classes(rgb: bool, laz: bool) -> ExportOptions {
         classes: (0..=255).collect(),
         rgb,
         laz,
+        fields: Vec::new(),
     }
 }
 
@@ -267,6 +269,7 @@ fn merged_scale_takes_the_finest_scaled_step() {
         octree: octree.clone(),
         layers: Vec::new(),
         local_to_world: scaled(metadata.offset, s),
+        fields: Vec::new(),
     });
     let path = dir.path().join("out.las");
     let summary = export(&clouds, &path, &all_classes(true, false)).unwrap();
@@ -515,4 +518,87 @@ fn field_nodes_follow_export_order() {
     assert_eq!(got, expected);
     let total: u64 = got.iter().map(|(_, n)| u64::from(*n)).sum();
     assert_eq!(total, octree.metadata().points);
+}
+
+#[test]
+fn scalar_fields_round_trip_bit_exact() {
+    use cirrus_core::export::ExportField;
+    use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
+    use cirrus_core::source::las::parse_extra_bytes_vlr;
+
+    let (dir, a) = multi_node(11);
+    let (_dir_b, b) = multi_node(12);
+    let root = a.node(a.root()).num_points;
+    assert!(root >= 15);
+    // Field `d` for A only: i * 1e-3 per point, NaN first in node 1, -0.0 first in node 2.
+    let nodes = field_nodes(&a).unwrap();
+    assert!(nodes.len() > 2);
+    let path = dir.path().join("d.field");
+    let header = FieldHeader {
+        name: "d".into(),
+        unit: "m".into(),
+    };
+    let mut writer = FieldWriter::create(&path, &header, &nodes).unwrap();
+    // The values the export must write, in visiting order, class 2 (root 5..10) dropped.
+    let mut expected = Vec::new();
+    let mut i = 0u32;
+    for (n, (name, count)) in nodes.iter().enumerate() {
+        let mut values: Vec<f32> = (0..*count).map(|p| (i + p) as f32 * 1e-3).collect();
+        i += count;
+        match n {
+            1 => values[0] = f32::NAN,
+            2 => values[0] = -0.0,
+            _ => {}
+        }
+        writer.write(name, 0, &values).unwrap();
+        expected.extend(
+            values
+                .iter()
+                .enumerate()
+                .filter(|(p, _)| n != 0 || !(5..10).contains(p))
+                .map(|(_, v)| v.to_bits()),
+        );
+    }
+    writer.finish().unwrap();
+    let a_points = expected.len();
+    let mut cloud_a = cloud(a, vec![root_layer(1, 2, root, 5..10)]);
+    cloud_a.fields = vec![Some(path)];
+    let cloud_b = cloud(b, Vec::new());
+    let b_points = cloud_b.octree.metadata().points as usize;
+    expected.extend(std::iter::repeat_n(f32::NAN.to_bits(), b_points));
+    let clouds = [cloud_a, cloud_b];
+
+    for laz in [false, true] {
+        let out = dir.path().join(if laz { "m.laz" } else { "m.las" });
+        let options = ExportOptions {
+            classes: (0..=255).filter(|c| *c != 2).collect(),
+            fields: vec![ExportField {
+                name: "d".into(),
+                description: "run".into(),
+            }],
+            ..all_classes(false, laz)
+        };
+        export(&clouds, &out, &options).unwrap();
+        let (header, points) = read_points(&out);
+        let descriptors = parse_extra_bytes_vlr(header.vlrs());
+        assert_eq!(descriptors.len(), 1);
+        assert_eq!(
+            (descriptors[0].name.as_str(), descriptors[0].data_type),
+            ("d", 9)
+        );
+        let vlr = header
+            .vlrs()
+            .iter()
+            .find(|v| v.record_id == 4)
+            .expect("extra bytes vlr");
+        assert_eq!(vlr.data[3] & 1, 1);
+        assert_eq!(vlr.data[40..48], f64::NAN.to_le_bytes());
+        assert_eq!(points.len(), expected.len());
+        assert!(points.len() > a_points);
+        let got: Vec<u32> = points
+            .iter()
+            .map(|p| u32::from_le_bytes(p.extra_bytes[..4].try_into().unwrap()))
+            .collect();
+        assert_eq!(got, expected, "laz = {laz}");
+    }
 }

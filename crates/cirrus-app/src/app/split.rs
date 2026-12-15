@@ -78,7 +78,9 @@ impl CirrusApp {
                 classes: vec![target],
                 rgb,
                 laz: false,
+                fields: Vec::new(),
             },
+            skipped: Vec::new(),
             report: false,
             classes: self.scene.classes.clone(),
         };

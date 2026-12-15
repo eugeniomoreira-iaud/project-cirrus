@@ -35,6 +35,8 @@ pub struct ExportSource {
     pub offset: [f64; 3],
     /// The registration record's `source_line`, when the transform is still its result.
     pub registration: Option<String>,
+    /// (field name, run title, path) of current whole-cloud fields, oldest first.
+    pub fields: Vec<(String, String, PathBuf)>,
 }
 
 /// An exported LAS/LAZ file the report describes.
@@ -42,6 +44,8 @@ pub struct ExportFile<'a> {
     pub path: &'a Path,
     pub options: &'a ExportOptions,
     pub summary: &'a ExportSummary,
+    /// `{field} — {cloud}: {reason}` for each field left out.
+    pub skipped: &'a [String],
 }
 
 /// `{code} {name}` for an entry with a code, `{name}` for a deletion class,
@@ -93,11 +97,17 @@ fn join_labels(classes: &ClassTable, indices: impl Iterator<Item = ClassIndex>) 
         .join(", ")
 }
 
-fn export_section(out: &mut String, classes: &ClassTable, file: &ExportFile) {
+fn export_section(
+    out: &mut String,
+    classes: &ClassTable,
+    sources: &[&ExportSource],
+    file: &ExportFile,
+) {
     let ExportFile {
         path,
         options,
         summary,
+        skipped,
     } = file;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let _ = writeln!(out, "## Export\n\n- File: `{name}`");
@@ -130,6 +140,25 @@ fn export_section(out: &mut String, classes: &ClassTable, file: &ExportFile) {
         );
     }
     out.push('\n');
+    if !options.fields.is_empty() || !skipped.is_empty() {
+        out.push_str("## Scalar fields\n\n");
+        for field in &options.fields {
+            let clouds: Vec<&str> = sources
+                .iter()
+                .filter(|source| source.fields.iter().any(|(name, ..)| *name == field.name))
+                .map(|source| source.name.as_str())
+                .collect();
+            let _ = write!(out, "- {}", field.name);
+            if !clouds.is_empty() {
+                let _ = write!(out, " — {}", clouds.join(", "));
+            }
+            out.push('\n');
+        }
+        for line in *skipped {
+            let _ = writeln!(out, "- {line}");
+        }
+        out.push('\n');
+    }
 }
 
 /// The `- Source:` lines for the files the converter read, from the octree
@@ -213,7 +242,7 @@ pub fn report(
         env!("CARGO_PKG_VERSION")
     );
     if let Some(file) = &file {
-        export_section(&mut out, classes, file);
+        export_section(&mut out, classes, sources, file);
     }
     out.push_str("## Sources\n\n");
     for source in sources {
@@ -346,6 +375,8 @@ pub struct ExportRequest {
     /// One file per source, or one file that takes every source.
     pub files: Vec<PathBuf>,
     pub options: ExportOptions,
+    /// `{field} — {cloud}: {reason}` for each field left out of the export.
+    pub skipped: Vec<String>,
     /// Write `{file}.report.md` next to each file.
     pub report: bool,
     pub classes: ClassTable,
@@ -450,6 +481,20 @@ fn run(
                     .map(|edit| edit.layer.clone())
                     .collect(),
                 local_to_world: local_to_world(&source.transform, source.offset),
+                // The newest field of each name.
+                fields: request
+                    .options
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        source
+                            .fields
+                            .iter()
+                            .rev()
+                            .find(|(name, ..)| *name == field.name)
+                            .map(|(.., path)| path.clone())
+                    })
+                    .collect(),
             })
             .collect();
         let summary = export_las(&clouds, file, &request.options, cancel, &|done, _| {
@@ -462,6 +507,16 @@ fn run(
         points += summary.points;
         before += points_of(sources);
         if request.report {
+            let skipped: Vec<String> = request
+                .skipped
+                .iter()
+                .filter(|line| {
+                    sources
+                        .iter()
+                        .any(|source| line.contains(&format!(" — {}:", source.name)))
+                })
+                .cloned()
+                .collect();
             let title = match sources.as_slice() {
                 [only] => only.name.clone(),
                 _ => file
@@ -479,6 +534,7 @@ fn run(
                     path: file,
                     options: &request.options,
                     summary: &summary,
+                    skipped: &skipped,
                 }),
             );
             let path = report_path(file);
@@ -630,6 +686,7 @@ mod tests {
             transform: Transform::identity(DVec3::ZERO),
             offset: [0.0; 3],
             registration: None,
+            fields: Vec::new(),
         }
     }
 
@@ -762,6 +819,38 @@ mod tests {
     }
 
     #[test]
+    fn report_lists_scalar_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = source(dir.path());
+        let options = ExportOptions {
+            classes: vec![2],
+            rgb: false,
+            laz: false,
+            fields: vec![cirrus_core::export::ExportField {
+                name: "C2C to Scan 1".to_owned(),
+                description: String::new(),
+            }],
+        };
+        let summary = ExportSummary {
+            points: 1,
+            scale: [0.001; 3],
+            offset: [0.0; 3],
+        };
+        let skipped = ["C2C to Scan 1 — Scan 2: not current".to_owned()];
+        let path = dir.path().join("scan.las");
+        let file = ExportFile {
+            path: &path,
+            options: &options,
+            summary: &summary,
+            skipped: &skipped,
+        };
+        let text = report("Site", &[&source], &[], &classes(), Some(file));
+        assert!(text.contains("## Scalar fields"));
+        assert!(text.contains("- C2C to Scan 1\n"));
+        assert!(text.contains("- C2C to Scan 1 — Scan 2: not current\n"));
+    }
+
+    #[test]
     fn report_describes_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let source = source(dir.path());
@@ -769,6 +858,7 @@ mod tests {
             classes: vec![2, 6, 256],
             rgb: true,
             laz: true,
+            fields: Vec::new(),
         };
         let summary = ExportSummary {
             points: 42,
@@ -780,6 +870,7 @@ mod tests {
             path: &path,
             options: &options,
             summary: &summary,
+            skipped: &[],
         };
         let text = report("Site", &[&source], &[], &classes(), Some(file));
         assert!(text.contains("- File: `scan.laz`"));
@@ -889,6 +980,7 @@ mod tests {
             transform: Transform::identity(DVec3::ZERO),
             offset: [0.0; 3],
             registration: None,
+            fields: Vec::new(),
         }
     }
 
@@ -904,7 +996,9 @@ mod tests {
                 classes: classes_on,
                 rgb: false,
                 laz: false,
+                fields: Vec::new(),
             },
+            skipped: Vec::new(),
             report: true,
             classes: classes(),
         }
