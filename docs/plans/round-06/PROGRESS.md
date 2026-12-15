@@ -250,8 +250,8 @@ File: [10-section-output.md](10-section-output.md)
 | 2 | Slab extraction job and Fit lines | done | a6cf85c |
 | 3 | Fitted lines display and click removal | done | a1721a8 |
 | 4 | DXF R12 writer | done | 82f9241 |
-| 5 | Export section dialog, files and report | done | |
-| 6 | Charts panel shows Results charts | todo | |
+| 5 | Export section dialog, files and report | done | a696c9b, 39eec42 |
+| 6 | Charts panel shows Results charts | done | |
 | 7 | Design system, manual and snapshots | todo | |
 
 Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Task 2 `slab_extract/ply_10m` 25.5 ms (0.05 m slab through 10M points).
@@ -263,3 +263,4 @@ Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Ta
 - Ruling: the report's `Write` time covers the DXF only — the report cannot time its own writing — report-write time is not shown.
 - Ruling: a section row's context-menu `Export section…` exports the current targets when the row is among them, else that row alone — right-clicking an unselected row must still export it — none.
 - Ruling: Export section checks every section's files for a clash before writing any — a clash on the third section must not leave the first two written or deleted — none.
+- Ruling: `live_session_wins_over_the_row` lives in register_panel.rs tests, not results_panel.rs — the Fine align harness helpers are private there — none.

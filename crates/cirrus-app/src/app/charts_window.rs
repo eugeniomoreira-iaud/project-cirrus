@@ -4,10 +4,10 @@
 use eframe::egui;
 use egui_plot::{Corner, Legend, Line, LineStyle, Plot, Points, Polygon, VLine};
 
+use super::results_panel::ResultRow;
 use super::CirrusApp;
-use crate::registration;
-use crate::report::{Chart, Kind, MARKER_COLOUR, SERIES_COLOURS};
-use crate::theme;
+use crate::report::{Block, Chart, Kind, MARKER_COLOUR, SERIES_COLOURS};
+use crate::{registration, section_job, theme};
 
 /// The floating panel's default size, and its plot's height, points.
 pub(super) const SIZE: egui::Vec2 = egui::vec2(560.0, 420.0);
@@ -23,15 +23,39 @@ impl CirrusApp {
         (!charts.is_empty()).then_some(charts)
     }
 
+    /// The live session's charts, else those of the last selected Results row.
+    pub(super) fn shown_charts(&self) -> Option<Vec<Chart>> {
+        if let Some(charts) = self.session_charts() {
+            return Some(charts);
+        }
+        let charts: Vec<Chart> = match self.results_selected.last()? {
+            ResultRow::Registration(id) => {
+                let record = self.scene.registrations.iter().find(|r| r.id == *id)?;
+                registration::report(record)
+                    .blocks
+                    .into_iter()
+                    .filter_map(|block| match block {
+                        Block::Chart(chart) => Some(chart),
+                        _ => None,
+                    })
+                    .collect()
+            }
+            ResultRow::Section(id) => {
+                section_job::section_charts(self.scene.sections.iter().find(|s| s.id == *id)?)
+            }
+        };
+        (!charts.is_empty()).then_some(charts)
+    }
+
     /// One tab per chart; `sync_panels` closes the panel when nothing is left to chart.
     pub(super) fn charts_panel(&mut self, ui: &mut egui::Ui) {
         let Some(selected) = self.charts.clone() else {
             return;
         };
-        let Some(charts) = self.session_charts() else {
+        let Some(charts) = self.shown_charts() else {
             ui.label(
                 egui::RichText::new(
-                    "Charts appear here while Align by pairs or Fine align has a result.",
+                    "Charts appear here while Align by pairs or Fine align has a result, or for a Results row.",
                 )
                 .color(theme::INK_3),
             );

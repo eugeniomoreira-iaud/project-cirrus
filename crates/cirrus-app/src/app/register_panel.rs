@@ -2186,6 +2186,18 @@ mod tests {
     }
 
     #[test]
+    fn live_session_wins_over_the_row() {
+        use crate::app::results_panel::ResultRow;
+        let mut harness = review_harness(|_| {});
+        let app = harness.state_mut();
+        app.scene.registrations = vec![registration_record(true)];
+        app.results_selected = vec![ResultRow::Registration(app.scene.registrations[0].id)];
+        let live = app.session_charts();
+        assert!(live.is_some());
+        assert_eq!(app.shown_charts(), live);
+    }
+
+    #[test]
     fn reset_layout_after_closing_everything() {
         let mut harness = review_harness(|_| {});
         harness.get_by_label("Charts…").click();

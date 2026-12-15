@@ -1787,9 +1787,9 @@ impl CirrusApp {
                 Err("Nothing deleted")
             }
             Command::TogglePanel(Panel::Charts)
-                if self.charts.is_none() && self.session_charts().is_none() =>
+                if self.charts.is_none() && self.shown_charts().is_none() =>
             {
-                Err("Charts open from Align by pairs or Fine align")
+                Err("Charts open from Align by pairs, Fine align or a Results row")
             }
             _ => Ok(()),
         }
