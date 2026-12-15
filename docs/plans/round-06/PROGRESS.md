@@ -251,10 +251,12 @@ File: [10-section-output.md](10-section-output.md)
 | 3 | Fitted lines display and click removal | done | a1721a8 |
 | 4 | DXF R12 writer | done | 82f9241 |
 | 5 | Export section dialog, files and report | done | a696c9b, 39eec42 |
-| 6 | Charts panel shows Results charts | done | |
-| 7 | Design system, manual and snapshots | todo | |
+| 6 | Charts panel shows Results charts | done | ad33d81, fb1d667 |
+| 7 | Design system, manual and snapshots | done | |
 
 Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Task 2 `slab_extract/ply_10m` 25.5 ms (0.05 m slab through 10M points).
+
+GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots refreshed (`menu_file_open`, `results_panel`, new `export_section_dialog`); only the known failures remain (`performance_popover`, two Potree tests needing `lion.octree`, `real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`). Owner real-app check pending: cut a section, Fit lines, click a line away, Export section to DXF and open it in a CAD program; Show chart on a registration row.
 
 ### Plan 10 rulings
 
@@ -264,3 +266,5 @@ Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Ta
 - Ruling: a section row's context-menu `Export section…` exports the current targets when the row is among them, else that row alone — right-clicking an unselected row must still export it — none.
 - Ruling: Export section checks every section's files for a clash before writing any — a clash on the third section must not leave the first two written or deleted — none.
 - Ruling: `live_session_wins_over_the_row` lives in register_panel.rs tests, not results_panel.rs — the Fine align harness helpers are private there — none.
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 7's in a final docs commit — a commit cannot hold its own SHA — none.
+- Ruling: parked minors — a fit job finishing after a geometry edit writes old-slab lines; a line is removed on press, so a drag starting on a line deletes it; fitted lines draw only in the Section tool; thin() runs before the cancel checks (about 1 s on 10M+ slabs); the report's Write time omits the report itself and the Activity text stays "Extracting" through fit and write; with other sections selected, the Inspector's Export section exports the selection; Charts shows the last-selected row on multi-select — judged not merge-blocking — small follow-ups.

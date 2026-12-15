@@ -22,7 +22,7 @@ use **Open cloud…** or **Open scene…**.
 
 | Menu | Contents |
 |---|---|
-| File | Open cloud…, Open .octree folder…, Open scene…, Save scene, Save scene as…, Export LAS/LAZ…, Export processing report…, Quit |
+| File | Open cloud…, Open .octree folder…, Open scene…, Save scene, Save scene as…, Export LAS/LAZ…, Export section…, Export processing report…, Quit |
 | Edit | Undo, Redo, Delete selection, Assign last class, Assign to (a list of classes), New class from selection…, Reset transform, Reset clip box |
 | Select | Select all, Invert selection, Clear (these act on points) |
 | View | Fit selected, Fit all, Front, Side and Top view, Perspective / orthographic, Color by (RGB, Intensity, Classification, Elevation, Uniform), Eye-dome lighting |
@@ -64,7 +64,7 @@ run a single command.
 | Register | Align by pairs, Fine align (ICP) | R |
 | Filters | Statistical, radius and small-cluster outlier removal | |
 | Classify | Assign last class, Restore all deleted | Enter |
-| Export | Export LAS/LAZ…, Export processing report… | Ctrl E |
+| Export | Export LAS/LAZ…, Export section…, Export processing report… | Ctrl E |
 
 A small triangle in a button's corner means the group has more than one
 member. The button shows the member you used last, and a plain click runs it.

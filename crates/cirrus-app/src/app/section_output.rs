@@ -492,6 +492,25 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_export_section_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        let app = harness.state_mut();
+        let section = Section::horizontal(DVec3::new(2.0, 1.5, 1.0), 0.2);
+        app.scene
+            .add_sections(vec![section.clone(), section], false);
+        let ids: Vec<u64> = app.scene.sections.iter().map(|s| s.id).collect();
+        app.section_export.folder = Some(std::path::PathBuf::from("C:/Cirrus/sections"));
+        app.open_export_section(ids);
+        harness.run();
+        harness.snapshot_options(
+            "export_section_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn fit_lines_waits_for_edits() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = room_harness(dir.path());

@@ -360,7 +360,7 @@ Rules:
 
 | Menu | Items (shortcut) |
 |---|---|
-| File | New scene (Ctrl N) · Open cloud… (Ctrl O) · Open .octree folder… · Open scene… (Ctrl Shift O) · Open recent ▸ · Save scene (Ctrl S) · Save scene as… (Ctrl Shift S) · Export LAS/LAZ… (Ctrl E) · Export processing report… · Close scene (Ctrl W) · Quit (Ctrl Q) |
+| File | New scene (Ctrl N) · Open cloud… (Ctrl O) · Open .octree folder… · Open scene… (Ctrl Shift O) · Open recent ▸ · Save scene (Ctrl S) · Save scene as… (Ctrl Shift S) · Export LAS/LAZ… (Ctrl E) · Export section… · Export processing report… · Close scene (Ctrl W) · Quit (Ctrl Q) |
 | Edit | Undo (Ctrl Z) · Redo (Ctrl Y) · Delete selection (Del) · Assign to Building (Enter) · Assign to ▸ · New class from selection… (Ctrl Shift N) · Reset transform · Reset clip box · Preferences… (Ctrl ,) |
 | Select | Select all (Ctrl A) · Invert (Ctrl I) · Clear (Esc) · Points of class ▸ · Points of deleted layer ▸ · By filter ▸. Note: "builds a pending selection". |
 | View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E). Panels open and close from the Window menu; none has a default key. |
@@ -413,6 +413,7 @@ Overlay colour assignments:
 | Clip box edges and face handles | `SKY` (handles on the board are `ACCENT` fill with a 2 px `SURFACE` border) |
 | Pivot marker | `SKY` |
 | Lasso outline | `PENDING` |
+| Fitted section lines | `GUIDE` (shown only in the Section tool on the applied section; a click removes the line) |
 | Section slab outline and picks | `PENDING` (the slab handle is an arrow along its normal; with Slab + context dimmed the rest of the cloud draws at 25 % brightness) |
 | Plane picks and slab | `PENDING` (picks are numbered discs, slab fill and outline) |
 | Plane live preview lines | `GUIDE` (dashed) |
@@ -463,6 +464,7 @@ Rules:
 |---|---|
 | Open clouds ("Open N clouds") | File list with each file's name (size and status need disk reads the UI thread avoids). Explanation of the cache: time and disk estimate, clouds appear as they are ready. Cache folder field (default "Next to each source") with Change…. Advanced section: Memory limit, Threads. Buttons: Cancel, "Open N clouds". |
 | Filter (e.g. Statistical outlier removal) | A non-modal window that stays open after a run, so parameters can be tuned and re-run against the visible result; Esc closes it. One-line description. Removes / Misses cards, equally tall. Parameters: Neighbours, Std-dev multiplier, Applies to (Visible clouds, Current selection). Note on spacing-tuned defaults, Reset link. Reference and Filters guide link. Footer: "Result becomes a pending selection", Cancel, "Find outliers" (tooltip "Shift adds, Alt subtracts"). |
+| Export section | Width 420. Sections (name, or "3 sections"), DXF (Points, one per 0.010 m; Fitted lines), Folder with Choose…. Footer: Cancel and "Export 3 sections", disabled with a reason for no folder, nothing checked, a clash ("Section 1.dxf already exists there. Choose another folder.") or a running job. Writes `<name>.dxf` and a `<name>-report` folder per section. No PNG row until plan 11 (D-132). |
 | Export LAS / LAZ | Clouds (N visible · change), Files (One per cloud, Merged), Format (LAS 1.4 PDRF 7 (RGB), PDRF 6) with LAZ checkbox. Classes to include (checkbox, swatch, code, name). Note: deleted layers are left out. Processing report checkbox. Folder with Choose…. Footer: size and file estimate, Cancel, "Export 4 files". |
 | Preferences | Page list left: General, Performance, Conversion, Navigation, New scene defaults, Keyboard, Diagnostics, Updates. Performance page: detected hardware line, Detail level radio group (Auto, High 2 M, Medium 1 M, Low 250 k no EDL), Point budget, GPU memory limit, CPU cache sliders, "Keep orbit smooth" checkbox. "Changes apply immediately." Buttons: Restore defaults, Done. |
 | Unsaved changes | Title "Save changes to <scene>?". Body counts the unsaved edits and says point data is never changed. Buttons: Don’t save, Cancel, Save. |
@@ -738,7 +740,7 @@ Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/r
 
 ### Grouped tool rail
 
-- One 32 × 32 button per group, radius 6, icon 20, shown member's icon. Tool groups: Navigate, Select (Lasso select, Plane), Clip (Clip box, Section), Transform (Move, Rotate), Measure (Distance, Polyline, Area, Height, Inspect point), Register (Align by pairs, Fine align). One divider, then command groups: Filters, Classify, Export (Analyse joins when its first command ships). A group with one member is a plain button.
+- One 32 × 32 button per group, radius 6, icon 20, shown member's icon. Tool groups: Navigate, Select (Lasso select, Plane), Clip (Clip box, Section), Transform (Move, Rotate), Measure (Distance, Polyline, Area, Height, Inspect point), Register (Align by pairs, Fine align). One divider, then command groups: Filters, Classify, Export (Export LAS/LAZ, Export section; Analyse joins when its first command ships). A group with one member is a plain button.
 - A filled corner triangle (legs 4, 3 px in from the bottom-right corner, `INK_2`; `MUTED` when disabled, `ACCENT_TEXT` when selected) marks a group with two or more members. Selected (`SELECTED` fill, `ACCENT_TEXT`) when the active tool belongs to the group; command groups never show selected.
 - Click runs the shown member. Press and hold 300 ms, right-click, or click the corner zone opens the flyout; a held press that opens it does not also run the member. A disabled shown member still opens the flyout.
 - Tooltip: "Name  Key", the disabled reason on line 2 when there is one, and for groups "Hold or right-click for N more" in `MUTED`.
