@@ -27,26 +27,26 @@ pub(super) struct FlatRun {
 
 impl CirrusApp {
     /// The pending selection's cloud, or the disabled hover; never copies members.
-    fn flat_reason(&self) -> Result<u64, String> {
+    pub(super) fn flat_reason(&self) -> Result<u64, &'static str> {
         if self.flat_run.is_some() {
-            return Err("A plane fit is running".to_owned());
+            return Err("A plane fit is running");
         }
         let selection = self.scene.selection;
         let Some((cloud, _)) = selection.and_then(|id| self.scene.edits.spec(id)) else {
-            return Err("Select points first".to_owned());
+            return Err("Select points first");
         };
         let complete = selection
             .and_then(|id| self.scene.edits.count(id))
             .is_some_and(|(_, complete)| complete);
         if !complete {
-            return Err("Wait for the selection to finish".to_owned());
+            return Err("Wait for the selection to finish");
         }
         Ok(cloud)
     }
 
     /// The pending selection's work, or the disabled hover.
     pub(super) fn flat_work(&self) -> Result<FlatWork, String> {
-        let id = self.flat_reason()?;
+        let id = self.flat_reason().map_err(str::to_owned)?;
         let gone = || "Select points first".to_owned();
         let cloud = self
             .scene
@@ -212,7 +212,7 @@ impl CirrusApp {
                     .suffix(" m"),
             );
             if let Err(reason) = &reason {
-                response = response.on_hover_text(reason);
+                response = response.on_hover_text(*reason);
             }
             self.flat_straightedge = length;
             let commit = response.drag_stopped() || response.lost_focus();
@@ -235,6 +235,9 @@ impl CirrusApp {
             if let Some(Err(error)) = field.map(|field| self.scene.show_field(field)) {
                 self.transient_error = Some(error);
             }
+        }
+        if ui.button("Export report…").clicked() {
+            self.start_picker(ui.ctx(), super::DialogKind::AnalysisReport { id });
         }
         ui.separator();
     }
@@ -313,6 +316,32 @@ mod tests {
             harness.state().flat_work().err().as_deref(),
             Some("Select points first")
         );
+    }
+
+    #[test]
+    fn command_disabled_without_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let (harness, _) = floor(dir.path());
+        assert_eq!(
+            harness
+                .state()
+                .command_state(crate::commands::Command::FlatnessVerticality),
+            Err("Select points first")
+        );
+    }
+
+    #[test]
+    fn report_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut harness, work) = floor(dir.path());
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_flat(&ctx, work, None);
+        finish(&mut harness);
+        let id = harness.state().scene.analysis.runs[0].id;
+        let out = dir.path().join("report");
+        std::fs::create_dir_all(&out).unwrap();
+        harness.state_mut().save_analysis_report(id, &out);
+        assert!(out.join("fit.csv").exists());
     }
 
     #[test]

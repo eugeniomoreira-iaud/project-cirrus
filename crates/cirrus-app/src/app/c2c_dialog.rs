@@ -275,7 +275,7 @@ impl CirrusApp {
             .runs
             .iter()
             .find(|run| run.id == id)
-            .and_then(c2c_job::report);
+            .and_then(|run| c2c_job::report(run).or_else(|| crate::flatness_job::report(run)));
         let Some(report) = report else {
             self.transient_error = Some(format!(
                 "Report not saved: analysis run #{id} no longer exists."

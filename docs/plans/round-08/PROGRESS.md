@@ -119,8 +119,8 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 | 3 | Local plane snapping | done | beb0568, 097d967 |
 | 4 | The flatness job: run, records, charts, report | done | a8c353f |
 | 5 | Flatness in the app: job and Inspector section | done | a5adb4f |
-| 6 | Snapping in the Measure tool | done | |
-| 7 | Analyse menu, Results row and Charts hooks | todo | |
+| 6 | Snapping in the Measure tool | done | 30c6198, 8ab7d07 |
+| 7 | Analyse menu, Results row and Charts hooks | done | |
 | 8 | Design system, manual, snapshots and owner check | todo | |
 
 ### Plan 05 rulings

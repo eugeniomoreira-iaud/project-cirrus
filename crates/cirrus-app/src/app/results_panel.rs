@@ -280,7 +280,13 @@ impl CirrusApp {
                             }
                             ResultRow::Analysis(id) => {
                                 let run = self.scene.analysis.runs.iter().find(|r| r.id == id);
-                                if run.and_then(crate::c2c_job::charts).is_some() {
+                                if run
+                                    .and_then(|r| {
+                                        crate::c2c_job::charts(r)
+                                            .or_else(|| crate::flatness_job::charts(r))
+                                    })
+                                    .is_some()
+                                {
                                     if ui.button("Show chart").clicked() {
                                         show_chart = Some(row);
                                         ui.close();
@@ -818,6 +824,40 @@ mod tests {
             .map(|c| c.title)
             .collect();
         assert_eq!(titles, ["Distance"]);
+    }
+
+    #[test]
+    fn flatness_row_menu_has_chart_and_report() {
+        use crate::flatness_job::{FlatParams, FlatSummary};
+        let mut harness = analysis_scene();
+        let run = &mut harness.state_mut().scene.analysis.runs[0];
+        run.kind = "Flatness".to_owned();
+        run.title = "Flatness · Cloud 1 · Floor".to_owned();
+        run.params = serde_json::to_value(FlatParams {
+            cloud: 1,
+            straightedge: 2.0,
+            eye: [0.0; 3],
+        })
+        .unwrap();
+        run.summary = serde_json::to_value(FlatSummary::default()).unwrap();
+        harness.run();
+        harness
+            .get_by_label("Flatness · Cloud 1 · Floor")
+            .click_secondary();
+        harness.run();
+        harness.get_by_label("Export report…");
+        harness.get_by_label("Colour by this");
+        harness.get_by_label("Remove");
+        harness.get_by_label("Show chart").click();
+        harness.run();
+        let titles: Vec<String> = harness
+            .state()
+            .shown_charts()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.title)
+            .collect();
+        assert_eq!(titles, ["Residuals", "Profile"]);
     }
 
     #[test]
