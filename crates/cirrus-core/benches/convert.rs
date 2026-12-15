@@ -62,6 +62,7 @@ fn bench_convert(c: &mut Criterion) {
         memory_budget: None,
         threads: None,
         force: true,
+        normals: Default::default(),
     };
     let cancel: CancelToken = Arc::new(AtomicBool::new(false));
     let sink = |_progress: Progress| {};

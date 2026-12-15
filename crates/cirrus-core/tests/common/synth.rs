@@ -163,6 +163,7 @@ pub fn octree(points: &[Vec3], spacing: f64) -> (tempfile::TempDir, Octree) {
         memory_budget: None,
         threads: Some(2),
         force: false,
+        normals: Default::default(),
     };
     convert(&options, &|_| {}, &Arc::new(AtomicBool::new(false))).unwrap();
     (directory, Octree::open(&output).unwrap())

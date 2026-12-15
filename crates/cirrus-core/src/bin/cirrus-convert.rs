@@ -1,6 +1,6 @@
 //! `cirrus-convert` — build a Potree 2.0 octree from LAS/LAZ/E57/PLY files.
 
-use cirrus_core::convert::{convert, CancelToken, ConvertOptions, Pass, Progress};
+use cirrus_core::convert::{convert, CancelToken, ConvertOptions, NormalsMode, Pass, Progress};
 use clap::Parser;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::path::PathBuf;
@@ -41,6 +41,14 @@ struct Args {
     /// Replace an existing output or leftover .partial directory
     #[arg(long)]
     force: bool,
+
+    /// Estimate a normal per point by PCA over 16 neighbours
+    #[arg(long)]
+    normals: bool,
+
+    /// Re-estimate normals even when the source has them; implies --normals
+    #[arg(long)]
+    recompute_normals: bool,
 }
 
 /// Parses sizes in bytes with optional binary K, M, or G suffixes.
@@ -69,6 +77,7 @@ fn bar_for(pass: Pass, total: u64) -> ProgressBar {
     let label = match pass {
         Pass::Bounds => "bounds  ",
         Pass::Chunking => "chunking",
+        Pass::Normals => "normals ",
         Pass::Indexing => "indexing",
         Pass::Finalize => "finalize",
     };
@@ -91,6 +100,13 @@ fn main() {
         memory_budget: args.memory,
         threads: args.threads,
         force: args.force,
+        normals: if args.recompute_normals {
+            NormalsMode::Recompute
+        } else if args.normals {
+            NormalsMode::Estimate
+        } else {
+            NormalsMode::Off
+        },
     };
 
     let current: Mutex<Option<(Pass, ProgressBar)>> = Mutex::new(None);

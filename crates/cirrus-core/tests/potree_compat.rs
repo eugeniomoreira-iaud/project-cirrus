@@ -236,6 +236,7 @@ fn our_converter_matches_potreeconverter() {
         memory_budget: None,
         threads: None,
         force: true,
+        normals: Default::default(),
     };
     let cancel: CancelToken = Arc::new(AtomicBool::new(false));
     convert(&opts, &(|_progress: Progress| {}), &cancel).unwrap();

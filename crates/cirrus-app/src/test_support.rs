@@ -165,6 +165,7 @@ pub fn lattice_cloud(dir: &Path, id: u64, points: &[[f64; 3]]) -> (CloudState, A
         memory_budget: None,
         threads: Some(1),
         force: false,
+        normals: Default::default(),
     };
     let cancel = Arc::new(AtomicBool::new(false));
     convert(&options, &|_| {}, &cancel).unwrap();

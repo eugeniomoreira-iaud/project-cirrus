@@ -408,6 +408,11 @@ impl CirrusApp {
                             manager.conversion_threads = crate::open_jobs::max_conversion_threads();
                         }
                     });
+                    ui.checkbox(&mut manager.estimate_normals, "Estimate normals");
+                    ui.add_enabled(
+                        manager.estimate_normals,
+                        egui::Checkbox::new(&mut manager.recompute_normals, "Recompute normals"),
+                    );
                     // Enter that commits a typed value must not also open the clouds.
                     if edited {
                         ui.input_mut(|input| {
@@ -544,6 +549,36 @@ mod tests {
         harness.step();
         assert!(harness.state().open_dialog.is_none());
         assert_eq!(harness.state().open_manager.submitted(), 2);
+    }
+
+    #[test]
+    fn open_dialog_estimates_normals_by_default() {
+        use egui::accesskit::{Role, Toggled};
+        use egui_kittest::kittest::NodeT;
+        use std::path::Path;
+        let mut harness = queued(&[Path::new("a.las")]);
+        harness.get_by_label("Advanced").click();
+        harness.run();
+        let estimate = harness.get_by_role_and_label(Role::CheckBox, "Estimate normals");
+        assert_eq!(estimate.accesskit_node().toggled(), Some(Toggled::True));
+        let recompute = harness.get_by_role_and_label(Role::CheckBox, "Recompute normals");
+        assert_eq!(recompute.accesskit_node().toggled(), Some(Toggled::False));
+        assert!(!recompute.accesskit_node().is_disabled());
+        assert_eq!(
+            harness.state().open_manager.normals_mode(),
+            cirrus_core::NormalsMode::Estimate
+        );
+
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Estimate normals")
+            .click();
+        harness.run();
+        let recompute = harness.get_by_role_and_label(Role::CheckBox, "Recompute normals");
+        assert!(recompute.accesskit_node().is_disabled());
+        assert_eq!(
+            harness.state().open_manager.normals_mode(),
+            cirrus_core::NormalsMode::Off
+        );
     }
 
     #[test]

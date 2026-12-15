@@ -2,7 +2,7 @@
 
 mod common;
 
-use cirrus_core::convert::{convert, CancelToken, ConvertOptions, Pass, Progress};
+use cirrus_core::convert::{convert, CancelToken, ConvertOptions, NormalsMode, Pass, Progress};
 use cirrus_core::format::metadata::Quantizer;
 use cirrus_core::source::open_source;
 use cirrus_core::{Descend, Error, Octree};
@@ -44,6 +44,7 @@ fn options(input: &Path, output: PathBuf) -> ConvertOptions {
         memory_budget: None,
         threads: Some(2),
         force: false,
+        normals: Default::default(),
     }
 }
 
@@ -751,4 +752,183 @@ fn flat_cloud_overfilling_one_chunk_is_chunked_deeper() {
     let octree = Octree::open(&opts.output).unwrap();
     let quantizer = *octree.quantizer();
     assert_eq!(octree_records(&octree), source_records(&input, &quantizer));
+}
+
+/// Unit normal of the test plane `z = 0.3x + 0.1y`.
+const PLANE_NORMAL: [f64; 3] = [-0.286_038_9, -0.095_346_3, 0.953_462_6];
+
+/// `n` random points on the test plane over `side × side` metres.
+fn plane(n: usize, side: f64, seed: u64) -> Vec<[f64; 3]> {
+    let mut rng = common::Rng::new(seed);
+    (0..n)
+        .map(|_| {
+            let (x, y) = (rng.next_unit() * side, rng.next_unit() * side);
+            [x, y, 0.3 * x + 0.1 * y]
+        })
+        .collect()
+}
+
+/// Binary PLY of positions, with the same normal on every point if given.
+fn write_plane_ply(path: &Path, points: &[[f64; 3]], normal: Option<[f32; 3]>) {
+    use std::io::Write;
+    let mut header = format!(
+        "ply\nformat binary_little_endian 1.0\nelement vertex {}\n\
+         property double x\nproperty double y\nproperty double z\n",
+        points.len()
+    );
+    if normal.is_some() {
+        header.push_str("property float nx\nproperty float ny\nproperty float nz\n");
+    }
+    header.push_str("end_header\n");
+    let mut bytes = header.into_bytes();
+    for p in points {
+        p.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
+        if let Some(n) = normal {
+            n.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
+        }
+    }
+    std::fs::File::create(path)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
+}
+
+fn convert_plane(
+    points: &[[f64; 3]],
+    normal: Option<[f32; 3]>,
+    mode: NormalsMode,
+) -> (tempfile::TempDir, Octree) {
+    convert_plane_with(points, normal, mode, None)
+}
+
+fn convert_plane_with(
+    points: &[[f64; 3]],
+    normal: Option<[f32; 3]>,
+    mode: NormalsMode,
+    budget: Option<u64>,
+) -> (tempfile::TempDir, Octree) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("plane.ply");
+    write_plane_ply(&input, points, normal);
+    let mut opts = options(&input, dir.path().join("plane.octree"));
+    opts.normals = mode;
+    opts.memory_budget = budget;
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    convert(&opts, &noop, &cancel).unwrap();
+    let octree = Octree::open(&opts.output).unwrap();
+    (dir, octree)
+}
+
+/// Every point of every node, as (local position, normal).
+fn points_and_normals(octree: &Octree) -> Vec<([f32; 3], [f32; 3])> {
+    let mut ids = Vec::new();
+    octree.traverse(|node| {
+        ids.push(node.id);
+        Descend::Yes
+    });
+    ids.into_iter()
+        .flat_map(|id| {
+            let data = octree.read_node(id).unwrap();
+            let normals = data.normals.expect("normal attribute");
+            data.positions.into_iter().zip(normals).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn plane_dot(n: [f32; 3]) -> f64 {
+    (0..3)
+        .map(|a| n[a] as f64 * PLANE_NORMAL[a])
+        .sum::<f64>()
+        .abs()
+}
+
+#[test]
+fn convert_with_normals_writes_the_attribute() {
+    let (_dir, octree) = convert_plane(&plane(20_000, 20.0, 3), None, NormalsMode::Estimate);
+    let attribute = octree
+        .metadata()
+        .attributes
+        .iter()
+        .find(|a| a.name == "normal")
+        .expect("normal attribute");
+    assert_eq!(
+        attribute.attr_type,
+        cirrus_core::format::metadata::AttributeType::Float
+    );
+    assert_eq!(attribute.num_elements, 3);
+    assert_eq!(attribute.min, vec![-1.0; 3]);
+    assert_eq!(attribute.max, vec![1.0; 3]);
+    let root = octree.read_node(octree.root()).unwrap();
+    let mut leaf = octree.root();
+    while let Some(child) = octree.children(leaf).next() {
+        leaf = child;
+    }
+    let leaf = octree.read_node(leaf).unwrap();
+    for data in [root, leaf] {
+        for n in data.normals.unwrap() {
+            assert!(n == [0.0; 3] || plane_dot(n) > 0.99, "{n:?}");
+        }
+    }
+}
+
+#[test]
+fn normals_are_continuous_across_chunks() {
+    // The budget forces chunk level >= 1 (see the flat-cloud test), so the
+    // mid planes x = edge / 2 and y = edge / 2 are chunk faces.
+    let (_dir, octree) = convert_plane_with(
+        &plane(300_000, 200.0, 5),
+        None,
+        NormalsMode::Estimate,
+        Some(96 * 1024 * 1024),
+    );
+    let half = (octree.metadata().cube_edge() / 2.0) as f32;
+    let spacing = octree.metadata().spacing as f32;
+    let mut near = 0;
+    for (p, n) in points_and_normals(&octree) {
+        if (p[0] - half).abs() < spacing || (p[1] - half).abs() < spacing {
+            near += 1;
+            assert!(plane_dot(n) > 0.99, "{p:?} {n:?}");
+        }
+    }
+    assert!(near > 1_000, "{near}");
+}
+
+#[test]
+fn source_normals_are_kept_unless_recomputed() {
+    let points = plane(5_000, 20.0, 9);
+    let (_dir, kept) = convert_plane(&points, Some([0.0, 0.0, 1.0]), NormalsMode::Estimate);
+    for (_, n) in points_and_normals(&kept) {
+        assert_eq!(n, [0.0, 0.0, 1.0]);
+    }
+    let (_dir2, recomputed) = convert_plane(&points, Some([0.0, 0.0, 1.0]), NormalsMode::Recompute);
+    for (_, n) in points_and_normals(&recomputed) {
+        assert!(plane_dot(n) > 0.99, "{n:?}");
+    }
+}
+
+#[test]
+fn normals_pass_respects_the_memory_budget() {
+    // The smallest budget a successful conversion test uses. The gate never
+    // grants more than the budget, so converting proves every reservation fit.
+    let (_dir, octree) = convert_plane_with(
+        &plane(300_000, 200.0, 11),
+        None,
+        NormalsMode::Estimate,
+        Some(96 * 1024 * 1024),
+    );
+    assert_eq!(octree.metadata().points, 300_000);
+}
+
+#[test]
+fn old_octree_without_normals_still_opens() {
+    let (_dir, octree) = convert_plane(&plane(5_000, 20.0, 13), None, NormalsMode::Off);
+    assert!(octree.layout().normal.is_none());
+    assert!(!octree
+        .metadata()
+        .attributes
+        .iter()
+        .any(|a| a.name == "normal"));
+    let data = octree.read_node(octree.root()).unwrap();
+    assert!(data.normals.is_none());
+    assert!(!data.is_empty());
 }

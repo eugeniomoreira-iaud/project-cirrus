@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 
 use cirrus_core::convert::{CancelToken, Progress};
 use cirrus_core::format::metadata::Metadata;
-use cirrus_core::{ConvertOptions, Octree};
+use cirrus_core::{ConvertOptions, NormalsMode, Octree};
 use cirrus_render::{CloudKey, RenderEvent};
 
 use crate::scene::SourceIdentity;
@@ -156,6 +156,7 @@ struct WorkerRequest {
     memory_budget: u64,
     threads: usize,
     force: bool,
+    normals: NormalsMode,
     cancel: CancelToken,
 }
 
@@ -393,6 +394,8 @@ pub struct OpenManager {
     worker: Option<JoinHandle<()>>,
     pub conversion_memory_budget: u64,
     pub conversion_threads: usize,
+    pub estimate_normals: bool,
+    pub recompute_normals: bool,
 }
 
 impl Default for OpenManager {
@@ -490,6 +493,8 @@ impl OpenManager {
             worker,
             conversion_memory_budget: default_conversion_memory_budget(),
             conversion_threads: default_conversion_threads(),
+            estimate_normals: true,
+            recompute_normals: false,
         }
     }
 
@@ -497,6 +502,15 @@ impl OpenManager {
     #[cfg(test)]
     pub(crate) fn submitted(&self) -> u64 {
         self.next_job
+    }
+
+    /// What conversions sent from now on do about normals.
+    pub fn normals_mode(&self) -> NormalsMode {
+        match (self.estimate_normals, self.recompute_normals) {
+            (false, _) => NormalsMode::Off,
+            (true, false) => NormalsMode::Estimate,
+            (true, true) => NormalsMode::Recompute,
+        }
     }
 
     pub fn submit(&mut self, request: OpenRequest) -> Result<u64, OpenError> {
@@ -546,6 +560,7 @@ impl OpenManager {
             memory_budget: self.conversion_memory_budget,
             threads: self.conversion_threads.max(1),
             force: false,
+            normals: self.normals_mode(),
             cancel,
         })?;
         Ok(job)
@@ -760,6 +775,7 @@ impl OpenManager {
                 memory_budget: self.conversion_memory_budget,
                 threads: self.conversion_threads.max(1),
                 force: true,
+                normals: self.normals_mode(),
                 cancel: rebuild.cancel,
             };
             if let Err(error) = self.send_request(request) {
@@ -1202,6 +1218,7 @@ fn open_source(
         memory_budget: Some(request.memory_budget),
         threads: Some(request.threads),
         force: request.force,
+        normals: request.normals,
     };
     let update_progress = |update: Progress| {
         let fraction = if update.total == 0 {

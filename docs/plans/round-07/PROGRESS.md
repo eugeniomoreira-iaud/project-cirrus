@@ -120,8 +120,8 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 
 | # | Task | Model | Status | Commit |
 |---|---|---|---|---|
-| 1 | PCA normals with a halo | sonnet | done | |
-| 2 | Normals pass in the converter, CLI and app option | opus | todo | |
+| 1 | PCA normals with a halo | sonnet | done | 04c9cd7 |
+| 2 | Normals pass in the converter, CLI and app option | opus | done | |
 | 3 | Normal upload and two-sided G-buffer normals | opus | todo | |
 | 4 | Sun, sky and soft sun shadows | opus | todo | |
 | 5 | Ambient occlusion | opus | todo | |
@@ -153,6 +153,12 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 - R87: Auto inputs for shadow area and occlusion come from `RenderStats.visible_bounds` and `finest_spacing` over the selected nodes — the engine already holds the selection — in perspective, far selected nodes widen the bounds until the R76 cap.
 - R88: The no-normals message shows only while `lighting > 0` — irrelevant for flat looks — none.
 - R89: `estimate` infers the halo reach from the halo itself (farthest halo point outside `cell`) and flags an owned point when its 16th neighbour is farther than its nearest face distance plus that reach; `k_nearest` returns others (self excluded, as `nearest` did), so `estimate` asks for 15 and adds the point — signature has no margin parameter — an underestimated reach (sparse halo edge) only over-flags, growing the halo more than needed; cloud boundary faces always flag, so the Task 2 caps must end the growth.
+- R90: The chunker writes zero normals whenever the layout has `normal` and a batch has none, instead of `Error::Attr`; it gets no estimating flag — the attribute intersection makes this happen only when the normals pass will fill them — a reader that claims normals but yields none gets zeros instead of an error.
+- R91: `normals_pass` also takes `cube_local` — the cell boxes need the cube edge, which `ChunkResult` does not carry — none.
+- R92: A face with no non-empty chunk beyond it (cube edge or empty neighbours) is opened to infinity in the box given to `estimate`, so cloud-boundary points do not flag and such chunks finish after one halo read — no halo can add points there — none; the check is conservative (any neighbour across a face closes it).
+- R93: When a doubled margin's halo exceeds 2 × the chunk's points, the previous complete halo's normals are kept; a first halo (margin e / 64) over the cap is cut in file order — memory stays within the reservation — a dense first halo can bias normals near a face.
+- R94: Normals pass positions are `q × scale` in f64, not `dequantize_local`'s f32 — kilometre clouds keep millimetre neighbourhoods — none.
+- R95: No `MemoryGate` peak helper exists; `normals_pass_respects_the_memory_budget` converts a 300 k plane under 96 MiB, the smallest budget a passing conversion test uses, and the gate never grants above its budget — none.
 
 ## Plan 04 — Views and path
 

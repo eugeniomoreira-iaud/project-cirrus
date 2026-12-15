@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 pub enum Pass {
     Bounds,
     Chunking,
+    Normals,
     Indexing,
     Finalize,
 }

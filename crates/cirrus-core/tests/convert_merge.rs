@@ -84,6 +84,7 @@ fn merging_drops_the_attribute_missing_from_one_input() {
         memory_budget: None,
         threads: Some(2),
         force: false,
+        normals: Default::default(),
     };
     let cancel: CancelToken = Arc::new(AtomicBool::new(false));
     let report = convert(&opts, &(|_progress: Progress| {}), &cancel).unwrap();

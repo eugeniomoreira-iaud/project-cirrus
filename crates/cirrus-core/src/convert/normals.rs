@@ -2,12 +2,21 @@
 //! smallest eigenvalue of each point's 16-point neighbourhood, searched over
 //! the chunk's own points plus a halo from the neighbouring chunks.
 
+use std::collections::HashMap;
+use std::io::{BufReader, ErrorKind, Read, Write};
+use std::path::Path;
+
 use rayon::prelude::*;
 
+use super::chunker::{cell_coords, cell_index, ChunkResult};
+use super::memory::MemoryGate;
+use super::progress::{check_cancel, CancelToken, Pass, ProgressFn, ProgressTracker};
 use crate::edits::filter::{grid_by, k_nearest};
+use crate::format::layout::RecordLayout;
+use crate::format::metadata::Quantizer;
 use crate::register::linalg::sym_eigen;
 use crate::register::Vec3;
-use crate::Aabb;
+use crate::{Aabb, Result};
 
 /// Neighbourhood size, the point itself included.
 pub(crate) const NORMAL_K: usize = 16;
@@ -95,6 +104,175 @@ pub(crate) fn estimate(owned: &[Vec3], halo: &[Vec3], cell: &Aabb) -> (Vec<[f32;
         .map(|(i, _)| i)
         .collect();
     (found.into_iter().map(|(n, _)| n).collect(), short)
+}
+
+/// Rewrites each chunk file's normal slots in place; progress in points.
+pub(crate) fn normals_pass(
+    chunks: &ChunkResult,
+    cube_local: &Aabb,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+    gate: &MemoryGate,
+    cancel: &CancelToken,
+    progress: ProgressFn,
+) -> Result<()> {
+    let total = chunks.cells.iter().map(|cell| cell.3).sum::<u64>();
+    let tracker = ProgressTracker::new(Pass::Normals, total.max(1));
+    let paths: HashMap<usize, &Path> = chunks
+        .cells
+        .iter()
+        .map(|(index, _, path, _)| (*index, path.as_path()))
+        .collect();
+    let mut cells: Vec<_> = chunks.cells.iter().collect();
+    cells.sort_unstable_by_key(|cell| std::cmp::Reverse(cell.3));
+    cells.par_iter().try_for_each(|cell| -> Result<()> {
+        let (index, _, path, points) = *cell;
+        check_cancel(cancel)?;
+        let file_bytes = super::validate_chunk_file(path, *points, layout.record_size)?;
+        let need = (file_bytes as u64).saturating_add(points.saturating_mul(3 * 64));
+        gate.acquire(need)?;
+        let done = chunk_normals(
+            *index,
+            path,
+            file_bytes,
+            &paths,
+            chunks.level,
+            cube_local,
+            layout,
+            quantizer,
+        );
+        gate.release(need);
+        done?;
+        tracker.add(*points, progress);
+        Ok(())
+    })
+}
+
+/// Estimates one chunk's normals with a halo from its 26 neighbours and
+/// writes them over the chunk file's normal slots.
+#[allow(clippy::too_many_arguments)]
+fn chunk_normals(
+    index: usize,
+    path: &Path,
+    file_bytes: usize,
+    paths: &HashMap<usize, &Path>,
+    level: u32,
+    cube_local: &Aabb,
+    layout: &RecordLayout,
+    quantizer: &Quantizer,
+) -> Result<()> {
+    let Some(normal_at) = layout.normal else {
+        return Ok(());
+    };
+    let position = |record: &[u8]| -> Vec3 {
+        let q = layout.position_of(record);
+        [0, 1, 2].map(|a| q[a] as f64 * quantizer.scale[a])
+    };
+    let edge = cube_local.size()[0] / (1u64 << level) as f64;
+    let (cx, cy, cz) = cell_coords(index, level);
+    let coords = [cx, cy, cz].map(i64::from);
+    let cell = Aabb::new(
+        [0, 1, 2].map(|a| cube_local.min[a] + coords[a] as f64 * edge),
+        [0, 1, 2].map(|a| cube_local.min[a] + (coords[a] + 1) as f64 * edge),
+    );
+    // A face with no chunk beyond it is the cloud's edge: no halo can help
+    // there, so `estimate` searches as if the cell went on forever.
+    let mut search = Aabb::new([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+    let mut neighbours = Vec::new();
+    let per_axis = 1i64 << level;
+    for d in (0..27).map(|i| [i / 9 - 1, i / 3 % 3 - 1, i % 3 - 1]) {
+        let c = [0, 1, 2].map(|a| coords[a] + d[a]);
+        if d == [0; 3] || c.iter().any(|v| !(0..per_axis).contains(v)) {
+            continue;
+        }
+        let index = cell_index(c[0] as u32, c[1] as u32, c[2] as u32, level);
+        let Some(neighbour) = paths.get(&index) else {
+            continue;
+        };
+        neighbours.push(*neighbour);
+        for a in 0..3 {
+            if d[a] < 0 {
+                search.min[a] = cell.min[a];
+            } else if d[a] > 0 {
+                search.max[a] = cell.max[a];
+            }
+        }
+    }
+
+    let mut records = super::read_chunk_exact(path, file_bytes)?;
+    let owned: Vec<Vec3> = records
+        .chunks_exact(layout.record_size)
+        .map(position)
+        .collect();
+    let cap = 2 * owned.len();
+    let mut margin = edge / 64.0;
+    let mut previous = None;
+    let normals = loop {
+        let halo = read_halo(
+            &neighbours,
+            &cell,
+            margin,
+            cap,
+            layout.record_size,
+            position,
+        )?;
+        let full = halo.len() >= cap;
+        if let (true, Some(normals)) = (full, previous.take()) {
+            // ponytail: a halo over the cap keeps the last complete one.
+            break normals;
+        }
+        let (normals, short) = estimate(&owned, &halo, &search);
+        if short.is_empty() || full || margin >= edge / 4.0 {
+            break normals;
+        }
+        previous = Some(normals);
+        margin *= 2.0;
+    };
+
+    for (record, normal) in records.chunks_exact_mut(layout.record_size).zip(&normals) {
+        for (a, value) in normal.iter().enumerate() {
+            let at = normal_at + 4 * a;
+            record[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    // Overwrite without truncating: neighbours may be reading this file for
+    // their halos, and every position stays byte-identical.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .write_all(&records)?;
+    Ok(())
+}
+
+/// Points of `files` within `margin` of `cell`, at most `cap` of them.
+fn read_halo(
+    files: &[&Path],
+    cell: &Aabb,
+    margin: f64,
+    cap: usize,
+    record_size: usize,
+    position: impl Fn(&[u8]) -> Vec3,
+) -> Result<Vec<Vec3>> {
+    let mut halo = Vec::new();
+    let mut record = vec![0u8; record_size];
+    for path in files {
+        let mut file = BufReader::new(std::fs::File::open(path)?);
+        loop {
+            match file.read_exact(&mut record) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::UnexpectedEof => break,
+                Err(error) => return Err(error.into()),
+            }
+            let p = position(&record);
+            if (0..3).all(|a| p[a] >= cell.min[a] - margin && p[a] <= cell.max[a] + margin) {
+                if halo.len() == cap {
+                    return Ok(halo);
+                }
+                halo.push(p);
+            }
+        }
+    }
+    Ok(halo)
 }
 
 #[cfg(test)]
