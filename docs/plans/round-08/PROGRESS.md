@@ -220,8 +220,8 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 | 4 | The planes job: run, record, rows, report, selection and outlines | done | b05bc08 |
 | 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | done | 726bdee |
 | 6 | Overlap thinning in core, `thin_overlaps` bench | done | 7c8fa72 |
-| 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | done | |
-| 8 | Round-close measurements | pending | |
+| 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | done | 3d97067 |
+| 8 | Round-close measurements | done | |
 | 9 | Design system, manual, snapshots and round close | pending | |
 
 ### Plan 06 rulings
@@ -241,6 +241,7 @@ See the plan's Rulings section.
 - Ruling: the thin status line counts with `format_points` (`18.2 M`), not `format_count` — the plan's copy shows the compact form and names `format_count` beside it; the copy wins — small counts read exact (`999`), mid ones in `k`.
 - Ruling: a Thin run's context menu offers `Export report…` without `Show chart`, as a Planes run — its report has tables and no chart — none.
 - Ruling: the operation report's Citations section skips filters without citations, so an Overlap thinning layer adds no empty heading — overlap thinning has no citation (plan) — none.
+- Ruling: the round-close numbers come from this QEMU VM (64 vCPU, no GPU), not the RTX 4050 laptop; the Plan 06 numbers above are superseded by the one-session re-run — spec 14 wants the laptop — the laptop may differ either way.
 
 ### Plan 06 measurements
 
@@ -249,3 +250,4 @@ See the plan's Rulings section.
 - Flatness on 10 M points (wall, Members of every point): 1.82 s, 5.5 M pts/s (was 2.80 s). Under 2 s: met. Phases of one run: sums 0.10 s, residuals 0.63 s, straightedge 1.05 s (was 1.96 s).
 - Snap pick (gather radius 0.25 + Intersection snap, 750 k points, every node loaded): 22.5 ms. Under 50 ms: met. Corner found 0.8 mm from the origin.
 - Overlap thinning (`offset_pair`, voxel 0.05, `TILE_POINTS`, 64 rayon threads; pts/s counts 2n, the points of both clouds): 1 M per cloud -> 176 ms, 11.4 M pts/s (one tile, so one thread); 10 M -> 518 ms, 38.6 M pts/s. 10 M at 20 M pts/s or more: met. One 10 M run: 8 tiles, 31.9 M points read with margins and box overreads, read 2.12 s and count 0.84 s summed over tiles, 27.9 % selected.
+- Round close: `docs/round-08-acceptance/README.md` (all rows re-run in one session on the CPU). Target missed: LAS export with fields, 6.89 M pts/s against 20 M pts/s. All other CPU targets met.

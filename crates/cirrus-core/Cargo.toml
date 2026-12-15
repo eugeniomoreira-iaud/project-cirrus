@@ -76,3 +76,7 @@ harness = false
 [[bench]]
 name = "thin_overlaps"
 harness = false
+
+[[bench]]
+name = "export_las"
+harness = false
