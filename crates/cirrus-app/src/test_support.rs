@@ -135,6 +135,34 @@ pub fn corner_lattice() -> Vec<[f64; 3]> {
     lattice
 }
 
+/// The plan 10 room slice: a 4 x 3 m room whose walls stop 0.10 m short of
+/// each corner, a door in the bottom wall, a point every 2 mm, at z 0.95,
+/// 1.0 and 1.05. Five wall pieces.
+pub fn room_slice() -> Vec<[f64; 3]> {
+    let walls = [
+        ([0.1, 0.0], [1.5, 0.0]),
+        ([2.4, 0.0], [3.9, 0.0]),
+        ([0.1, 3.0], [3.9, 3.0]),
+        ([0.0, 0.1], [0.0, 2.9]),
+        ([4.0, 0.1], [4.0, 2.9]),
+    ];
+    let mut points = Vec::new();
+    for (from, to) in walls {
+        let length: f64 = (to[0] - from[0]) + (to[1] - from[1]);
+        for k in 0..=(length / 0.002).round() as usize {
+            let t = k as f64 * 0.002 / length;
+            for z in [0.95, 1.0, 1.05] {
+                points.push([
+                    from[0] + (to[0] - from[0]) * t,
+                    from[1] + (to[1] - from[1]) * t,
+                    z,
+                ]);
+            }
+        }
+    }
+    points
+}
+
 /// The 0.4 degree, (0.03, -0.02) m offset the moving lattice sits at.
 pub fn lattice_offset() -> Similarity {
     let half = 0.2_f64.to_radians();

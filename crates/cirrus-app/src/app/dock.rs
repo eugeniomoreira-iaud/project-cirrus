@@ -381,7 +381,7 @@ impl CirrusApp {
     /// contextual panels in step with the app: Pairs while Align by pairs has a
     /// session, Fine align while it is the tool, Charts while `charts` is set.
     pub(super) fn sync_panels(&mut self, ctx: &egui::Context) {
-        if self.charts.is_some() && self.session_charts().is_none() {
+        if self.charts.is_some() && self.shown_charts().is_none() {
             self.charts = None;
         }
         let wanted = [

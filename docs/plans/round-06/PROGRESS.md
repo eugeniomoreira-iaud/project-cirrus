@@ -239,3 +239,32 @@ GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots of the dock
 - Ruling: the `results_panel` snapshot is an in-crate ignored test (the scene and `test_support` are private to the crate) — `tests/ui_snapshots.rs` cannot build the scene — none.
 - Ruling: parked minors — section ids reuse max+1 after removing the highest; `update_section` does not enforce one-applied (no caller passes it); re-placing keeps `flip` across a kind change; Esc does not cancel a handle drag; dimmed context writes depth, so a click through it picks the slab point behind; untested: handle drag, vertical re-place, rename, duplicate ids, horizontal look-along framing — judged not merge-blocking — small follow-ups.
 - Ruling: the Inspector and the Thickness field show thickness with 3 decimals; Results rows keep 2 per the plan's copy — the 0.001 m minimum read 0.00 m — a one-digit mismatch between Results and Inspector.
+
+## Plan 10 — Section extraction, line fitting and DXF
+
+File: [10-section-output.md](10-section-output.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | RANSAC line fit in core, with bench | done | 91b0423 |
+| 2 | Slab extraction job and Fit lines | done | a6cf85c |
+| 3 | Fitted lines display and click removal | done | a1721a8 |
+| 4 | DXF R12 writer | done | 82f9241 |
+| 5 | Export section dialog, files and report | done | a696c9b, 39eec42 |
+| 6 | Charts panel shows Results charts | done | ad33d81, fb1d667 |
+| 7 | Design system, manual and snapshots | done | 2d7c48c |
+
+Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Task 2 `slab_extract/ply_10m` 25.5 ms (0.05 m slab through 10M points).
+
+GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots refreshed (`menu_file_open`, `results_panel`, new `export_section_dialog`); only the known failures remain (`performance_popover`, two Potree tests needing `lion.octree`, `real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`). Owner real-app check pending: cut a section, Fit lines, click a line away, Export section to DXF and open it in a CAD program; Show chart on a registration row.
+
+### Plan 10 rulings
+
+- Ruling: geometry edits clear a section's fitted lines and point count — they describe the old slab — a re-fit after every nudge.
+- Ruling: the DXF section comment reads `Section: <name>`, not `Section <name>` — names already start with "Section", and it matches `Frame: ` — a reader keyed on the bare form.
+- Ruling: the report's `Write` time covers the DXF only — the report cannot time its own writing — report-write time is not shown.
+- Ruling: a section row's context-menu `Export section…` exports the current targets when the row is among them, else that row alone — right-clicking an unselected row must still export it — none.
+- Ruling: Export section checks every section's files for a clash before writing any — a clash on the third section must not leave the first two written or deleted — none.
+- Ruling: `live_session_wins_over_the_row` lives in register_panel.rs tests, not results_panel.rs — the Fine align harness helpers are private there — none.
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 7's in a final docs commit — a commit cannot hold its own SHA — none.
+- Ruling: parked minors — a fit job finishing after a geometry edit writes old-slab lines; a line is removed on press, so a drag starting on a line deletes it; fitted lines draw only in the Section tool; thin() runs before the cancel checks (about 1 s on 10M+ slabs); the report's Write time omits the report itself and the Activity text stays "Extracting" through fit and write; with other sections selected, the Inspector's Export section exports the selection; Charts shows the last-selected row on multi-select — judged not merge-blocking — small follow-ups.

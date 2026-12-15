@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use super::{format_count, CirrusApp};
+use crate::commands::Command;
 use crate::scene::Scene;
 use crate::section::SectionKind;
 use crate::theme;
@@ -82,9 +83,12 @@ impl CirrusApp {
         }
         let mut click = None;
         let mut export = None;
+        let mut show_chart = None;
         let mut rename = None;
         let mut remove_id = None;
         let mut look = None;
+        let mut fit_id = None;
+        let mut export_section = None;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
@@ -106,7 +110,8 @@ impl CirrusApp {
             };
             let selected = match row {
                 ResultRow::Section(id) => {
-                    self.scene.sections.iter().any(|s| s.id == id && s.applied)
+                    self.results_selected.contains(&row)
+                        || self.scene.sections.iter().any(|s| s.id == id && s.applied)
                 }
                 _ => self.results_selected.contains(&row),
             };
@@ -150,12 +155,22 @@ impl CirrusApp {
                             click = Some((
                                 row,
                                 open,
-                                !matches!(row, ResultRow::Section(_))
-                                    && ui.input(|i| i.modifiers.command || i.modifiers.shift),
+                                ui.input(|i| i.modifiers.command || i.modifiers.shift),
                             ));
                         }
                         response.context_menu(|ui| match row {
                             ResultRow::Registration(id) => {
+                                let record = self.scene.registrations.iter().find(|r| r.id == id);
+                                let has_chart = record.is_some_and(|r| {
+                                    crate::registration::report(r)
+                                        .blocks
+                                        .iter()
+                                        .any(|b| matches!(b, crate::report::Block::Chart(_)))
+                                });
+                                if has_chart && ui.button("Show chart").clicked() {
+                                    show_chart = Some(row);
+                                    ui.close();
+                                }
                                 if ui.button("Export report…").clicked() {
                                     export = Some(id);
                                     ui.close();
@@ -164,6 +179,26 @@ impl CirrusApp {
                             ResultRow::Section(id) => {
                                 if ui.button("Look along section").clicked() {
                                     look = Some(id);
+                                    ui.close();
+                                }
+                                let state = self.section_job_state();
+                                let fit =
+                                    ui.add_enabled(state.is_ok(), egui::Button::new("Fit lines"));
+                                if let Err(reason) = state {
+                                    fit.on_disabled_hover_text(reason);
+                                } else if fit.clicked() {
+                                    fit_id = Some(id);
+                                    ui.close();
+                                }
+                                let state = self.section_job_state();
+                                let button = ui.add_enabled(
+                                    state.is_ok(),
+                                    egui::Button::new(Command::ExportSection.label()),
+                                );
+                                if let Err(reason) = state {
+                                    button.on_disabled_hover_text(reason);
+                                } else if button.clicked() {
+                                    export_section = Some(id);
                                     ui.close();
                                 }
                                 if ui.button("Rename").clicked() {
@@ -185,6 +220,10 @@ impl CirrusApp {
                 });
             });
         }
+        if let Some(row) = show_chart {
+            self.results_selected = vec![row];
+            self.charts = Some(String::new());
+        }
         if let Some((row, open, multi)) = click {
             if multi {
                 match self.results_selected.iter().position(|r| *r == row) {
@@ -193,12 +232,12 @@ impl CirrusApp {
                     }
                     None => self.results_selected.push(row),
                 }
+            } else if let ResultRow::Section(id) = row {
+                let applied = self.scene.sections.iter().any(|s| s.id == id && s.applied);
+                self.scene.apply_section((!applied).then_some(id));
+                self.results_selected = if applied { Vec::new() } else { vec![row] };
             } else {
                 self.results_selected = vec![row];
-                if let ResultRow::Section(id) = row {
-                    let applied = self.scene.sections.iter().any(|s| s.id == id && s.applied);
-                    self.scene.apply_section((!applied).then_some(id));
-                }
             }
             if let (Some(key), true) = (open, self.results_selected.contains(&row)) {
                 self.scene.select_only(key);
@@ -216,6 +255,18 @@ impl CirrusApp {
         }
         if let Some(id) = look {
             self.scene.look_along(id, self.viewport);
+        }
+        if let Some(id) = fit_id {
+            self.start_fit_lines(ui.ctx(), id);
+        }
+        if let Some(id) = export_section {
+            // The menu's row joins the targets only when it is not among them.
+            let targets = self.export_section_targets();
+            self.open_export_section(if targets.contains(&id) {
+                targets
+            } else {
+                vec![id]
+            });
         }
         if let Some(id) = remove_id {
             self.scene.remove_section(id);
@@ -374,6 +425,56 @@ mod tests {
         harness.run();
         assert!(harness.state().scene.sections.is_empty());
         assert!(harness.query_by_label("Section 1 applied").is_none());
+    }
+
+    #[test]
+    fn show_chart_opens_a_registration_s_charts() {
+        let mut harness = harness_with_records();
+        show_results(&mut harness);
+        let expected: Vec<String> =
+            crate::registration::report(&harness.state().scene.registrations[0])
+                .blocks
+                .into_iter()
+                .filter_map(|b| match b {
+                    crate::report::Block::Chart(c) => Some(c.title),
+                    _ => None,
+                })
+                .collect();
+        assert!(!expected.is_empty());
+        harness
+            .get_all_by_label_contains("Registration ·")
+            .next()
+            .unwrap()
+            .click_secondary();
+        harness.run();
+        harness.get_by_label("Show chart").click();
+        harness.run();
+        assert!(harness.state().dock.find_tab(&Panel::Charts).is_some());
+        let titles: Vec<String> = harness
+            .state()
+            .shown_charts()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.title)
+            .collect();
+        assert_eq!(titles, expected);
+    }
+
+    #[test]
+    fn selecting_a_section_with_lines_charts_it() {
+        let mut harness = section_scene();
+        harness.state_mut().scene.sections[0].lines = vec![cirrus_core::section::Segment {
+            u1: 0.0,
+            v1: 0.0,
+            u2: 1.0,
+            v2: 0.0,
+            inliers: 40,
+            rms: 0.001,
+        }];
+        harness.get_by_label_contains("Section 1 ·").click();
+        harness.run();
+        let charts = harness.state().shown_charts().unwrap();
+        assert_eq!(charts[0].title, "Line-fit residuals");
     }
 
     #[test]

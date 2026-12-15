@@ -45,6 +45,26 @@ What the export does **not** filter: class visibility (the eye), the clip box,
 and cloud visibility. Only the class export switches and the cloud ticks
 decide what is written. Delete points you do not want.
 
+## Export section
+
+![The Export section dialog](../images/export_section_dialog.png)
+
+**File > Export section…** (also in a section's right-click menu in
+[Results](../results.md) and in the Export group on the rail) writes each
+selected section, or the applied one, as a DXF R12 drawing.
+
+1. Under **DXF**, tick **Points, one per** (a spacing, 0.010 m by default)
+   and/or **Fitted lines**.
+2. Under **Folder**, click **Choose…**.
+3. Click **Export N sections**.
+
+Per section it writes `<name>.dxf` and a `<name>-report` folder with
+`report.md`, `lines.csv` and the residual chart as SVG. The drawing is in the
+section's 2D frame; the report records the frame, plane, thickness, point
+count, timings and a table of the lines. A section not yet fitted is fitted
+first. Cirrus never overwrites: if a name exists in the folder the dialog says
+so.
+
 ## Processing report
 
 With **Processing report** ticked, each export writes `<file>.report.md` next

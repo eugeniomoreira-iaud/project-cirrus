@@ -7,6 +7,7 @@ mod pairs;
 mod quality;
 mod sample;
 
+pub(crate) use linalg::SplitMix64;
 use linalg::{mat_vec, quat_matrix, quat_mul};
 use serde::{Deserialize, Serialize};
 

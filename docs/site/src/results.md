@@ -17,7 +17,12 @@ The tab title shows the count ("Results 3").
 - **Registration:** click a row to select and frame the moved cloud; Ctrl or
   Shift click adds rows. Right-click for **Export report…**. A row whose
   cloud is closed stays in the list.
-- **Section:** click a row to apply it, click again to turn it off. Right-click
+- **Show chart:** a registration row's menu has **Show chart**, which opens
+  [Charts](registration/charts.md) for it. A selected section row shows its
+  line-fit residuals there once lines are fitted.
+- **Section:** click a row to apply it, click again to turn it off. Ctrl or
+  Shift click adds rows to a selection for **Export section…** without changing
+  the applied one. Right-click
   for **Look along section**, **Rename** or **Remove**. Removing the applied
   section stops the clipping at once.
 

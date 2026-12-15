@@ -1,11 +1,22 @@
 //! Sections: a horizontal or vertical slab that clips the view.
 
+use cirrus_core::section::Segment;
 use cirrus_core::Aabb;
 use cirrus_render::ClipBox;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 pub const MIN_THICKNESS: f64 = 0.001;
+pub const DEFAULT_TOLERANCE: f64 = 0.01;
+pub const DEFAULT_MIN_LENGTH: f64 = 0.20;
+
+fn default_tolerance() -> f64 {
+    DEFAULT_TOLERANCE
+}
+
+fn default_min_length() -> f64 {
+    DEFAULT_MIN_LENGTH
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +44,15 @@ pub struct Section {
     /// Last extracted point count; `None` until it is extracted.
     #[serde(default)]
     pub points: Option<u64>,
+    /// Lines fitted to the last extraction, in the drawing frame (`uv_rows`).
+    #[serde(default)]
+    pub lines: Vec<Segment>,
+    /// Line fit tolerance, metres.
+    #[serde(default = "default_tolerance")]
+    pub tolerance: f64,
+    /// Shortest fitted line kept, metres.
+    #[serde(default = "default_min_length")]
+    pub min_length: f64,
 }
 
 impl Section {
@@ -49,6 +69,9 @@ impl Section {
             flip: false,
             applied: false,
             points: None,
+            lines: Vec::new(),
+            tolerance: DEFAULT_TOLERANCE,
+            min_length: DEFAULT_MIN_LENGTH,
         }
     }
 
@@ -113,6 +136,48 @@ impl Section {
         }
     }
 
+    /// Rows mapping world to the drawing frame (u, v): horizontal u = x,
+    /// v = y; vertical u = distance along the line from pick A, v = z.
+    pub fn uv_rows(&self) -> [[f64; 4]; 2] {
+        match self.kind {
+            SectionKind::Horizontal => [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
+            SectionKind::Vertical => {
+                let (sin, cos) = self.yaw.sin_cos();
+                let [ax, ay, _] = self.origin;
+                [
+                    [cos, sin, 0.0, -(cos * ax + sin * ay)],
+                    [0.0, 0.0, 1.0, 0.0],
+                ]
+            }
+        }
+    }
+
+    /// The world point of `uv`; a horizontal section puts it at its height.
+    pub fn uv_to_world(&self, uv: [f64; 2]) -> DVec3 {
+        let [x, y, z] = self.origin;
+        match self.kind {
+            SectionKind::Horizontal => DVec3::new(uv[0], uv[1], z),
+            SectionKind::Vertical => {
+                let (sin, cos) = self.yaw.sin_cos();
+                DVec3::new(x + cos * uv[0], y + sin * uv[0], uv[1])
+            }
+        }
+    }
+
+    /// The drawing frame (spec 7.1), as the report and DXF comments state it.
+    pub fn frame_text(&self) -> String {
+        match self.kind {
+            SectionKind::Horizontal => "u = world X, v = world Y".to_owned(),
+            SectionKind::Vertical => {
+                let [x, y, z] = self.origin;
+                let (dy, dx) = self.yaw.sin_cos();
+                format!(
+                    "u = distance along the line from A ({x:.3}, {y:.3}, {z:.3}) towards ({dx:.3}, {dy:.3}, 0), v = world Z"
+                )
+            }
+        }
+    }
+
     /// A copy with the plane moved along its normal.
     pub fn moved(&self, distance: f64) -> Section {
         let mut moved = self.clone();
@@ -124,7 +189,9 @@ impl Section {
         let finite = self.origin.iter().all(|v| v.is_finite())
             && self.yaw.is_finite()
             && self.thickness.is_finite()
-            && self.length.is_finite();
+            && self.length.is_finite()
+            && self.tolerance.is_finite()
+            && self.min_length.is_finite();
         if !finite {
             return Err("a value is not finite".to_owned());
         }
@@ -133,6 +200,12 @@ impl Section {
         }
         if self.length < 0.0 {
             return Err("length must not be negative".to_owned());
+        }
+        if self.tolerance <= 0.0 {
+            return Err("tolerance must be above 0".to_owned());
+        }
+        if self.min_length < 0.0 {
+            return Err("min length must not be negative".to_owned());
         }
         Ok(())
     }
@@ -212,6 +285,50 @@ mod tests {
         section.flip = true;
         assert!(section.normal().abs_diff_eq(-DVec3::Y, 1e-12));
         assert!(Section::vertical(a, a, 0.05).is_none());
+    }
+
+    #[test]
+    fn uv_rows_follow_the_drawing_frame() {
+        let uv = |s: &Section, p: [f64; 3]| {
+            s.uv_rows()
+                .map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3])
+        };
+        let upright =
+            Section::vertical(DVec3::new(1.0, 1.0, 0.0), DVec3::new(1.0, 5.0, 0.0), 0.05).unwrap();
+        let [u, v] = uv(&upright, [1.0, 3.0, 2.0]);
+        near(u, 2.0);
+        near(v, 2.0);
+        assert!(upright
+            .uv_to_world([2.0, 2.0])
+            .abs_diff_eq(DVec3::new(1.0, 3.0, 2.0), 1e-12));
+        let flat = Section::horizontal(DVec3::new(0.0, 0.0, 1.2), 0.05);
+        assert_eq!(uv(&flat, [4.0, 5.0, 6.0]), [4.0, 5.0]);
+        assert_eq!(flat.uv_to_world([4.0, 5.0]), DVec3::new(4.0, 5.0, 1.2));
+    }
+
+    #[test]
+    fn old_sections_load_with_fit_defaults() {
+        let json = r#"{"id":1,"name":"Section 1","created":0,"kind":"horizontal",
+            "origin":[0.0,0.0,1.0],"yaw":0.0,"thickness":0.05,"length":0.0,
+            "flip":false,"applied":false}"#;
+        let mut section: Section = serde_json::from_str(json).unwrap();
+        assert!(section.lines.is_empty());
+        assert_eq!(section.tolerance, 0.01);
+        assert_eq!(section.min_length, 0.20);
+        assert!(section.check().is_ok());
+        section.tolerance = 0.0;
+        assert!(section.check().is_err());
+    }
+
+    #[test]
+    fn frame_text_states_the_frame() {
+        let horizontal = Section::horizontal(DVec3::ZERO, 0.1);
+        assert_eq!(horizontal.frame_text(), "u = world X, v = world Y");
+        let a = DVec3::new(1.0, 2.0, 3.0);
+        let vertical = Section::vertical(a, a + DVec3::X, 0.1).unwrap();
+        assert!(vertical
+            .frame_text()
+            .contains("from A (1.000, 2.000, 3.000) towards (1.000, 0.000, 0)"));
     }
 
     #[test]

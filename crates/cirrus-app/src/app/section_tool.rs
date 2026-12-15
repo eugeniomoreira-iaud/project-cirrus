@@ -28,6 +28,8 @@ pub(crate) struct SectionEdit {
     pub count: u32,
     /// The section at the press and the press's parameter along its normal.
     drag: Option<(Section, f64)>,
+    /// A press removed a fitted line: the release is not a click.
+    removed: bool,
 }
 
 impl Default for SectionEdit {
@@ -41,6 +43,7 @@ impl Default for SectionEdit {
             step: 0.5,
             count: 5,
             drag: None,
+            removed: false,
         }
     }
 }
@@ -51,6 +54,7 @@ impl SectionEdit {
         self.pick_a = None;
         self.new = false;
         self.drag = None;
+        self.removed = false;
     }
 }
 
@@ -59,6 +63,20 @@ fn axis(section: &Section, bounds: Aabb) -> (DVec3, DVec3) {
     let b = section.clip_box(bounds).bounds;
     let centre = (DVec3::from_array(b.min) + DVec3::from_array(b.max)) / 2.0;
     (centre, section.normal())
+}
+
+/// The section's fitted segments as world endpoints.
+fn world_lines(section: &Section) -> Vec<[DVec3; 2]> {
+    section
+        .lines
+        .iter()
+        .map(|line| {
+            [
+                section.uv_to_world([line.u1, line.v1]),
+                section.uv_to_world([line.u2, line.v2]),
+            ]
+        })
+        .collect()
 }
 
 impl CirrusApp {
@@ -149,7 +167,7 @@ impl CirrusApp {
             line_parameter(centre, normal, origin, direction)
         };
         // The release frame stays captured, so it is not a click.
-        let mut captured = self.section_edit.drag.is_some();
+        let mut captured = self.section_edit.drag.is_some() || self.section_edit.removed;
         let mut section = section;
         if let Some((start, from)) = &self.section_edit.drag {
             if let (true, Some(now)) = (down, pixel.and_then(|pixel| parameter(start, pixel))) {
@@ -159,6 +177,7 @@ impl CirrusApp {
         }
         if !down {
             self.section_edit.drag = None;
+            self.section_edit.removed = false;
         }
         let (centre, normal) = axis(&section, bounds);
         let length = ARROW_LENGTH * f64::from(ppp) * world_per_pixel(&camera, viewport, centre);
@@ -182,6 +201,25 @@ impl CirrusApp {
                 captured = true;
             }
         }
+        if let (false, true, Some(pixel)) = (captured, pressed, over.filter(|_| !near)) {
+            let reach = f64::from(HANDLE_HIT * ppp);
+            let nearest = world_lines(&section)
+                .iter()
+                .enumerate()
+                .filter_map(|(index, [a, b])| {
+                    let segment = project_segment(&camera, viewport, *a, *b)?;
+                    Some((index, segment_distance(pixel, segment)))
+                })
+                .filter(|(_, distance)| *distance <= reach)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((index, _)) = nearest {
+                // The slab is unchanged, so `update_section` keeps the other lines.
+                section.lines.remove(index);
+                self.scene.update_section(section.clone());
+                self.section_edit.removed = true;
+                captured = true;
+            }
+        }
         let label = match (&self.section_edit.drag, section.kind) {
             (Some((start, _)), _) => {
                 let offset = DVec3::from_array(section.origin) - DVec3::from_array(start.origin);
@@ -197,6 +235,7 @@ impl CirrusApp {
         }
         Some(SectionView {
             edges: edges(&section.clip_box(bounds), DMat4::IDENTITY),
+            lines: world_lines(&section),
             arrow,
             hot: near || self.section_edit.drag.is_some(),
             captured,
@@ -299,12 +338,15 @@ mod tests {
     use cirrus_render::{CloudKey, PickHit, PointRef};
     use eframe::egui;
     use egui_kittest::kittest::Queryable;
-    use glam::DVec3;
+    use glam::{DVec2, DVec3};
 
+    use crate::app::section_tool::world_lines;
     use crate::app::tests::app_harness;
     use crate::app::{CirrusApp, Tool};
     use crate::commands::{Command, RailGroup, RAIL_GROUPS};
+    use crate::scene::project_segment;
     use crate::section::{Section, SectionKind, MIN_THICKNESS};
+    use cirrus_core::section::Segment;
 
     type Harness = egui_kittest::Harness<'static, CirrusApp>;
 
@@ -492,5 +534,94 @@ mod tests {
         let upright = Section::vertical(DVec3::ZERO, DVec3::X, 0.05).unwrap();
         assert!(upright.normal().abs_diff_eq(DVec3::Y, 1e-12));
         near(upright.moved(0.25).origin[1], 0.25);
+    }
+
+    fn segment(u1: f64, v1: f64, u2: f64, v2: f64) -> Segment {
+        Segment {
+            u1,
+            v1,
+            u2,
+            v2,
+            inliers: 40,
+            rms: 0.001,
+        }
+    }
+
+    /// An applied horizontal section at z 0 with segments at y = -0.5 and 0.5.
+    fn lined(harness: &mut Harness) -> Section {
+        let app = harness.state_mut();
+        let mut section = Section::horizontal(DVec3::ZERO, 0.05);
+        section.lines = vec![segment(-0.5, -0.5, 0.5, -0.5), segment(-0.5, 0.5, 0.5, 0.5)];
+        app.scene.add_sections(vec![section], true);
+        app.tool = Tool::Section;
+        app.viewport = [1440, 900];
+        app.scene.applied_section().cloned().unwrap()
+    }
+
+    /// One frame of `update_section_handle` with the primary button pressed at `pixel`.
+    fn press(app: &mut CirrusApp, pixel: DVec2) -> Option<crate::viewport::SectionView> {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(pixel.x as f32, pixel.y as f32);
+        let input = egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        let mut view = None;
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |_| {});
+            view = app.update_section_handle(ctx, rect);
+        });
+        view
+    }
+
+    fn midpoint(app: &CirrusApp, section: &Section, index: usize) -> DVec2 {
+        let [a, b] = world_lines(section)[index];
+        let [a, b] = project_segment(&app.scene.camera, app.viewport, a, b).unwrap();
+        (a + b) / 2.0
+    }
+
+    #[test]
+    fn fitted_lines_are_drawn() {
+        let mut harness = harness();
+        let section = lined(&mut harness);
+        let view = press(harness.state_mut(), DVec2::ZERO).unwrap();
+        assert_eq!(view.lines.len(), 2);
+        let end = section.uv_to_world([0.5, 0.5]);
+        assert!(view.lines[1][1].abs_diff_eq(end, 1e-9));
+    }
+
+    #[test]
+    fn clicking_a_line_removes_it() {
+        let mut harness = harness();
+        let section = lined(&mut harness);
+        let app = harness.state_mut();
+        let pixel = midpoint(app, &section, 0);
+        let view = press(app, pixel).unwrap();
+        assert!(view.captured);
+        assert_eq!(app.scene.sections.len(), 1);
+        let left = &app.scene.applied_section().unwrap().lines;
+        assert_eq!(left.len(), 1);
+        near(left[0].v1, 0.5);
+        assert!(app.scene.is_dirty());
+    }
+
+    #[test]
+    fn clicking_beside_a_line_picks() {
+        let mut harness = harness();
+        let section = lined(&mut harness);
+        let app = harness.state_mut();
+        let pixel = midpoint(app, &section, 0) + DVec2::new(0.0, 20.0);
+        let view = press(app, pixel).unwrap();
+        assert!(!view.captured);
+        assert_eq!(app.scene.applied_section().unwrap().lines.len(), 2);
     }
 }

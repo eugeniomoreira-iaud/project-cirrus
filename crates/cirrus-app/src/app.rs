@@ -46,6 +46,7 @@ mod register_panel;
 mod render_dialog;
 mod render_job;
 mod results_panel;
+mod section_output;
 mod section_tool;
 mod select_dialog;
 mod split;
@@ -61,6 +62,10 @@ const SCENE_OPENS_IN_FLIGHT: usize = 8;
 const EXPORT_JOB: u64 = u64::MAX;
 /// The running refine's key in `jobs`.
 const REGISTER_JOB: u64 = u64::MAX - 1;
+/// The running section job's key in `jobs`; the lowest reserved key.
+const SECTION_JOB: u64 = u64::MAX - 2;
+
+type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
 /// What needs the current scene saved or discarded first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,6 +314,10 @@ pub struct CirrusApp {
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
     export: Option<crate::export::ExportJob>,
+    /// The running section job, with its row in `jobs` under `SECTION_JOB`.
+    /// The job, its cancel token and the message shown when it succeeds.
+    section_job: Option<(SectionJob, cirrus_core::CancelToken, Option<String>)>,
+    section_export: section_output::SectionExportDialog,
     /// The LAS file a running split writes; it opens as a cloud when done.
     split_open: Option<PathBuf>,
     /// What to continue with once the running save succeeds.
@@ -391,6 +400,8 @@ enum DialogKind {
     },
     /// The folder the export dialog writes to.
     ExportFolder,
+    /// The folder Export section writes to.
+    SectionFolder,
     /// Where to write the processing report.
     SaveReport,
     /// Where to write the rendered still.
@@ -569,6 +580,8 @@ impl CirrusApp {
             filter_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
+            section_job: None,
+            section_export: Default::default(),
             split_open: None,
             after_save: None,
             acceptance: None,
@@ -891,6 +904,9 @@ impl CirrusApp {
                     DialogKind::ExportFolder => rfd::FileDialog::new()
                         .set_title("Export folder")
                         .pick_folder(),
+                    DialogKind::SectionFolder => rfd::FileDialog::new()
+                        .set_title("Section folder")
+                        .pick_folder(),
                     DialogKind::SaveReport => rfd::FileDialog::new()
                         .add_filter("Markdown", &["md"])
                         .set_file_name(report_name)
@@ -975,6 +991,7 @@ impl CirrusApp {
                     self.submit_saved(id, OpenRequest::Existing(path));
                 }
                 DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
+                DialogKind::SectionFolder => self.section_export.folder = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
                 DialogKind::RenderStill => self.render_picked(path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
@@ -1045,6 +1062,11 @@ impl CirrusApp {
                 session.cancel();
             }
             "Cancelling refine"
+        } else if job == SECTION_JOB {
+            if let Some((_, cancel, _)) = &self.section_job {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling section job"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -1801,6 +1823,10 @@ impl CirrusApp {
                 Err("Open a cloud first")
             }
             Command::ExportLas if self.export.is_some() => Err("An export is running"),
+            Command::ExportSection if self.export_section_targets().is_empty() => {
+                Err("Select or apply a section")
+            }
+            Command::ExportSection => self.section_job_state(),
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
                 if color_supported(mode, a.rgb, a.intensity) {
@@ -1813,9 +1839,9 @@ impl CirrusApp {
                 Err("Nothing deleted")
             }
             Command::TogglePanel(Panel::Charts)
-                if self.charts.is_none() && self.session_charts().is_none() =>
+                if self.charts.is_none() && self.shown_charts().is_none() =>
             {
-                Err("Charts open from Align by pairs or Fine align")
+                Err("Charts open from Align by pairs, Fine align or a Results row")
             }
             _ => Ok(()),
         }
@@ -1844,6 +1870,7 @@ impl CirrusApp {
                     .map(PathBuf::from);
                 self.export_dialog.open(&self.scene, folder);
             }
+            Command::ExportSection => self.open_export_section(self.export_section_targets()),
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
             Command::RenderStill => {
                 self.set_tool(Tool::Render);
@@ -2664,6 +2691,7 @@ impl eframe::App for CirrusApp {
         self.poll_open_jobs();
         self.poll_edit_jobs();
         self.poll_export();
+        self.poll_section_job();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
@@ -2756,6 +2784,7 @@ impl eframe::App for CirrusApp {
         self.clip_dialog(ctx);
         self.export_dialog_ui(ctx);
         self.render_dialog_ui(ctx);
+        self.export_section_dialog_ui(ctx);
         // After the properties panel, which cancels a pending edit on Escape.
         if escape && keyboard_free && escape_idle {
             // With nothing to clear, Escape leaves the tool.

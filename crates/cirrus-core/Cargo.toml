@@ -48,3 +48,11 @@ harness = false
 [[bench]]
 name = "convert"
 harness = false
+
+[[bench]]
+name = "fit_lines"
+harness = false
+
+[[bench]]
+name = "slab_extract"
+harness = false

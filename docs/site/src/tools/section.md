@@ -36,6 +36,24 @@ then click: Cirrus creates that many sections, each one step further along the
 normal from the first, named Section 1, Section 2 and so on. Use it for a
 set of plans every 0.5 m.
 
+## Fit lines
+
+With a section applied, the Inspector's Section header has **Tolerance**
+(0.010 m) and **Min length** (0.200 m) and a **Fit lines** button. Fit lines
+extracts every point in the slab from the full-detail cloud, then fits straight
+lines to them: a line is a run of at least Min length whose points lie within
+Tolerance of it. The point count then replaces the dash in
+[Results](../results.md). Changing the slab clears its lines.
+
+Fitted lines draw in the Section tool only, in the guide colour. Click a line
+to remove it, for example a stray one. Fit lines waits while a shown cloud is
+still applying an edit.
+
+Lines are measured in the section's 2D frame: in a plan u is world X and v is
+world Y; in a vertical section u is the distance along the section line from
+its start and v is world Z. The Inspector and the
+report state the frame.
+
 ## Look along section
 
 While a section is applied the Inspector shows a **Section** header such as
