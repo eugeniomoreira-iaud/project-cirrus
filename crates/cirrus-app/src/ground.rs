@@ -163,7 +163,40 @@ pub fn write_contours(
     std::io::Write::flush(&mut out).map_err(|e| e.to_string())
 }
 
+/// File (global) coordinates to world for `cloud`, as the Ground job records it.
+pub fn file_to_world(cloud: &crate::scene::CloudState) -> [[f64; 4]; 4] {
+    let offset = DVec3::from_array(cloud.metadata.offset);
+    (cloud.view.transform.local_to_world_matrix(offset) * DMat4::from_translation(-offset))
+        .to_cols_array_2d()
+}
+
 impl GroundModel {
+    /// Maps `cloud`'s local positions into the raster's file frame; `None`
+    /// when the model's transform cannot be inverted.
+    pub fn to_ground(&self, cloud: &crate::scene::CloudState) -> Option<[[f64; 4]; 4]> {
+        let f = DMat4::from_cols_array_2d(&self.file_to_world);
+        if f.determinant().abs() < 1e-12 {
+            return None;
+        }
+        let offset = DVec3::from_array(cloud.metadata.offset);
+        Some((f.inverse() * cloud.view.transform.local_to_world_matrix(offset)).to_cols_array_2d())
+    }
+
+    /// The warning when the model's cloud moved since, or is not open.
+    pub fn stale(&self, scene: &crate::scene::Scene) -> Option<String> {
+        let now = scene
+            .clouds
+            .iter()
+            .find(|cloud| cloud.persistent_cloud_id == self.cloud)
+            .map(file_to_world);
+        (now != Some(self.file_to_world)).then(|| {
+            format!(
+                "Ground model is older than cloud {}; run Ground again",
+                self.cloud_name
+            )
+        })
+    }
+
     fn params(&self) -> (u32, f64, f64) {
         match self.spec {
             FilterSpec::Ground {
@@ -522,5 +555,35 @@ pub(crate) mod tests {
             assert!(names.iter().any(|n| n == want), "{names:?}");
         }
         assert_eq!(names.iter().filter(|n| n.ends_with(".svg")).count(), 1);
+    }
+
+    #[test]
+    fn to_ground_of_a_rotated_cloud_matches_hand_hag() {
+        use cirrus_render::Transform;
+        use glam::DQuat;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut cloud, _octree) =
+            crate::test_support::lattice_cloud(dir.path(), 1, &[[0.0, 0.0, 0.0]]);
+        let mut m = model();
+        m.file_to_world = file_to_world(&cloud);
+        // 90 degrees about z plus a translation, no pivot.
+        cloud.view.transform = Transform {
+            translation: DVec3::new(10.0, 5.0, 1.0),
+            rotation: DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2),
+            pivot: DVec3::ZERO,
+            scale: 1.0,
+        };
+        let to_ground = DMat4::from_cols_array_2d(&m.to_ground(&cloud).unwrap());
+        let o = DVec3::from_array(cloud.metadata.offset);
+        let (px, py, pz) = (1.0, 2.0, 3.0);
+        // Rotating (x, y) by 90 degrees gives (-y, x); the model's cloud is untransformed.
+        let by_hand = [-py + 10.0 + o.x, px + 5.0 + o.y, pz + 1.0 + o.z];
+        let got = to_ground.transform_point3(DVec3::new(px, py, pz));
+        for (a, b) in got.to_array().iter().zip(by_hand) {
+            assert!((a - b).abs() < 1e-9, "{got:?} vs {by_hand:?}");
+        }
+        // Terrain z = 0.1 x: HAG through the helper equals HAG by hand.
+        let hag = got.z - 0.1 * got.x;
+        assert!((hag - (by_hand[2] - 0.1 * by_hand[0])).abs() < 1e-9);
     }
 }

@@ -46,6 +46,14 @@ impl CirrusApp {
             let mut run = None;
             let mut export_report = false;
             let has_ground = self.scene.ground.is_some();
+            let stale = if matches!(kind, 4 | 5) {
+                self.scene
+                    .ground
+                    .as_ref()
+                    .and_then(|g| g.stale(&self.scene))
+            } else {
+                None
+            };
             // Esc closes the window unless it only ends a text edit or a popup.
             let mut close = !self.modal_open()
                 && !ctx.wants_keyboard_input()
@@ -67,7 +75,10 @@ impl CirrusApp {
                     cards(ui, kind, info);
                     if let Some(spec) = &mut dialog.spec {
                         parameter_rows(ui, spec, edge);
-                        if kind > 0 && kind != 3 {
+                        if let Some(stale) = &stale {
+                            ui.label(egui::RichText::new(stale).color(theme::WARNING));
+                        }
+                        if matches!(kind, 1 | 2) {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new(
@@ -90,6 +101,8 @@ impl CirrusApp {
                     let primary = match kind {
                         2 => "Find small clusters",
                         3 => "Find ground",
+                        4 => "Find points",
+                        5 => "Find vegetation",
                         _ => "Find outliers",
                     };
                     let report = kind == 3 && has_ground;
@@ -127,13 +140,39 @@ impl CirrusApp {
                 self.edit_tool.message = Some("A ground job is already running.".to_owned());
                 run = None;
             }
-            if let Some((spec, modifiers)) = run {
+            if let Some((mut spec, modifiers)) = run {
+                if let (Some(model), Some(cloud)) = (&self.scene.ground, self.scene.selected()) {
+                    if let FilterSpec::HeightAboveGround {
+                        model: id,
+                        to_ground,
+                        ..
+                    }
+                    | FilterSpec::Vegetation {
+                        model: id,
+                        to_ground,
+                        ..
+                    } = &mut spec
+                    {
+                        *id = model.created;
+                        *to_ground = model.to_ground(cloud);
+                    }
+                }
+                // Enter class: Low, Medium, High and All vegetation.
+                let suggestion = match spec {
+                    FilterSpec::Vegetation { high, .. } if high <= 0.5 => Some(3),
+                    FilterSpec::Vegetation { high, .. } if high <= 2.0 => Some(4),
+                    FilterSpec::Vegetation { .. } => Some(5),
+                    _ => None,
+                };
                 let (op, replace) = op_for(
                     LayerKind::Filter(spec.clone()),
                     modifiers,
                     SelectMode::Replace,
                 );
                 self.select(op, replace);
+                if suggestion.is_some() {
+                    self.edit_tool.last_class = suggestion;
+                }
                 if kind == 3 {
                     self.start_ground_model(ctx, spec);
                 }
@@ -223,6 +262,14 @@ fn references(ui: &mut egui::Ui, info: &FilterInfo) {
         ui.hyperlink(citation.link);
     }
 }
+
+/// Vegetation bands as (name, HAG from, HAG to); 1000 m stands for infinity.
+const BANDS: [(&str, f64, f64); 4] = [
+    ("Low", 0.2, 0.5),
+    ("Medium", 0.5, 2.0),
+    ("High", 2.0, 1000.0),
+    ("All", 0.2, 1000.0),
+];
 
 /// One DragValue row per parameter, clamped to the limits `run_filter`
 /// enforces; lengths are in scene units up to the cloud's edge.
@@ -316,16 +363,50 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
                 planarity_under,
                 ..
             } => {
-                row(
-                    ui,
-                    0,
-                    egui::DragValue::new(low).range(HAG_RANGE).speed(0.05),
-                );
-                row(
-                    ui,
-                    1,
-                    egui::DragValue::new(high).range(HAG_RANGE).speed(0.05),
-                );
+                let help = params[0].help;
+                ui.label("Band").on_hover_text(help);
+                let current = BANDS
+                    .iter()
+                    .find(|b| (b.1, b.2) == (*low, *high))
+                    .map_or("Custom", |b| b.0);
+                egui::ComboBox::from_id_salt("vegetation_band")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (name, from, to) in BANDS {
+                            if ui.selectable_label(current == name, name).clicked() {
+                                (*low, *high) = (from, to);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(help);
+                ui.end_row();
+                ui.label("HAG").on_hover_text(help);
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(low).range(HAG_RANGE).speed(0.05));
+                    ui.label("to");
+                    ui.add(
+                        egui::DragValue::new(high)
+                            .range(HAG_RANGE)
+                            .speed(0.05)
+                            .custom_formatter(|v, _| {
+                                if v >= 1000.0 {
+                                    "∞".to_owned()
+                                } else {
+                                    format!("{v:.2}")
+                                }
+                            })
+                            .custom_parser(|s| {
+                                if s.trim() == "∞" {
+                                    Some(1000.0)
+                                } else {
+                                    s.trim().parse().ok()
+                                }
+                            }),
+                    );
+                    ui.label("m");
+                });
+                ui.end_row();
                 row(
                     ui,
                     2,
@@ -388,5 +469,124 @@ mod tests {
         harness.state_mut().scene.ground = Some(crate::ground::tests::model());
         harness.run();
         harness.get_by_label("Export report…");
+    }
+
+    /// A ground model on the harness's cloud with a flat raster at z 0.
+    fn ground_model(
+        harness: &mut egui_kittest::Harness<'static, super::CirrusApp>,
+        dir: &std::path::Path,
+        written: bool,
+    ) {
+        use cirrus_core::ground::Terrain;
+        let terrain = Terrain {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            cols: 25,
+            rows: 25,
+            z: vec![0.0; 625],
+        };
+        let path = dir.join("g.raster");
+        if written {
+            terrain.write(&path).unwrap();
+        }
+        let app = harness.state_mut();
+        let mut model = crate::ground::tests::model();
+        static NEXT: std::sync::atomic::AtomicI64 =
+            std::sync::atomic::AtomicI64::new(1_800_000_000);
+        model.created = NEXT.fetch_add(10, std::sync::atomic::Ordering::Relaxed);
+        model.file_to_world = crate::ground::file_to_world(&app.scene.clouds[0]);
+        model.path = path.to_string_lossy().into_owned();
+        app.scene.ground = Some(model);
+        app.sync_terrain();
+    }
+
+    #[test]
+    fn hag_and_vegetation_need_a_ground_model() {
+        use crate::commands::Command;
+        let mut harness = app_harness();
+        let dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        for kind in [4, 5] {
+            assert_eq!(
+                harness.state().command_state(Command::Filter(kind)),
+                Err("Run Ground first")
+            );
+        }
+        ground_model(&mut harness, dir.path(), true);
+        assert_eq!(harness.state().command_state(Command::Filter(4)), Ok(()));
+        // The raster file is missing: nothing registered, still disabled.
+        std::fs::remove_file(dir.path().join("g.raster")).unwrap();
+        harness.state_mut().scene.ground.as_mut().unwrap().created += 1;
+        harness.state_mut().sync_terrain();
+        assert_eq!(
+            harness.state().command_state(Command::Filter(5)),
+            Err("Run Ground first")
+        );
+    }
+
+    #[test]
+    fn terrain_is_registered_on_open() {
+        let mut harness = app_harness();
+        let dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        ground_model(&mut harness, dir.path(), true);
+        let id = harness.state().scene.ground.as_ref().unwrap().created;
+        assert!(cirrus_core::ground::terrain(id).is_some());
+        harness.state_mut().scene.ground = None;
+        harness.state_mut().sync_terrain();
+        assert!(cirrus_core::ground::terrain(id).is_none());
+    }
+
+    #[test]
+    fn vegetation_dialog_bands_set_the_range() {
+        let mut harness = app_harness();
+        let dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        ground_model(&mut harness, dir.path(), true);
+        harness.state_mut().filter_dialog.open(5);
+        harness.run();
+        for (from, band, range) in [("All", "Low", (0.2, 0.5)), ("Low", "High", (2.0, 1000.0))] {
+            harness.get_by_value(from).click();
+            harness.run();
+            harness.get_by_label(band).click();
+            harness.run();
+            match harness.state().filter_dialog.spec {
+                Some(cirrus_core::edits::FilterSpec::Vegetation { low, high, .. }) => {
+                    assert_eq!((low, high), range)
+                }
+                _ => panic!("no vegetation spec"),
+            }
+        }
+        harness.get_by_value("∞");
+    }
+
+    #[test]
+    fn stale_model_warns() {
+        let mut harness = app_harness();
+        let dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        ground_model(&mut harness, dir.path(), true);
+        harness.state_mut().filter_dialog.open(4);
+        harness.run();
+        assert!(harness
+            .query_by_label_contains("older than cloud")
+            .is_none());
+        harness
+            .state_mut()
+            .scene
+            .ground
+            .as_mut()
+            .unwrap()
+            .file_to_world[3][0] += 1.0;
+        harness.run();
+        harness.get_by_label("Ground model is older than cloud Scan 1; run Ground again");
+    }
+
+    #[test]
+    fn vegetation_run_suggests_its_class() {
+        let mut harness = app_harness();
+        let dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        ground_model(&mut harness, dir.path(), true);
+        harness.state_mut().filter_dialog.open(5);
+        harness.run();
+        harness.get_by_label("Find vegetation").click();
+        harness.run();
+        assert_eq!(harness.state().edit_tool.last_class, Some(5));
     }
 }

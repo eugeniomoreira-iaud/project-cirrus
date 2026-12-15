@@ -7,7 +7,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cirrus_core::edits::FilterSpec;
 use cirrus_core::CancelToken;
 use eframe::egui;
-use glam::{DMat4, DVec3};
 
 use super::{format_count, CirrusApp, JobStatus, GROUND_JOB};
 use crate::ground::{run_job, GroundModel, JobInput};
@@ -36,7 +35,6 @@ impl CirrusApp {
         let scene_clip = until
             .and_then(|id| self.scene.edits.spec(id))
             .and_then(|(_, spec)| spec.scene_clip);
-        let offset = DVec3::from_array(cloud.metadata.offset);
         let ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
@@ -62,9 +60,7 @@ impl CirrusApp {
             created: (ms / 1000) as i64,
             cloud: input.cloud,
             cloud_name: cloud.name.clone(),
-            file_to_world: (cloud.view.transform.local_to_world_matrix(offset)
-                * DMat4::from_translation(-offset))
-            .to_cols_array_2d(),
+            file_to_world: crate::ground::file_to_world(cloud),
             spec,
             stats: Default::default(),
             path: path.to_string_lossy().into_owned(),
@@ -107,6 +103,28 @@ impl CirrusApp {
             }
             Err(error) => self.transient_error = Some(format!("Ground job failed: {error}")),
         }
+    }
+
+    /// Keeps the core's terrain registry in step with `scene.ground`: the
+    /// raster is read again when the model or its path changes; an unreadable
+    /// raster registers nothing.
+    pub(super) fn sync_terrain(&mut self) {
+        let want = self
+            .scene
+            .ground
+            .as_ref()
+            .map(|g| (g.created, g.path.clone()));
+        if want == self.terrain_key {
+            return;
+        }
+        if let Some((id, _)) = self.terrain_key.take() {
+            cirrus_core::ground::set_terrain(id, None);
+        }
+        if let Some((id, path)) = &want {
+            let terrain = cirrus_core::ground::Terrain::read(std::path::Path::new(path)).ok();
+            cirrus_core::ground::set_terrain(*id, terrain.map(Arc::new));
+        }
+        self.terrain_key = want;
     }
 
     /// Each frame: progress while running; on success keep the model.

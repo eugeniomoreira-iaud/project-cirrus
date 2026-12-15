@@ -435,6 +435,8 @@ pub struct CirrusApp {
     results_renaming: Option<(u64, String)>,
     /// The running ground job, with its row in `jobs` under `GROUND_JOB`.
     ground_run: Option<ground_job::GroundRun>,
+    /// (model id, raster path) whose terrain is registered with the core.
+    terrain_key: Option<(i64, String)>,
 }
 
 struct PickerJob {
@@ -729,6 +731,7 @@ impl CirrusApp {
             results_selected: Vec::new(),
             results_renaming: None,
             ground_run: None,
+            terrain_key: None,
         }
     }
 
@@ -1973,6 +1976,15 @@ impl CirrusApp {
             {
                 Err(NO_CLOUD)
             }
+            Command::Filter(4 | 5)
+                if self
+                    .scene
+                    .ground
+                    .as_ref()
+                    .is_none_or(|g| cirrus_core::ground::terrain(g.created).is_none()) =>
+            {
+                Err("Run Ground first")
+            }
             Command::CloudToCloud | Command::M3c2 if self.scene.clouds.len() < 2 => {
                 Err("Open two clouds first")
             }
@@ -2533,6 +2545,8 @@ impl CirrusApp {
         }
         self.edit_tool.progress = None;
         self.scene = scene;
+        // Before the clouds attach and edit jobs replay HAG layers.
+        self.sync_terrain();
         self.fields_shown.clear();
         self.field_previews.clear();
         // The old scene's draft went with it.
@@ -2955,6 +2969,7 @@ impl eframe::App for CirrusApp {
         self.poll_planes_job();
         self.poll_thin_job();
         self.poll_ground_model();
+        self.sync_terrain();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
