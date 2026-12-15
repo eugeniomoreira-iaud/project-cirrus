@@ -49,6 +49,7 @@ impl CirrusApp {
             }
             ResultRow::Georeference => crate::georef::charts(self.scene.georeference.as_ref()?),
             ResultRow::Plane(..) => return None,
+            ResultRow::Ground => vec![self.scene.ground.as_ref()?.chart()],
         };
         (!charts.is_empty()).then_some(charts)
     }

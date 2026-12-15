@@ -16,6 +16,7 @@ Results tab; Window > Results adds it.
 | Planes | Planes · Scan 3 · Visible part | the number of planes found; select it to list its planes and outline them in the viewport, and click a plane to select its points |
 | Thin | Thin overlaps · Scan 2 | the share of points selected in overlaps |
 | Section | Section 1 · horizontal 3.200 m, or Section 2 · vertical 0.05 m | a dash until the section has been extracted |
+| Ground model | Ground model · cell 0.50 m · 61 % ground | the share of points that are ground |
 
 The tab title shows the count ("Results 3").
 
@@ -32,6 +33,8 @@ The tab title shows the count ("Results 3").
   significant cores as their metric, **Recompute** (only when Not
   current; disabled with a reason when it cannot run) or **Remove**. Ctrl Z restores a removed run with its
   field. Hovering a Not current row says which cloud moved.
+- **Ground model:** right-click for **Show chart** (the residual histogram) and
+  **Export report…**; see [Filters](tools/filters.md#ground).
 - **Section:** click a row to apply it, click again to turn it off. Ctrl or
   Shift click adds rows to a selection for **Export section…** without changing
   the applied one. Right-click

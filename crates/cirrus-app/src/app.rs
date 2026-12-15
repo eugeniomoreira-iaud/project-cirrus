@@ -33,6 +33,7 @@ mod c2c_dialog;
 mod charts_window;
 mod class_tree;
 mod clip_tool;
+mod contours_dialog;
 mod dialogs;
 pub(crate) mod dock;
 mod export_dialog;
@@ -40,6 +41,7 @@ mod fields;
 mod filter_dialog;
 mod flatness;
 mod georef_panel;
+mod ground_job;
 mod history_panel;
 mod look_panel;
 pub(crate) mod menu_model;
@@ -63,6 +65,7 @@ mod states;
 mod thin_dialog;
 mod timeline;
 mod transform_handles;
+mod vegetation_job;
 mod views_panel;
 
 pub use dock::Panel;
@@ -84,8 +87,12 @@ const C2C_JOB: u64 = u64::MAX - 4;
 const FLAT_JOB: u64 = u64::MAX - 6;
 /// The running plane detection's key in `jobs`.
 const PLANES_JOB: u64 = u64::MAX - 7;
-/// The running overlap thinning's key in `jobs`; the lowest reserved key.
+/// The running overlap thinning's key in `jobs`.
 const THIN_JOB: u64 = u64::MAX - 8;
+/// The running vegetation report's key in `jobs`; the lowest reserved key.
+const VEGETATION_JOB: u64 = u64::MAX - 9;
+/// The running ground job's key in `jobs`.
+const GROUND_JOB: u64 = u64::MAX - 5;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -137,6 +144,8 @@ struct SceneSave {
     /// The revision it captured and the scene it belongs to.
     revision: u64,
     epoch: u64,
+    /// The ground raster path the saved model had.
+    ground: Option<String>,
     started: Instant,
 }
 
@@ -340,6 +349,7 @@ pub struct CirrusApp {
     /// The folder clicked last; an empty one highlights while it is set.
     last_folder: Option<crate::cloud_tree::FolderId>,
     filter_dialog: filter_dialog::FilterDialog,
+    pub(crate) contours_dialog: contours_dialog::ContoursDialog,
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
     export: Option<crate::export::ExportJob>,
@@ -428,6 +438,13 @@ pub struct CirrusApp {
     results_selected: Vec<results_panel::ResultRow>,
     /// The section row being renamed and its new name.
     results_renaming: Option<(u64, String)>,
+    /// The running ground job, with its row in `jobs` under `GROUND_JOB`.
+    ground_run: Option<ground_job::GroundRun>,
+    /// The last vegetation run's spec and eligibility, and the running report.
+    vegetation_last: Option<(crate::ground::JobInput, String)>,
+    vegetation_run: Option<vegetation_job::VegetationRun>,
+    /// (model id, raster path) whose terrain is registered with the core.
+    terrain_key: Option<(i64, String)>,
 }
 
 struct PickerJob {
@@ -487,6 +504,12 @@ enum DialogKind {
     SegmentReport,
     /// The control points CSV Georeference imports.
     ControlPointsCsv,
+    /// The empty folder for the ground model report.
+    GroundReport,
+    /// The DXF Export contours writes.
+    ContoursDxf,
+    /// The empty folder for the vegetation report.
+    VegetationReport,
 }
 
 struct JobStatus {
@@ -584,6 +607,7 @@ impl CirrusApp {
                 views: Default::default(),
                 analysis: Default::default(),
                 tree: Default::default(),
+                ground: None,
             },
             startup_error,
             engine,
@@ -658,6 +682,7 @@ impl CirrusApp {
             renaming: None,
             last_folder: None,
             filter_dialog: Default::default(),
+            contours_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
             section_job: None,
@@ -718,6 +743,10 @@ impl CirrusApp {
             section_edit: Default::default(),
             results_selected: Vec::new(),
             results_renaming: None,
+            ground_run: None,
+            vegetation_last: None,
+            vegetation_run: None,
+            terrain_key: None,
         }
     }
 
@@ -1018,9 +1047,15 @@ impl CirrusApp {
                     DialogKind::RegistrationReport { .. }
                     | DialogKind::GeorefReport
                     | DialogKind::SegmentReport
-                    | DialogKind::AnalysisReport { .. } => rfd::FileDialog::new()
+                    | DialogKind::AnalysisReport { .. }
+                    | DialogKind::GroundReport
+                    | DialogKind::VegetationReport => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
+                    DialogKind::ContoursDxf => rfd::FileDialog::new()
+                        .add_filter("DXF", &["dxf"])
+                        .set_file_name("contours.dxf")
+                        .save_file(),
                     DialogKind::RenderStill => rfd::FileDialog::new()
                         .add_filter("PNG", &["png"])
                         .set_file_name("render.png")
@@ -1079,6 +1114,9 @@ impl CirrusApp {
                     | DialogKind::AnalysisReport { .. }
                     | DialogKind::TransformHistory { .. }
                     | DialogKind::ControlPointsCsv
+                    | DialogKind::GroundReport
+                    | DialogKind::ContoursDxf
+                    | DialogKind::VegetationReport
             );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
@@ -1122,6 +1160,9 @@ impl CirrusApp {
                     self.save_transform_history(cloud, &path);
                 }
                 DialogKind::ControlPointsCsv => self.import_control_points(&path),
+                DialogKind::GroundReport => self.save_ground_report(&path),
+                DialogKind::ContoursDxf => self.save_contours(&path),
+                DialogKind::VegetationReport => self.start_vegetation_report(ctx, &path),
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -1216,6 +1257,16 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling overlap thinning"
+        } else if job == GROUND_JOB {
+            if let Some(run) = &self.ground_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling ground job"
+        } else if job == VEGETATION_JOB {
+            if let Some(run) = &self.vegetation_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling vegetation report"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -1951,6 +2002,15 @@ impl CirrusApp {
             {
                 Err(NO_CLOUD)
             }
+            Command::Filter(4 | 5)
+                if self
+                    .scene
+                    .ground
+                    .as_ref()
+                    .is_none_or(|g| cirrus_core::ground::terrain(g.created).is_none()) =>
+            {
+                Err("Run Ground first")
+            }
             Command::CloudToCloud | Command::M3c2 if self.scene.clouds.len() < 2 => {
                 Err("Open two clouds first")
             }
@@ -1996,6 +2056,7 @@ impl CirrusApp {
             }
             Command::ExportSection => self.section_job_state(),
             Command::ExportOrtho => self.ortho_state(),
+            Command::ExportContours if self.scene.ground.is_none() => Err("Run Ground first"),
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
                 if color_supported(mode, a.rgb, a.intensity) {
@@ -2042,6 +2103,7 @@ impl CirrusApp {
             Command::ExportSection => self.open_export_section(self.export_section_targets()),
             Command::ExportOrtho => self.open_export_ortho(),
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
+            Command::ExportContours => self.contours_dialog.open = true,
             Command::RenderStill => {
                 self.set_tool(Tool::Render);
                 self.look_panel.open_output = true;
@@ -2333,6 +2395,7 @@ impl CirrusApp {
         );
         file.render_path = Some(self.render_path.clone());
         let revision = self.scene.revision;
+        let ground = file.ground.as_ref().map(|ground| ground.path.clone());
         let target = path.clone();
         let repaint = ctx.clone();
         match FileJob::spawn(
@@ -2345,6 +2408,7 @@ impl CirrusApp {
                     path,
                     revision,
                     epoch: self.scene_epoch,
+                    ground,
                     started: Instant::now(),
                 })
             }
@@ -2383,6 +2447,14 @@ impl CirrusApp {
                         let fields = &mut self.scene.analysis.fields;
                         if let Some(field) = fields.iter_mut().find(|f| f.id == id) {
                             field.path = path;
+                        }
+                    }
+                    // Only the model that was saved moves to the saved raster.
+                    if let Some(ground) = &mut self.scene.ground {
+                        if save.ground.as_deref() == Some(ground.path.as_str()) {
+                            if let Some(path) = crate::scene_file::saved_ground_raster(&save.path) {
+                                ground.path = path;
+                            }
                         }
                     }
                     // Edits made while saving keep the scene dirty.
@@ -2495,9 +2567,22 @@ impl CirrusApp {
         for job in [C2C_JOB, FLAT_JOB, PLANES_JOB, THIN_JOB] {
             self.jobs.remove(&job);
         }
+        // Likewise a ground job: its model belongs to the old scene.
+        if let Some(run) = self.ground_run.take() {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.jobs.remove(&GROUND_JOB);
+        }
+        // And the vegetation run's eligibility and report.
+        self.vegetation_last = None;
+        if let Some(run) = self.vegetation_run.take() {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.jobs.remove(&VEGETATION_JOB);
+        }
         self.edit_tool.progress = None;
         self.segment_dialog = Default::default();
         self.scene = scene;
+        // Before the clouds attach and edit jobs replay HAG layers.
+        self.sync_terrain();
         self.fields_shown.clear();
         self.field_previews.clear();
         // The old scene's draft went with it.
@@ -2919,6 +3004,9 @@ impl eframe::App for CirrusApp {
         self.poll_flat_job();
         self.poll_planes_job();
         self.poll_thin_job();
+        self.poll_ground_model();
+        self.poll_vegetation_report();
+        self.sync_terrain();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
@@ -3012,6 +3100,7 @@ impl eframe::App for CirrusApp {
         self.palette_ui(ctx);
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
+        self.contours_dialog_ui(ctx);
         self.c2c_dialog_ui(ctx);
         self.planes_dialog_ui(ctx);
         self.segment_dialog_ui(ctx);
@@ -3270,6 +3359,7 @@ impl eframe::App for CirrusApp {
                 .into_iter()
                 .flat_map(|(.., lines)| lines),
         );
+        let draw_contours = self.prepare_contours();
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -3296,6 +3386,11 @@ impl eframe::App for CirrusApp {
                 .map(|look| (look, &mut self.preview, self.render_still.size, scrub_time)),
             section_view.as_ref(),
             render_view,
+            if draw_contours {
+                self.contours_dialog.drawn()
+            } else {
+                &[]
+            },
         );
         self.advance_ortho(ctx);
         if let Some(error) = viewport_frame.preview_error.clone() {
@@ -3456,6 +3551,8 @@ impl eframe::App for CirrusApp {
             || self.flat_run.is_some()
             || self.planes_run.is_some()
             || self.thin_run.is_some()
+            || self.ground_run.is_some()
+            || self.vegetation_run.is_some()
         {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -4262,6 +4359,7 @@ mod tests {
             path: PathBuf::new(),
             revision: 0,
             epoch: 0,
+            ground: None,
             started: std::time::Instant::now(),
         });
         for command in [

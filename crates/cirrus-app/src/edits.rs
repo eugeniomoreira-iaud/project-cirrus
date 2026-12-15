@@ -50,7 +50,7 @@ pub struct EditStack {
     layers: Arc<RwLock<Vec<EditLayer>>>,
 }
 
-fn base_classes(data: &NodeData) -> Vec<u8> {
+pub(crate) fn base_classes(data: &NodeData) -> Vec<u8> {
     data.classification
         .clone()
         .unwrap_or_else(|| vec![0; data.len()])
@@ -262,7 +262,13 @@ impl EditStack {
     /// Effective classes of `node` of `cloud` from its source codes `base`:
     /// the last active layer containing a point wins. Layers from `until`
     /// on are ignored, so a job sees only the layers below its own.
-    fn merged(&self, cloud: u64, node: &str, base: &[u8], until: Option<u64>) -> Vec<ClassIndex> {
+    pub(crate) fn merged(
+        &self,
+        cloud: u64,
+        node: &str,
+        base: &[u8],
+        until: Option<u64>,
+    ) -> Vec<ClassIndex> {
         let layers = self.read();
         let applied = layers
             .iter()

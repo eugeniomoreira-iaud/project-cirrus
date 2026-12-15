@@ -4,13 +4,8 @@ use super::Segment;
 
 const LAYERS: [(&str, u8); 2] = [("CIRRUS_POINTS", 8), ("CIRRUS_LINES", 1)];
 
-/// Spec 7.2: `999` per comment, HEADER, TABLES/LAYER, ENTITIES, EOF.
-pub fn write_dxf(
-    out: &mut dyn Write,
-    comments: &[String],
-    points: &[[f64; 2]],
-    lines: &[Segment],
-) -> Result<()> {
+/// Comments, HEADER, TABLES/LAYER and the ENTITIES opener.
+fn write_head(out: &mut dyn Write, comments: &[String], layers: &[(&str, u8)]) -> Result<()> {
     for c in comments {
         write!(out, "999\n{c}\n")?;
     }
@@ -18,14 +13,28 @@ pub fn write_dxf(
         out,
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n"
     )?;
-    write!(out, "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2\n")?;
-    for (name, colour) in LAYERS {
+    write!(
+        out,
+        "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n{}\n",
+        layers.len()
+    )?;
+    for (name, colour) in layers {
         write!(
             out,
             "0\nLAYER\n2\n{name}\n70\n0\n62\n{colour}\n6\nCONTINUOUS\n"
         )?;
     }
-    write!(out, "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n")?;
+    write!(out, "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n")
+}
+
+/// Spec 7.2: `999` per comment, HEADER, TABLES/LAYER, ENTITIES, EOF.
+pub fn write_dxf(
+    out: &mut dyn Write,
+    comments: &[String],
+    points: &[[f64; 2]],
+    lines: &[Segment],
+) -> Result<()> {
+    write_head(out, comments, &LAYERS)?;
     for [u, v] in points {
         write!(
             out,
@@ -39,6 +48,40 @@ pub fn write_dxf(
             "0\nLINE\n8\n{}\n10\n{:.4}\n20\n{:.4}\n30\n0.0000\n11\n{:.4}\n21\n{:.4}\n31\n0.0000\n",
             LAYERS[1].0, s.u1, s.v1, s.u2, s.v2
         )?;
+    }
+    write!(out, "0\nENDSEC\n0\nEOF\n")
+}
+
+/// One polyline: layer index into `layers`, closed flag, 3D vertices.
+pub struct Polyline<'a> {
+    pub layer: usize,
+    pub closed: bool,
+    pub points: &'a [[f64; 3]],
+}
+
+/// Same framing as `write_dxf`, with 3D `POLYLINE`/`VERTEX`/`SEQEND` entities.
+pub fn write_polylines_dxf(
+    out: &mut dyn Write,
+    comments: &[String],
+    layers: &[(&str, u8)],
+    polylines: &[Polyline],
+) -> Result<()> {
+    write_head(out, comments, layers)?;
+    for p in polylines {
+        let layer = layers[p.layer].0;
+        let z = p.points.first().map_or(0.0, |v| v[2]);
+        write!(
+            out,
+            "0\nPOLYLINE\n8\n{layer}\n66\n1\n70\n{}\n10\n0.0\n20\n0.0\n30\n{z:.4}\n",
+            8 + u8::from(p.closed)
+        )?;
+        for [x, y, z] in p.points {
+            write!(
+                out,
+                "0\nVERTEX\n8\n{layer}\n10\n{x:.4}\n20\n{y:.4}\n30\n{z:.4}\n70\n32\n"
+            )?;
+        }
+        write!(out, "0\nSEQEND\n8\n{layer}\n")?;
     }
     write!(out, "0\nENDSEC\n0\nEOF\n")
 }
@@ -137,5 +180,63 @@ mod tests {
             }
         }
         assert_eq!((np, nl), (100, 7));
+    }
+
+    #[test]
+    fn polylines_parse_back() {
+        let a = [[0.0, 0.0, 5.0], [1.0, 0.0, 5.0], [1.0, 1.0, 5.0]];
+        let b = [[2.0, 2.0, 7.5], [3.5, 2.25, 7.5]];
+        let polys = [
+            Polyline {
+                layer: 0,
+                closed: true,
+                points: &a,
+            },
+            Polyline {
+                layer: 1,
+                closed: false,
+                points: &b,
+            },
+        ];
+        let mut buf = Vec::new();
+        write_polylines_dxf(&mut buf, &[], &[("A", 8), ("B", 7)], &polys).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        let rows: Vec<&str> = text.lines().collect();
+        let pairs: Vec<(&str, &str)> = rows.chunks(2).map(|c| (c[0], c[1])).collect();
+        let count = |name: &str| {
+            pairs
+                .iter()
+                .filter(|(c, v)| *c == "0" && *v == name)
+                .count()
+        };
+        assert_eq!(
+            (count("POLYLINE"), count("VERTEX"), count("SEQEND")),
+            (2, 5, 2)
+        );
+        assert!(text.contains("TABLE\n2\nLAYER\n70\n2\n"));
+        let num = |s: &str| s.parse::<f64>().unwrap();
+        let mut flags = Vec::new();
+        let (mut verts, mut elev) = (Vec::new(), Vec::new());
+        let mut in_poly = false;
+        for (i, (c, v)) in pairs.iter().enumerate() {
+            match (*c, *v) {
+                ("0", "POLYLINE") => in_poly = true,
+                ("0", "VERTEX") => {
+                    in_poly = false;
+                    let f = |code: &str| {
+                        num(pairs[i + 1..].iter().find(|(c, _)| *c == code).unwrap().1)
+                    };
+                    verts.push([f("10"), f("20"), f("30")]);
+                }
+                ("70", v) if in_poly => flags.push(v.to_string()),
+                ("30", v) if in_poly => elev.push(num(v)),
+                _ => {}
+            }
+        }
+        assert_eq!(flags, ["9", "8"]);
+        assert_eq!(elev, [5.0, 7.5]);
+        for (g, w) in verts.iter().zip(a.iter().chain(b.iter())) {
+            assert!((0..3).all(|k| (g[k] - w[k]).abs() < 1e-4));
+        }
     }
 }

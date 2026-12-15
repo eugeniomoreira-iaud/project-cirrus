@@ -252,6 +252,7 @@ pub fn show(
     section: Option<&SectionView>,
     // The camera and viewport the engine renders instead of the user's.
     render_view: Option<(Camera, [u32; 2])>,
+    contours: &[cirrus_core::contour::Contour],
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
         viewport: [1, 1],
@@ -463,6 +464,7 @@ pub fn show(
                 }
             }
             paint_measurements(ui.painter_at(rect), camera, viewport, marks);
+            paint_contours(ui.painter_at(rect), camera, viewport, contours);
             let stroke = egui::Stroke::new(1.5_f32, crate::theme::PENDING);
             for [start, end] in slab {
                 if let Some([start, end]) = project_segment(camera, viewport, *start, *end) {
@@ -826,6 +828,39 @@ fn paint_measurements(
         if let Some(middle) = middle.filter(|_| !mark.label.is_empty()) {
             let at = middle - egui::vec2(0.0, crate::theme::LABEL_GAP);
             paint_label(&painter, egui::Align2::CENTER_BOTTOM, at, &mark.label);
+        }
+    }
+}
+
+/// Contour lines in the guide colour, index lines twice as wide.
+fn paint_contours(
+    painter: egui::Painter,
+    camera: &Camera,
+    viewport: [u32; 2],
+    contours: &[cirrus_core::contour::Contour],
+) {
+    let to_screen = screen_mapper(painter.clip_rect(), viewport);
+    for contour in contours {
+        let width = crate::theme::GUIDE_WIDTH * if contour.index { 2.0 } else { 1.0 };
+        let stroke = egui::Stroke::new(width, crate::theme::GUIDE);
+        let point = |p: &[f64; 3]| DVec3::from(*p);
+        let closing = match (
+            contour.closed,
+            contour.points.last(),
+            contour.points.first(),
+        ) {
+            (true, Some(last), Some(first)) => Some([last, first]),
+            _ => None,
+        };
+        let legs = contour
+            .points
+            .windows(2)
+            .map(|w| [&w[0], &w[1]])
+            .chain(closing);
+        for [start, end] in legs {
+            if let Some([a, b]) = project_segment(camera, viewport, point(start), point(end)) {
+                painter.line_segment([to_screen(a), to_screen(b)], stroke);
+            }
         }
     }
 }

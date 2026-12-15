@@ -12,6 +12,7 @@ pub mod export;
 pub mod flatness_job;
 pub mod georef;
 pub mod gpu_memory;
+pub mod ground;
 pub mod handles;
 pub mod health;
 pub mod icons;

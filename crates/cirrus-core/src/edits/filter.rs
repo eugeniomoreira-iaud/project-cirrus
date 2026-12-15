@@ -12,6 +12,8 @@ use super::members::Members;
 use super::tiles::{region, tiles, RegionPoint, Tile};
 use crate::convert::CancelToken;
 use crate::grid::{key, Grid};
+use crate::ground::{cloth, ground_members, hag_members, terrain};
+use crate::vegetation::vegetation;
 use crate::{Error, NodeData, Octree, Result};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,6 +36,31 @@ pub enum FilterSpec {
         voxel: f64,
         run: u64,
     },
+    Ground {
+        rigidness: u32,
+        cell: f64,
+        max_distance: f64,
+    },
+    /// Points `low` to `high` m above the terrain of ground model `model`
+    /// (see `ground::set_terrain`); `to_ground` maps the cloud's local
+    /// points into the ground file frame, `None` for the ground cloud itself.
+    HeightAboveGround {
+        model: i64,
+        low: f64,
+        high: f64,
+        to_ground: Option<[[f64; 4]; 4]>,
+    },
+    /// Points `low` to `high` m above the terrain of ground model `model`
+    /// whose 16-point neighbourhood has scatter over `scatter_over` and
+    /// planarity under `planarity_under` (see `vegetation::vegetation`).
+    Vegetation {
+        model: i64,
+        low: f64,
+        high: f64,
+        scatter_over: f64,
+        planarity_under: f64,
+        to_ground: Option<[[f64; 4]; 4]>,
+    },
 }
 
 /// Parameter limits, shared with the filter dialog.
@@ -41,6 +68,10 @@ pub const K_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
 pub const N_RANGE: std::ops::RangeInclusive<f64> = 0.1..=10.0;
 pub const MIN_NEIGHBOURS_RANGE: std::ops::RangeInclusive<u32> = 1..=1000;
 pub const MIN_POINTS_RANGE: std::ops::RangeInclusive<u32> = 2..=1_000_000;
+pub const RIGIDNESS_RANGE: std::ops::RangeInclusive<u32> = 1..=3;
+pub const CELL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=5.0;
+pub const MAX_DISTANCE_RANGE: std::ops::RangeInclusive<f64> = 0.01..=2.0;
+pub const HAG_RANGE: std::ops::RangeInclusive<f64> = -100.0..=1000.0;
 
 impl FilterSpec {
     /// Whether the parameters are within the limits, for a cloud of cube
@@ -57,6 +88,31 @@ impl FilterSpec {
                 length(voxel) && MIN_POINTS_RANGE.contains(&min_points)
             }
             FilterSpec::Overlap { voxel, .. } => voxel.is_finite() && voxel > 0.0,
+            FilterSpec::Ground {
+                rigidness,
+                cell,
+                max_distance,
+            } => {
+                RIGIDNESS_RANGE.contains(&rigidness)
+                    && CELL_RANGE.contains(&cell)
+                    && MAX_DISTANCE_RANGE.contains(&max_distance)
+            }
+            FilterSpec::HeightAboveGround { low, high, .. } => {
+                HAG_RANGE.contains(&low) && HAG_RANGE.contains(&high) && low <= high
+            }
+            FilterSpec::Vegetation {
+                low,
+                high,
+                scatter_over,
+                planarity_under,
+                ..
+            } => {
+                HAG_RANGE.contains(&low)
+                    && HAG_RANGE.contains(&high)
+                    && low <= high
+                    && (0.0..=1.0).contains(&scatter_over)
+                    && (0.0..=1.0).contains(&planarity_under)
+            }
         }
     }
 
@@ -66,6 +122,9 @@ impl FilterSpec {
             FilterSpec::RadiusOutlier { .. } => "Radius outlier",
             FilterSpec::SmallCluster { .. } => "Small cluster",
             FilterSpec::Overlap { .. } => "Overlap thinning",
+            FilterSpec::Ground { .. } => "Ground",
+            FilterSpec::HeightAboveGround { .. } => "Height above ground",
+            FilterSpec::Vegetation { .. } => "Vegetation",
         }
     }
 }
@@ -73,7 +132,7 @@ impl FilterSpec {
 /// Precomputed hits of each filter a layer uses, matched by equal spec.
 pub type FilterHits = [(FilterSpec, Arc<Members>)];
 
-type Eligible<'a> = &'a (dyn Fn(&str, &NodeData) -> Vec<bool> + Sync);
+pub(crate) type Eligible<'a> = &'a (dyn Fn(&str, &NodeData) -> Vec<bool> + Sync);
 /// A tile's hits, grouped by node in region order.
 type Hits = Vec<(Arc<str>, Vec<u32>)>;
 /// A point's SOR mean, `None` with no neighbour.
@@ -84,7 +143,7 @@ type Mean = (Arc<str>, u32, Option<f64>);
 /// core count.
 // ponytail: fixed cap; size it from the memory probe's CPU budget if 4 is
 // too slow on big machines or too much on small ones.
-const FILTER_THREADS: usize = 4;
+pub(crate) const FILTER_THREADS: usize = 4;
 
 /// Finds the hits of `filter` over the full-resolution cloud, tile by tile on
 /// a pool of at most `FILTER_THREADS` threads. Only points `eligible` keeps take part, as hits and as
@@ -106,6 +165,67 @@ pub fn run_filter(
         return Err(Error::Invalid(format!(
             "filter parameters out of range: {filter:?}"
         )));
+    }
+    if let FilterSpec::Ground {
+        rigidness,
+        cell,
+        max_distance,
+    } = *filter
+    {
+        let all = octree.metadata().points;
+        let cloth_total = AtomicU64::new(0);
+        let (terrain, _) = cloth(
+            octree,
+            rigidness,
+            cell,
+            max_distance,
+            eligible,
+            cancel,
+            &|done, total| {
+                cloth_total.store(total, Ordering::Relaxed);
+                progress(done, total + all)
+            },
+        )?;
+        let before = cloth_total.load(Ordering::Relaxed);
+        return ground_members(
+            octree,
+            &terrain,
+            max_distance,
+            eligible,
+            cancel,
+            &|done, total| progress(before + done, before + total),
+        );
+    }
+    if let FilterSpec::HeightAboveGround {
+        model,
+        low,
+        high,
+        to_ground,
+    } = *filter
+    {
+        let terrain = terrain(model).ok_or_else(|| Error::Invalid("Run Ground first".into()))?;
+        return hag_members(
+            octree,
+            &terrain,
+            to_ground,
+            [low, high],
+            eligible,
+            cancel,
+            progress,
+        );
+    }
+    if let FilterSpec::Vegetation { model, .. } = *filter {
+        let terrain = terrain(model).ok_or_else(|| Error::Invalid("Run Ground first".into()))?;
+        return vegetation(
+            octree,
+            &terrain,
+            filter,
+            eligible,
+            tile_points,
+            cancel,
+            progress,
+        )
+        .map(|(members, _)| members);
     }
     let tiles = tiles(octree, tile_points)?;
     let mut nodes = Vec::new();
@@ -201,6 +321,11 @@ pub fn run_filter(
                         merge(hits);
                         Ok(())
                     })?
+            }
+            FilterSpec::Ground { .. }
+            | FilterSpec::HeightAboveGround { .. }
+            | FilterSpec::Vegetation { .. } => {
+                unreachable!("handled above")
             }
             FilterSpec::SmallCluster { voxel, min_points } => {
                 tiles.par_iter().try_for_each(|tile| -> Result<()> {
@@ -378,51 +503,19 @@ fn mean_distances(
     eligible: Eligible,
     cancel: &CancelToken,
 ) -> Result<(f64, Vec<Mean>)> {
-    let root = octree.node(octree.root()).bbox;
-    let offset = octree.metadata().offset;
     'grow: loop {
-        let points = region(octree, tile, margin, eligible, cancel)?;
-        if !points.iter().any(|p| p.owned) {
+        let Some(search) = search(octree, tile, margin, k, eligible, cancel)? else {
             return Ok((margin, Vec::new()));
-        }
-        // The region's faces in the local frame; the cloud's own faces have
-        // nothing beyond them, so they bound nothing.
-        let grown = tile.bbox.expanded(margin);
-        let (mut low, mut high) = ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
-        let mut volume = 1.0;
-        for a in 0..3 {
-            if grown.min[a] > root.min[a] {
-                low[a] = grown.min[a] - offset[a];
-            }
-            if grown.max[a] < root.max[a] {
-                high[a] = grown.max[a] - offset[a];
-            }
-            volume *= grown.max[a].min(root.max[a]) - grown.min[a].max(root.min[a]);
-        }
-        // Mean spacing over the region's box, halved while cells average more
-        // than 2k points (surfaces fill little of a box) and halving still
-        // splits them (coincident points never split).
-        // ponytail: many coincident duplicates leave large ring-0 cells, each
-        // scanned per point; dedupe positions first if real clouds hit it.
-        let mut cell = (volume / points.len() as f64).cbrt();
-        let mut grid = grid(&points, cell);
-        while points.len() > 2 * k * grid.len() {
-            let finer = self::grid(&points, cell / 2.0);
-            if finer.len() == grid.len() {
-                break;
-            }
-            (cell, grid) = (cell / 2.0, finer);
-        }
+        };
         let mut means = Vec::new();
+        let points = &search.points;
         for (i, p) in points.iter().enumerate().filter(|(_, p)| p.owned) {
             if cancel.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }
-            let d = nearest(&points, &grid, cell, i, k);
+            let d = nearest(points, &search.grid, search.cell, i, k);
             let far = if d.len() < k { f64::INFINITY } else { d[k - 1] };
-            let boundary = (0..3)
-                .map(|a| (p.position[a] - low[a]).min(high[a] - p.position[a]))
-                .fold(f64::INFINITY, f64::min);
+            let boundary = search.boundary(p.position);
             // ponytail: one far point regrows the whole tile, up to the root
             // box; per-point k-heaps streamed over the nodes if that bites.
             if far > boundary * (1.0 - 1e-9) {
@@ -435,6 +528,104 @@ fn mean_distances(
         }
         return Ok((margin, means));
     }
+}
+
+/// A tile's region with a nearest-neighbour grid.
+pub(crate) struct Search {
+    pub points: Vec<RegionPoint>,
+    pub grid: Grid,
+    pub cell: f64,
+    /// The region's faces in the local frame; the cloud's own faces have
+    /// nothing beyond them, so they bound nothing.
+    low: [f64; 3],
+    high: [f64; 3],
+}
+
+impl Search {
+    /// Distance from local `p` to the nearest face that bounds the region.
+    pub fn boundary(&self, p: [f64; 3]) -> f64 {
+        (0..3)
+            .map(|a| (p[a] - self.low[a]).min(self.high[a] - p[a]))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// The region of `tile` at `margin`, gridded for `k`-nearest searches;
+/// `None` when the tile owns no point.
+pub(crate) fn search(
+    octree: &Octree,
+    tile: &Tile,
+    margin: f64,
+    k: usize,
+    eligible: Eligible,
+    cancel: &CancelToken,
+) -> Result<Option<Search>> {
+    let Some(Search {
+        points, low, high, ..
+    }) = bounded(octree, tile, margin, eligible, cancel)?
+    else {
+        return Ok(None);
+    };
+    let (grown, root) = (tile.bbox.expanded(margin), octree.node(octree.root()).bbox);
+    let mut volume = 1.0;
+    for a in 0..3 {
+        volume *= grown.max[a].min(root.max[a]) - grown.min[a].max(root.min[a]);
+    }
+    // Mean spacing over the region's box, halved while cells average more
+    // than 2k points (surfaces fill little of a box) and halving still
+    // splits them (coincident points never split).
+    // ponytail: many coincident duplicates leave large ring-0 cells, each
+    // scanned per point; dedupe positions first if real clouds hit it.
+    let mut cell = (volume / points.len() as f64).cbrt();
+    let mut grid = grid(&points, cell);
+    while points.len() > 2 * k * grid.len() {
+        let finer = self::grid(&points, cell / 2.0);
+        if finer.len() == grid.len() {
+            break;
+        }
+        (cell, grid) = (cell / 2.0, finer);
+    }
+    Ok(Some(Search {
+        points,
+        grid,
+        cell,
+        low,
+        high,
+    }))
+}
+
+/// The region of `tile` at `margin` with its bounding faces but no grid
+/// (`cell` 0); `None` when the tile owns no point.
+pub(crate) fn bounded(
+    octree: &Octree,
+    tile: &Tile,
+    margin: f64,
+    eligible: Eligible,
+    cancel: &CancelToken,
+) -> Result<Option<Search>> {
+    let root = octree.node(octree.root()).bbox;
+    let offset = octree.metadata().offset;
+    let points = region(octree, tile, margin, eligible, cancel)?;
+    if !points.iter().any(|p| p.owned) {
+        return Ok(None);
+    }
+    let grown = tile.bbox.expanded(margin);
+    let (mut low, mut high) = ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+    for a in 0..3 {
+        if grown.min[a] > root.min[a] {
+            low[a] = grown.min[a] - offset[a];
+        }
+        if grown.max[a] < root.max[a] {
+            high[a] = grown.max[a] - offset[a];
+        }
+    }
+    Ok(Some(Search {
+        points,
+        grid: Grid::new(),
+        cell: 0.0,
+        low,
+        high,
+    }))
 }
 
 /// Sorted distances from point `i` to its `k` nearest others in `points`

@@ -102,6 +102,9 @@ pub struct SceneFileV1 {
     /// opens without those layers.
     #[serde(skip)]
     pub layer_errors: Vec<String>,
+    /// The last ground model; absent in older files.
+    #[serde(default)]
+    pub ground: Option<crate::ground::GroundModel>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -772,6 +775,18 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
         field.path = portable(&target);
         moved.push((field.id, field.path.clone()));
     }
+    if let Some(ground) = &mut file.ground {
+        let source = PathBuf::from(&ground.path);
+        let target = folder.join(GROUND_RASTER);
+        let inside = std::fs::canonicalize(&target).ok() == std::fs::canonicalize(&source).ok();
+        if !inside && source.is_file() {
+            std::fs::create_dir_all(&folder)
+                .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
+            std::fs::copy(&source, &target)
+                .map_err(|error| format!("Cannot copy the ground model: {error}"))?;
+            ground.path = portable(&target);
+        }
+    }
     relocate(&mut file, |stored| relative_path(&dir, stored));
     validate(&file)?;
     if !file.layers.is_empty() {
@@ -806,7 +821,8 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
             let cores_of = name
                 .strip_suffix(".cores.csv")
                 .map(|stem| format!("{stem}.field"));
-            if (extension == Some("layer") && !kept.contains(&path))
+            if (name == GROUND_RASTER && file.ground.is_none())
+                || (extension == Some("layer") && !kept.contains(&path))
                 || (extension == Some("field") && !fields.contains(name.as_ref()))
                 || cores_of.is_some_and(|field| !fields.contains(field.as_str()))
             {
@@ -815,6 +831,17 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
         }
     }
     Ok(moved)
+}
+
+const GROUND_RASTER: &str = "ground.raster";
+
+/// Where `save_to` keeps the ground raster of the scene at `path`, if it is there.
+pub fn saved_ground_raster(path: &Path) -> Option<String> {
+    let raster = scene_dir(path)
+        .ok()?
+        .join(edits_folder(path))
+        .join(GROUND_RASTER);
+    raster.is_file().then(|| portable(&raster))
 }
 
 /// `site.cirrus-edits` for `site.cirrus-scene`.
@@ -868,6 +895,9 @@ fn relocate(file: &mut SceneFileV1, map: impl Fn(&str) -> String) {
     }
     for field in &mut file.analysis.fields {
         field.path = map(&field.path);
+    }
+    if let Some(ground) = &mut file.ground {
+        ground.path = map(&ground.path);
     }
     for measurement in &mut file.measurements {
         identity(&mut measurement.first.source_identity);
@@ -1089,6 +1119,7 @@ pub fn snapshot(
         scene_clip: scene.scene_clip.as_ref().map(ClipDto::from),
         sections: scene.sections.clone(),
         georeference: scene.georeference.clone(),
+        ground: scene.ground.clone(),
         crs: scene.crs,
         saved_boxes: scene
             .saved_boxes
@@ -1202,6 +1233,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
         },
         section_dim: false,
         georeference: file.georeference.clone(),
+        ground: file.ground.clone(),
         crs: file.crs,
         analysis: file.analysis.clone(),
         views: ViewsState {
@@ -1326,6 +1358,7 @@ pub(crate) mod tests {
             transform_steps: Vec::new(),
             sections: Vec::new(),
             georeference: None,
+            ground: None,
             crs: None,
             scene_clip: None,
             saved_boxes: Vec::new(),
@@ -2192,6 +2225,48 @@ pub(crate) mod tests {
         assert!(in_a.is_file() && in_b.is_file());
         assert!(save_to(&b, open_from(&b).unwrap()).unwrap().is_empty());
         assert!(in_a.is_file() && in_b.is_file());
+    }
+
+    #[test]
+    fn ground_model_survives_save() {
+        use cirrus_core::ground::Terrain;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let source = std::fs::canonicalize(outside.path())
+            .unwrap()
+            .join("ground-1.raster");
+        let terrain = Terrain {
+            origin: [1.0, 2.0],
+            cell: 0.5,
+            cols: 2,
+            rows: 2,
+            z: vec![0.0, 1.0, 2.0, 3.0],
+        };
+        terrain.write(&source).unwrap();
+        let mut model = crate::ground::tests::model();
+        model.path = portable(&source);
+        let mut file = sample();
+        file.ground = Some(model);
+        for cloud in &mut file.clouds {
+            cloud.original_input = portable(&root.join("scan.las"));
+            cloud.output_path = portable(&root.join("scan.octree"));
+        }
+        let a = root.join("a.cirrus-scene");
+        let in_a = root.join("a.cirrus-edits/ground.raster");
+        save_to(&a, file).unwrap();
+        assert!(in_a.is_file() && source.is_file());
+        assert_eq!(saved_ground_raster(&a), Some(portable(&in_a)));
+        let back = open_from(&a).unwrap();
+        let path = back.ground.as_ref().unwrap().path.clone();
+        assert_eq!(path, portable(&in_a));
+        assert_eq!(Terrain::read(Path::new(&path)).unwrap(), terrain);
+        save_to(&a, back).unwrap();
+        assert!(in_a.is_file(), "a second save keeps the raster");
+        let mut old = serde_json::to_value(open_from(&a).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("ground");
+        let old: SceneFileV1 = serde_json::from_value(old).unwrap();
+        assert_eq!(old.ground, None);
     }
 
     #[test]

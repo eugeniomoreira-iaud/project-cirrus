@@ -2,6 +2,7 @@
 //! input sources, and the out-of-core converter.
 
 pub mod c2c;
+pub mod contour;
 pub mod convert;
 pub mod edits;
 pub mod error;
@@ -9,6 +10,7 @@ pub mod export;
 pub mod field;
 pub mod format;
 pub(crate) mod grid;
+pub mod ground;
 pub mod m3c2;
 pub mod plane;
 pub mod planes;
@@ -19,6 +21,7 @@ pub mod segment;
 pub mod snap;
 pub mod source;
 pub mod thin;
+pub mod vegetation;
 
 pub use convert::{
     convert, CancelToken, ConvertOptions, ConvertReport, NormalsMode, Pass, Progress, ProgressFn,

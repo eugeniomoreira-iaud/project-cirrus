@@ -16,7 +16,7 @@ use cirrus_render::{
 };
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
-use crate::analysis::{Analysis, AnalysisRun, Coverage, FieldRecord, Shown};
+use crate::analysis::{Analysis, AnalysisRun, Coverage, FieldRecord, Shown, HAG_CLAMP, HAG_FIELD};
 use crate::classes::ClassTable;
 use crate::cloud_tree::CloudTree;
 use crate::edits::{EditStack, LayerState};
@@ -79,6 +79,8 @@ pub struct Scene {
     pub views: ViewsState,
     /// Analysis runs, their scalar fields and the field each cloud shows.
     pub analysis: Analysis,
+    /// The last ground model found by the Ground filter.
+    pub ground: Option<crate::ground::GroundModel>,
 }
 
 /// A named clip box kept with the scene.
@@ -1490,14 +1492,20 @@ impl Scene {
     /// Shows the field on its cloud at its default clamp: `shown` entry and
     /// `view.color = Scalar`. Err `Open <name> first` when the cloud is not open.
     pub fn show_field(&mut self, field: u64) -> Result<(), String> {
-        let record = self
-            .analysis
-            .fields
-            .iter()
-            .find(|record| record.id == field)
-            .ok_or("No such scalar field.")?;
-        let [low, high] = record.clamp;
-        let (id, name) = (record.cloud.id, record.cloud.name.clone());
+        let (clamp, id, name) = if field == HAG_FIELD {
+            let cloud = self.selected().filter(|_| self.ground.is_some());
+            let cloud = cloud.ok_or("Run Ground first")?;
+            (HAG_CLAMP, cloud.persistent_cloud_id, cloud.name.clone())
+        } else {
+            let record = self
+                .analysis
+                .fields
+                .iter()
+                .find(|record| record.id == field)
+                .ok_or("No such scalar field.")?;
+            (record.clamp, record.cloud.id, record.cloud.name.clone())
+        };
+        let [low, high] = clamp;
         let cloud = self
             .clouds
             .iter_mut()
@@ -2002,6 +2010,7 @@ pub(crate) mod tests {
             views: Default::default(),
             analysis: Default::default(),
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
+            ground: None,
         }
     }
 

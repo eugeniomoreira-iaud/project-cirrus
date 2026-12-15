@@ -21,12 +21,8 @@ use crate::{Aabb, Result};
 /// Neighbourhood size, the point itself included.
 pub(crate) const NORMAL_K: usize = 16;
 
-/// Unoriented unit normal (smallest-eigenvalue vector of the covariance of
-/// `near`), or `[0.0; 3]` for fewer than 3 points or zero spread.
-pub(crate) fn pca_normal(near: &[Vec3]) -> [f32; 3] {
-    if near.len() < 3 {
-        return [0.0; 3];
-    }
+/// Scatter matrix (row-major) of `near` about its mean; `near` is non-empty.
+fn covariance(near: &[Vec3]) -> [f64; 9] {
     let n = near.len() as f64;
     let mean = near
         .iter()
@@ -40,6 +36,31 @@ pub(crate) fn pca_normal(near: &[Vec3]) -> [f32; 3] {
             }
         }
     }
+    cov
+}
+
+/// Eigenvalues of the neighbourhood covariance, descending; `[0; 3]` with
+/// fewer than 3 points.
+pub(crate) fn pca_eigenvalues(near: &[Vec3]) -> [f64; 3] {
+    if near.len() < 3 {
+        return [0.0; 3];
+    }
+    let (values, _) = sym_eigen(&covariance(near), 3);
+    [2, 1, 0].map(|i| values[i].max(0.0))
+}
+
+/// (planarity, scatter) of descending eigenvalues; `None` when the largest is 0.
+pub(crate) fn shape(eigen: [f64; 3]) -> Option<(f64, f64)> {
+    (eigen[0] > 0.0).then(|| ((eigen[1] - eigen[2]) / eigen[0], eigen[2] / eigen[0]))
+}
+
+/// Unoriented unit normal (smallest-eigenvalue vector of the covariance of
+/// `near`), or `[0.0; 3]` for fewer than 3 points or zero spread.
+pub(crate) fn pca_normal(near: &[Vec3]) -> [f32; 3] {
+    if near.len() < 3 {
+        return [0.0; 3];
+    }
+    let cov = covariance(near);
     let (values, vectors) = sym_eigen(&cov, 3);
     if values.iter().sum::<f64>() <= 1e-18 {
         return [0.0; 3];
@@ -278,6 +299,41 @@ fn read_halo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn features(pts: &[Vec3]) -> (f64, f64) {
+        shape(pca_eigenvalues(pts)).unwrap()
+    }
+
+    #[test]
+    fn eigen_features_separate_plane_line_blob() {
+        let mut r = lcg(7);
+        let plane: Vec<Vec3> = (0..16)
+            .map(|i| {
+                [
+                    (i % 4) as f64 * 0.5,
+                    (i / 4) as f64 * 0.5,
+                    (r() - 0.5) * 0.01,
+                ]
+            })
+            .collect();
+        let (pl, sc) = features(&plane);
+        assert!(pl > 0.9 && sc < 0.01, "plane {pl} {sc}");
+        let line: Vec<Vec3> = (0..16)
+            .map(|_| [r() * 2.0, (r() - 0.5) * 0.01, (r() - 0.5) * 0.01])
+            .collect();
+        let (pl, sc) = features(&line);
+        assert!(pl < 0.1 && sc < 0.01, "line {pl} {sc}");
+        let blob: Vec<Vec3> = (0..16)
+            .map(|_| {
+                let mut g = || (0..12).map(|_| r()).sum::<f64>() - 6.0;
+                [g(), g(), g()]
+            })
+            .collect();
+        let (pl, sc) = features(&blob);
+        assert!(sc > 0.2 && pl < 0.3, "blob {pl} {sc}");
+        assert_eq!(pca_eigenvalues(&plane[..2]), [0.0; 3]);
+        assert!(shape([0.0; 3]).is_none());
+    }
 
     fn lcg(seed: u64) -> impl FnMut() -> f64 {
         let mut state = seed;

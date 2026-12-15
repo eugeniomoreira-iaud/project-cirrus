@@ -160,8 +160,128 @@ pub const OVERLAP: FilterInfo = FilterInfo {
     citations: &[],
 };
 
-/// Statistical, radius, small cluster: the order of the Filters menu.
-pub const FILTERS: [&FilterInfo; 3] = [&STATISTICAL, &RADIUS, &SMALL_CLUSTER];
+const ZHANG_2016: Citation = Citation {
+    authors: "W. Zhang, J. Qi, P. Wan, H. Wang, D. Xie, X. Wang, G. Yan",
+    title: "An Easy-to-Use Airborne LiDAR Data Filtering Method Based on Cloth Simulation",
+    venue: "Remote Sensing 8(6), 501",
+    year: 2016,
+    link: "https://doi.org/10.3390/rs8060501",
+};
+
+static GROUND: FilterInfo = FilterInfo {
+    name: "Ground (cloth simulation)",
+    description: "Turns the cloud upside down and drops a cloth onto it. The cloth \
+        rests on the lowest points and follows the terrain; points within the max \
+        distance of the cloth are selected as ground. Hidden and deleted points \
+        are ignored.",
+    removes: "Selects the bare ground: streets, fields, slopes and the floor around \
+        buildings, without the buildings, trees and other objects above it.",
+    misses: "Ground under dense low vegetation, which the cloth cannot reach, and \
+        low objects within the max distance of the cloth, such as kerbs and low \
+        walls, which are selected as ground.",
+    parameters: &[
+        ParameterInfo {
+            name: "Terrain",
+            unit: "",
+            help: "How stiff the cloth is: Flat (3), Gentle slope (2) or Steep (1). \
+                A stiffer cloth bridges objects better but cuts hills.",
+        },
+        ParameterInfo {
+            name: "Cloth cell",
+            unit: "m",
+            help: "Distance between cloth nodes. Larger cells bridge wider objects \
+                but follow small terrain features less.",
+        },
+        ParameterInfo {
+            name: "Max distance",
+            unit: "m",
+            help: "A point this close to the cloth, above or below, is ground.",
+        },
+    ],
+    citations: &[ZHANG_2016],
+};
+
+static HAG: FilterInfo = FilterInfo {
+    name: "Height above ground",
+    description: "Selects the points whose height above the ground model is within \
+        the range. Hidden and deleted points are ignored.",
+    removes: "Selects points at a chosen height over the terrain, such as low \
+        vegetation, vehicles or anything above a given level.",
+    misses: "Points outside the ground raster, and heights where the ground model \
+        is wrong, such as under dense vegetation or buildings with no ground.",
+    parameters: &[
+        ParameterInfo {
+            name: "From",
+            unit: "m",
+            help: "Lowest height above ground that is selected.",
+        },
+        ParameterInfo {
+            name: "To",
+            unit: "m",
+            help: "Highest height above ground that is selected.",
+        },
+    ],
+    citations: &[],
+};
+
+const WEINMANN_2015: Citation = Citation {
+    authors: "M. Weinmann, B. Jutzi, S. Hinz, C. Mallet",
+    title: "Semantic point cloud interpretation based on optimal neighborhoods, \
+        relevant features and efficient classifiers",
+    venue: "ISPRS Journal of Photogrammetry and Remote Sensing 105, 286–304",
+    year: 2015,
+    link: "https://doi.org/10.1016/j.isprsjprs.2015.01.016",
+};
+
+static VEGETATION: FilterInfo = FilterInfo {
+    name: "Vegetation",
+    description: "Among the points within the height range above the ground model, \
+        selects those whose 16 nearest points spread in all directions: the \
+        smallest of their three principal spreads (scatter) is large enough and \
+        the points do not lie on a plane (planarity). Hidden and deleted points \
+        are ignored.",
+    removes: "Selects foliage and tree crowns, leaving out walls, roofs and the \
+        ground, which are planar.",
+    misses: "Trunks, wires and other thin linear parts, which are not scattered, \
+        and very sparse foliage. Building edges and rough clutter at vegetation \
+        height can be selected.",
+    parameters: &[
+        ParameterInfo {
+            name: "From",
+            unit: "m",
+            help: "Lowest height above ground that is searched.",
+        },
+        ParameterInfo {
+            name: "To",
+            unit: "m",
+            help: "Highest height above ground that is searched.",
+        },
+        ParameterInfo {
+            name: "Scatter over",
+            unit: "",
+            help: "A point is selected only when its neighbourhood's smallest spread, \
+                relative to the largest, is over this. Higher selects less.",
+        },
+        ParameterInfo {
+            name: "Planarity under",
+            unit: "",
+            help: "A point is selected only when its neighbourhood's planarity is \
+                under this. Lower selects less.",
+        },
+    ],
+    citations: &[WEINMANN_2015],
+};
+
+/// Statistical, radius, small cluster, ground, height above ground,
+/// vegetation: the order of the Filters menu.
+pub const FILTERS: [&FilterInfo; 6] = [
+    &STATISTICAL,
+    &RADIUS,
+    &SMALL_CLUSTER,
+    &GROUND,
+    &HAG,
+    &VEGETATION,
+];
 
 pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
     match filter {
@@ -169,6 +289,9 @@ pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
         FilterSpec::RadiusOutlier { .. } => FILTERS[1],
         FilterSpec::SmallCluster { .. } => FILTERS[2],
         FilterSpec::Overlap { .. } => &OVERLAP,
+        FilterSpec::Ground { .. } => FILTERS[3],
+        FilterSpec::HeightAboveGround { .. } => FILTERS[4],
+        FilterSpec::Vegetation { .. } => FILTERS[5],
     }
 }
 
@@ -181,6 +304,25 @@ pub fn default_filter(kind: usize, metadata: &Metadata) -> FilterSpec {
         1 => FilterSpec::RadiusOutlier {
             radius: 4.0 * s,
             min_neighbours: 4,
+        },
+        3 => FilterSpec::Ground {
+            rigidness: 2,
+            cell: 0.5,
+            max_distance: 0.2,
+        },
+        4 => FilterSpec::HeightAboveGround {
+            model: 0,
+            low: 0.5,
+            high: 2.0,
+            to_ground: None,
+        },
+        5 => FilterSpec::Vegetation {
+            model: 0,
+            low: 0.2,
+            high: 1000.0,
+            scatter_over: 0.15,
+            planarity_under: 0.7,
+            to_ground: None,
         },
         _ => FilterSpec::SmallCluster {
             voxel: 2.0 * s,
@@ -225,13 +367,20 @@ mod tests {
                 2,
                 vec!["KDD96-037", "10.1007/s13218-010-0059-6"],
             ),
+            ("Ground (cloth simulation)", 3, vec!["10.3390/rs8060501"]),
+            ("Height above ground", 2, vec![]),
+            ("Vegetation", 4, vec!["10.1016/j.isprsjprs.2015.01.016"]),
         ];
         for (kind, (name, fields, links)) in cases.into_iter().enumerate() {
             let spec = default_filter(kind, &m);
             let info = filter_info(&spec);
             assert_eq!(info.name, name);
             assert!(std::ptr::eq(info, FILTERS[kind]));
-            let fields_of_variant = format!("{spec:?}").matches(": ").count();
+            // `model` and `to_ground` are not parameters.
+            let debug = format!("{spec:?}");
+            let fields_of_variant = debug.matches(": ").count()
+                - debug.matches("model: ").count()
+                - debug.matches("to_ground: ").count();
             assert_eq!(fields_of_variant, fields);
             assert_eq!(info.parameters.len(), fields_of_variant);
             assert!(!info.description.is_empty());
@@ -247,7 +396,7 @@ mod tests {
     #[test]
     fn defaults_are_valid() {
         let m = metadata(8.0);
-        for kind in 0..3 {
+        for kind in 0..FILTERS.len() {
             assert!(default_filter(kind, &m).is_valid(m.cube_edge()));
         }
     }

@@ -80,3 +80,11 @@ harness = false
 [[bench]]
 name = "export_las"
 harness = false
+
+[[bench]]
+name = "ground"
+harness = false
+
+[[bench]]
+name = "vegetation"
+harness = false

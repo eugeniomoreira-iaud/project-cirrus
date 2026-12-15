@@ -109,6 +109,7 @@ fn new_scene() -> Scene {
         views: Default::default(),
         analysis: Default::default(),
         tree: Default::default(),
+        ground: None,
     }
 }
 
@@ -545,4 +546,99 @@ fn unreadable_layer_file_is_skipped() {
         "{:?}",
         file.layer_errors
     );
+}
+
+/// Writes `.shots/contours/scene.cirrus-scene`: a synthetic terrain with two
+/// buildings, its ground model and shown contours, for the real-app check
+/// `cargo run -p cirrus-app -- --open-scene .shots/contours/scene.cirrus-scene --screenshot .shots/contours.png`.
+#[test]
+#[ignore]
+fn make_contour_scene() {
+    use cirrus_app::ground::{run_job, GroundModel, JobInput};
+    use cirrus_core::edits::FilterSpec;
+
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.shots/contours");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // Terrain 100 x 100 m, 40 % buildings 12 x 16 m with roofs at +6 m.
+    let terrain = |x: f64, y: f64| 0.8 * (x / 18.0).sin() * (y / 23.0).cos() + 0.03 * x;
+    let mut s = 12_345u64;
+    let mut next = || {
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (s >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let points: Vec<[f64; 3]> = (0..400_000)
+        .map(|i| {
+            let (x, y) = (next() * 100.0, next() * 100.0);
+            let (bx, by) = if i % 5 < 2 {
+                (20.0, 20.0)
+            } else {
+                (60.0, 55.0)
+            };
+            if i % 5 < 4 {
+                [x, y, terrain(x, y)]
+            } else {
+                let (x, y) = (bx + next() * 12.0, by + next() * 16.0);
+                [x, y, terrain(bx + 6.0, by + 8.0) + 6.0]
+            }
+        })
+        .collect();
+    let mut manager = OpenManager::new();
+    let input = dir.join("terrain.ply");
+    write_ply(&input, &points);
+    let request = OpenRequest::Source {
+        input,
+        output: Some(dir.join("terrain.octree")),
+    };
+    let (mut cloud, octree) = into_cloud_state(open(&mut manager, request).unwrap());
+    cloud.name = "Terrain".to_owned();
+    let offset = DVec3::from_array(cloud.metadata.offset);
+    let file_to_world = (cloud.view.transform.local_to_world_matrix(offset)
+        * glam::DMat4::from_translation(-offset))
+    .to_cols_array_2d();
+    let id = cloud.persistent_cloud_id;
+    let mut scene = new_scene();
+    scene.add_cloud(cloud).unwrap();
+    let spec = FilterSpec::Ground {
+        rigidness: 2,
+        cell: 1.0,
+        max_distance: 0.3,
+    };
+    let path = dir.join("ground.raster");
+    let job = JobInput {
+        octree,
+        stack: scene.edits.clone(),
+        cloud: id,
+        visible: scene.visible_classes().into_iter().collect(),
+        clip: None,
+        scene_clip: None,
+        until: None,
+        spec: spec.clone(),
+        path: path.clone(),
+    };
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stats = run_job(&job, &cancel, &|_, _| {}).unwrap();
+    let mut model = GroundModel {
+        created: 0,
+        cloud: id,
+        cloud_name: "Terrain".to_owned(),
+        file_to_world,
+        spec,
+        stats,
+        path: path.to_string_lossy().into_owned(),
+        contours: Default::default(),
+    };
+    model.contours.shown = true;
+    scene.ground = Some(model);
+    scene.fit_all([1600, 1000]);
+    let file = snapshot(
+        &scene,
+        &[],
+        EdlSettings::default(),
+        &Default::default(),
+        &Default::default(),
+    );
+    save_to(&dir.join("scene.cirrus-scene"), file).unwrap();
 }

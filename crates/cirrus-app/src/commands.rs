@@ -72,6 +72,7 @@ pub enum Command {
     TogglePanel(Panel),
     TogglePanelIcons,
     ResetLayout,
+    ExportContours,
 }
 
 impl Command {
@@ -86,6 +87,7 @@ impl Command {
             Self::ExportSection => "Export section…".into(),
             Self::ExportOrtho => "Export orthophoto…".into(),
             Self::ExportReport => "Export processing report…".into(),
+            Self::ExportContours => "Export contours…".into(),
             Self::RenderStill => "Render still…".into(),
             Self::RenderPath => "Render path…".into(),
             Self::Quit => "Quit".into(),
@@ -243,6 +245,7 @@ impl Command {
             Self::ExportSection => icons::BLUEPRINT,
             Self::ExportOrtho => icons::IMAGE_SQUARE,
             Self::ExportReport => icons::FILE_TEXT,
+            Self::ExportContours => icons::MOUNTAINS,
             Self::RenderStill => icons::CAMERA,
             Self::RenderPath => icons::FILM_STRIP,
             Self::Undo => icons::ARROW_U_UP_LEFT,
@@ -276,6 +279,9 @@ impl Command {
             Self::Filter(0) => icons::FUNNEL,
             Self::Filter(1) => icons::CIRCLE_DASHED,
             Self::Filter(2) => icons::CIRCLES_THREE,
+            Self::Filter(3) => icons::MOUNTAINS,
+            Self::Filter(4) => icons::HEIGHT_ABOVE_GROUND,
+            Self::Filter(5) => icons::TREE,
             Self::AssignLastClass => icons::TAG,
             Self::RestoreAllDeleted => icons::ARROW_COUNTER_CLOCKWISE,
             Self::FitSelected => icons::FRAME_CORNERS,
@@ -364,6 +370,7 @@ pub const MENUS: &[Menu] = &[
             I(C::ExportSection),
             I(C::ExportOrtho),
             I(C::ExportReport),
+            I(C::ExportContours),
             S,
             I(C::RenderStill),
             I(C::RenderPath),
@@ -789,6 +796,7 @@ mod tests {
             C::DetectPlanes => 48,
             C::ThinOverlaps => 49,
             C::SegmentPlanes => 50,
+            C::ExportContours => 51,
         }
     }
 
@@ -914,6 +922,7 @@ mod tests {
             C::ExportSection,
             C::ExportOrtho,
             C::ExportReport,
+            C::ExportContours,
             C::RenderStill,
             C::RenderPath,
             C::Tool(Tool::Navigate),
@@ -986,7 +995,8 @@ mod tests {
         assert_eq!(at(C::ExportLas) + 1, at(C::ExportSection));
         assert_eq!(at(C::ExportLas) + 2, at(C::ExportOrtho));
         assert_eq!(at(C::ExportLas) + 3, at(C::ExportReport));
-        assert_eq!(at(C::ExportReport) + 1, at(C::RenderStill));
+        assert_eq!(at(C::ExportReport) + 1, at(C::ExportContours));
+        assert_eq!(at(C::ExportContours) + 1, at(C::RenderStill));
         assert_eq!(at(C::RenderStill) + 1, at(C::RenderPath));
         assert_eq!(at(C::RenderPath) + 1, at(C::Quit));
     }
