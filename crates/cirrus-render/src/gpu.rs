@@ -412,6 +412,8 @@ pub(crate) struct GpuState {
     edl: EdlSettings,
     /// Linear RGB the viewport pass clears to.
     background: [f64; 3],
+    /// Alpha the viewport pass clears to: 0 marks empty pixels for export.
+    clear_alpha: f64,
     uniform_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -649,6 +651,7 @@ impl GpuState {
             edl_layout,
             edl: EdlSettings::default(),
             background: [0.015, 0.02, 0.03],
+            clear_alpha: 1.0,
             uniform_layout,
             uniform_buffer,
             uniform_bind_group,
@@ -1421,7 +1424,7 @@ impl GpuState {
                         r: self.background[0],
                         g: self.background[1],
                         b: self.background[2],
-                        a: 1.0,
+                        a: self.clear_alpha,
                     }),
                     store: wgpu::StoreOp::Store,
                 },
@@ -1455,6 +1458,10 @@ impl GpuState {
 
     pub(crate) fn set_background(&mut self, linear_rgb: [f64; 3]) {
         self.background = linear_rgb;
+    }
+
+    pub(crate) fn set_clear_alpha(&mut self, alpha: f64) {
+        self.clear_alpha = alpha;
     }
 
     /// Takes effect on the next `ensure_targets`, which adds or drops the EDL target.

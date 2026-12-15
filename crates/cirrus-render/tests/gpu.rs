@@ -8,12 +8,12 @@ use cirrus_core::Aabb;
 use cirrus_core::NodeData;
 use cirrus_render::gpu::{normalize_intensity, pack_node, GpuPoint};
 use cirrus_render::{
-    Camera, ClassStyle, ClipBox, ColorMode, EdlSettings, Projection, RenderEvent, RenderLimits,
-    ScalarOverlay, ViewerEngine, SCALAR_NONE, SCALAR_RAMP,
+    read_rgba, Camera, ClassStyle, ClipBox, ColorMode, EdlSettings, Projection, RenderEvent,
+    RenderLimits, ScalarOverlay, ViewerEngine, SCALAR_NONE, SCALAR_RAMP,
 };
 use glam::DVec3;
 
-use common::{classified_octree, real_device, test_octree, view};
+use common::{classified_octree, point_octree, real_device, test_octree, view};
 
 #[test]
 fn gpu_record_has_exact_budgeted_size() {
@@ -704,46 +704,88 @@ fn read_colors(
     queue: &wgpu::Queue,
     engine: &ViewerEngine,
 ) -> Result<Vec<u8>, String> {
-    let [width, height] = CLASS_VIEWPORT;
-    let row = (width * 4).div_ceil(256) * 256;
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: u64::from(row * height),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        engine
-            .color_texture()
-            .ok_or("no viewport target")?
-            .as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(row),
-                rows_per_image: Some(height),
-            },
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
+    read_rgba(
+        device,
+        queue,
+        engine.color_texture().ok_or("no viewport target")?,
+    )
+}
+
+/// A point under an orthographic top-down tile camera lands within half a
+/// pixel of its projected position, on an otherwise transparent target.
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn ortho_tile_places_a_point_within_half_a_pixel() -> Result<(), String> {
+    const TILE: [u32; 2] = [64, 64];
+    let (info, device, queue) = real_device()?;
+    eprintln!("adapter: {info:?}");
+    let fixture = point_octree(&[[0.3, -0.2, 0.0]]);
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        RenderLimits::default(),
     );
-    queue.submit([encoder.finish()]);
-    buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| error.to_string())?;
-    let mapped = buffer.slice(..).get_mapped_range();
-    let pixels = (0..height as usize)
-        .flat_map(|y| mapped[y * row as usize..][..(width * 4) as usize].to_vec())
-        .collect();
-    drop(mapped);
-    buffer.unmap();
-    Ok(pixels)
+    engine.set_transparent_background(true);
+    let cloud = cirrus_render::CloudView {
+        point_size: 1.0,
+        ..view(1)
+    };
+    engine.attach(cloud.key, Arc::clone(&fixture.octree));
+    let camera = Camera {
+        target: DVec3::ZERO,
+        yaw: -std::f64::consts::FRAC_PI_2,
+        pitch: std::f64::consts::FRAC_PI_2,
+        distance: 10.0,
+        vertical_fov: std::f64::consts::FRAC_PI_4,
+        ortho_height: 2.0,
+        projection: Projection::Orthographic,
+    };
+    engine.set_view(camera, TILE, vec![cloud]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let pixels = loop {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        engine.prepare_frame(&device, &queue, &mut encoder);
+        queue.submit([encoder.finish()]);
+        engine.after_submit(&queue);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string())?;
+        let stats = engine.stats();
+        if stats.visible_points == 1 && stats.pending_loads == 0 && stats.pending_uploads == 0 {
+            break read_rgba(
+                &device,
+                &queue,
+                engine.color_texture().ok_or("no viewport target")?,
+            )?;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("engine did not settle: {stats:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let (mut weight, mut sum_x, mut sum_y) = (0.0, 0.0, 0.0);
+    for (index, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        let alpha = f64::from(pixel[3]);
+        if alpha > 0.0 {
+            let (x, y) = (index % TILE[0] as usize, index / TILE[0] as usize);
+            assert!(
+                x.abs_diff(41) <= 2 && y.abs_diff(38) <= 2,
+                "stray pixel at ({x}, {y}): {pixel:?}"
+            );
+            weight += alpha;
+            sum_x += alpha * x as f64;
+            sum_y += alpha * y as f64;
+        }
+    }
+    assert!(weight > 0.0, "the point was not drawn");
+    let centre = (sum_x / weight + 0.5, sum_y / weight + 0.5);
+    let want = ((0.3 + 1.0) / 2.0 * 64.0, (1.0 - (-0.2 + 1.0) / 2.0) * 64.0);
+    assert!(
+        (centre.0 - want.0).abs() <= 0.5 && (centre.1 - want.1).abs() <= 0.5,
+        "centroid {centre:?}, want {want:?}"
+    );
+    Ok(())
 }
 
 #[test]

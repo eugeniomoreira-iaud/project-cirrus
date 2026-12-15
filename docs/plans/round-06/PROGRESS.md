@@ -275,8 +275,8 @@ File: [11-orthophoto-export.md](11-orthophoto-export.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Section frame runs left to right from the view side | done | |
-| 2 | Offscreen tile render and readback | todo | |
+| 1 | Section frame runs left to right from the view side | done | a498fd8 |
+| 2 | Offscreen tile render and readback | done | |
 | 3 | LOD rule and lifted budget for export tiles | todo | |
 | 4 | Assembly, hole fill, coverage mask, size cap | todo | |
 | 5 | Ortho frame and world file writer | todo | |

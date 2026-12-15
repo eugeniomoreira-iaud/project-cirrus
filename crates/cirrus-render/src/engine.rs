@@ -220,6 +220,14 @@ impl ViewerEngine {
         }
     }
 
+    /// Clears the colour target with alpha 0 instead of 1 from the next
+    /// frame on; points still write alpha 1, EDL keeps the alpha.
+    pub fn set_transparent_background(&mut self, transparent: bool) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.set_clear_alpha(if transparent { 0.0 } else { 1.0 });
+        }
+    }
+
     /// Changes how many points the streamer selects and keeps resident.
     pub fn set_point_budget(&mut self, points: u64) {
         if self.limits.point_budget != points {
