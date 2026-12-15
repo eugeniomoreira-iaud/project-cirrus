@@ -296,7 +296,8 @@ pub fn flatness(
     let area = 12.0 * (plane.spread[0] * plane.spread[1]).sqrt();
     let step = finest
         .max(straightedge_length / 200.0)
-        .max((area / 1e6).sqrt());
+        .max((area / 1e6).sqrt())
+        .min(straightedge_length / 2.0);
 
     let t = Instant::now();
     let hi = (8.0 * plane.rms).max(1e-12);

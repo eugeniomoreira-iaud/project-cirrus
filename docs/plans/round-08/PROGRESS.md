@@ -116,7 +116,7 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 |---|---|---|---|
 | 1 | Plane primitives and the straightedge | done | 1fbd49b |
 | 2 | Flatness over a selection, streamed | done | 855dbcf |
-| 3 | Local plane snapping | done | |
+| 3 | Local plane snapping | done | beb0568 |
 | 4 | The flatness job: run, records, charts, report | todo | |
 | 5 | Flatness in the app: job and Inspector section | todo | |
 | 6 | Snapping in the Measure tool | todo | |
@@ -136,6 +136,10 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 - Ruling: azimuths are whole degrees clockwise from +Y towards +X, as compass bearings when georeferenced (grid north of the scene's CRS, not true north) — decision 15 — grid convergence is ignored.
 - Ruling: residual sign uses `eye = scene.camera.origin()` at command time, stored in the run's params, and the report states the side — decision 14 — the sign flips when run from the other side.
 - Ruling: the Inspector shows the Plane fit section while the selected Results row is a Flatness run, and a finished run selects its row — the Inspector has no other anchor for an analysis result — the section hides when another row is selected.
+- Ruling: snapping subsamples a neighbourhood above 20,000 points by a fixed stride before RANSAC — spec asks under 50 ms per pick and RANSAC is 256 passes over every point — a thin feature may lose inliers; raise the cap or sample randomly if it misses.
+- Ruling: Plane mode finds up to 3 planes like Intersection and projects onto the one nearest the pick — the plane under the cursor, not the biggest, is what a pick means — plane-centre distance is not the nearest bounded patch on a large plane.
+- Ruling: `c2c::world_box` and `c2c::shift` became `pub(crate)` so `snap::gather` reuses them — only C2C visibility touched — none, merge-trivial.
+- Ruling: the straightedge step is clamped to length/2 even when that exceeds the 1 M cell cap, since a larger step leaves no window — a huge plane with a short straightedge may exceed 1 M cells (memory and time rise).
 - Ruling: raster step uses `sqrt(12·sqrt(spread[0]·spread[1]) / 1e6)` — the plan's `sqrt(12·s0 · 12·s1 / 1e6)` is not a length, and `spread` holds variances — about 1 M cells as intended; a wrong area makes the step too fine or coarse.
 - Ruling: `floor_level_and_fall` asserts `gap < 2e-3`, not `< 1e-6` — LAS test data quantises to 1 mm, so a noise-free ramp reads about one step — the test no longer proves a perfect plane reads zero.
 - Ruling: the straightedge window centre is `s + (window - 1) / 2` (task 1 review) — cells `s..s+window-1` — none.
