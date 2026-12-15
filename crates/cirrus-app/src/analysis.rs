@@ -54,6 +54,9 @@ pub struct FieldRecord {
     pub path: String,
     /// Unix seconds, UTC.
     pub created: i64,
+    /// "unsigned (no normals in Scan 1)"; shown under the legend.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,6 +71,9 @@ pub struct AnalysisRun {
     pub metric: String,
     /// As run, for Recompute.
     pub params: serde_json::Value,
+    /// Result statistics, for charts and the report.
+    #[serde(default)]
+    pub summary: serde_json::Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

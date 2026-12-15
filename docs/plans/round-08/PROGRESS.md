@@ -60,8 +60,8 @@ File: [02-c2c.md](02-c2c.md)
 | 1 | Shared hash grid | done | df10234 |
 | 2 | Point-level C2C and normal orientation | done | 7141294 |
 | 3 | C2C over tiles with margin, loaded-node preview, test generator | done | b7d2fb2 |
-| 4 | `c2c` bench and the CPU throughput record | done | |
-| 5 | The C2C job: run, statistics, records, charts, report | todo | |
+| 4 | `c2c` bench and the CPU throughput record | done | ca03bba |
+| 5 | The C2C job: run, statistics, records, charts, report | done | |
 | 6 | Analyse menu, distance dialog and the job in the app | todo | |
 | 7 | Visible part preview in memory | todo | |
 | 8 | Recompute and field files on save | todo | |

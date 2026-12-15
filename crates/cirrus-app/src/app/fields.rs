@@ -333,6 +333,9 @@ impl CirrusApp {
                                     .color(theme::viewport_text()),
                             );
                         });
+                        if let Some(note) = &record.note {
+                            ui.label(egui::RichText::new(note).color(theme::viewport_text()));
+                        }
                         if let Some(text) = stale_text(&self.scene, record) {
                             ui.label(egui::RichText::new(text).color(theme::WARNING));
                         }
@@ -472,6 +475,7 @@ mod tests {
         let mut record = field_record(Path::new("missing"), 0, &app.scene.clouds[0], 0);
         record.name = "C2C to Scan 1".into();
         record.lod = Some(0.0042);
+        record.note = Some("unsigned (no normals in Scan 1)".into());
         app.scene.add_run(analysis_run(0, 0), vec![record]);
         let field = app.scene.analysis.fields[0].id;
         let key = app.scene.clouds[0].key;
@@ -484,6 +488,7 @@ mod tests {
             "C2C to Scan 1".to_owned(),
             "\u{2212}0.100 … +0.100 m".to_owned(),
             "grey: no value or beyond the range".to_owned(),
+            "unsigned (no normals in Scan 1)".to_owned(),
             format!("Not current: {moved} moved since"),
             "LoD95 4.2 mm".to_owned(),
         ] {

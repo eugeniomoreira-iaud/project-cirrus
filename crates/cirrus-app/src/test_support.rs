@@ -116,6 +116,7 @@ pub fn field_record(dir: &Path, id: u64, cloud: &CloudState, created: i64) -> Fi
             .to_string_lossy()
             .replace('\\', "/"),
         created,
+        note: None,
     }
 }
 
@@ -142,6 +143,7 @@ pub fn analysis_run(id: u64, created: i64) -> AnalysisRun {
         title: "Test · Cloud 1".to_owned(),
         metric: "RMS 1.0 mm".to_owned(),
         params: serde_json::Value::Null,
+        summary: serde_json::Value::Null,
     }
 }
 
