@@ -81,6 +81,16 @@ impl CirrusApp {
             if self.render_job.is_none() {
                 if self.hook_ready() {
                     let path = path.clone();
+                    if let Some(name) = self.render_view.take() {
+                        let Some(view) = self.scene.views.views.iter().find(|v| v.name == name)
+                        else {
+                            eprintln!("No view named {name}");
+                            std::process::exit(1);
+                        };
+                        let view = view.clone();
+                        self.look = crate::views::apply_view(&mut self.scene, &view);
+                        self.look_from_file = true;
+                    }
                     let budget = self.performance.tier().max_budget(self.performance.memory);
                     let mut settings = self.render_still.clone();
                     if !self.render_still_from_file {

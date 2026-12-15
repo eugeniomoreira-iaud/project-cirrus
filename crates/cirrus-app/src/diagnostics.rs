@@ -71,6 +71,9 @@ pub struct LaunchOptions {
     /// Render a still of the opened scene or octrees to this PNG, then quit.
     #[arg(long)]
     pub render: Option<PathBuf>,
+    /// Saved view to apply before the `--render` still.
+    #[arg(long, requires = "render")]
+    pub view: Option<String>,
 }
 
 /// `--render` needs something to render.

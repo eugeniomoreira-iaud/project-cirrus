@@ -103,6 +103,7 @@ fn new_scene() -> Scene {
         transform_steps: Vec::new(),
         sections: Vec::new(),
         section_dim: false,
+        views: Default::default(),
         tree: Default::default(),
     }
 }

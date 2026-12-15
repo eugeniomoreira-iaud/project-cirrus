@@ -278,6 +278,10 @@ pub struct CirrusApp {
     pub(crate) look: crate::looks::LookDto,
     /// The scene's still render settings.
     pub(crate) render_still: crate::looks::RenderSettingsDto,
+    /// The scene's path render settings.
+    pub(crate) render_path: crate::looks::RenderSettingsDto,
+    /// `--view`: the saved view `--render` applies first.
+    render_view: Option<String>,
     /// False when the scene had no look; `--render` then uses Draft.
     pub(crate) look_from_file: bool,
     /// False when the scene had no still settings; `--render` then uses 16 samples.
@@ -506,6 +510,7 @@ impl CirrusApp {
                 transform_steps: Vec::new(),
                 sections: Vec::new(),
                 section_dim: false,
+                views: Default::default(),
                 tree: Default::default(),
             },
             startup_error,
@@ -559,6 +564,8 @@ impl CirrusApp {
             },
             look: look_panel::built_in_look("Classic").unwrap_or_default(),
             render_still: Default::default(),
+            render_path: path_render_default(),
+            render_view: None,
             look_from_file: false,
             render_still_from_file: false,
             scene_path: None,
@@ -633,6 +640,7 @@ impl CirrusApp {
             (path, at, None)
         });
         app.render_hook = options.render.map(|path| (path, Instant::now()));
+        app.render_view = options.view;
         app.open_scene = options.open_scene;
         if let Some(path) = &options.dev_log {
             match DevLog::create(path) {
@@ -2133,13 +2141,14 @@ impl CirrusApp {
             return;
         }
         self.scene.commit_preview();
-        let file = snapshot(
+        let mut file = snapshot(
             &self.scene,
             &self.unresolved_clouds,
             self.edl,
             &self.look,
             &self.render_still,
         );
+        file.render_path = Some(self.render_path.clone());
         let revision = self.scene.revision;
         let target = path.clone();
         let repaint = ctx.clone();
@@ -2301,6 +2310,7 @@ impl CirrusApp {
             .unwrap_or_else(|| look_panel::built_in_look("Classic").unwrap_or_default());
         self.look_panel = Default::default();
         self.render_still = file.render_still.clone().unwrap_or_default();
+        self.render_path = file.render_path.clone().unwrap_or_else(path_render_default);
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
         self.unresolved_clouds = file.clouds;
         self.scene_path = Some(path);
@@ -3212,6 +3222,14 @@ pub(super) fn click_modifiers(ctx: &egui::Context) -> egui::Modifiers {
             })
             .unwrap_or(input.modifiers)
     })
+}
+
+/// Path renders start at 16 samples per frame.
+fn path_render_default() -> crate::looks::RenderSettingsDto {
+    crate::looks::RenderSettingsDto {
+        samples: 16,
+        ..Default::default()
+    }
 }
 
 fn limits_json(limits: RenderLimits) -> serde_json::Value {

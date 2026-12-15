@@ -31,6 +31,7 @@ pub mod transform_steps;
 pub mod undo;
 pub mod view_cube;
 pub mod viewport;
+pub mod views;
 
 #[cfg(test)]
 mod test_support;

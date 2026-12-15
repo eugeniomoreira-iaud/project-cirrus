@@ -25,6 +25,7 @@ use crate::scene_file::TransformDto;
 use crate::section::{next_section_name, Section, SectionKind, MIN_THICKNESS};
 use crate::transform_steps::{cloud_matrix, StepSource, TransformStep};
 use crate::undo::{ClipTarget, EditCommand, StepChange, UndoStack};
+use crate::views::ViewsState;
 
 pub struct Scene {
     pub clouds: Vec<CloudState>,
@@ -67,6 +68,8 @@ pub struct Scene {
     pub sections: Vec<Section>,
     /// Draw the clipped-away points dimmed; not saved.
     pub section_dim: bool,
+    /// Saved camera views and the path settings.
+    pub views: ViewsState,
 }
 
 /// A named clip box kept with the scene.
@@ -876,6 +879,7 @@ impl Scene {
         let changed = match &command {
             EditCommand::Transform { before, after, .. } => before != after,
             EditCommand::Clip { before, after, .. } => before != after,
+            EditCommand::Views { before, after } => before != after,
             EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => true,
             EditCommand::Group(commands) => commands.iter().any(|command| {
                 matches!(command, EditCommand::Transform { before, after, .. } if before != after)
@@ -1005,6 +1009,10 @@ impl Scene {
             }
             return;
         }
+        if let EditCommand::Views { before, after } = command {
+            self.views = if undo { before } else { after }.clone();
+            return;
+        }
         if let Some((key, layer_id, active)) = layer {
             let state = if active {
                 LayerState::Active
@@ -1055,7 +1063,10 @@ impl Scene {
                     }
                 }
             }
-            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } | EditCommand::Group(_) => {
+            EditCommand::AddLayer { .. }
+            | EditCommand::Restore { .. }
+            | EditCommand::Views { .. }
+            | EditCommand::Group(_) => {
                 unreachable!("handled above")
             }
         }
@@ -1767,6 +1778,7 @@ pub(crate) mod tests {
             transform_steps: Vec::new(),
             sections: Vec::new(),
             section_dim: false,
+            views: Default::default(),
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
     }

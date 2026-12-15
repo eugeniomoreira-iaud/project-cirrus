@@ -183,7 +183,7 @@ File: [04-views-and-path.md](04-views-and-path.md)
 
 | # | Task | Model | Status | Commit |
 |---|---|---|---|---|
-| 1 | Views and folder ids in the scene file | sonnet | todo | |
+| 1 | Views and folder ids in the scene file | sonnet | done | |
 | 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | todo | |
 | 3 | Path interpolation | opus | todo | |
 | 4 | Path render, resume and ffmpeg | sonnet | todo | |
@@ -203,4 +203,6 @@ File: [04-views-and-path.md](04-views-and-path.md)
 - R121: The path output folder, name and Resume are not stored in the scene — the still's output file is not stored either — the folder is picked again each session.
 - R122: "Colour ranges" interpolate only where a stored value exists; no stored colour mode has a range today (`Scalar` is display-only) — nothing to interpolate — none.
 - R123: Each path frame uses a fresh plan 01 `StillJob`, which releases the quality targets after the frame — reuse, no job rework — targets are re-created per frame; add a keep-targets flag if frame time shows it.
-- R124: Path sizes round down to even, at least 2 — rounding up could pass the texture limit — one pixel row or column less than asked.
+- R124: Path sizes round down to even, at least 2 — rounding up could pass the texture limit — one pixel row or column less than asked.
+- R125: Folders loaded without an ID carry `UNNUMBERED` (`FolderId(u64::MAX)`) into `CloudTree::from_roots`, which numbers them above the highest saved ID — no `Option` in `Folder` — a hand-edited file with duplicate folder IDs is not rejected; the first folder with the ID wins when a view applies.
+- R126: `snapshot` leaves `render_path` `None` and the app sets it after (`self.render_path`, default 16 samples) — keeps the dozen `snapshot` callers unchanged — any new caller that saves must set it too.
