@@ -66,7 +66,8 @@ Per section it writes `<name>.dxf` and a `<name>-report` folder with
 section's 2D frame; the report records the frame, plane, thickness, point
 count, timings and a table of the lines. A section not yet fitted is fitted
 first. Cirrus never overwrites: if a name exists in the folder the dialog says
-so.
+so. With an EPSG code set, the DXF has a `CRS: EPSG:<code>` comment and the
+report a `CRS` line.
 
 ## Export orthophoto
 
@@ -93,7 +94,8 @@ Next to `<name>.png` Cirrus writes `<name>.pgw`, the world file, so a CAD
 program places the image at its true position and scale, and a
 `<name>-report` folder with `report.md` and a coverage mask. Points are read
 at the level of detail the resolution needs, which can take longer than
-loading. The viewport shows each tile while it renders; you cannot orbit until
+loading. With an [EPSG code](../registration/georeference.md#epsg) set, the
+report has a `CRS` line; the world file cannot carry it. The viewport shows each tile while it renders; you cannot orbit until
 the export ends. Follow and cancel it from the jobs button in the status line.
 
 ## Processing report

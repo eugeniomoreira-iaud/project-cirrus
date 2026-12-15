@@ -98,7 +98,7 @@ const WINDOW_FRAME: f32 = 26.0;
 const PAIRS_HEIGHT: f32 = 480.0;
 
 /// The Control points window's default width.
-const GEOREF_WIDTH: f32 = 600.0;
+const GEOREF_WIDTH: f32 = 780.0;
 
 /// Scene on top, Classes | Measures | Boxes | Results in the middle, Inspector | History below.
 pub(crate) fn default_dock() -> DockState<Panel> {

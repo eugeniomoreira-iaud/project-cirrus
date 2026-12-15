@@ -367,7 +367,7 @@ Rules:
 | View | Fit selected (F) · Fit all (Shift F) · Front (1) · Side (3) · Top (7) · Perspective / orthographic (5) · Color by ▸ · Eye-dome lighting (E). Panels open and close from the Window menu; none has a default key. |
 | Classes | New class… · Rename… · Recolour… · Remove class · Show all · Hide all · Show only selected (Alt click) · Restore all deleted |
 | Filters | Statistical outlier (SOR)… · Radius outlier (ROR)… · Small clusters… · Run adds to selection (Shift Run) · Run subtracts (Alt Run) · About these filters. Note: "result = pending selection". |
-| Tools | Every tool member in rail group order, a separator between groups: Navigate (Esc) · Lasso (L), Plane (P) · Clip box (C), Section (S) · Transform (T), Move, Rotate · Measure (M), Inspect (I) · Align by pairs (R), Fine align (ICP). |
+| Tools | Every tool member in rail group order, a separator between groups: Navigate (Esc) · Lasso (L), Plane (P) · Clip box (C), Section (S) · Transform (T), Move, Rotate · Measure (M), Inspect (I) · Align by pairs (R), Fine align (ICP), Georeference. |
 | Window | One check row per closable panel with its icon (Scene, Classes, Measures, Boxes, Inspector, History, Charts, Results) · Collapse panels to icons · Reset layout. |
 | Help | Command palette (Ctrl K) · Keyboard shortcuts (Ctrl /) · Filters guide · Diagnostics ▸ · Check for updates… · About Cirrus |
 
@@ -443,6 +443,7 @@ Per tool (options bar contents, on-canvas behaviour):
 | Inspect | | Inspect card: X Y Z, RGB, Intensity, Class, Cloud, then Normal and any other attribute the hit has, a footer "Node r0 record 7" and a note that picks use the loaded detail. Pin button. |
 | Align by pairs | Tool icon (`CROSSHAIR`), name, hint (section 15). | Pair markers, Show control, the Point pairs dialog at the top left. |
 | Fine align (ICP) | Tool icon (`INTERSECT`), name, step bar, hint (section 15). | Pair markers (anchors), Show control, lasso in Region, residual legend in Review. |
+| Georeference | Tool icon (`MAP_PIN_AREA`), name, hint "Click the point for CP04 · Esc leaves" (section 15). | Control-point markers drawn and numbered as pair markers, on whichever cloud was picked. |
 
 Measures list (Measures dock tab): rows "#1 3.210", "#4 23.418 · 5 legs", "#5 41.206 · perimeter 27.100", "#6 Δz 3.204 · horizontal 1.250", mono. Footer links "Copy as CSV" and "Delete all".
 
@@ -649,6 +650,7 @@ Registration brings a moving cloud onto a target cloud in two tools: Align by pa
 - With fewer than two clouds both buttons are disabled: `MUTED` icon and the tooltips "Align by pairs needs two clouds" and "Fine align needs two clouds".
 - Align by pairs: the right panel stays the Inspector, so the moving cloud's History updates live. Options bar: tool icon, name, hint. Hints: "Click a target point, then the same feature on the moving cloud", while a match is awaited "Click the match for pair 3 · Esc cancels", while a row is selected "Click the new point for pair {n} on either cloud". Moves the cloud by the pair solve; its history step is `Pairs`, RMS the pair RMSE.
 - Fine align (ICP): the Register panel replaces the Inspector. Options bar: tool icon, name, step bar, hint. Refines from the cloud's current transform; its history step is `ICP`, RMS the refined point-to-plane RMSE.
+- Georeference (Shift R after Fine align; no key of its own): the Control points panel opens floating over the viewport and the Inspector stays. Brings every cloud into national coordinates from surveyed control points. Rows: use check, number, name, surveyed X (E), Y (N), Z, Picked, Residual, remove; below them + Point, Import CSV…, Keep vertical with the implied tilt, Estimate scale with the implied scale, the RMS, an EPSG field, and Cancel with the primary "Apply to N clouds". Apply is disabled until the solve works, and while a saved cloud is unresolved (tooltip "Open or relink {name} first"). Its history step is `Georeference`, one undo step for all clouds, RMS the control-point RMSE; the record stays after Ctrl Z. EPSG writes the scene's CRS as typed, outside Apply and undo. The Results row reads "Georeference · 4 points · EPSG:25829" with the RMS as metric, and the CRS reaches section DXF comments and the section, orthophoto, registration and georeference reports (D-134).
 - Each tool keeps its own session in memory. Switching tools keeps the other's picks or refinement and draws only the active tool's markers, tints and preview. Both draw only the two clouds, with the Show control, tints and `Tab`.
 - Esc cancels the pick in progress, otherwise leaves the tool. The session is kept, so `R` or `Shift R` returns to it, and the pending selection stays as the region.
 - A session works on a pair: the moving cloud (aligned) and the target (the cloud it is aligned to). The reference cloud is the scene's fixed cloud and never moves. Apply in either tool stores a registration record (one per moving cloud, the latest wins).
@@ -742,7 +744,7 @@ Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/r
 
 ### Grouped tool rail
 
-- One 32 × 32 button per group, radius 6, icon 20, shown member's icon. Tool groups: Navigate, Select (Lasso select, Plane), Clip (Clip box, Section), Transform (Move, Rotate), Measure (Distance, Polyline, Area, Height, Inspect point), Register (Align by pairs, Fine align). One divider, then command groups: Filters, Classify, Export (Export LAS/LAZ, Export section, Export orthophoto; Analyse joins when its first command ships). A group with one member is a plain button.
+- One 32 × 32 button per group, radius 6, icon 20, shown member's icon. Tool groups: Navigate, Select (Lasso select, Plane), Clip (Clip box, Section), Transform (Move, Rotate), Measure (Distance, Polyline, Area, Height, Inspect point), Register (Align by pairs, Fine align, Georeference). One divider, then command groups: Filters, Classify, Export (Export LAS/LAZ, Export section, Export orthophoto; Analyse joins when its first command ships). A group with one member is a plain button.
 - A filled corner triangle (legs 4, 3 px in from the bottom-right corner, `INK_2`; `MUTED` when disabled, `ACCENT_TEXT` when selected) marks a group with two or more members. Selected (`SELECTED` fill, `ACCENT_TEXT`) when the active tool belongs to the group; command groups never show selected.
 - Click runs the shown member. Press and hold 300 ms, right-click, or click the corner zone opens the flyout; a held press that opens it does not also run the member. A disabled shown member still opens the flyout.
 - Tooltip: "Name  Key", the disabled reason on line 2 when there is one, and for groups "Hold or right-click for N more" in `MUTED`.
@@ -752,10 +754,10 @@ Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/r
 
 ### Dock
 
-- One right column, 320 wide by default, 280 to 480, built on `egui_dock` 0.18. Panels (Scene, Classes, Measures, Inspector, History, Charts, Results, plus the contextual Pairs and Fine align) are tabs: split into leaves, drag between leaves, tear off into floating windows and back, collapse a leaf to its tab bar, close and reopen from the Window menu. Floating windows stay within the area below the menu and options bars.
+- One right column, 320 wide by default, 280 to 480, built on `egui_dock` 0.18. Panels (Scene, Classes, Measures, Inspector, History, Charts, Results, plus the contextual Pairs, Fine align and Control points) are tabs: split into leaves, drag between leaves, tear off into floating windows and back, collapse a leaf to its tab bar, close and reopen from the Window menu. Floating windows stay within the area below the menu and options bars.
 - Tab bar 28 high, panel name only in the label style (`INK_2`, active `INK` on `SURFACE`, 2 px `ACCENT` underline); the tab context menu offers Float and Close. Colours come from `theme::dock_style`.
 - Default layout, top to bottom: Scene 30 %, Classes, Measures, Boxes and Results 25 %, Inspector and History 45 %. Charts opens floating when first shown.
-- Contextual panels: Pairs exists only while Align by pairs is the tool, Fine align only while Fine align is; they cannot be closed. Other panels stay open whatever the tool.
+- Contextual panels: Pairs exists only while Align by pairs is the tool, Fine align only while Fine align is; Control points only while Georeference is, as a floating window left out of the saved layout; they cannot be closed. Other panels stay open whatever the tool.
 - Icon strip: the double-caret button at the tab bar's right end shrinks the column to a 40 px strip with one 32 × 32 icon per panel; a click opens the panel as a 300 wide popover left of the strip (up to 70 % of the window high), one at a time. Floating windows are unaffected.
 - Window menu: one check row per closable panel, Collapse panels to icons, Reset layout (default dock, expanded, every group's shown member reset, saved; not undoable).
 

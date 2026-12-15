@@ -428,4 +428,28 @@ mod tests {
             Some("Georeferenced 2 clouds. Ctrl Z undoes it.")
         );
     }
+
+    #[test]
+    #[ignore]
+    fn snapshot_control_points_panel() {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        app.scene.crs = Some(25829);
+        let mut session = crate::georef::tests::solvable(&app.scene);
+        session.points.last_mut().unwrap().pick = None;
+        app.georef = Some(session);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::Tool(Tool::Georeference));
+        harness.run();
+        harness.run();
+        harness.snapshot_options(
+            "control_points_panel",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
 }

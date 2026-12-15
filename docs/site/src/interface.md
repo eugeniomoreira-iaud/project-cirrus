@@ -28,7 +28,7 @@ use **Open cloud…** or **Open scene…**.
 | View | Fit selected, Fit all, Front, Side and Top view, Perspective / orthographic, Color by (RGB, Intensity, Classification, Elevation, Uniform), Eye-dome lighting |
 | Classes | New class…, Restore all deleted |
 | Filters | Statistical, radius and small-cluster outlier filters |
-| Tools | Navigate, Lasso select, Plane, Clip box, Transform, Move, Rotate, Measure, Inspect, Align by pairs, Fine align (ICP) |
+| Tools | Navigate, Lasso select, Plane, Clip box, Transform, Move, Rotate, Measure, Inspect, Align by pairs, Fine align (ICP), Georeference |
 | Window | One row per panel, Collapse panels to icons, Reset layout |
 | Help | Command palette, Keyboard shortcuts, Filters guide…, Diagnostics |
 
@@ -61,7 +61,7 @@ run a single command.
 | Clip | Clip box | C |
 | Transform | Move, Rotate | T |
 | Measure | Distance, Polyline, Area, Height, Inspect | M, I |
-| Register | Align by pairs, Fine align (ICP) | R |
+| Register | Align by pairs, Fine align (ICP), Georeference | R |
 | Filters | Statistical, radius and small-cluster outlier removal | |
 | Classify | Assign last class, Restore all deleted | Enter |
 | Export | Export LAS/LAZ…, Export section…, Export orthophoto…, Export processing report… | Ctrl E |

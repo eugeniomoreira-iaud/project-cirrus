@@ -49,6 +49,9 @@ Fitted lines draw in the Section tool only, in the guide colour. Click a line
 to remove it, for example a stray one. Fit lines waits while a shown cloud is
 still applying an edit.
 
+A DXF drawing carries a `CRS: EPSG:<code>` comment when the scene has an
+[EPSG code](../registration/georeference.md#epsg), and so does the report.
+
 Lines are measured in the section's 2D frame: in a plan u is world X and v is
 world Y; in a vertical section u is the distance along the section line from
 its start and v is world Z. The Inspector and the

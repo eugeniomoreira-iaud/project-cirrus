@@ -24,6 +24,7 @@
   - [Charts and residual map](registration/charts.md)
   - [Registration report](registration/report.md)
   - [Undo and revert](registration/undo.md)
+  - [Georeference](registration/georeference.md)
   - [Troubleshooting](registration/troubleshooting.md)
 - [Keyboard reference](keyboard.md)
 - [Files and formats](files.md)

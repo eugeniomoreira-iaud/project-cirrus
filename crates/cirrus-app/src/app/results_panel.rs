@@ -566,6 +566,10 @@ mod tests {
         );
         app.scene.sections[1].points = Some(1_204_330);
         app.scene.sections[0].applied = true;
+        let mut record = crate::georef::tests::applied_record();
+        record.created = 15;
+        app.scene.georeference = Some(record);
+        app.scene.crs = Some(25829);
         show_results(&mut harness);
         harness.snapshot_options(
             "results_panel",

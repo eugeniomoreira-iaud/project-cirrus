@@ -3,13 +3,14 @@
 ![The Results panel](../images/results_panel.png)
 
 The **Results** tab in the dock lists what you have produced: every
-registration and every section, oldest first, numbered #1, #2, and so on. Open
+registration, georeference and section, oldest first, numbered #1, #2, and so on. Open
 it from **Window > Results**. A layout saved before this panel existed has no
 Results tab; Window > Results adds it.
 
 | Row | Text | Metric |
 |---|---|---|
 | Registration | Registration · Scan 3 to Scan 1 | the score or pair RMSE, as in the Inspector |
+| Georeference | Georeference · 4 points · EPSG:25829 | the RMS of the control points, in mm |
 | Section | Section 1 · horizontal 3.200 m, or Section 2 · vertical 0.05 m | a dash until the section has been extracted |
 
 The tab title shows the count ("Results 3").
@@ -17,6 +18,7 @@ The tab title shows the count ("Results 3").
 - **Registration:** click a row to select and frame the moved cloud; Ctrl or
   Shift click adds rows. Right-click for **Export report…**. A row whose
   cloud is closed stays in the list.
+- **Georeference:** click a row to show its control points in the viewport. Right-click for **Export report…** or **Show chart**. See [Georeference](registration/georeference.md).
 - **Show chart:** a registration row's menu has **Show chart**, which opens
   [Charts](registration/charts.md) for it. A selected section row shows its
   line-fit residuals there once lines are fitted.
