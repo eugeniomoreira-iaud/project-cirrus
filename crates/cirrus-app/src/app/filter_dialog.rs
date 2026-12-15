@@ -47,6 +47,14 @@ impl CirrusApp {
             let mut export_report = false;
             let has_ground = self.scene.ground.is_some();
             let has_vegetation = self.vegetation_last.is_some();
+            // A singular model transform cannot map the cloud into the raster.
+            let singular = matches!(kind, 4 | 5)
+                && self
+                    .scene
+                    .ground
+                    .as_ref()
+                    .zip(selected)
+                    .is_some_and(|(model, cloud)| model.to_ground(cloud).is_none());
             let stale = if matches!(kind, 4 | 5) {
                 self.scene
                     .ground
@@ -118,7 +126,12 @@ impl CirrusApp {
                                 .spec
                                 .as_ref()
                                 .map(|_| ())
-                                .ok_or("Select one cloud first"),
+                                .ok_or("Select one cloud first")
+                                .and(if singular {
+                                    Err("Run Ground again")
+                                } else {
+                                    Ok(())
+                                }),
                             primary_hint: Some("Shift adds, Alt subtracts"),
                             destructive: false,
                         },
@@ -539,6 +552,31 @@ mod tests {
             harness.state().command_state(Command::Filter(5)),
             Err("Run Ground first")
         );
+    }
+
+    #[test]
+    fn singular_ground_transform_refuses_hag() {
+        let mut harness = app_harness();
+        let dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        ground_model(&mut harness, dir.path(), true);
+        harness.state_mut().filter_dialog.open(4);
+        harness.run();
+        assert!(!harness
+            .get_by_label("Find points")
+            .accesskit_node()
+            .is_disabled());
+        harness
+            .state_mut()
+            .scene
+            .ground
+            .as_mut()
+            .unwrap()
+            .file_to_world = [[0.0; 4]; 4];
+        harness.run();
+        assert!(harness
+            .get_by_label("Find points")
+            .accesskit_node()
+            .is_disabled());
     }
 
     #[test]

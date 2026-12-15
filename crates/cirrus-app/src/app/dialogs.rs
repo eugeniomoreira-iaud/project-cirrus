@@ -1029,6 +1029,12 @@ mod tests {
     fn vegetation_dialog() {
         let mut harness = app_harness();
         harness.state_mut().startup_error = None;
+        let _dir = super::super::ground_job::tests::app_with_cloud(&mut harness);
+        let app = harness.state_mut();
+        let mut model = crate::ground::tests::model();
+        model.file_to_world = crate::ground::file_to_world(&app.scene.clouds[0]);
+        model.cloud = app.scene.clouds[0].persistent_cloud_id;
+        app.scene.ground = Some(model);
         harness.state_mut().filter_dialog.open(5);
         harness.run();
         harness.snapshot_options(

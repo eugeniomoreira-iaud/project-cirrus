@@ -313,6 +313,9 @@ pub fn vegetation(
     let tiles = tiles(octree, tile_points)?;
     // Tiles hold the memory, so at most `FILTER_THREADS` at once; the points
     // of a tile run on every core.
+    // ponytail: tiles run on the global pool (4 per chunk), so a report job
+    // concurrent with a layer replay can hold 8 tiles (~2.4 GB); a shared
+    // semaphore across jobs is the upgrade.
     for chunk in tiles.chunks(FILTER_THREADS) {
         chunk.par_iter().try_for_each(tile_job)?;
     }
@@ -329,4 +332,45 @@ pub fn vegetation(
     }
     stats.seconds = start.elapsed().as_secs_f64();
     Ok((members, stats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kd_tree_matches_brute_force_on_ties() {
+        // A lattice: many equal distances.
+        let mut points = Vec::new();
+        for x in 0..6 {
+            for y in 0..6 {
+                for z in 0..3 {
+                    points.push(RegionPoint {
+                        node: "r".into(),
+                        index: points.len() as u32,
+                        position: [f64::from(x), f64::from(y), f64::from(z)],
+                        owned: true,
+                    });
+                }
+            }
+        }
+        let tree = KdTree::new(&points);
+        let k = 15;
+        let mut best = Vec::new();
+        for i in [0, 7, 40, 53, 107] {
+            let p = points[i].position;
+            let mut all: Vec<(f64, usize)> = (0..points.len())
+                .filter(|&j| j != i)
+                .map(|j| {
+                    let q = points[j].position;
+                    let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+                    ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), j)
+                })
+                .collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            all.truncate(k);
+            tree.nearest(i, k, &mut best);
+            assert_eq!(best, all, "query {i}");
+        }
+    }
 }
