@@ -54,7 +54,6 @@ pub fn fit_lines(
     let mut rng = SplitMix64(SEED);
     let mut segments = Vec::new();
     while segments.len() < MAX_SEGMENTS && rest.len() >= MIN_INLIERS {
-        check_cancel(cancel)?;
         let n = rest.len();
         // ponytail: serial inlier count; rayon par_iter if the bench passes 1 s.
         let (mut best, mut best_count) = ([0.0; 3], 0);
@@ -62,6 +61,8 @@ pub fn fit_lines(
         let mut it = 0;
         while it < budget {
             it += 1;
+            // Per iteration: one pass over a noisy slab can take tens of ms.
+            check_cancel(cancel)?;
             let a = rest[(rng.next_u64() % n as u64) as usize];
             let b = rest[(rng.next_u64() % n as u64) as usize];
             let len = (b[0] - a[0]).hypot(b[1] - a[1]);
