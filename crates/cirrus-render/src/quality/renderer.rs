@@ -250,7 +250,14 @@ impl QualityState {
             (
                 vec![
                     (view(texture("cirrus quality colour", COLOUR, read)), clear),
-                    (view(texture("cirrus quality normal", NORMAL, read)), clear),
+                    (
+                        view(texture(
+                            "cirrus quality normal",
+                            NORMAL,
+                            read | wgpu::TextureUsages::COPY_SRC,
+                        )),
+                        clear,
+                    ),
                     (
                         view(texture("cirrus quality depth", DEPTH, read)),
                         far_depth,
@@ -536,55 +543,80 @@ impl QualityState {
         queue: &wgpu::Queue,
         transparent: bool,
     ) -> Result<RenderedImage, String> {
-        let [width, height] = self.size;
-        let row = width * 4;
-        let padded =
-            row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cirrus quality readback"),
-            size: u64::from(padded) * u64::from(height),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("cirrus quality finish"),
         });
         self.encode_finish(queue, &mut encoder, transparent);
-        encoder.copy_texture_to_buffer(
-            self.output.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: Some(height),
-                },
-            },
-            self.output.size(),
-        );
-        queue.submit([encoder.finish()]);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send(result);
-            });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| error.to_string())?;
-        receiver
-            .recv()
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
-        let mapped = readback.slice(..).get_mapped_range();
-        let rgba = mapped
-            .chunks(padded as usize)
-            .flat_map(|line| &line[..row as usize])
-            .copied()
-            .collect();
-        Ok(RenderedImage {
-            size: self.size,
-            rgba,
-        })
+        read_back(device, queue, encoder, &self.output)
     }
+
+    /// The last sample's G-buffer normals (`n * 0.5 + 0.5`), solid mode only.
+    pub(crate) fn gbuffer_normals(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<RenderedImage, String> {
+        if self.mode != LookMode::Solid {
+            return Err("no G-buffer in see-through mode".into());
+        }
+        let encoder = device.create_command_encoder(&Default::default());
+        read_back(device, queue, encoder, self.targets[1].0.texture())
+    }
+}
+
+/// Copies an RGBA8 `texture` out after `encoder`, waits for the map and
+/// unpads the rows.
+fn read_back(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    texture: &wgpu::Texture,
+) -> Result<RenderedImage, String> {
+    let size = texture.size();
+    let (width, height) = (size.width, size.height);
+    let row = width * 4;
+    let padded =
+        row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cirrus quality readback"),
+        size: u64::from(padded) * u64::from(height),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        size,
+    );
+    queue.submit([encoder.finish()]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| error.to_string())?;
+    receiver
+        .recv()
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let mapped = readback.slice(..).get_mapped_range();
+    let rgba = mapped
+        .chunks(padded as usize)
+        .flat_map(|line| &line[..row as usize])
+        .copied()
+        .collect();
+    Ok(RenderedImage {
+        size: [width, height],
+        rgba,
+    })
 }

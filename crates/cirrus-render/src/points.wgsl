@@ -14,6 +14,8 @@ struct Uniforms {
     // scene's (rows 3-5) and the section's (rows 6-8) clip boxes.
     clip_rows: array<vec4<f32>, 9>,
     flags: vec4<u32>,
+    // World to view rotation rows; view_rows[0].w is 1 for orthographic.
+    view_rows: array<vec4<f32>, 3>,
 };
 
 @group(0) @binding(0)
@@ -31,6 +33,8 @@ struct VertexOutput {
     @location(2) local_position: vec3<f32>,
     @location(3) @interpolate(flat) record_index: u32,
     @location(4) @interpolate(flat) hidden: u32,
+    // View space, facing the camera.
+    @location(5) @interpolate(flat) normal: vec3<f32>,
 };
 
 fn srgb_channel_to_linear(value: f32) -> f32 {
@@ -81,6 +85,24 @@ fn scalar_ramp(value: f32, limit: f32) -> vec3<f32> {
     return mix(SCALAR_RAMP_3, SCALAR_RAMP_4, s - 3.0);
 }
 
+// Inverse of `pack_normal` in gpu.rs; `packed` is not 0.
+fn unpack_normal(packed: u32) -> vec3<f32> {
+    let e = (vec2<f32>(f32(packed & 0xffffu), f32(packed >> 16u)) - 1.0) / 65534.0 * 2.0 - 1.0;
+    var v = vec3<f32>(e, 1.0 - abs(e.x) - abs(e.y));
+    let t = max(-v.z, 0.0);
+    v.x -= select(-t, t, v.x >= 0.0);
+    v.y -= select(-t, t, v.y >= 0.0);
+    return normalize(v);
+}
+
+fn view_rotate(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        dot(uniforms.view_rows[0].xyz, v),
+        dot(uniforms.view_rows[1].xyz, v),
+        dot(uniforms.view_rows[2].xyz, v),
+    );
+}
+
 @vertex
 fn vertex_main(
     @builtin(vertex_index) vertex_index: u32,
@@ -88,6 +110,7 @@ fn vertex_main(
     @location(1) record_index: u32,
     @location(2) rgb_intensity: vec4<f32>,
     @location(3) class_index: u32,
+    @location(4) packed_normal: u32,
 ) -> VertexOutput {
     var corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0),
@@ -158,6 +181,24 @@ fn vertex_main(
     output.local_position = local_position;
     output.record_index = record_index;
     output.hidden = u32((class_style >> 24u) == 0u);
+    // Two-sided: a normal is flipped towards the camera; none faces it.
+    var to_camera = vec3<f32>(0.0, 0.0, 1.0);
+    if uniforms.view_rows[0].w == 0.0 {
+        to_camera = normalize(-view_rotate(center_relative));
+    }
+    var normal = to_camera;
+    if packed_normal != 0u {
+        let n = unpack_normal(packed_normal);
+        normal = normalize(view_rotate(vec3<f32>(
+            dot(uniforms.rotation_0.xyz, n),
+            dot(uniforms.rotation_1.xyz, n),
+            dot(uniforms.rotation_2.xyz, n),
+        )));
+        if dot(normal, to_camera) < 0.0 {
+            normal = -normal;
+        }
+    }
+    output.normal = normal;
     return output;
 }
 

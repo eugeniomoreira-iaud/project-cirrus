@@ -14,7 +14,7 @@ use cirrus_render::{
 };
 use glam::DVec3;
 
-use common::{point_octree, real_device, test_octree, view, TestOctree};
+use common::{normal_octree, point_octree, real_device, test_octree, view, TestOctree};
 
 fn frame(
     device: &wgpu::Device,
@@ -77,7 +77,7 @@ fn real_adapter_selection_completes_on_a_small_octree() -> Result<(), String> {
 #[ignore = "requires a real graphics adapter"]
 fn real_adapter_reports_budget_limited_instead_of_hanging() -> Result<(), String> {
     let (status, _) = settle_fixture(RenderLimits {
-        gpu_bytes: 1000 * 36 + 64 * 1024,
+        gpu_bytes: 1000 * 40 + 64 * 1024,
         ..Default::default()
     })?;
     assert_eq!(status, SelectionStatus::BudgetLimited);
@@ -143,8 +143,11 @@ impl Job {
     }
 
     fn coloured(points: &[[f64; 3]], size: [u32; 2], colour: [f32; 3]) -> Result<Self, String> {
+        Self::with_fixture(point_octree(points), size, colour)
+    }
+
+    fn with_fixture(fixture: TestOctree, size: [u32; 2], colour: [f32; 3]) -> Result<Self, String> {
         let (_, device, queue) = real_device()?;
-        let fixture = point_octree(points);
         let mut engine = ViewerEngine::new(
             &device,
             &queue,
@@ -597,7 +600,7 @@ fn real_adapter_still_job_waits_then_samples() -> Result<(), String> {
 #[ignore = "requires a real graphics adapter"]
 fn real_adapter_still_job_finishes_budget_limited() -> Result<(), String> {
     let mut still = Still::new(RenderLimits {
-        gpu_bytes: 1000 * 36 + 64 * 1024,
+        gpu_bytes: 1000 * 40 + 64 * 1024,
         ..Default::default()
     })?;
     let mut job = still.job(true, 2)?;
@@ -726,5 +729,27 @@ fn real_adapter_preview_matches_the_still_finish() -> Result<(), String> {
 
     engine.release_quality();
     assert!(engine.preview_view().is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_gbuffer_normal_faces_the_camera() -> Result<(), String> {
+    // The camera looks down -z from +z; view-space +z points at it.
+    for fixture in [
+        normal_octree(&grid(), [0.0, 0.0, -1.0]),
+        point_octree(&grid()),
+    ] {
+        let mut job = Job::with_fixture(fixture, [64, 64], COLOUR)?;
+        job.sample(&flat(Look::default()), 0, 0)?;
+        let normals = job.engine.gbuffer_normals(&job.device, &job.queue)?;
+        let texel = pixel(&normals, 32, 32);
+        let decoded = texel.map(|byte| f64::from(byte) / 255.0 * 2.0 - 1.0);
+        assert!(decoded[2] > 0.99, "normal {decoded:?}");
+        assert!(
+            decoded[0].abs() < 0.02 && decoded[1].abs() < 0.02,
+            "normal {decoded:?}"
+        );
+    }
     Ok(())
 }

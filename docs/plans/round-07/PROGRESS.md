@@ -121,8 +121,8 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 | # | Task | Model | Status | Commit |
 |---|---|---|---|---|
 | 1 | PCA normals with a halo | sonnet | done | 04c9cd7 |
-| 2 | Normals pass in the converter, CLI and app option | opus | done | |
-| 3 | Normal upload and two-sided G-buffer normals | opus | todo | |
+| 2 | Normals pass in the converter, CLI and app option | opus | done | c05fa4a |
+| 3 | Normal upload and two-sided G-buffer normals | opus | done | |
 | 4 | Sun, sky and soft sun shadows | opus | todo | |
 | 5 | Ambient occlusion | opus | todo | |
 | 6 | Light in looks, presets, Look panel and docs | sonnet | todo | |
@@ -159,6 +159,7 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 - R93: When a doubled margin's halo exceeds 2 × the chunk's points, the previous complete halo's normals are kept; a first halo (margin e / 64) over the cap is cut in file order — memory stays within the reservation — a dense first halo can bias normals near a face.
 - R94: Normals pass positions are `q × scale` in f64, not `dequantize_local`'s f32 — kilometre clouds keep millimetre neighbourhoods — none.
 - R95: No `MemoryGate` peak helper exists; `normals_pass_respects_the_memory_budget` converts a 300 k plane under 96 MiB, the smallest budget a passing conversion test uses, and the gate never grants above its budget — none.
+- R96: The two-sided flip happens once per point in the vertex stage (against the point centre's direction to the camera), not per fragment in `fragment_gbuffer`; the vertex stage gets the world-to-view rotation as `Uniforms.view_rows` (row 0's w flags orthographic), so `Uniforms` grows from 368 to 416 bytes — a splat is one point with one normal, and the see-through pass in Task 4 gets the flipped normal too — none; per-fragment flips would only differ inside one splat.
 
 ## Plan 04 — Views and path
 

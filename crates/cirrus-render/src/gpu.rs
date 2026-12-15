@@ -20,11 +20,12 @@ use crate::{
 /// 256 class styles packed as `0xVVBBGGRR` u32s.
 const PALETTE_BYTES: u64 = 256 * 4;
 pub(crate) const POINT_BYTES: u64 = std::mem::size_of::<GpuPoint>() as u64;
-pub(crate) const POINT_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+pub(crate) const POINT_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     0 => Float32x3,
     1 => Uint32,
     2 => Float32x4,
-    3 => Uint32
+    3 => Uint32,
+    4 => Uint32
 ];
 const FRAME_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const FRAME_UPLOAD_MILLIS: u128 = 2;
@@ -198,9 +199,11 @@ pub(crate) struct Uniforms {
     /// and the applied section's slab, three affine rows each.
     clip_rows: [[f32; 4]; 9],
     flags: [u32; 4],
+    /// World to view rotation rows; row 0's w is 1 for orthographic.
+    view_rows: [[f32; 4]; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 368);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 416);
 
 struct ResidentNode {
     buffer: wgpu::Buffer,
@@ -1911,6 +1914,17 @@ impl Uniforms {
         spacing: f32,
     ) -> Self {
         let matrix = camera.view_projection(viewport).to_cols_array();
+        let (_, view_matrix) = camera.projection_view(viewport);
+        let orthographic = f32::from(u8::from(camera.projection == Projection::Orthographic));
+        let view_rows = std::array::from_fn(|row| {
+            let r = view_matrix.row(row);
+            [
+                r.x as f32,
+                r.y as f32,
+                r.z as f32,
+                if row == 0 { orthographic } else { 0.0 },
+            ]
+        });
         let view_projection = std::array::from_fn(|column| {
             std::array::from_fn(|row| matrix[column * 4 + row] as f32)
         });
@@ -2016,6 +2030,7 @@ impl Uniforms {
                 u32::from(metadata.has_intensity),
                 clip_mode,
             ],
+            view_rows,
         }
     }
 }
@@ -2090,6 +2105,37 @@ pub struct GpuPoint {
     /// Class index: the edit overlay's when set, else the LAS code, 0 when
     /// the cloud has none.
     pub class_index: u32,
+    /// Octahedral normal, x and y as unorm16 in 1..=65535; 0 means none (R72).
+    pub normal: u32,
+}
+
+/// Octahedral encoding of `n` (any length) as two unorm16 in 1..=65535, x in
+/// the low half. A zero or non-finite vector packs to 0, "no normal".
+pub fn pack_normal(n: [f32; 3]) -> u32 {
+    let l1 = n[0].abs() + n[1].abs() + n[2].abs();
+    if !l1.is_finite() || l1 == 0.0 {
+        return 0;
+    }
+    let (mut x, mut y) = (n[0] / l1, n[1] / l1);
+    if n[2] < 0.0 {
+        (x, y) = ((1.0 - y.abs()) * x.signum(), (1.0 - x.abs()) * y.signum());
+    }
+    let unorm = |v: f32| ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_534.0).round() as u32 + 1;
+    unorm(x) | unorm(y) << 16
+}
+
+/// Inverse of `pack_normal`: a unit vector, or `None` for 0.
+pub fn unpack_normal(packed: u32) -> Option<[f32; 3]> {
+    if packed == 0 {
+        return None;
+    }
+    let signed = |u: u32| (u.max(1) - 1) as f32 / 65_534.0 * 2.0 - 1.0;
+    let (x, y) = (signed(packed & 0xffff), signed(packed >> 16));
+    let z = 1.0 - x.abs() - y.abs();
+    let t = (-z).max(0.0);
+    let (x, y) = (x - t * x.signum(), y - t * y.signum());
+    let length = (x * x + y * y + z * z).sqrt();
+    Some([x / length, y / length, z / length])
 }
 
 pub fn pack_node(data: &NodeData) -> Vec<GpuPoint> {
@@ -2166,6 +2212,11 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     .and_then(|values| values.get(index))
                     .map_or(0, |&code| u32::from(code)),
             };
+            let normal = data
+                .normals
+                .as_ref()
+                .and_then(|values| values.get(index))
+                .map_or(0, |&n| pack_normal(n));
             GpuPoint {
                 position: *position,
                 record_index: u32::try_from(index).expect("node record index exceeds u32"),
@@ -2176,6 +2227,7 @@ pub(crate) fn pack_node_range(data: &NodeData, start: usize, end: usize) -> Vec<
                     intensity,
                 ],
                 class_index,
+                normal,
             }
         })
         .collect()
@@ -2232,6 +2284,68 @@ mod tests {
     use std::collections::HashMap;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
+
+    fn angle_degrees(a: [f32; 3], b: [f32; 3]) -> f64 {
+        let a = DVec3::from_array(a.map(f64::from));
+        let b = DVec3::from_array(b.map(f64::from));
+        a.cross(b).length().atan2(a.dot(b)).to_degrees()
+    }
+
+    #[test]
+    fn normal_packing_round_trips() {
+        // Golden-angle spiral: 1 000 well-spread unit vectors.
+        for i in 0..1_000 {
+            let z = 1.0 - (i as f32 + 0.5) / 500.0;
+            let r = (1.0 - z * z).sqrt();
+            let phi = i as f32 * 2.399_963;
+            let n = [r * phi.cos(), r * phi.sin(), z];
+            let packed = super::pack_normal(n);
+            assert_ne!(packed, 0, "{n:?} packs to the no-normal sentinel");
+            let back = super::unpack_normal(packed).unwrap();
+            assert!(angle_degrees(back, n) < 0.01, "{n:?} -> {back:?}");
+        }
+        for axis in [
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ] {
+            let packed = super::pack_normal(axis);
+            assert_ne!(packed, 0);
+            let back = super::unpack_normal(packed).unwrap();
+            for (a, b) in back.iter().zip(axis) {
+                assert!((a - b).abs() < 1e-4, "{axis:?} -> {back:?}");
+            }
+        }
+        assert_eq!(super::pack_normal([0.0; 3]), 0);
+        assert_eq!(super::pack_normal([f32::NAN, 0.0, 1.0]), 0);
+        assert_eq!(super::unpack_normal(0), None);
+    }
+
+    #[test]
+    fn gpu_point_is_four_bytes_larger() {
+        // 36 bytes before normals.
+        assert_eq!(std::mem::size_of::<super::GpuPoint>(), 36 + 4);
+    }
+
+    #[test]
+    fn old_octree_uploads_without_normals() {
+        let data = NodeData {
+            positions: vec![[0.0; 3], [1.0; 3]],
+            ..NodeData::default()
+        };
+        assert!(super::pack_node(&data).iter().all(|p| p.normal == 0));
+        let data = NodeData {
+            normals: Some(vec![[0.0, 0.0, 1.0], [0.0; 3]]),
+            ..data
+        };
+        let packed = super::pack_node(&data);
+        let normals: Vec<u32> = packed.iter().map(|p| p.normal).collect();
+        assert!(normals.contains(&super::pack_normal([0.0, 0.0, 1.0])));
+        assert!(normals.contains(&0));
+    }
 
     #[test]
     fn pack_class_style_marks_highlight() {
@@ -2487,7 +2601,7 @@ mod tests {
         assert_eq!(
             admit_node(NodeAdmission {
                 node_bytes: 128,
-                gpu_limit: 1_187,
+                gpu_limit: 1_191,
                 max_buffer_size: 1_024,
                 decoded_bytes: 128,
                 cpu_limit: 1_024,
@@ -2500,7 +2614,7 @@ mod tests {
         assert_eq!(
             admit_node(NodeAdmission {
                 node_bytes: 128,
-                gpu_limit: 1_188,
+                gpu_limit: 1_192,
                 max_buffer_size: 1_024,
                 decoded_bytes: 128,
                 cpu_limit: 1_024,
@@ -2514,7 +2628,7 @@ mod tests {
 
     #[test]
     fn staging_chunk_adapts_to_cpu_and_gpu_headroom() {
-        assert_eq!(staging_records(1_000_000, 108, 160), 3);
+        assert_eq!(staging_records(1_000_000, 120, 160), 3);
         assert_eq!(staging_records(1_000_000, 16, 160), 0);
     }
 
@@ -3023,7 +3137,7 @@ mod tests {
         let limits = RenderLimits {
             point_budget: 1,
             cpu_bytes: 64 << 20,
-            gpu_bytes: 256 + 36 * (10 * points as u64 + 9),
+            gpu_bytes: 256 + 40 * (10 * points as u64 + 9),
         };
         let cpu = Budget::new(limits.cpu_bytes);
         let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;

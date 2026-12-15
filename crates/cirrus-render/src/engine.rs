@@ -831,6 +831,20 @@ impl ViewerEngine {
             .finish(device, queue, transparent)
     }
 
+    /// The last sample's G-buffer normals as RGBA8 `n * 0.5 + 0.5` in view
+    /// space, for tests.
+    #[doc(hidden)]
+    pub fn gbuffer_normals(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<RenderedImage, String> {
+        self.quality
+            .as_ref()
+            .ok_or("no samples rendered")?
+            .gbuffer_normals(device, queue)
+    }
+
     /// Encodes the finish pass (opaque) into `encoder` without readback.
     pub fn finish_preview(
         &mut self,

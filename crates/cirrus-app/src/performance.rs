@@ -18,7 +18,7 @@ pub const MOVING_TARGET: Duration = Duration::from_millis(33);
 pub const MIN_MOVING_CAP: u64 = 20_000;
 /// Lowest point budget the user can pick.
 pub const MIN_BUDGET: u64 = 50_000;
-/// GPU bytes allowed per budgeted point. A point is 36 bytes, but nodes are
+/// GPU bytes allowed per budgeted point. A point is 40 bytes, but nodes are
 /// resident whole while the blend draws only part of the next band, and the
 /// LRU keeps recent nodes plus staging: the --dev-log measured 90 to 124 bytes
 /// per selected point. 128 keeps the budget inside the tier's GPU memory.

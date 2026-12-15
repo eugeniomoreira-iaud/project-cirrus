@@ -17,7 +17,7 @@ use common::{classified_octree, real_device, test_octree, view};
 
 #[test]
 fn gpu_record_has_exact_budgeted_size() {
-    assert_eq!(size_of::<GpuPoint>(), 36);
+    assert_eq!(size_of::<GpuPoint>(), 40);
 }
 
 #[test]
