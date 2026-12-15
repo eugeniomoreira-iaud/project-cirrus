@@ -2,7 +2,7 @@
 
 ![The Results panel](../images/results_panel.png)
 
-The **Results** tab in the dock lists what you have produced: every
+The **Results** tab in the dock, beside Inspector and History, lists what you have produced: every
 registration, georeference and section, oldest first, numbered #1, #2, and so on. Open
 it from **Window > Results**. A layout saved before this panel existed has no
 Results tab; Window > Results adds it.

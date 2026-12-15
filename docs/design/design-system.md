@@ -756,7 +756,7 @@ Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/r
 
 - One right column, 320 wide by default, 280 to 480, built on `egui_dock` 0.18. Panels (Scene, Classes, Measures, Inspector, History, Charts, Results, plus the contextual Pairs, Fine align and Control points) are tabs: split into leaves, drag between leaves, tear off into floating windows and back, collapse a leaf to its tab bar, close and reopen from the Window menu. Floating windows stay within the area below the menu and options bars.
 - Tab bar 28 high, panel name only in the label style (`INK_2`, active `INK` on `SURFACE`, 2 px `ACCENT` underline); the tab context menu offers Float and Close. Colours come from `theme::dock_style`.
-- Default layout, top to bottom: Scene 30 %, Classes, Measures, Boxes and Results 25 %, Inspector and History 45 %. Charts opens floating when first shown.
+- Default layout, top to bottom: Scene 30 %, Classes, Measures and Boxes 25 %, Inspector, History and Results 45 %. Charts opens floating when first shown.
 - Contextual panels: Pairs exists only while Align by pairs is the tool, Fine align only while Fine align is; Control points only while Georeference is, as a floating window left out of the saved layout; they cannot be closed. Other panels stay open whatever the tool.
 - Icon strip: the double-caret button at the tab bar's right end shrinks the column to a 40 px strip with one 32 × 32 icon per panel; a click opens the panel as a 300 wide popover left of the strip (up to 70 % of the window high), one at a time. Floating windows are unaffected.
 - Window menu: one check row per closable panel, Collapse panels to icons, Reset layout (default dock, expanded, every group's shown member reset, saved; not undoable).

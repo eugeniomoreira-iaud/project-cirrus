@@ -312,4 +312,5 @@ Ignored tests ran (`cargo test --workspace --no-fail-fast -- --ignored`) and the
 
 - Ruling: the Commit cell of task N is filled in task N+1's commit, task 6's in a final docs commit — a commit cannot hold its own SHA — none.
 - Ruling: parked minors — the registration report's CRS row has no test; on an Apply error the session rebuilds from the old record and drops unsaved rows (Apply is disabled until a solve succeeds); the EPSG field writes Scene.crs outside undo; strict TDD red runs were skipped in tasks 2–5 — judged not merge-blocking — small follow-ups.
+- Ruling: Results moved to the Inspector | History leaf — its title was cut to "Res" in the middle leaf — cost if wrong: one dock default.
 

@@ -100,24 +100,19 @@ const PAIRS_HEIGHT: f32 = 480.0;
 /// The Control points window's default width.
 const GEOREF_WIDTH: f32 = 780.0;
 
-/// Scene on top, Classes | Measures | Boxes | Results in the middle, Inspector | History below.
+/// Scene on top, Classes | Measures | Boxes in the middle, Inspector | History | Results below.
 pub(crate) fn default_dock() -> DockState<Panel> {
     let mut dock = DockState::new(vec![Panel::Scene]);
     let surface = dock.main_surface_mut();
     let [_, rest] = surface.split_below(
         NodeIndex::root(),
         0.30,
-        vec![
-            Panel::Classes,
-            Panel::Measures,
-            Panel::Boxes,
-            Panel::Results,
-        ],
+        vec![Panel::Classes, Panel::Measures, Panel::Boxes],
     );
     surface.split_below(
         rest,
         0.25_f32 / 0.70,
-        vec![Panel::Inspector, Panel::History],
+        vec![Panel::Inspector, Panel::History, Panel::Results],
     );
     translate(&mut dock);
     dock
@@ -564,13 +559,8 @@ mod tests {
             leaves,
             [
                 &[Panel::Scene][..],
-                &[
-                    Panel::Classes,
-                    Panel::Measures,
-                    Panel::Boxes,
-                    Panel::Results
-                ],
-                &[Panel::Inspector, Panel::History],
+                &[Panel::Classes, Panel::Measures, Panel::Boxes],
+                &[Panel::Inspector, Panel::History, Panel::Results],
             ]
         );
         let surface = dock.main_surface();
