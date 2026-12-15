@@ -13,6 +13,7 @@ use super::panels::view_bar_style;
 use super::register_panel::ramp_bar;
 use super::CirrusApp;
 use crate::analysis::{clamp_text, histogram, histogram_range, stale_text, Coverage};
+use crate::c2c_job::{C2cParams, C2cWork};
 use crate::registration::mm;
 use crate::theme;
 
@@ -160,16 +161,41 @@ fn prune_values(values: &NodeValues, loaded: &[String]) {
 }
 
 impl CirrusApp {
-    /// Reruns the run with its params. Plan 01 knows no kind.
-    pub(super) fn recompute(&mut self, run: u64) -> Result<(), String> {
-        let run = self
-            .scene
-            .analysis
+    /// The rerun's work from the run's params: kind "C2C" only; both clouds
+    /// open (`Open <name> first`); Selection needs a complete pending
+    /// selection on the compared cloud (`Select points on <name> first`);
+    /// no job running. Other kinds: `Recompute is not available for <kind> yet`.
+    pub(super) fn recompute_state(&self, run: u64) -> Result<C2cWork, String> {
+        let analysis = &self.scene.analysis;
+        let record = analysis
             .runs
             .iter()
             .find(|r| r.id == run)
             .ok_or("No such analysis run.")?;
-        Err(format!("Recompute is not available for {} yet", run.kind))
+        if record.kind != "C2C" {
+            return Err(format!(
+                "Recompute is not available for {} yet",
+                record.kind
+            ));
+        }
+        let params: C2cParams =
+            serde_json::from_value(record.params.clone()).map_err(|e| e.to_string())?;
+        let field = analysis.fields.iter().find(|f| f.run == run);
+        for side in field
+            .into_iter()
+            .flat_map(|f| [Some(&f.cloud), f.reference.as_ref()])
+        {
+            let open = |id| {
+                self.scene
+                    .clouds
+                    .iter()
+                    .any(|c| c.persistent_cloud_id == id)
+            };
+            if let Some(side) = side.filter(|side| !open(side.id)) {
+                return Err(format!("Open {} first", side.name));
+            }
+        }
+        self.c2c_work(params)
     }
 
     /// Installs, swaps or removes overlays so every open cloud with a

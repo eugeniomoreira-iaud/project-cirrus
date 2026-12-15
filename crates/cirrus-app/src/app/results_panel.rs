@@ -136,6 +136,7 @@ impl CirrusApp {
         let mut look = None;
         let mut colour = None;
         let mut remove_run = None;
+        let mut recompute = None;
         let mut fit_id = None;
         let mut export_section = None;
         let mut export_georef = false;
@@ -315,11 +316,17 @@ impl CirrusApp {
                                     }
                                 }
                                 if stale_run(&self.scene, id).is_some() {
-                                    // ponytail: plan 01 recompute only reports
-                                    // why it cannot run; enable on Ok when a kind exists.
-                                    if let Err(reason) = self.recompute(id) {
-                                        ui.add_enabled(false, egui::Button::new("Recompute"))
-                                            .on_disabled_hover_text(reason);
+                                    match self.recompute_state(id) {
+                                        Ok(work) => {
+                                            if ui.button("Recompute").clicked() {
+                                                recompute = Some((id, work));
+                                                ui.close();
+                                            }
+                                        }
+                                        Err(reason) => {
+                                            ui.add_enabled(false, egui::Button::new("Recompute"))
+                                                .on_disabled_hover_text(reason);
+                                        }
                                     }
                                 }
                                 let remove = egui::RichText::new("Remove").color(theme::ERROR);
@@ -342,6 +349,9 @@ impl CirrusApp {
                     });
                 });
             });
+        }
+        if let Some((id, work)) = recompute {
+            self.start_c2c(ui.ctx(), work, Some(id));
         }
         if let Some(row) = show_chart {
             self.results_selected = vec![row];
@@ -818,7 +828,11 @@ mod tests {
             harness.run();
         };
         open(&mut harness);
-        harness.get_by_label("Recompute");
+        let recompute = harness.get_by_label("Recompute");
+        assert!(recompute.accesskit_node().is_disabled());
+        recompute.hover();
+        harness.run();
+        harness.get_by_label("Recompute is not available for Test yet");
         harness.get_by_label("Remove");
         harness.get_by_label("Colour by this").click();
         harness.run();

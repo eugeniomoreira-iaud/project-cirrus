@@ -121,7 +121,7 @@ fn loaded_scene_choice(approved: Option<u64>, revision: u64) -> Option<UnsavedCh
 }
 
 struct SceneSave {
-    job: FileJob<()>,
+    job: FileJob<Vec<(u64, String)>>,
     path: PathBuf,
     /// The revision it captured and the scene it belongs to.
     revision: u64,
@@ -2308,8 +2308,14 @@ impl CirrusApp {
             let save = self.scene_save.take().expect("polled above");
             match result {
                 // A save of a scene since replaced says nothing about this one.
-                Ok(()) if save.epoch != self.scene_epoch => {}
-                Ok(()) => {
+                Ok(_) if save.epoch != self.scene_epoch => {}
+                Ok(moved) => {
+                    for (id, path) in moved {
+                        let fields = &mut self.scene.analysis.fields;
+                        if let Some(field) = fields.iter_mut().find(|f| f.id == id) {
+                            field.path = path;
+                        }
+                    }
                     // Edits made while saving keep the scene dirty.
                     self.scene.saved_revision = save.revision;
                     self.scene_path = Some(save.path);
@@ -4127,7 +4133,7 @@ mod tests {
         let mut harness = app_harness();
         let app = harness.state_mut();
         app.scene_save = Some(super::SceneSave {
-            job: crate::open_jobs::FileJob::spawn(|| {}, || Ok(())).unwrap(),
+            job: crate::open_jobs::FileJob::spawn(|| {}, || Ok(Vec::new())).unwrap(),
             path: PathBuf::new(),
             revision: 0,
             epoch: 0,

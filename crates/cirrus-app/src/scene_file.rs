@@ -737,11 +737,36 @@ pub fn load(path: &Path) -> Result<SceneFileV1, String> {
 
 /// File worker: stores paths relative to the scene's directory where they
 /// share its root, then saves atomically.
-pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<(), String> {
+///
+/// Before relocating: every field whose file is not directly in the target
+/// edits folder is copied to `<folder>/<id>.field` and its path rewritten.
+/// Returns (field id, new absolute path) per copy.
+pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>, String> {
     let dir = scene_dir(path)?;
+    let folder = dir.join(edits_folder(path));
+    let home = std::fs::canonicalize(&folder).ok();
+    let mut moved = Vec::new();
+    for field in &mut file.analysis.fields {
+        let source = PathBuf::from(&field.path);
+        let inside = home.is_some()
+            && source
+                .parent()
+                .and_then(|parent| std::fs::canonicalize(parent).ok())
+                == home;
+        // Previews have no file; a missing source keeps its record as is.
+        if field.path.is_empty() || inside || !source.is_file() {
+            continue;
+        }
+        std::fs::create_dir_all(&folder)
+            .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
+        let target = folder.join(format!("{}.field", field.id));
+        std::fs::copy(&source, &target)
+            .map_err(|error| format!("Cannot copy field {}: {error}", field.id))?;
+        field.path = portable(&target);
+        moved.push((field.id, field.path.clone()));
+    }
     relocate(&mut file, |stored| relative_path(&dir, stored));
     validate(&file)?;
-    let folder = dir.join(edits_folder(path));
     if !file.layers.is_empty() {
         std::fs::create_dir_all(&folder)
             .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
@@ -776,7 +801,7 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok(moved)
 }
 
 /// `site.cirrus-edits` for `site.cirrus-scene`.
@@ -2057,6 +2082,54 @@ pub(crate) mod tests {
         }
         save_to(&path, file).unwrap();
         assert!(folder.join("0.field").exists());
+    }
+
+    #[test]
+    fn save_copies_fields_into_the_edits_folder() {
+        use crate::test_support::{analysis_run, field_record};
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let mut scene = two_cloud_scene();
+        let mut record = field_record(&root, 0, &scene.clouds[0], 5);
+        let source = std::fs::canonicalize(outside.path())
+            .unwrap()
+            .join("c2c-1.field");
+        std::fs::write(&source, b"x").unwrap();
+        record.path = portable(&source);
+        scene.add_run(analysis_run(0, 1), vec![record]);
+        let id = scene.analysis.fields[0].id;
+        let mut file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        for cloud in &mut file.clouds {
+            cloud.original_input = portable(&root.join("scan.las"));
+            cloud.output_path = portable(&root.join("scan.octree"));
+        }
+        let a = root.join("a.cirrus-scene");
+        let in_a = root.join(format!("a.cirrus-edits/{id}.field"));
+        assert_eq!(save_to(&a, file).unwrap(), [(id, portable(&in_a))]);
+        assert!(in_a.is_file());
+        assert!(source.is_file(), "the source stays");
+        let json = std::fs::read_to_string(&a).unwrap();
+        assert!(
+            json.contains(&format!("\"path\": \"a.cirrus-edits/{id}.field\"")),
+            "{json}"
+        );
+
+        let b = root.join("b.cirrus-scene");
+        let in_b = root.join(format!("b.cirrus-edits/{id}.field"));
+        let moved = save_to(&b, open_from(&a).unwrap()).unwrap();
+        assert_eq!(moved, [(id, portable(&in_b))]);
+        assert!(in_b.is_file());
+        assert!(save_to(&a, open_from(&a).unwrap()).unwrap().is_empty());
+        assert!(in_a.is_file() && in_b.is_file());
+        assert!(save_to(&b, open_from(&b).unwrap()).unwrap().is_empty());
+        assert!(in_a.is_file() && in_b.is_file());
     }
 
     #[test]

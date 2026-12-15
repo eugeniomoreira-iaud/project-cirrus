@@ -49,8 +49,7 @@ pub(super) struct C2cRun {
     pub done: Arc<AtomicU64>,
     pub work: Arc<C2cWork>,
     pub created: i64,
-    /// Run that Recompute replaces on success (Task 8).
-    #[expect(dead_code, reason = "Recompute reads it in Task 8")]
+    /// Run that Recompute replaces on success.
     pub replaces: Option<u64>,
     /// Points the progress counts to, measured once at start.
     total: u64,
@@ -244,6 +243,9 @@ impl CirrusApp {
         let (record, field) = c2c_job::records(&run.work, &outcome, run.created);
         self.scene.drop_previews(run.work.params.compared);
         let id = self.scene.add_run(record, vec![field]);
+        if let Some(old) = run.replaces {
+            self.scene.remove_run(old);
+        }
         let field = self.scene.analysis.fields.iter().find(|f| f.run == id);
         let fields = &self.scene.analysis.fields;
         self.field_previews
@@ -594,6 +596,103 @@ mod tests {
         for field in &app.scene.analysis.fields {
             let _ = std::fs::remove_file(&field.path);
         }
+    }
+
+    /// Starts `work` and polls until the job ends.
+    fn finish(harness: &mut Harness, work: C2cWork, replaces: Option<u64>) {
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_c2c(&ctx, work, replaces);
+        let start = Instant::now();
+        while harness.state().c2c_run.is_some() {
+            assert!(start.elapsed().as_secs() < 10, "job did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+            harness.state_mut().poll_c2c_job();
+        }
+    }
+
+    fn whole_cloud() -> C2cParams {
+        C2cParams {
+            compared: 1,
+            reference: 2,
+            cutoff: 0.1,
+            tolerance: 0.005,
+            coverage: Coverage::WholeCloud,
+        }
+    }
+
+    #[test]
+    fn recompute_reruns_a_stale_c2c() {
+        use crate::app::results_panel::row_text;
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two_clouds(dir.path());
+        let work = harness.state().c2c_work(whole_cloud()).unwrap();
+        finish(&mut harness, work, None);
+        let app = harness.state_mut();
+        let (old_run, old_field) = {
+            let analysis = &app.scene.analysis;
+            (analysis.runs[0].id, analysis.fields[0].clone())
+        };
+        app.scene.clouds[0].view.transform.translation += DVec3::new(0.0, 0.0, 0.01);
+        let row = ResultRow::Analysis(old_run);
+        assert_eq!(row_text(&app.scene, row).unwrap().1, "Not current");
+        let work = app.recompute_state(old_run).unwrap();
+        finish(&mut harness, work, Some(old_run));
+        let app = harness.state_mut();
+        let analysis = &app.scene.analysis;
+        assert_eq!((analysis.runs.len(), analysis.fields.len()), (1, 1));
+        let (run, field) = (analysis.runs[0].id, analysis.fields[0].clone());
+        assert_ne!(run, old_run);
+        assert_ne!(field.id, old_field.id);
+        let row = ResultRow::Analysis(run);
+        assert_eq!(row_text(&app.scene, row).unwrap().1, "RMS 20.0 mm");
+        assert!(app.scene.undo());
+        let mut runs: Vec<u64> = app.scene.analysis.runs.iter().map(|r| r.id).collect();
+        runs.sort();
+        assert_eq!(runs, [old_run, run]);
+        for path in [old_field.path, field.path] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn recompute_states() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two_clouds(dir.path());
+        let work = harness.state().c2c_work(whole_cloud()).unwrap();
+        finish(&mut harness, work, None);
+        let app = harness.state_mut();
+        let id = app.scene.analysis.runs[0].id;
+        let _ = std::fs::remove_file(&app.scene.analysis.fields[0].path);
+        assert!(app.recompute_state(id).is_ok());
+
+        let run = &mut app.scene.analysis.runs[0];
+        let params = run.params.clone();
+        run.params = serde_json::to_value(C2cParams {
+            coverage: Coverage::Selection,
+            ..whole_cloud()
+        })
+        .unwrap();
+        app.scene.clouds[0].view.transform.translation += DVec3::new(0.0, 0.0, 0.01);
+        assert_eq!(
+            app.recompute_state(id).err().as_deref(),
+            Some("Select points on cloud 1 first")
+        );
+
+        let run = &mut app.scene.analysis.runs[0];
+        run.params = params;
+        run.kind = "Test".to_owned();
+        assert_eq!(
+            app.recompute_state(id).err().as_deref(),
+            Some("Recompute is not available for Test yet")
+        );
+
+        app.scene.analysis.runs[0].kind = "C2C".to_owned();
+        let key = app.scene.clouds[1].key;
+        app.scene.remove_cloud(key);
+        assert_eq!(
+            app.recompute_state(id).err().as_deref(),
+            Some("Open cloud 2 first")
+        );
     }
 
     fn fake_run(app: &CirrusApp, job: FileJob<cirrus_core::Result<C2cOutcome>>) -> C2cRun {
