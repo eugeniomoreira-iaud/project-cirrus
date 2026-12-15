@@ -21,7 +21,7 @@ It stays open after a run, so you can adjust and run again. Esc closes it.
 
 | Applies to | What is measured | Cost |
 |---|---|---|
-| Visible part | Loaded nodes of the compared cloud, as drawn now | A preview in memory, not saved; each run replaces the last |
+| Visible part | Loaded nodes of both clouds; class visibility and clip boxes are ignored, and a coarsely loaded reference reads farther | A preview in memory, not saved; each run replaces the last |
 | Selection | The compared cloud's pending selection (it must be complete) | Writes a field file for the whole cloud |
 | Whole cloud | Every point of the compared cloud | Writes a field file, about 4 bytes per point (1.6 GB for 400 M points) |
 
@@ -52,7 +52,7 @@ and histogram as CSV tables, the chart and the run's settings.
 ## Recompute
 
 When a cloud moves after a run, its row reads Not current. **Recompute** reruns
-it with the stored settings. It is disabled, with a reason, when the reference
+it with the stored settings; a Selection run uses the current selection. It is disabled, with a reason, when the reference
 is closed or a Selection run's selection no longer exists.
 
 ## Files

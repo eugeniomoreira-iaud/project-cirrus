@@ -2054,6 +2054,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn moved_field_paths_reach_the_undo_history() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let record = field_record(Path::new("tmp"), 0, &scene.clouds[0], 5);
+        let run = scene.add_run(analysis_run(0, 1), vec![record]);
+        let id = scene.analysis.fields[0].id;
+        assert!(scene.remove_run(run));
+        assert!(scene.undo());
+        // A save moved the file; the scene's record follows, history too.
+        scene
+            .history
+            .rename_fields(&[(id, "edits/1.field".to_owned())]);
+        assert!(scene.redo());
+        assert_eq!(scene.history.removed_fields(), vec![format!("{id}.field")]);
+    }
+
+    #[test]
     fn closed_cloud_field_file_survives_save() {
         use crate::test_support::{analysis_run, field_record};
         let dir = tempfile::tempdir().unwrap();

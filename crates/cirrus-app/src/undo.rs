@@ -103,6 +103,21 @@ impl UndoStack {
             .collect()
     }
 
+    /// Points removed runs' fields at the files a save moved them to
+    /// (`(field id, new path)`), over undo, redo and the draft.
+    pub fn rename_fields(&mut self, moved: &[(u64, String)]) {
+        let draft = self.draft.iter_mut().flat_map(|d| &mut d.commands);
+        for command in self.undo.iter_mut().chain(&mut self.redo).chain(draft) {
+            if let EditCommand::RemoveRun { fields, .. } = command {
+                for field in fields {
+                    if let Some((_, path)) = moved.iter().find(|(id, _)| *id == field.id) {
+                        field.path = path.clone();
+                    }
+                }
+            }
+        }
+    }
+
     /// Records an accepted edit, clears redo and drops the oldest command
     /// beyond the bound.
     pub fn push(&mut self, command: EditCommand) {

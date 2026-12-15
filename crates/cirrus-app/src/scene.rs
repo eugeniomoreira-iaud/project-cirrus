@@ -1387,6 +1387,9 @@ impl Scene {
     /// Numbers the run and its fields above every current id, sets each
     /// field's `run`, appends them; marks dirty. Returns the run id.
     pub fn add_run(&mut self, mut run: AnalysisRun, fields: Vec<FieldRecord>) -> u64 {
+        // Previews are never saved, so they leave the scene clean.
+        let preview =
+            !fields.is_empty() && fields.iter().all(|f| f.coverage == Coverage::VisiblePart);
         let analysis = &mut self.analysis;
         let top = |ids: &mut dyn Iterator<Item = u64>, issued: u64| ids.fold(issued, u64::max);
         run.id = top(&mut analysis.runs.iter().map(|r| r.id), analysis.issued_run) + 1;
@@ -1404,7 +1407,9 @@ impl Scene {
         analysis.issued_field = next;
         let id = run.id;
         self.analysis.runs.push(run);
-        self.mark_dirty();
+        if !preview {
+            self.mark_dirty();
+        }
         id
     }
 

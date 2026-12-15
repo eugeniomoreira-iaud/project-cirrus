@@ -2310,6 +2310,7 @@ impl CirrusApp {
                 // A save of a scene since replaced says nothing about this one.
                 Ok(_) if save.epoch != self.scene_epoch => {}
                 Ok(moved) => {
+                    self.scene.history.rename_fields(&moved);
                     for (id, path) in moved {
                         let fields = &mut self.scene.analysis.fields;
                         if let Some(field) = fields.iter_mut().find(|f| f.id == id) {
