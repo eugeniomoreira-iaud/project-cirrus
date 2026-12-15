@@ -48,3 +48,7 @@ harness = false
 [[bench]]
 name = "convert"
 harness = false
+
+[[bench]]
+name = "fit_lines"
+harness = false
