@@ -14,7 +14,9 @@ use cirrus_render::{
 };
 use glam::DVec3;
 
-use common::{normal_octree, point_octree, real_device, test_octree, view, TestOctree};
+use common::{
+    normal_octree, normals_octree, point_octree, real_device, test_octree, view, TestOctree,
+};
 
 fn frame(
     device: &wgpu::Device,
@@ -84,6 +86,7 @@ fn real_adapter_reports_budget_limited_instead_of_hanging() -> Result<(), String
     Ok(())
 }
 
+const SHADOW_MAP: u32 = 2048;
 const COLOUR: [f32; 3] = [0.5, 0.25, 0.75];
 const BACKGROUND: [f32; 3] = [0.2, 0.4, 0.6];
 
@@ -190,6 +193,7 @@ impl Job {
             &self.queue,
             &mut encoder,
             look,
+            SHADOW_MAP,
             index,
             accumulated,
         )?;
@@ -548,6 +552,7 @@ impl Still {
                 point_budget: 1_000_000,
                 load_timeout: Duration::from_secs(60),
                 transparent: false,
+                shadow_map: SHADOW_MAP,
             },
             self.device.limits().max_texture_dimension_2d,
         )
@@ -715,7 +720,15 @@ fn real_adapter_preview_matches_the_still_finish() -> Result<(), String> {
     for index in 0..4 {
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        engine.render_sample(&device, &queue, &mut encoder, &look, index, index)?;
+        engine.render_sample(
+            &device,
+            &queue,
+            &mut encoder,
+            &look,
+            SHADOW_MAP,
+            index,
+            index,
+        )?;
         queue.submit([encoder.finish()]);
     }
     let mut encoder =
@@ -751,5 +764,108 @@ fn real_adapter_gbuffer_normal_faces_the_camera() -> Result<(), String> {
             "normal {decoded:?}"
         );
     }
+    Ok(())
+}
+
+/// Sum of the RGB bytes at `(x, y)`.
+fn brightness(image: &RenderedImage, x: u32, y: u32) -> f64 {
+    pixel(image, x, y)[..3].iter().map(|c| f64::from(*c)).sum()
+}
+
+/// Lit with a sun and sky; Daylight-like.
+fn lit(look: Look) -> Look {
+    Look {
+        lighting: 1.0,
+        sun_intensity: 1.6,
+        sky_intensity: 0.35,
+        shadow_strength: 1.0,
+        shadow_softness: 0.0,
+        // Shadow texels of 1 cm: 2.5-texel splats cover the 2 cm grid.
+        shadow_area: 20.0,
+        ..flat(look)
+    }
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_lighting_zero_matches_flat() -> Result<(), String> {
+    let mut job = Job::with_fixture(normal_octree(&grid(), [0.3, 0.0, 1.0]), [64, 64], COLOUR)?;
+    let daylight = Look {
+        lighting: 0.0,
+        sun_azimuth: 10.0,
+        ..lit(Look::default())
+    };
+    let a = job.still(&daylight, 4, false)?;
+    let b = job.still(&flat(Look::default()), 4, false)?;
+    assert_eq!(a, b);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_sun_lights_faces_by_angle() -> Result<(), String> {
+    // Image right is world +x, image up world +y. Both halves lie at z = 0;
+    // the left half's normals lean to +x, the right half's to +y.
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    let points = grid()
+        .into_iter()
+        .map(|p| (p, if p[0] < 0.0 { [s, 0.0, s] } else { [0.0, s, s] }))
+        .collect::<Vec<_>>();
+    let mut job = Job::with_fixture(normals_octree(&points), [64, 64], COLOUR)?;
+    let look = Look {
+        sun_azimuth: 0.0,
+        sun_elevation: 0.0,
+        shadow_strength: 0.0,
+        ..lit(Look::default())
+    };
+    let image = job.one(&look, 0)?;
+    let (plus_x, plus_y) = (brightness(&image, 16, 32), brightness(&image, 48, 32));
+    assert!(plus_x > plus_y * 1.5, "{plus_x} vs {plus_y}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_box_casts_a_shadow() -> Result<(), String> {
+    // Ground at z = 0 and a 0.4 m block on it; the sun at azimuth 0 casts
+    // the block's shadow towards -x (image left).
+    let mut points = grid();
+    for x in -10..=10 {
+        for y in -10..=10 {
+            for z in 1..=20 {
+                points.push([
+                    f64::from(x) * 0.02,
+                    f64::from(y) * 0.02,
+                    f64::from(z) * 0.02,
+                ]);
+            }
+        }
+    }
+    let mut job = Job::with_fixture(normal_octree(&points, [0.0, 0.0, 1.0]), [64, 64], COLOUR)?;
+    let look = Look {
+        sun_azimuth: 0.0,
+        sun_elevation: 35.0,
+        ..lit(Look::default())
+    };
+    // World x = -0.4 and +0.4 on the ground, beside the block.
+    let (behind, front) = (24, 40);
+    let image = job.one(&look, 0)?;
+    let (dark, bright) = (
+        brightness(&image, behind, 32),
+        brightness(&image, front, 32),
+    );
+    assert!(dark < bright * 0.7, "{dark} vs {bright}");
+    let image = job.one(
+        &Look {
+            shadow_strength: 0.0,
+            ..look
+        },
+        0,
+    )?;
+    let (dark, bright) = (
+        brightness(&image, behind, 32),
+        brightness(&image, front, 32),
+    );
+    assert!((dark - bright).abs() <= bright * 0.02, "{dark} vs {bright}");
     Ok(())
 }

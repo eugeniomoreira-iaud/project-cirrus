@@ -198,7 +198,14 @@ pub fn point_octree(points: &[[f64; 3]]) -> TestOctree {
 
 /// Like `point_octree`, with the same `normal` on every record.
 pub fn normal_octree(points: &[[f64; 3]], normal: [f32; 3]) -> TestOctree {
-    let TestOctree { directory, octree } = point_octree(points);
+    let points = points.iter().map(|p| (*p, normal)).collect::<Vec<_>>();
+    normals_octree(&points)
+}
+
+/// Like `point_octree`, with a `normal` per record.
+pub fn normals_octree(points: &[([f64; 3], [f32; 3])]) -> TestOctree {
+    let positions = points.iter().map(|(p, _)| *p).collect::<Vec<_>>();
+    let TestOctree { directory, octree } = point_octree(&positions);
     drop(octree);
     let path = directory.path().join("test.octree");
     let attributes = RecordLayout::standard_attributes(false, false, true, &[]);
@@ -208,13 +215,13 @@ pub fn normal_octree(points: &[[f64; 3]], normal: [f32; 3]) -> TestOctree {
         scale: [0.001; 3],
     };
     let mut data = Vec::new();
-    for point in points {
+    for (point, normal) in points {
         layout.write_record(
             &mut data,
             quantizer.quantize(*point),
             None,
             None,
-            Some(normal),
+            Some(*normal),
             &[],
         );
     }

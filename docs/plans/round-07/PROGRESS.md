@@ -122,8 +122,8 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 |---|---|---|---|---|
 | 1 | PCA normals with a halo | sonnet | done | 04c9cd7 |
 | 2 | Normals pass in the converter, CLI and app option | opus | done | c05fa4a |
-| 3 | Normal upload and two-sided G-buffer normals | opus | done | |
-| 4 | Sun, sky and soft sun shadows | opus | todo | |
+| 3 | Normal upload and two-sided G-buffer normals | opus | done | df66902 |
+| 4 | Sun, sky and soft sun shadows | opus | done | |
 | 5 | Ambient occlusion | opus | todo | |
 | 6 | Light in looks, presets, Look panel and docs | sonnet | todo | |
 
@@ -160,6 +160,12 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 - R94: Normals pass positions are `q × scale` in f64, not `dequantize_local`'s f32 — kilometre clouds keep millimetre neighbourhoods — none.
 - R95: No `MemoryGate` peak helper exists; `normals_pass_respects_the_memory_budget` converts a 300 k plane under 96 MiB, the smallest budget a passing conversion test uses, and the gate never grants above its budget — none.
 - R96: The two-sided flip happens once per point in the vertex stage (against the point centre's direction to the camera), not per fragment in `fragment_gbuffer`; the vertex stage gets the world-to-view rotation as `Uniforms.view_rows` (row 0's w flags orthographic), so `Uniforms` grows from 368 to 416 bytes — a splat is one point with one normal, and the see-through pass in Task 4 gets the flipped normal too — none; per-fragment flips would only differ inside one splat.
+- R97: Until Task 6 wires `Tier::shadow_map`, stills pass a 4096 shadow map and the preview 2048 — the tier default is Task 6's interface — Low-tier stills allocate 64 MB for the map in the meantime.
+- R98: The shadow map is 1 × 1 whenever no shadows are drawn (see-through, `lighting 0`, `shadow_strength 0` or nothing selected), and a size change re-creates the quality targets — flat stills allocate no map — switching shadows on in the preview restarts its accumulation.
+- R99: The jittered sun direction lights `n·l` as well as the shadow (the spike lights with the unjittered sun) — one direction per sample, like an area light — none visible at softness ≤ 10°.
+- R100: The sun's depth range spans the whole selected-node box along the sun direction plus 1 % padding, the eye at its sun-side end — simple and always encloses every caster — the 2e-4 depth bias scales with that range, so deep scenes may show detached shadows.
+- R101: See-through light parameters ride on the point `Uniforms` (`light`, three vec4s; 416 → 464 bytes, stride stays 512) — that pass binds no quality parameters — none.
+- R102: The ignored test `real_adapter_box_casts_a_shadow` uses a 20 m shadow area at 2048 texels — fixed 2.5-texel shadow splats (R75) leave gaps where texels are under 0.4 × the point spacing — sparse clouds under a small Auto area leak light through the shadow map.
 
 ## Plan 04 — Views and path
 

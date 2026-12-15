@@ -13,6 +13,8 @@ pub struct StillSettings {
     pub point_budget: u64,
     pub load_timeout: Duration,
     pub transparent: bool,
+    /// Shadow map edge in texels.
+    pub shadow_map: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -141,7 +143,15 @@ impl StillJob {
             Phase::Sampling(index) => {
                 let mut encoder =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-                engine.render_sample(device, queue, &mut encoder, &self.look, index, index)?;
+                engine.render_sample(
+                    device,
+                    queue,
+                    &mut encoder,
+                    &self.look,
+                    self.settings.shadow_map,
+                    index,
+                    index,
+                )?;
                 queue.submit([encoder.finish()]);
                 let done = index + 1;
                 self.report.samples = done;
@@ -188,6 +198,7 @@ mod tests {
             point_budget: 1000,
             load_timeout: Duration::from_secs(1),
             transparent: false,
+            shadow_map: 2048,
         }
     }
 

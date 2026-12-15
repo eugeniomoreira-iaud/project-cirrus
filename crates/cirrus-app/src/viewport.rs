@@ -388,7 +388,7 @@ pub fn show(
                             label: Some("cirrus preview encoder"),
                         });
                     let result = engine
-                        .render_sample(device, queue, &mut encoder, look, index, accumulated)
+                        .render_sample(device, queue, &mut encoder, look, 2048, index, accumulated)
                         .and_then(|()| engine.finish_preview(queue, &mut encoder));
                     queue.submit([encoder.finish()]);
                     frame.preview_error = result.err();

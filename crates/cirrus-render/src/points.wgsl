@@ -16,6 +16,9 @@ struct Uniforms {
     flags: vec4<u32>,
     // World to view rotation rows; view_rows[0].w is 1 for orthographic.
     view_rows: array<vec4<f32>, 3>,
+    // See-through stills: view-space toward-sun direction and lighting mix,
+    // sun colour, sky colour.
+    light: array<vec4<f32>, 3>,
 };
 
 @group(0) @binding(0)

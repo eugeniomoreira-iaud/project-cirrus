@@ -190,7 +190,7 @@ pub(crate) struct Uniforms {
     rotation_2: [f32; 4],
     base_relative: [f32; 4],
     pub(crate) pivot_point_size: [f32; 4],
-    viewport: [f32; 2],
+    pub(crate) viewport: [f32; 2],
     pick_slot: [u32; 2],
     uniform_color: [f32; 4],
     intensity_range: [f32; 4],
@@ -201,9 +201,12 @@ pub(crate) struct Uniforms {
     flags: [u32; 4],
     /// World to view rotation rows; row 0's w is 1 for orthographic.
     view_rows: [[f32; 4]; 3],
+    /// See-through stills only: view-space toward-sun direction and
+    /// lighting mix, sun colour, sky colour; zero elsewhere.
+    pub(crate) light: [[f32; 4]; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 416);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 464);
 
 struct ResidentNode {
     buffer: wgpu::Buffer,
@@ -2031,6 +2034,7 @@ impl Uniforms {
                 clip_mode,
             ],
             view_rows,
+            light: [[0.0; 4]; 3],
         }
     }
 }

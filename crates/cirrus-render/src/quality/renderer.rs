@@ -1,10 +1,14 @@
 use std::num::NonZeroU64;
 
+use glam::{DMat4, DVec3};
+
 use crate::gpu::{
     create_uniform_bind_group, create_uniform_buffer, GpuState, Uniforms, POINT_ATTRIBUTES,
     POINT_BYTES,
 };
-use crate::quality::{sample_offsets, sample_view_projection, Look, LookMode, ToneMap};
+use crate::quality::{
+    sample_offsets, sample_view_projection, sun_direction, Look, LookMode, ToneMap,
+};
 use crate::{Camera, CloudKey, CloudView, DrawNode, Projection};
 
 /// A finished still.
@@ -23,14 +27,23 @@ const MEAN: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// See-through `(Σα·colour, Σα)`; blendable in core wgpu.
 const SUM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-/// `Quality` in quality.wgsl: seven vec4s.
-const PARAMS_BYTES: u64 = 112;
+/// `Quality` in quality.wgsl: eleven vec4s and two mat4s.
+const PARAMS_BYTES: u64 = 304;
+/// Shadow splat size in shadow-map texels.
+const SHADOW_POINT: f32 = 2.5;
+/// Shadow lookup offset along the normal, in shadow-map texels.
+const SHADOW_OFFSET: f64 = 2.0;
 
 /// Targets and pipelines of a still job, alive from its first sample until
 /// `release_quality`.
 pub(crate) struct QualityState {
     pub(crate) size: [u32; 2],
     pub(crate) mode: LookMode,
+    /// Sun depth map edge; 1 while no shadows are drawn.
+    pub(crate) shadow_size: u32,
+    /// Solid only: the sun's depth map and the pipeline drawing it.
+    shadow: Option<(wgpu::RenderPipeline, wgpu::TextureView)>,
+    shadow_uniforms: wgpu::Buffer,
     /// Solid: G-buffer; see-through: additive sum.
     points: wgpu::RenderPipeline,
     /// Solid: shade; see-through: resolve.
@@ -65,6 +78,7 @@ impl QualityState {
         gpu: &GpuState,
         size: [u32; 2],
         mode: LookMode,
+        shadow_size: u32,
     ) -> Self {
         let solid = mode == LookMode::Solid;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -147,6 +161,65 @@ impl QualityState {
             multiview: None,
             cache: None,
         });
+        let shadow = solid.then(|| {
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("cirrus quality shadow"),
+                layout: Some(
+                    &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: None,
+                        bind_group_layouts: &[&gpu.uniform_layout],
+                        push_constant_ranges: &[],
+                    }),
+                ),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vertex_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: POINT_BYTES,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &POINT_ATTRIBUTES,
+                    }],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fragment_shadow"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
+                multiview: None,
+                cache: None,
+            });
+            let map = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("cirrus quality shadow map"),
+                size: wgpu::Extent3d {
+                    width: shadow_size,
+                    height: shadow_size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            (pipeline, map.create_view(&Default::default()))
+        });
         let params_entry = wgpu::BindGroupLayoutEntry {
             binding: 2,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -172,6 +245,18 @@ impl QualityState {
         let reads: &[u32] = if solid { &[3, 4, 5] } else { &[8] };
         let mut combine_entries = vec![params_entry, texture_entry(6)];
         combine_entries.extend(reads.iter().map(|binding| texture_entry(*binding)));
+        if solid {
+            combine_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: 9,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            });
+        }
         let combine_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cirrus quality combine layout"),
             entries: &combine_entries,
@@ -322,12 +407,16 @@ impl QualityState {
         let combine_groups = [0, 1].map(|i| {
             let mut entries = vec![(6, &means[1 - i])];
             entries.extend(reads.iter().zip(&targets).map(|(b, (view, _))| (*b, view)));
+            entries.extend(shadow.as_ref().map(|(_, view)| (9, view)));
             bind(&combine_layout, &entries)
         });
         let finish_groups = [0, 1].map(|i| bind(&finish_layout, &[(7, &means[i])]));
         Self {
             size,
             mode,
+            shadow_size,
+            shadow,
+            shadow_uniforms: create_uniform_buffer(device, gpu.uniform_stride),
             points,
             combine,
             finish,
@@ -357,22 +446,36 @@ impl QualityState {
         gpu: &GpuState,
         (camera, clouds, draws): (&Camera, &[CloudView], &[DrawNode]),
         look: &Look,
+        shadow_bounds: Option<([f64; 3], [f64; 3])>,
         index: u32,
         accumulated: u32,
     ) {
         let focus = look.focus_distance.map_or(camera.distance, f64::from);
-        let matrix = sample_view_projection(
+        let sample_matrix = sample_view_projection(
             camera,
             self.size,
             &sample_offsets(index),
             f64::from(look.aperture),
             focus,
-        )
-        .as_mat4()
-        .to_cols_array_2d();
+        );
+        let matrix = sample_matrix.as_mat4().to_cols_array_2d();
+        let (_, view_matrix) = camera.projection_view(self.size);
+        let sun = DVec3::from_array(sun_direction(
+            look.sun_azimuth,
+            look.sun_elevation,
+            look.shadow_softness,
+            index,
+        ));
+        let light = view_matrix.transform_vector3(sun).as_vec3();
+        let sun_colour = look.sun_colour.map(|c| c * look.sun_intensity);
+        let sky_colour = look.sky_colour.map(|c| c * look.sky_intensity);
+        let sun_matrix = shadow_bounds
+            .filter(|_| self.shadow.is_some())
+            .map(|bounds| sun_view_projection(camera, sun, bounds, look.shadow_area));
         let stride = gpu.uniform_stride as usize;
         let mut slots: Vec<CloudKey> = Vec::new();
         let mut bytes = Vec::new();
+        let mut shadow_bytes = Vec::new();
         let mut commands = Vec::new();
         for draw in draws {
             let (Some(view), Some(metadata), Some(resident)) = (
@@ -389,10 +492,23 @@ impl QualityState {
                     let mut uniform = Uniforms::new(camera, self.size, view, metadata, 0.0);
                     uniform.view_projection = matrix;
                     uniform.pivot_point_size[3] = look.point_size;
+                    uniform.light = [
+                        [light.x, light.y, light.z, look.lighting],
+                        [sun_colour[0], sun_colour[1], sun_colour[2], 0.0],
+                        [sky_colour[0], sky_colour[1], sky_colour[2], 0.0],
+                    ];
+                    let mut shadow = uniform;
+                    if let Some(sun_matrix) = sun_matrix {
+                        shadow.view_projection = sun_matrix.as_mat4().to_cols_array_2d();
+                        shadow.viewport = [self.shadow_size as f32; 2];
+                        shadow.pivot_point_size[3] = SHADOW_POINT;
+                    }
                     bytes.resize(bytes.len() + stride, 0);
+                    shadow_bytes.resize(bytes.len(), 0);
                     let start = bytes.len() - stride;
-                    bytes[start..start + std::mem::size_of::<Uniforms>()]
-                        .copy_from_slice(bytemuck::bytes_of(&uniform));
+                    let end = start + std::mem::size_of::<Uniforms>();
+                    bytes[start..end].copy_from_slice(bytemuck::bytes_of(&uniform));
+                    shadow_bytes[start..end].copy_from_slice(bytemuck::bytes_of(&shadow));
                     slots.push(view.key);
                     slots.len() - 1
                 });
@@ -400,11 +516,12 @@ impl QualityState {
         }
         if bytes.len() as u64 > self.uniforms.size() {
             self.uniforms = create_uniform_buffer(device, bytes.len() as u64);
+            self.shadow_uniforms = create_uniform_buffer(device, bytes.len() as u64);
         }
         queue.write_buffer(&self.uniforms, 0, &bytes);
 
         let (near, far) = camera.depth_range();
-        let params: [f32; 28] = [
+        let mut params = vec![
             look.background[0],
             look.background[1],
             look.background[2],
@@ -434,7 +551,34 @@ impl QualityState {
             0.1 - 0.095 * look.edge_sensitivity,
             0.0,
             0.0,
+            light.x,
+            light.y,
+            light.z,
+            look.lighting,
+            sun_colour[0],
+            sun_colour[1],
+            sun_colour[2],
+            look.shadow_strength,
+            sky_colour[0],
+            sky_colour[1],
+            sky_colour[2],
+            0.0,
+            f32::from(u8::from(sun_matrix.is_some())),
+            self.shadow_size as f32,
+            (SHADOW_OFFSET * f64::from(look.shadow_area) / f64::from(self.shadow_size)) as f32,
+            0.0,
         ];
+        let sun_or_zero = sun_matrix.unwrap_or(DMat4::ZERO);
+        params.extend(
+            (sun_or_zero * sample_matrix.inverse())
+                .as_mat4()
+                .to_cols_array(),
+        );
+        params.extend(
+            (sun_or_zero * view_matrix.inverse())
+                .as_mat4()
+                .to_cols_array(),
+        );
         queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&params));
 
         let attachment = |view, clear: wgpu::Color| {
@@ -448,6 +592,33 @@ impl QualityState {
                 depth_slice: None,
             })
         };
+        if let (Some((pipeline, map)), Some(_)) = (&self.shadow, sun_matrix) {
+            queue.write_buffer(&self.shadow_uniforms, 0, &shadow_bytes);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("cirrus quality shadow pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: map,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            if !commands.is_empty() {
+                let bind_group = create_uniform_bind_group(
+                    device,
+                    &gpu.uniform_layout,
+                    &self.shadow_uniforms,
+                    &gpu.palette_buffer,
+                );
+                pass.set_pipeline(pipeline);
+                gpu.encode_points(&mut pass, &bind_group, stride as u32, &commands);
+            }
+        }
         {
             let color_attachments = self
                 .targets
@@ -562,6 +733,48 @@ impl QualityState {
         let encoder = device.create_command_encoder(&Default::default());
         read_back(device, queue, encoder, self.targets[1].0.texture())
     }
+}
+
+/// Orthographic view-projection of the sun at toward-sun `sun`, camera-relative
+/// like the sample matrix: a square of edge `area` centred on the camera
+/// target, depth spanning the world box `bounds`.
+fn sun_view_projection(
+    camera: &Camera,
+    sun: DVec3,
+    (low, high): ([f64; 3], [f64; 3]),
+    area: f32,
+) -> DMat4 {
+    let origin = camera.origin();
+    let target = camera.target - origin;
+    let along = (0..8).map(|corner| {
+        let world = DVec3::from_array(std::array::from_fn(|axis| {
+            if corner >> axis & 1 == 0 {
+                low[axis]
+            } else {
+                high[axis]
+            }
+        }));
+        (world - origin - target).dot(sun)
+    });
+    let (nearest, farthest) = along.fold((f64::NEG_INFINITY, f64::INFINITY), |(a, b), d| {
+        (a.max(d), b.min(d))
+    });
+    let pad = (nearest - farthest) * 0.01 + 1e-6;
+    let up = if sun.z.abs() > 0.99 {
+        DVec3::Y
+    } else {
+        DVec3::Z
+    };
+    let view = DMat4::look_at_rh(target + sun * (nearest + pad), target, up);
+    let half = f64::from(area) * 0.5;
+    DMat4::orthographic_rh(
+        -half,
+        half,
+        -half,
+        half,
+        0.0,
+        nearest - farthest + 2.0 * pad,
+    ) * view
 }
 
 /// Copies an RGBA8 `texture` out after `encoder`, waits for the map and

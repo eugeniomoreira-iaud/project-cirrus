@@ -35,6 +35,21 @@ pub struct Look {
     pub tone_map: ToneMap,
     /// Linear RGB, like `set_background`.
     pub background: [f32; 3],
+    /// Mix of the sun and sky light over the flat colour; 0 is flat.
+    pub lighting: f32,
+    /// Degrees counter-clockwise from +x.
+    pub sun_azimuth: f32,
+    /// Degrees above the horizon.
+    pub sun_elevation: f32,
+    pub sun_intensity: f32,
+    pub sun_colour: [f32; 3],
+    pub sky_intensity: f32,
+    pub sky_colour: [f32; 3],
+    pub shadow_strength: f32,
+    /// Angular radius of the sun in degrees.
+    pub shadow_softness: f32,
+    /// Edge in metres of the square around the target that casts shadows.
+    pub shadow_area: f32,
 }
 
 impl Default for Look {
@@ -59,6 +74,16 @@ impl Default for Look {
             saturation: 1.0,
             tone_map: ToneMap::None,
             background: [0.0; 3],
+            lighting: 0.0,
+            sun_azimuth: 225.0,
+            sun_elevation: 35.0,
+            sun_intensity: 1.6,
+            sun_colour: [1.0; 3],
+            sky_intensity: 0.35,
+            sky_colour: [1.0; 3],
+            shadow_strength: 1.0,
+            shadow_softness: 0.5,
+            shadow_area: 100.0,
         }
     }
 }
@@ -79,7 +104,21 @@ impl Look {
             ("exposure", self.exposure, -4.0, 4.0),
             ("contrast", self.contrast, 0.0, 2.0),
             ("saturation", self.saturation, 0.0, 2.0),
+            ("lighting", self.lighting, 0.0, 1.0),
+            ("sun azimuth", self.sun_azimuth, f32::MIN, f32::MAX),
+            ("sun elevation", self.sun_elevation, -90.0, 90.0),
+            ("sun intensity", self.sun_intensity, 0.0, 5.0),
+            ("sky intensity", self.sky_intensity, 0.0, 2.0),
+            ("shadow strength", self.shadow_strength, 0.0, 1.0),
+            ("shadow softness", self.shadow_softness, 0.0, 10.0),
+            ("shadow area", self.shadow_area, f32::MIN_POSITIVE, f32::MAX),
         ];
+        let colours = [("sun", self.sun_colour), ("sky", self.sky_colour)];
+        for (name, colour) in colours {
+            if !colour.iter().all(|c| (0.0..=1.0).contains(c)) {
+                return Err(format!("{name} colour {colour:?} is outside 0 to 1"));
+            }
+        }
         for (name, v, lo, hi) in checks {
             if !(lo..=hi).contains(&v) {
                 return Err(format!("{name} {v} is outside {lo} to {hi}"));
@@ -129,6 +168,39 @@ mod tests {
             },
         ] {
             assert!(look.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn light_ranges_validate() {
+        assert!(Look::default().validate().is_ok());
+        for look in [
+            Look {
+                lighting: 1.5,
+                ..Look::default()
+            },
+            Look {
+                sun_intensity: 6.0,
+                ..Look::default()
+            },
+            Look {
+                sky_intensity: 3.0,
+                ..Look::default()
+            },
+            Look {
+                shadow_softness: 11.0,
+                ..Look::default()
+            },
+            Look {
+                shadow_area: 0.0,
+                ..Look::default()
+            },
+            Look {
+                sun_elevation: 91.0,
+                ..Look::default()
+            },
+        ] {
+            assert!(look.validate().is_err(), "{look:?}");
         }
     }
 }

@@ -112,6 +112,7 @@ impl LookDto {
                 ToneMapDto::None => ToneMap::None,
             },
             background: self.background,
+            ..Look::default()
         }
     }
 
@@ -286,6 +287,7 @@ impl RenderSettingsDto {
             point_budget: self.point_budget.unwrap_or(auto_budget),
             load_timeout: Duration::from_secs(self.load_timeout_s.into()),
             transparent: self.transparent,
+            shadow_map: 4096,
         }
     }
 

@@ -24,7 +24,20 @@ fn fragment_gbuffer(input: VertexOutput) -> GBuffer {
 @fragment
 fn fragment_see_through(input: VertexOutput) -> @location(0) vec4<f32> {
     let shade = clip_shade(input);
-    return vec4<f32>(srgb_to_linear(shade * clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    var colour = srgb_to_linear(shade * clamp(input.encoded_color, vec3<f32>(0.0), vec3<f32>(1.0)));
+    // Per point: sky plus sun, no shadows.
+    let light = uniforms.light;
+    if light[0].w > 0.0 {
+        let lit = colour * (light[2].rgb + light[1].rgb * max(dot(input.normal, light[0].xyz), 0.0));
+        colour = mix(colour, lit, light[0].w);
+    }
+    return vec4<f32>(colour, 1.0);
+}
+
+// Sun depth map: points only write depth.
+@fragment
+fn fragment_shadow(input: VertexOutput) {
+    _ = clip_shade(input);
 }
 
 struct Quality {
@@ -42,6 +55,18 @@ struct Quality {
     edge: vec4<f32>,
     // x: edge thickness in px; y: log2 depth step that draws a line.
     edge_shape: vec4<f32>,
+    // xyz: view-space toward-sun direction; w: lighting mix.
+    light: vec4<f32>,
+    // rgb: sun colour times intensity; w: shadow strength.
+    sun: vec4<f32>,
+    // rgb: sky colour times intensity.
+    sky: vec4<f32>,
+    // x: shadows on (0 or 1); y: map size in texels; z: normal offset in metres.
+    shadow: vec4<f32>,
+    // 0..1 depth NDC of this sample to the sun's clip space.
+    ndc_to_sun: mat4x4<f32>,
+    // View-space direction to the sun's clip space.
+    view_to_sun: mat4x4<f32>,
 };
 
 @group(0) @binding(2)
@@ -58,6 +83,8 @@ var previous_mean: texture_2d<f32>;
 var mean: texture_2d<f32>;
 @group(0) @binding(8)
 var see_through_sum: texture_2d<f32>;
+@group(0) @binding(9)
+var shadow_map: texture_depth_2d;
 
 @vertex
 fn vertex_full(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -101,6 +128,20 @@ fn fold(pixel: vec2<i32>, shaded: vec4<f32>) -> vec4<f32> {
     return previous + (shaded - previous) * weight;
 }
 
+// 1 where the sun reaches the point at fragment `position`, else 0.
+fn sun_shadow(position: vec2<f32>, depth: f32, normal: vec3<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(g_depth));
+    let ndc = vec4<f32>(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0, depth, 1.0);
+    let h = quality.ndc_to_sun * ndc;
+    let s = h.xyz / h.w + (quality.view_to_sun * vec4<f32>(normal * quality.shadow.z, 0.0)).xyz;
+    let uv = vec2<f32>(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
+    if any(uv <= vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) || s.z >= 1.0 {
+        return 1.0;
+    }
+    let stored = textureLoad(shadow_map, vec2<i32>(uv * quality.shadow.y), 0);
+    return select(0.0, 1.0, s.z - 0.0002 <= stored);
+}
+
 // Nearest valid depth of the 3 x 3 block: closes holes between points.
 fn closed_depth(pixel: vec2<i32>) -> f32 {
     let last = vec2<i32>(textureDimensions(g_depth)) - 1;
@@ -121,9 +162,19 @@ fn fragment_shade(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
     if depth < 1.0 {
         let colour = textureLoad(g_colour, pixel, 0).rgb;
         let normal = textureLoad(g_normal, pixel, 0).xyz * 2.0 - 1.0;
-        // Lighting comes later; the flat look keeps the point colour.
-        let lit = colour * max(normal.z, 0.0);
-        var c = mix(colour, lit, 0.0);
+        // Sun and sky over the flat colour; lighting 0 keeps it exactly.
+        var lit = colour;
+        if quality.light.w > 0.0 {
+            var shadow = 1.0;
+            if quality.shadow.x > 0.0 {
+                shadow = sun_shadow(position.xy, depth, normal);
+            }
+            // Occlusion comes later.
+            let ao = 1.0;
+            let sun = max(dot(normal, quality.light.xyz), 0.0) * mix(1.0, shadow, quality.sun.w) * mix(1.0, ao, 0.5);
+            lit = colour * (quality.sky.rgb * ao + quality.sun.rgb * sun);
+        }
+        var c = mix(colour, lit, quality.light.w);
         let view_distance = view_depth(depth);
         if quality.edl.x > 0.0 {
             // edl.wgsl's response; background neighbours never darken a point.

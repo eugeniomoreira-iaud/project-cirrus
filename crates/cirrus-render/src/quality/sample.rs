@@ -1,6 +1,6 @@
 use crate::camera::{Camera, Projection};
-use glam::{DMat4, DVec4};
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+use glam::{DMat4, DVec3, DVec4};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 /// Radical inverse of `index` in `base`; index >= 1, result in [0, 1).
 pub fn halton(mut index: u32, base: u32) -> f64 {
@@ -40,6 +40,29 @@ pub fn sample_offsets(index: u32) -> SampleOffsets {
         pixel: [halton(i, 2) - 0.5, halton(i, 3) - 0.5],
         lens,
     }
+}
+
+/// Toward-sun unit vector, `(cos el cos az, cos el sin az, sin el)`,
+/// jittered for sample `index` inside `softness` degrees with
+/// halton(index+1, 11) angle and sqrt(halton(index+1, 13)) radius.
+pub fn sun_direction(azimuth: f32, elevation: f32, softness: f32, index: u32) -> [f64; 3] {
+    let (azimuth, elevation) = (
+        f64::from(azimuth).to_radians(),
+        f64::from(elevation).to_radians(),
+    );
+    let sun = DVec3::new(
+        elevation.cos() * azimuth.cos(),
+        elevation.cos() * azimuth.sin(),
+        elevation.sin(),
+    );
+    let i = index + 1;
+    let angle = halton(i, 11) * TAU;
+    let radius = halton(i, 13).sqrt() * f64::from(softness).to_radians().tan();
+    let side = sun.cross(DVec3::Z).normalize_or(DVec3::X);
+    let up = side.cross(sun);
+    (sun + (side * angle.cos() + up * angle.sin()) * radius)
+        .normalize()
+        .to_array()
 }
 
 /// `J * P * S * V`, camera-relative like `Camera::view_projection`.
@@ -84,7 +107,6 @@ pub fn sample_view_projection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::DVec3;
 
     const ZERO: SampleOffsets = SampleOffsets {
         pixel: [0.0; 2],
@@ -114,6 +136,26 @@ mod tests {
         assert_eq!(halton(2, 2), 0.25);
         assert_eq!(halton(3, 2), 0.75);
         assert_eq!(halton(1, 3), 1.0 / 3.0);
+    }
+
+    #[test]
+    fn sun_direction_follows_azimuth_and_jitters_inside_softness() {
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        assert!(near(sun_direction(0.0, 0.0, 0.0, 0), [1.0, 0.0, 0.0]));
+        assert!(near(sun_direction(90.0, 90.0, 0.0, 0), [0.0, 0.0, 1.0]));
+        let centre = DVec3::from_array(sun_direction(30.0, 40.0, 0.0, 0));
+        let angles = (0..64)
+            .map(|i| {
+                DVec3::from_array(sun_direction(30.0, 40.0, 5.0, i))
+                    .angle_between(centre)
+                    .to_degrees()
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            angles.iter().all(|angle| *angle <= 5.0 + 1e-9),
+            "{angles:?}"
+        );
+        assert!(angles.iter().sum::<f64>() / 64.0 > 1.0);
     }
 
     #[test]
