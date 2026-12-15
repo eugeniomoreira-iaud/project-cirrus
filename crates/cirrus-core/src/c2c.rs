@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::convert::CancelToken;
 use crate::edits::{region, tiles, Members, RegionPoint, Tile};
-use crate::grid::{build_grid, nearest, Grid};
+use crate::grid::{build_grid, key, Grid};
 use crate::register::linalg::{invert_similarity, transform_point};
 use crate::{Aabb, Error, NodeData, Octree, Result};
 use rayon::prelude::*;
@@ -178,12 +178,13 @@ pub fn c2c(
             .collect();
         let read = t.elapsed();
         let t = Instant::now();
-        let grid = build_grid(&targets, cutoff);
+        let (grid, cell) = index(&targets, cutoff);
         let grid_time = t.elapsed();
         let t = Instant::now();
         let axis = [axis[0] - centre[0], axis[1] - centre[1]];
         let values = query(
             &grid,
+            cell,
             &queries,
             &targets,
             normals.as_deref(),
@@ -308,13 +309,13 @@ pub fn c2c_loaded(
         ..Default::default()
     };
     let t = Instant::now();
-    let grid = build_grid(&targets, cutoff);
+    let (grid, cell) = index(&targets, cutoff);
     stats.grid = t.elapsed();
     let t = Instant::now();
     let a = axis(reference);
     let a = [a[0] - centre[0], a[1] - centre[1]];
     let normals = signed.then_some(normals.as_slice());
-    let mut values = query(&grid, &queries, &targets, normals, a, cutoff, cancel);
+    let mut values = query(&grid, cell, &queries, &targets, normals, a, cutoff, cancel);
     stats.query = t.elapsed();
     if cancel.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
@@ -355,9 +356,10 @@ pub fn distances(
     axis: [f64; 2],
     cutoff: f64,
 ) -> Vec<f32> {
-    let grid = build_grid(reference, cutoff);
+    let (grid, cell) = index(reference, cutoff);
     query(
         &grid,
+        cell,
         compared,
         reference,
         normals,
@@ -367,9 +369,86 @@ pub fn distances(
     )
 }
 
-/// `distances` over a prebuilt `grid` of `reference` (cell `cutoff`).
+/// A grid of `reference` with cells three point spacings wide (spacing from
+/// the two largest extents of its box over the point count), within
+/// `[cutoff / 16, cutoff]`; one spacing measured slower (more cell lookups).
+// ponytail: spacing from the box assumes one surface per tile; a sampled
+// nearest-neighbour spacing if cluttered tiles query slowly.
+fn index(reference: &[Vec3], cutoff: f64) -> (Grid, f64) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in reference {
+        for a in 0..3 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    let mut e = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(0.0));
+    e.sort_by(f64::total_cmp);
+    let spacing = (e[1] * e[2] / reference.len().max(1) as f64).sqrt();
+    let cell = (3.0 * spacing).clamp(cutoff / 16.0, cutoff);
+    (build_grid(reference, cell), cell)
+}
+
+/// The point of `points` (on `grid` of `cell`) nearest to `p` within
+/// `within`, ties to the lower index; searches rings of cells outward and
+/// stops at the first ring whose cells all lie beyond the best found.
+fn nearest(grid: &Grid, cell: f64, points: &[Vec3], p: Vec3, within: f64) -> Option<usize> {
+    let c = key(p, cell);
+    // Squared distance from `p` to the box of cell `c + o`, shrunk by a
+    // hair so points that `key` rounds into a cell are never pruned.
+    let gap2 = |o: [i64; 3]| -> f64 {
+        (0..3)
+            .map(|a| {
+                let lo = (c[a] + o[a]) as f64 * cell;
+                let g = (lo - p[a]).max(p[a] - lo - cell).max(0.0);
+                let g = (g - cell * 1e-6).max(0.0);
+                g * g
+            })
+            .sum()
+    };
+    let mut best: Option<(f64, usize)> = None;
+    for r in 0i64.. {
+        let limit = best.map_or(within * within, |b| b.0);
+        let mut open = false;
+        for dx in -r..=r {
+            for dy in -r..=r {
+                let edge = dx.abs() == r || dy.abs() == r;
+                let step = if edge { 1 } else { 2 * r };
+                for dz in (-r..=r).step_by(step as usize) {
+                    if gap2([dx, dy, dz]) > limit {
+                        continue;
+                    }
+                    open = true;
+                    let Some(cell) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
+                        continue;
+                    };
+                    for &j in cell {
+                        let j = j as usize;
+                        let q = points[j];
+                        let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+                        let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                        if d2 <= within * within
+                            && best.is_none_or(|(b, bj)| d2 < b || (d2 == b && j < bj))
+                        {
+                            best = Some((d2, j));
+                        }
+                    }
+                }
+            }
+        }
+        if !open {
+            break;
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// `distances` over a prebuilt `grid` of `reference` (cell `cell`).
+#[allow(clippy::too_many_arguments)]
 fn query(
     grid: &Grid,
+    cell: f64,
     compared: &[Vec3],
     reference: &[Vec3],
     normals: Option<&[Vec3]>,
@@ -384,7 +463,7 @@ fn query(
             if cancel.load(Ordering::Relaxed) {
                 return f32::NAN;
             }
-            let Some(j) = nearest(grid, cutoff, reference, p, cutoff) else {
+            let Some(j) = nearest(grid, cell, reference, p, cutoff) else {
                 return f32::NAN;
             };
             let q = reference[j];
@@ -496,6 +575,40 @@ mod tests {
         for (g, w) in got.iter().zip(&want) {
             assert!(g.is_nan() || *g >= 0.0);
             assert_eq!(g.to_bits(), w.to_bits());
+        }
+    }
+
+    #[test]
+    fn small_cells_match_brute_force_on_a_surface() {
+        let mut r = Rng(0x2545_f491_4f6c_dd1d);
+        let wave = |x: f64, y: f64| 0.05 * (x * 9.0).sin() * (y * 7.0).cos();
+        let mut reference: Vec<Vec3> = (0..10_000)
+            .map(|_| {
+                let (x, y) = (r.unit(), r.unit());
+                [x, y, wave(x, y)]
+            })
+            .collect();
+        for _ in 0..500 {
+            let i = (r.next() % 10_000) as usize;
+            reference.push(reference[i]);
+        }
+        let compared: Vec<Vec3> = (0..2000)
+            .map(|_| {
+                let (x, y) = (r.unit() * 1.2 - 0.1, r.unit() * 1.2 - 0.1);
+                [x, y, wave(x, y) + r.unit() * 0.2 - 0.1]
+            })
+            .collect();
+        let cutoff = 0.1;
+        let got = distances(&compared, &reference, None, [0.0; 2], cutoff);
+        assert!(got.iter().any(|v| v.is_nan()));
+        for (p, g) in compared.iter().zip(&got) {
+            let best = reference
+                .iter()
+                .map(|q| (0..3).map(|a| (p[a] - q[a]) * (p[a] - q[a])).sum::<f64>())
+                .filter(|&d2| d2 <= cutoff * cutoff)
+                .min_by(f64::total_cmp);
+            let want = best.map_or(f32::NAN, |d2| d2.sqrt() as f32);
+            assert_eq!(g.to_bits(), want.to_bits());
         }
     }
 
