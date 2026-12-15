@@ -29,6 +29,7 @@ use crate::scene_file::{
     SceneFileV1,
 };
 
+mod c2c_dialog;
 mod charts_window;
 mod class_tree;
 mod clip_tool;
@@ -70,8 +71,10 @@ const EXPORT_JOB: u64 = u64::MAX;
 const REGISTER_JOB: u64 = u64::MAX - 1;
 /// The running section job's key in `jobs`.
 const SECTION_JOB: u64 = u64::MAX - 2;
-/// The running orthophoto export's key in `jobs`; the lowest reserved key.
+/// The running orthophoto export's key in `jobs`.
 const ORTHO_JOB: u64 = u64::MAX - 3;
+/// The running distance job's key in `jobs`; the lowest reserved key.
+const C2C_JOB: u64 = u64::MAX - 4;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -334,6 +337,9 @@ pub struct CirrusApp {
     ortho_dialog: ortho_export::OrthoDialog,
     /// The running orthophoto export, with its row in `jobs` under `ORTHO_JOB`.
     ortho_run: Option<ortho_export::OrthoRun>,
+    c2c_dialog: c2c_dialog::C2cDialog,
+    /// The running distance job, with its row in `jobs` under `C2C_JOB`.
+    c2c_run: Option<c2c_dialog::C2cRun>,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// The LAS file a running split writes; it opens as a cloud when done.
@@ -447,6 +453,10 @@ enum DialogKind {
     },
     /// The empty folder for the georeference report.
     GeorefReport,
+    /// The empty folder for analysis run `id`'s report.
+    AnalysisReport {
+        id: u64,
+    },
     /// The control points CSV Georeference imports.
     ControlPointsCsv,
 }
@@ -625,6 +635,8 @@ impl CirrusApp {
             section_export: Default::default(),
             ortho_dialog: Default::default(),
             ortho_run: None,
+            c2c_dialog: Default::default(),
+            c2c_run: None,
             section_pngs: Vec::new(),
             split_open: None,
             after_save: None,
@@ -966,11 +978,11 @@ impl CirrusApp {
                         .add_filter("Markdown", &["md"])
                         .set_file_name(report_name)
                         .save_file(),
-                    DialogKind::RegistrationReport { .. } | DialogKind::GeorefReport => {
-                        rfd::FileDialog::new()
-                            .set_title("Report folder")
-                            .pick_folder()
-                    }
+                    DialogKind::RegistrationReport { .. }
+                    | DialogKind::GeorefReport
+                    | DialogKind::AnalysisReport { .. } => rfd::FileDialog::new()
+                        .set_title("Report folder")
+                        .pick_folder(),
                     DialogKind::RenderStill => rfd::FileDialog::new()
                         .add_filter("PNG", &["png"])
                         .set_file_name("render.png")
@@ -1025,6 +1037,7 @@ impl CirrusApp {
                     | DialogKind::SaveReport
                     | DialogKind::RegistrationReport { .. }
                     | DialogKind::GeorefReport
+                    | DialogKind::AnalysisReport { .. }
                     | DialogKind::TransformHistory { .. }
                     | DialogKind::ControlPointsCsv
             );
@@ -1064,6 +1077,7 @@ impl CirrusApp {
                 DialogKind::PathFolder => self.views_panel.folder = Some(path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
                 DialogKind::GeorefReport => self.save_georef_report(&path),
+                DialogKind::AnalysisReport { id } => self.save_analysis_report(id, &path),
                 DialogKind::TransformHistory { cloud } => {
                     self.save_transform_history(cloud, &path);
                 }
@@ -1142,6 +1156,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling orthophoto"
+        } else if job == C2C_JOB {
+            if let Some(run) = &self.c2c_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling distance job"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -1875,6 +1894,7 @@ impl CirrusApp {
             {
                 Err(NO_CLOUD)
             }
+            Command::CloudToCloud if self.scene.clouds.len() < 2 => Err("Open two clouds first"),
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
@@ -2043,6 +2063,7 @@ impl CirrusApp {
             }
             Command::Filter(kind) => self.filter_dialog.open(kind),
             Command::FiltersGuide => self.filter_dialog.help = true,
+            Command::CloudToCloud => self.open_c2c_dialog(),
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
@@ -2382,6 +2403,10 @@ impl CirrusApp {
         );
         self.scene_epoch += 1;
         self.edit_jobs.cancel_all();
+        // A distance run belongs to the scene it started in.
+        if let Some(run) = &self.c2c_run {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         self.edit_tool.progress = None;
         self.scene = scene;
         self.fields_shown.clear();
@@ -2800,6 +2825,7 @@ impl eframe::App for CirrusApp {
         self.poll_edit_jobs();
         self.poll_export();
         self.poll_section_job();
+        self.poll_c2c_job();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
@@ -2893,6 +2919,7 @@ impl eframe::App for CirrusApp {
         self.palette_ui(ctx);
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
+        self.c2c_dialog_ui(ctx);
         self.matrix_dialog(ctx);
         self.transform_dialog(ctx);
         self.select_dialog(ctx);

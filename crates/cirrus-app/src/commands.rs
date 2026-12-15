@@ -53,6 +53,7 @@ pub enum Command {
     RestoreAllDeleted,
     Filter(FilterKind),
     FiltersGuide,
+    CloudToCloud,
     CommandPalette,
     KeyboardShortcuts,
     Tool(Tool),
@@ -115,6 +116,7 @@ impl Command {
             Self::RestoreAllDeleted => "Restore all deleted".into(),
             Self::Filter(kind) => format!("{}…", FILTERS[kind].name),
             Self::FiltersGuide => "Filters guide…".into(),
+            Self::CloudToCloud => "Cloud-to-cloud distance…".into(),
             Self::CommandPalette => "Command palette".into(),
             Self::KeyboardShortcuts => "Keyboard shortcuts".into(),
             Self::Tool(tool) => match tool {
@@ -238,6 +240,7 @@ impl Command {
             Self::OpenLogFolder => icons::FOLDER_OPEN,
             Self::CommandPalette => icons::MAGNIFYING_GLASS,
             Self::KeyboardShortcuts => icons::KEYBOARD,
+            Self::CloudToCloud => icons::CLOUD_DISTANCE,
             Self::Tool(Tool::Navigate) => icons::HAND,
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Move) => icons::ARROWS_OUT_CARDINAL,
@@ -396,6 +399,10 @@ pub const MENUS: &[Menu] = &[
     Menu {
         title: "Filters",
         items: &[MenuItem::Filters],
+    },
+    Menu {
+        title: "Analyse",
+        items: &[I(C::CloudToCloud)],
     },
     Menu {
         title: "Tools",
@@ -754,6 +761,7 @@ mod tests {
             C::TogglePanel(_) => 37,
             C::TogglePanelIcons => 38,
             C::ResetLayout => 39,
+            C::CloudToCloud => 45,
         }
     }
 
@@ -789,6 +797,7 @@ mod tests {
             C::RestoreAllDeleted,
             C::Filter(0),
             C::FiltersGuide,
+            C::CloudToCloud,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -827,7 +836,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 45);
+        assert_eq!(seen.len(), 46);
     }
 
     #[test]
@@ -861,6 +870,7 @@ mod tests {
             C::NewClass,
             C::RestoreAllDeleted,
             C::FiltersGuide,
+            C::CloudToCloud,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -1042,6 +1052,18 @@ mod tests {
         for (index, a) in all.iter().enumerate() {
             assert!(!all[index + 1..].contains(a), "{a:?} twice");
         }
+    }
+
+    #[test]
+    fn analyse_menu_follows_filters() {
+        let titles: Vec<&str> = MENUS.iter().map(|menu| menu.title).collect();
+        let at = titles.iter().position(|t| *t == "Filters").unwrap();
+        assert_eq!(titles[at + 1], "Analyse");
+        assert!(matches!(
+            MENUS[at + 1].items,
+            [MenuItem::Command(C::CloudToCloud)]
+        ));
+        assert_eq!(C::CloudToCloud.label(), "Cloud-to-cloud distance…");
     }
 
     #[test]

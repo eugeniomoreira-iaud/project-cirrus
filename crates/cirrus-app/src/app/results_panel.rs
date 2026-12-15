@@ -139,6 +139,7 @@ impl CirrusApp {
         let mut fit_id = None;
         let mut export_section = None;
         let mut export_georef = false;
+        let mut export_analysis = None;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
@@ -277,6 +278,17 @@ impl CirrusApp {
                                 }
                             }
                             ResultRow::Analysis(id) => {
+                                let run = self.scene.analysis.runs.iter().find(|r| r.id == id);
+                                if run.and_then(crate::c2c_job::charts).is_some() {
+                                    if ui.button("Show chart").clicked() {
+                                        show_chart = Some(row);
+                                        ui.close();
+                                    }
+                                    if ui.button("Export report…").clicked() {
+                                        export_analysis = Some(id);
+                                        ui.close();
+                                    }
+                                }
                                 let first = self
                                     .scene
                                     .analysis
@@ -402,6 +414,9 @@ impl CirrusApp {
         }
         if export_georef {
             self.start_picker(ui.ctx(), super::DialogKind::GeorefReport);
+        }
+        if let Some(id) = export_analysis {
+            self.start_picker(ui.ctx(), super::DialogKind::AnalysisReport { id });
         }
     }
 }
@@ -753,6 +768,46 @@ mod tests {
             Some(("Test · Cloud 1".to_owned(), "Not current".to_owned()))
         );
         harness.get_by_label("#2");
+    }
+
+    #[test]
+    fn c2c_row_menu_has_chart_and_report() {
+        use crate::analysis::Coverage;
+        use crate::c2c_job::{C2cParams, C2cSummary};
+        let mut harness = analysis_scene();
+        let app = harness.state_mut();
+        let run = &mut app.scene.analysis.runs[0];
+        run.kind = "C2C".to_owned();
+        run.title = "C2C · Cloud 1 to Cloud 2".to_owned();
+        run.params = serde_json::to_value(C2cParams {
+            compared: 1,
+            reference: 2,
+            cutoff: 0.1,
+            tolerance: 0.005,
+            coverage: Coverage::WholeCloud,
+        })
+        .unwrap();
+        run.summary = serde_json::to_value(C2cSummary::default()).unwrap();
+        let id = run.id;
+        harness.run();
+        harness
+            .get_by_label("C2C · Cloud 1 to Cloud 2")
+            .click_secondary();
+        harness.run();
+        harness.get_by_label("Export report…");
+        harness.get_by_label("Colour by this");
+        harness.get_by_label("Remove");
+        harness.get_by_label("Show chart").click();
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.results_selected, [ResultRow::Analysis(id)]);
+        let titles: Vec<String> = app
+            .shown_charts()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.title)
+            .collect();
+        assert_eq!(titles, ["Distance"]);
     }
 
     #[test]

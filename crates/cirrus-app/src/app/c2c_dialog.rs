@@ -1,0 +1,620 @@
+//! Analyse → Cloud-to-cloud distance: the dialog, the job and its report.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cirrus_core::CancelToken;
+use eframe::egui;
+
+use super::dialogs::{dialog_title, footer, DialogChoice, Footer};
+use super::export_dialog::bytes_text;
+use super::results_panel::ResultRow;
+use super::{format_count, CirrusApp, JobStatus, C2C_JOB};
+use crate::analysis::Coverage;
+use crate::c2c_job::{self, C2cOutcome, C2cParams, C2cSide, C2cWork};
+use crate::open_jobs::FileJob;
+use crate::registration::mm;
+use crate::{icons, theme};
+
+pub(super) struct C2cDialog {
+    pub open: bool,
+    /// Persistent cloud ids.
+    pub compared: Option<u64>,
+    pub reference: Option<u64>,
+    /// Metres.
+    pub cutoff: f64,
+    /// Millimetres.
+    pub tolerance: f64,
+    pub coverage: Coverage,
+}
+
+impl Default for C2cDialog {
+    fn default() -> Self {
+        C2cDialog {
+            open: false,
+            compared: None,
+            reference: None,
+            cutoff: 0.10,
+            tolerance: 5.0,
+            coverage: Coverage::WholeCloud,
+        }
+    }
+}
+
+pub(super) struct C2cRun {
+    pub job: FileJob<cirrus_core::Result<C2cOutcome>>,
+    pub cancel: CancelToken,
+    pub done: Arc<AtomicU64>,
+    pub work: Arc<C2cWork>,
+    pub created: i64,
+    /// Run that Recompute replaces on success (Task 8).
+    #[expect(dead_code, reason = "Recompute reads it in Task 8")]
+    pub replaces: Option<u64>,
+    /// Points the progress counts to, measured once at start.
+    total: u64,
+}
+
+impl CirrusApp {
+    /// Opens the dialog: compared = the selected cloud, reference = the
+    /// first other open cloud.
+    pub(super) fn open_c2c_dialog(&mut self) {
+        let compared = self
+            .scene
+            .selected()
+            .or(self.scene.clouds.first())
+            .map(|cloud| cloud.persistent_cloud_id);
+        let dialog = &mut self.c2c_dialog;
+        dialog.open = true;
+        dialog.compared = compared;
+        dialog.reference = self
+            .scene
+            .clouds
+            .iter()
+            .map(|cloud| cloud.persistent_cloud_id)
+            .find(|id| Some(*id) != compared);
+    }
+
+    /// Why the dialog's choices cannot run, as the primary's hover.
+    fn c2c_reason(&self, params: &C2cParams) -> Result<(), String> {
+        if self.c2c_run.is_some() {
+            return Err("A distance job is running".to_owned());
+        }
+        let open = |id| {
+            self.scene
+                .clouds
+                .iter()
+                .find(|cloud| cloud.persistent_cloud_id == id)
+        };
+        let (Some(compared), Some(_)) = (open(params.compared), open(params.reference)) else {
+            return Err("Choose two different clouds".to_owned());
+        };
+        if params.compared == params.reference {
+            return Err("Choose two different clouds".to_owned());
+        }
+        if params.coverage == Coverage::Selection {
+            let on_compared = self
+                .scene
+                .selection
+                .and_then(|id| self.scene.edits.spec(id))
+                .is_some_and(|(cloud, _)| cloud == params.compared);
+            if !on_compared {
+                return Err(format!("Select points on {} first", compared.name));
+            }
+            let complete = self
+                .scene
+                .selection
+                .and_then(|id| self.scene.edits.count(id))
+                .is_some_and(|(_, complete)| complete);
+            if !complete {
+                return Err("Wait for the selection to finish".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    /// The work for the dialog's choices, or the primary's hover reason.
+    pub(super) fn c2c_work(&self, params: C2cParams) -> Result<C2cWork, String> {
+        self.c2c_reason(&params)?;
+        let side = |id| {
+            let cloud = self
+                .scene
+                .clouds
+                .iter()
+                .find(|cloud| cloud.persistent_cloud_id == id)?;
+            let octree = self.octrees.get(&cloud.key)?.clone();
+            Some((cloud.key, C2cSide::of(cloud, octree)))
+        };
+        let (Some((compared_key, compared)), Some((reference_key, reference))) =
+            (side(params.compared), side(params.reference))
+        else {
+            return Err("Choose two different clouds".to_owned());
+        };
+        let keep = (params.coverage == Coverage::Selection)
+            .then(|| self.scene.selection.and_then(|id| self.scene.edits.get(id)))
+            .flatten()
+            .map(|edit| Arc::new(edit.layer.members));
+        let (loaded, path) = if params.coverage == Coverage::VisiblePart {
+            let loaded = |key| {
+                self.engine
+                    .as_ref()
+                    .map_or_else(Vec::new, |engine| engine.loaded_nodes(key))
+            };
+            (Some((loaded(compared_key), loaded(reference_key))), None)
+        } else {
+            let dir = std::env::temp_dir().join("cirrus-fields");
+            let ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            (None, Some(c2c_job::field_path(&dir, ms)))
+        };
+        Ok(C2cWork {
+            params,
+            compared,
+            reference,
+            keep,
+            loaded,
+            path,
+        })
+    }
+
+    pub(super) fn start_c2c(&mut self, ctx: &egui::Context, work: C2cWork, replaces: Option<u64>) {
+        if let Some(dir) = work.path.as_deref().and_then(Path::parent) {
+            if let Err(error) = std::fs::create_dir_all(dir) {
+                self.transient_error = Some(format!("Distance job failed: {error}"));
+                return;
+            }
+        }
+        let name = format!("C2C · {} to {}", work.compared.name, work.reference.name);
+        let total = work.total();
+        let work = Arc::new(work);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicU64::new(0));
+        let (job_work, token, counter) = (work.clone(), cancel.clone(), done.clone());
+        let repaint = ctx.clone();
+        match FileJob::spawn(
+            move || repaint.request_repaint(),
+            move || Ok(c2c_job::run(&job_work, &token, &counter)),
+        ) {
+            Ok(job) => {
+                self.jobs.insert(
+                    C2C_JOB,
+                    JobStatus {
+                        name,
+                        fraction: Some(0.0),
+                        message: format!("0 of {} points", format_count(total)),
+                    },
+                );
+                self.c2c_run = Some(C2cRun {
+                    job,
+                    cancel,
+                    done,
+                    work,
+                    created: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64),
+                    replaces,
+                    total,
+                });
+                self.transient_error = None;
+            }
+            Err(error) => self.transient_error = Some(format!("Distance job failed: {error}")),
+        }
+    }
+
+    /// Each frame: JobStatus fraction from `done`/`total`; on Ok add_run,
+    /// show_field, select the run row and open Charts, status line.
+    pub(super) fn poll_c2c_job(&mut self) {
+        let Some(run) = self.c2c_run.as_mut() else {
+            return;
+        };
+        let Some(result) = run.job.poll() else {
+            let done = run.done.load(Ordering::Relaxed);
+            let cancelling = run.cancel.load(Ordering::Relaxed);
+            if let Some(status) = self.jobs.get_mut(&C2C_JOB) {
+                status.fraction = Some(done as f32 / run.total.max(1) as f32);
+                if !cancelling {
+                    status.message = format!(
+                        "{} of {} points",
+                        format_count(done),
+                        format_count(run.total)
+                    );
+                }
+            }
+            return;
+        };
+        let run = self.c2c_run.take().expect("polled above");
+        self.jobs.remove(&C2C_JOB);
+        let outcome = match result {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(cirrus_core::Error::Cancelled)) => {
+                self.edit_tool.message = Some("Distance job cancelled.".to_owned());
+                return;
+            }
+            Ok(Err(error)) => {
+                self.transient_error = Some(format!("Distance job failed: {error}"));
+                return;
+            }
+            Err(error) => {
+                self.transient_error = Some(format!("Distance job failed: {error}"));
+                return;
+            }
+        };
+        let (record, field) = c2c_job::records(&run.work, &outcome, run.created);
+        let id = self.scene.add_run(record, vec![field]);
+        let field = self.scene.analysis.fields.iter().find(|f| f.run == id);
+        if let Some(field) = field.map(|f| f.id) {
+            // The compared cloud may have closed meanwhile; the run stays.
+            let _ = self.scene.show_field(field);
+        }
+        self.results_selected = vec![ResultRow::Analysis(id)];
+        self.charts = Some(String::new());
+        let (s, p) = (&outcome.summary, &run.work.params);
+        self.edit_tool.message = Some(format!(
+            "C2C done: RMS {} mm, {:.1} % within ±{} mm.",
+            mm(s.rms),
+            s.within * 100.0,
+            mm(p.tolerance)
+        ));
+    }
+
+    pub(super) fn save_analysis_report(&mut self, id: u64, folder: &Path) {
+        let report = self
+            .scene
+            .analysis
+            .runs
+            .iter()
+            .find(|run| run.id == id)
+            .and_then(c2c_job::report);
+        let Some(report) = report else {
+            self.transient_error = Some(format!(
+                "Report not saved: analysis run #{id} no longer exists."
+            ));
+            return;
+        };
+        if let Err(error) = report.write(folder) {
+            self.transient_error = Some(format!("Report not saved: {error}"));
+        }
+    }
+
+    pub(super) fn c2c_dialog_ui(&mut self, ctx: &egui::Context) {
+        if !self.c2c_dialog.open {
+            return;
+        }
+        let dialog = &self.c2c_dialog;
+        let params = match (dialog.compared, dialog.reference) {
+            (Some(compared), Some(reference)) => Some(C2cParams {
+                compared,
+                reference,
+                cutoff: dialog.cutoff,
+                tolerance: dialog.tolerance / 1000.0,
+                coverage: dialog.coverage,
+            }),
+            _ => None,
+        };
+        let state = params.as_ref().map_or_else(
+            || Err("Choose two different clouds".to_owned()),
+            |params| self.c2c_reason(params),
+        );
+        let clouds: Vec<(u64, String, u64)> = self
+            .scene
+            .clouds
+            .iter()
+            .map(|c| (c.persistent_cloud_id, c.name.clone(), c.metadata.points))
+            .collect();
+        let points = clouds
+            .iter()
+            .find(|(id, ..)| Some(*id) == dialog.compared)
+            .map_or(0, |(.., points)| *points);
+        let cost = if dialog.coverage == Coverage::VisiblePart {
+            "Preview of loaded nodes, not saved".to_owned()
+        } else {
+            // One f32 per compared point.
+            format!("Writes {}", bytes_text(points as f64 * 4.0))
+        };
+        // Esc closes the window unless it only ends a text edit or a popup.
+        let mut close = !self.modal_open()
+            && !ctx.wants_keyboard_input()
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        let mut compute = false;
+        let dialog = &mut self.c2c_dialog;
+        egui::Window::new("Cloud-to-cloud distance")
+            .id(egui::Id::new("c2c_dialog"))
+            .frame(theme::dialog_frame())
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                dialog_title(ui, icons::CLOUD_DISTANCE, "Cloud-to-cloud distance");
+                let name = |id: Option<u64>| {
+                    clouds
+                        .iter()
+                        .find(|(c, ..)| Some(*c) == id)
+                        .map_or(String::new(), |(_, name, _)| name.clone())
+                };
+                egui::Grid::new("c2c_parameters").show(ui, |ui| {
+                    for (label, chosen) in [
+                        ("Compared", &mut dialog.compared),
+                        ("Reference", &mut dialog.reference),
+                    ] {
+                        ui.label(label);
+                        egui::ComboBox::from_id_salt(("c2c", label))
+                            .selected_text(name(*chosen))
+                            .show_ui(ui, |ui| {
+                                for (id, name, _) in &clouds {
+                                    ui.selectable_value(chosen, Some(*id), name);
+                                }
+                            });
+                        ui.end_row();
+                    }
+                    ui.label("");
+                    if ui.button("Swap").clicked() {
+                        std::mem::swap(&mut dialog.compared, &mut dialog.reference);
+                    }
+                    ui.end_row();
+                    ui.label("Cutoff");
+                    ui.add(
+                        egui::DragValue::new(&mut dialog.cutoff)
+                            .range(0.001..=100.0)
+                            .speed(0.001)
+                            .fixed_decimals(3),
+                    );
+                    ui.label("m");
+                    ui.end_row();
+                    ui.label("Tolerance");
+                    ui.add(
+                        egui::DragValue::new(&mut dialog.tolerance)
+                            .range(0.1..=10_000.0)
+                            .speed(0.1)
+                            .fixed_decimals(1),
+                    );
+                    ui.label("mm");
+                    ui.end_row();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Applies to");
+                    for coverage in [
+                        Coverage::VisiblePart,
+                        Coverage::Selection,
+                        Coverage::WholeCloud,
+                    ] {
+                        ui.radio_value(&mut dialog.coverage, coverage, coverage.label());
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(&cost)
+                        .size(theme::COUNT_TEXT)
+                        .color(theme::INK_3),
+                );
+                ui.add_space(theme::DIALOG_PADDING.into());
+                match footer(
+                    ui,
+                    &Footer {
+                        note: Some("Result becomes a scalar field"),
+                        secondary: &[],
+                        cancel: true,
+                        primary: "Compute distances",
+                        primary_state: state.as_ref().map(|_| ()).map_err(String::as_str),
+                        primary_hint: None,
+                        destructive: false,
+                    },
+                ) {
+                    Some(DialogChoice::Primary) => compute = true,
+                    Some(_) => close = true,
+                    None => {}
+                }
+            });
+        if close {
+            self.c2c_dialog.open = false;
+        }
+        if let (true, Some(params)) = (compute, params) {
+            match self.c2c_work(params) {
+                Ok(work) => self.start_c2c(ctx, work, None),
+                Err(reason) => self.transient_error = Some(reason),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use glam::DVec3;
+
+    use super::*;
+    use crate::app::tests::app_harness;
+    use crate::commands::Command;
+    use crate::test_support::{corner_lattice, lattice_cloud};
+
+    type Harness = egui_kittest::Harness<'static, CirrusApp>;
+
+    /// Clouds 1 and 2 on the corner lattice, cloud 1 raised 0.01 m and selected.
+    fn two_clouds(dir: &Path) -> Harness {
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        app.scene.clouds.clear();
+        for id in [1, 2] {
+            let (mut cloud, octree) = lattice_cloud(dir, id, &corner_lattice());
+            if id == 1 {
+                cloud.view.transform.translation += DVec3::new(0.0, 0.0, 0.01);
+            }
+            app.octrees.insert(cloud.key, octree);
+            app.scene.add_cloud(cloud).unwrap();
+        }
+        let key = app.scene.clouds[0].key;
+        app.scene.select_only(key);
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().run_command(&ctx, Command::CloudToCloud);
+        harness.run();
+        harness
+    }
+
+    fn hover_reason(harness: &mut Harness, reason: &str) {
+        let button = harness.get_by_label("Compute distances");
+        assert!(button.accesskit_node().is_disabled());
+        button.hover();
+        harness.run();
+        harness.get_by_label(reason);
+    }
+
+    #[test]
+    fn dialog_defaults_and_states() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two_clouds(dir.path());
+        harness.get_by_value("0.100");
+        harness.get_by_value("5.0");
+        let dialog = &harness.state().c2c_dialog;
+        assert_eq!((dialog.compared, dialog.reference), (Some(1), Some(2)));
+        assert_eq!(dialog.coverage, Coverage::WholeCloud);
+        assert!(harness
+            .get_by_label("Whole cloud")
+            .accesskit_node()
+            .toggled()
+            .is_some_and(|t| t == egui::accesskit::Toggled::True));
+        harness.get_by_label_contains("Writes ");
+        harness.get_by_label("Result becomes a scalar field");
+        assert!(!harness
+            .get_by_label("Compute distances")
+            .accesskit_node()
+            .is_disabled());
+
+        harness.state_mut().c2c_dialog.reference = Some(1);
+        harness.run();
+        hover_reason(&mut harness, "Choose two different clouds");
+
+        harness.state_mut().c2c_dialog.reference = Some(2);
+        harness.get_by_label("Selection").click();
+        harness.run();
+        hover_reason(&mut harness, "Select points on cloud 1 first");
+
+        harness.get_by_label("Visible part").click();
+        harness.run();
+        harness.get_by_label("Preview of loaded nodes, not saved");
+    }
+
+    #[test]
+    fn whole_cloud_job_adds_a_run_and_shows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two_clouds(dir.path());
+        harness.get_by_label("Compute distances").click();
+        harness.run();
+        assert!(harness.state().c2c_run.is_some());
+        let start = Instant::now();
+        while harness.state().c2c_run.is_some() {
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "distance job did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            harness.run();
+        }
+        let app = harness.state();
+        let analysis = &app.scene.analysis;
+        assert_eq!(analysis.runs.len(), 1);
+        assert_eq!(analysis.fields.len(), 1);
+        let (run, field) = (&analysis.runs[0], &analysis.fields[0]);
+        assert!(Path::new(&field.path).is_file(), "{}", field.path);
+        assert_eq!(analysis.shown[&1].field, field.id);
+        assert_eq!(app.results_selected, [ResultRow::Analysis(run.id)]);
+        assert!(app.charts.is_some());
+        let message = app.edit_tool.message.clone().unwrap();
+        assert!(message.starts_with("C2C done: RMS 10.0 mm"), "{message}");
+        assert!(!app.jobs.contains_key(&C2C_JOB));
+        let _ = std::fs::remove_file(&field.path);
+        let at = harness
+            .state()
+            .dock
+            .find_tab(&crate::app::Panel::Results)
+            .unwrap();
+        harness.state_mut().dock.set_active_tab(at);
+        harness.run();
+        harness.get_by_label("C2C · cloud 1 to cloud 2");
+        harness.get_by_label("RMS 10.0 mm");
+    }
+
+    fn fake_run(app: &CirrusApp, job: FileJob<cirrus_core::Result<C2cOutcome>>) -> C2cRun {
+        let params = C2cParams {
+            compared: 1,
+            reference: 2,
+            cutoff: 0.1,
+            tolerance: 0.005,
+            coverage: Coverage::WholeCloud,
+        };
+        C2cRun {
+            job,
+            cancel: Arc::new(AtomicBool::new(false)),
+            done: Arc::new(AtomicU64::new(0)),
+            work: Arc::new(app.c2c_work(params).unwrap()),
+            created: 0,
+            replaces: None,
+            total: 1,
+        }
+    }
+
+    #[test]
+    fn cancelled_job_adds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two_clouds(dir.path());
+        let job = FileJob::spawn(|| {}, || Ok(Err(cirrus_core::Error::Cancelled))).unwrap();
+        let cancelled = fake_run(harness.state(), job);
+        let app = harness.state_mut();
+        app.c2c_run = Some(cancelled);
+        app.jobs.insert(
+            C2C_JOB,
+            JobStatus {
+                name: String::new(),
+                fraction: None,
+                message: String::new(),
+            },
+        );
+        let start = Instant::now();
+        while harness.state().c2c_run.is_some() {
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(Duration::from_millis(10));
+            harness.state_mut().poll_c2c_job();
+        }
+        let app = harness.state();
+        assert!(app.scene.analysis.runs.is_empty());
+        assert!(!app.jobs.contains_key(&C2C_JOB));
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Distance job cancelled.")
+        );
+
+        // A job that never finishes on its own until the test ends.
+        let (sender, receiver) = std::sync::mpsc::channel::<()>();
+        let job = FileJob::spawn(
+            || {},
+            move || {
+                let _ = receiver.recv();
+                Ok(Err(cirrus_core::Error::Cancelled))
+            },
+        )
+        .unwrap();
+        let running = fake_run(harness.state(), job);
+        let token = running.cancel.clone();
+        let app = harness.state_mut();
+        app.c2c_run = Some(running);
+        app.jobs.insert(
+            C2C_JOB,
+            JobStatus {
+                name: String::new(),
+                fraction: None,
+                message: String::new(),
+            },
+        );
+        app.cancel_job(C2C_JOB);
+        assert!(token.load(Ordering::Relaxed));
+        assert_eq!(app.jobs[&C2C_JOB].message, "Cancelling distance job");
+        app.poll_c2c_job();
+        assert_eq!(app.jobs[&C2C_JOB].message, "Cancelling distance job");
+        drop(sender);
+    }
+}

@@ -71,7 +71,11 @@ fn files_text(count: usize) -> String {
 /// An upper bound for the size of a LAS file of `points`: `45 MB`, `1.2 GB`.
 fn size_text(points: u64, rgb: bool) -> String {
     // Point formats 7 and 6 take 36 and 30 bytes per point.
-    let bytes = points as f64 * if rgb { 36.0 } else { 30.0 };
+    bytes_text(points as f64 * if rgb { 36.0 } else { 30.0 })
+}
+
+/// `45 MB`, `1.2 GB`.
+pub(super) fn bytes_text(bytes: f64) -> String {
     let gb = f64::from(1u32 << 30);
     if bytes >= gb {
         format!("{:.1} GB", bytes / gb)
