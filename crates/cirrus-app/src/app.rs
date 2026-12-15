@@ -33,6 +33,7 @@ mod c2c_dialog;
 mod charts_window;
 mod class_tree;
 mod clip_tool;
+mod contours_dialog;
 mod dialogs;
 pub(crate) mod dock;
 mod export_dialog;
@@ -332,6 +333,7 @@ pub struct CirrusApp {
     /// The folder clicked last; an empty one highlights while it is set.
     last_folder: Option<crate::cloud_tree::FolderId>,
     filter_dialog: filter_dialog::FilterDialog,
+    pub(crate) contours_dialog: contours_dialog::ContoursDialog,
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
     export: Option<crate::export::ExportJob>,
@@ -470,6 +472,8 @@ enum DialogKind {
     ControlPointsCsv,
     /// The empty folder for the ground model report.
     GroundReport,
+    /// The DXF Export contours writes.
+    ContoursDxf,
 }
 
 struct JobStatus {
@@ -641,6 +645,7 @@ impl CirrusApp {
             renaming: None,
             last_folder: None,
             filter_dialog: Default::default(),
+            contours_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
             section_job: None,
@@ -998,6 +1003,10 @@ impl CirrusApp {
                     | DialogKind::GroundReport => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
+                    DialogKind::ContoursDxf => rfd::FileDialog::new()
+                        .add_filter("DXF", &["dxf"])
+                        .set_file_name("contours.dxf")
+                        .save_file(),
                     DialogKind::RenderStill => rfd::FileDialog::new()
                         .add_filter("PNG", &["png"])
                         .set_file_name("render.png")
@@ -1056,6 +1065,7 @@ impl CirrusApp {
                     | DialogKind::TransformHistory { .. }
                     | DialogKind::ControlPointsCsv
                     | DialogKind::GroundReport
+                    | DialogKind::ContoursDxf
             );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
@@ -1099,6 +1109,7 @@ impl CirrusApp {
                 }
                 DialogKind::ControlPointsCsv => self.import_control_points(&path),
                 DialogKind::GroundReport => self.save_ground_report(&path),
+                DialogKind::ContoursDxf => self.save_contours(&path),
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -1957,6 +1968,7 @@ impl CirrusApp {
             }
             Command::ExportSection => self.section_job_state(),
             Command::ExportOrtho => self.ortho_state(),
+            Command::ExportContours if self.scene.ground.is_none() => Err("Run Ground first"),
             Command::ColorBy(mode) => {
                 let a = color_availability(&cloud.expect("checked").metadata.attributes);
                 if color_supported(mode, a.rgb, a.intensity) {
@@ -2003,6 +2015,7 @@ impl CirrusApp {
             Command::ExportSection => self.open_export_section(self.export_section_targets()),
             Command::ExportOrtho => self.open_export_ortho(),
             Command::ExportReport => self.start_picker(ctx, DialogKind::SaveReport),
+            Command::ExportContours => self.contours_dialog.open = true,
             Command::RenderStill => {
                 self.set_tool(Tool::Render);
                 self.look_panel.open_output = true;
@@ -2968,6 +2981,7 @@ impl eframe::App for CirrusApp {
         self.palette_ui(ctx);
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
+        self.contours_dialog_ui(ctx);
         self.c2c_dialog_ui(ctx);
         self.matrix_dialog(ctx);
         self.transform_dialog(ctx);

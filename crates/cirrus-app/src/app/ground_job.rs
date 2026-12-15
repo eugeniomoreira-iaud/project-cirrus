@@ -68,6 +68,12 @@ impl CirrusApp {
             spec,
             stats: Default::default(),
             path: path.to_string_lossy().into_owned(),
+            contours: self
+                .scene
+                .ground
+                .as_ref()
+                .map(|old| old.contours.clone())
+                .unwrap_or_default(),
         };
         let name = format!("Ground model · {}", model.cloud_name);
         let cancel: CancelToken = Arc::new(AtomicBool::new(false));

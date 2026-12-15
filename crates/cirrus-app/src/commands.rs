@@ -68,6 +68,7 @@ pub enum Command {
     TogglePanel(Panel),
     TogglePanelIcons,
     ResetLayout,
+    ExportContours,
 }
 
 impl Command {
@@ -82,6 +83,7 @@ impl Command {
             Self::ExportSection => "Export section…".into(),
             Self::ExportOrtho => "Export orthophoto…".into(),
             Self::ExportReport => "Export processing report…".into(),
+            Self::ExportContours => "Export contours…".into(),
             Self::RenderStill => "Render still…".into(),
             Self::RenderPath => "Render path…".into(),
             Self::Quit => "Quit".into(),
@@ -235,6 +237,7 @@ impl Command {
             Self::ExportSection => icons::BLUEPRINT,
             Self::ExportOrtho => icons::IMAGE_SQUARE,
             Self::ExportReport => icons::FILE_TEXT,
+            Self::ExportContours => icons::MOUNTAINS,
             Self::RenderStill => icons::CAMERA,
             Self::RenderPath => icons::FILM_STRIP,
             Self::Undo => icons::ARROW_U_UP_LEFT,
@@ -353,6 +356,7 @@ pub const MENUS: &[Menu] = &[
             I(C::ExportSection),
             I(C::ExportOrtho),
             I(C::ExportReport),
+            I(C::ExportContours),
             S,
             I(C::RenderStill),
             I(C::RenderPath),
@@ -766,6 +770,7 @@ mod tests {
             C::ResetLayout => 39,
             C::CloudToCloud => 45,
             C::M3c2 => 46,
+            C::ExportContours => 47,
         }
     }
 
@@ -883,6 +888,7 @@ mod tests {
             C::ExportSection,
             C::ExportOrtho,
             C::ExportReport,
+            C::ExportContours,
             C::RenderStill,
             C::RenderPath,
             C::Tool(Tool::Navigate),
@@ -955,7 +961,8 @@ mod tests {
         assert_eq!(at(C::ExportLas) + 1, at(C::ExportSection));
         assert_eq!(at(C::ExportLas) + 2, at(C::ExportOrtho));
         assert_eq!(at(C::ExportLas) + 3, at(C::ExportReport));
-        assert_eq!(at(C::ExportReport) + 1, at(C::RenderStill));
+        assert_eq!(at(C::ExportReport) + 1, at(C::ExportContours));
+        assert_eq!(at(C::ExportContours) + 1, at(C::RenderStill));
         assert_eq!(at(C::RenderStill) + 1, at(C::RenderPath));
         assert_eq!(at(C::RenderPath) + 1, at(C::Quit));
     }

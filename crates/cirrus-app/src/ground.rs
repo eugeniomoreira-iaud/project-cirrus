@@ -2,14 +2,17 @@
 //! scene and listed in Results.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use cirrus_core::contour::Contour;
 use cirrus_core::edits::{eligible, ClassIndex, ClipFrame, CloudClip, FilterSpec};
-use cirrus_core::ground::ClothStats;
+use cirrus_core::ground::{ClothStats, Terrain};
+use cirrus_core::section::{write_polylines_dxf, Polyline};
 use cirrus_core::{CancelToken, Octree};
+use glam::{DMat4, DVec3};
 
 use crate::edits::{base_classes, EditStack};
 
@@ -31,6 +34,83 @@ pub struct GroundModel {
     pub stats: ClothStats,
     /// The raster file.
     pub path: String,
+    #[serde(default)]
+    pub contours: ContourSettings,
+}
+
+/// Export contours settings, kept with the model and the scene.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ContourSettings {
+    pub interval: f64,
+    pub index_every: u32,
+    /// `None` = the raster's own range.
+    pub range: Option<[f64; 2]>,
+    pub shown: bool,
+}
+
+impl Default for ContourSettings {
+    fn default() -> Self {
+        Self {
+            interval: 0.5,
+            index_every: 5,
+            range: None,
+            shown: false,
+        }
+    }
+}
+
+/// World-space contours of the model (vertices mapped by `file_to_world`).
+pub fn world_contours(model: &GroundModel, terrain: &Terrain) -> Vec<Contour> {
+    let m = DMat4::from_cols_array_2d(&model.file_to_world);
+    let settings = &model.contours;
+    let range = settings
+        .range
+        .unwrap_or_else(|| cirrus_core::contour::z_range(terrain));
+    cirrus_core::contour::contours(terrain, settings.interval, settings.index_every, range)
+        .into_iter()
+        .map(|mut c| {
+            for p in &mut c.points {
+                *p = m.transform_point3(DVec3::from(*p)).to_array();
+            }
+            c.level = c.points.first().map_or(c.level, |p| p[2]);
+            c
+        })
+        .collect()
+}
+
+/// Writes world-space `contours` as a DXF with the index lines on their own layer.
+pub fn write_contours(
+    path: &Path,
+    model: &GroundModel,
+    contours: &[Contour],
+    crs: Option<u32>,
+) -> Result<(), String> {
+    let mut comments = vec![
+        format!("Cirrus {}", env!("CARGO_PKG_VERSION")),
+        format!("Ground model: {}", model.cloud_name),
+        "units: metres".to_owned(),
+    ];
+    if let Some(code) = crs {
+        comments.insert(2, format!("CRS: EPSG:{code}"));
+    }
+    let polylines: Vec<Polyline> = contours
+        .iter()
+        .map(|c| Polyline {
+            layer: usize::from(c.index),
+            closed: c.closed,
+            points: &c.points,
+        })
+        .collect();
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut out = std::io::BufWriter::new(file);
+    write_polylines_dxf(
+        &mut out,
+        &comments,
+        &[("CIRRUS_CONTOURS", 8), ("CIRRUS_CONTOURS_INDEX", 7)],
+        &polylines,
+    )
+    .map_err(|e| e.to_string())?;
+    std::io::Write::flush(&mut out).map_err(|e| e.to_string())
 }
 
 impl GroundModel {
@@ -266,7 +346,69 @@ pub(crate) mod tests {
                 cloth_seconds: 0.25,
             },
             path: String::new(),
+            contours: Default::default(),
         }
+    }
+
+    fn cone() -> Terrain {
+        let z = (0..25)
+            .map(|i| {
+                3.0 - ((i % 5) as f32 - 2.0)
+                    .abs()
+                    .max(((i / 5) as f32 - 2.0).abs())
+            })
+            .collect();
+        Terrain {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            cols: 5,
+            rows: 5,
+            z,
+        }
+    }
+
+    #[test]
+    fn contour_settings_default_and_old_files_load() {
+        let mut json = serde_json::to_value(model()).unwrap();
+        json.as_object_mut().unwrap().remove("contours");
+        let old: GroundModel = serde_json::from_value(json).unwrap();
+        assert_eq!(old.contours, ContourSettings::default());
+        assert_eq!(old.contours.interval, 0.5);
+        assert_eq!(old.contours.index_every, 5);
+    }
+
+    #[test]
+    fn world_contours_apply_the_transform() {
+        let mut m = model();
+        m.file_to_world =
+            DMat4::from_translation(DVec3::new(100.0, 200.0, 10.0)).to_cols_array_2d();
+        m.contours.interval = 1.0;
+        let t = cone();
+        let file = cirrus_core::contour::contours(&t, 1.0, 5, [0.0, 3.0]);
+        let world = world_contours(&m, &t);
+        assert_eq!(file.len(), world.len());
+        assert!(!file.is_empty());
+        for (f, w) in file.iter().zip(&world) {
+            assert_eq!(w.level, f.level + 10.0);
+            assert_eq!(w.points[0][0], f.points[0][0] + 100.0);
+            assert_eq!(w.points[0][1], f.points[0][1] + 200.0);
+        }
+    }
+
+    #[test]
+    fn contours_dxf_has_layers_and_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.dxf");
+        let mut m = model();
+        m.contours.interval = 1.0;
+        let t = cone();
+        let c = world_contours(&m, &t);
+        write_contours(&path, &m, &c, Some(25829)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("CIRRUS_CONTOURS_INDEX") && text.contains("CIRRUS_CONTOURS\n"));
+        let at = |s: &str| text.find(s).unwrap();
+        assert!(at("Ground model: Scan 1") < at("CRS: EPSG:25829"));
+        assert!(at("CRS: EPSG:25829") < at("units: metres"));
     }
 
     #[test]
