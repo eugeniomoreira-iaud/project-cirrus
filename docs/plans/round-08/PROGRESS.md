@@ -114,8 +114,8 @@ File: [04-m3c2.md](04-m3c2.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Point-level M3C2 | done | |
-| 2 | M3C2 over tiles with core fill, loaded-node preview | todo | |
+| 1 | Point-level M3C2 | done | da47ccb |
+| 2 | M3C2 over tiles with core fill, loaded-node preview | done | |
 | 3 | `m3c2` bench and the throughput record | todo | |
 | 4 | M3C2 in the distance job: run, records, charts, report, core CSV | todo | |
 | 5 | M3C2 in the Analyse menu and the distance dialog | todo | |
@@ -124,6 +124,9 @@ File: [04-m3c2.md](04-m3c2.md)
 ### Plan 04 rulings
 
 See the plan's Rulings section.
+
+- Ruling: M3C2 `C2cStats.signed` is always true — every M3C2 value is signed by its core normal, whatever the reference stores — a consumer that reads `signed` as "reference has normals" would mislabel; one line.
+- Ruling: M3C2 `C2cStats.grid` stays zero; normal, cylinder and fill grids are timed under `query` — `m3c2_cores` builds its grids inside — the timings table shows no grid time for M3C2; split `m3c2_cores` if it matters.
 
 ### Owed to the owner
 

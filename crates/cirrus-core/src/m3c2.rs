@@ -1,9 +1,18 @@
 //! M3C2 (Lague et al. 2013): signed distance along a local normal between
 //! the means of two clouds inside a cylinder, with a 95 % level of detection.
 
-use crate::c2c::{orient, Vec3};
-use crate::grid::{around, build_grid, Grid};
-use crate::register::linalg::sym_eigen;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::c2c::{
+    axis, orient, read_named, rel, root_world, shift, world_box, write_runs, C2cCloud, C2cStats,
+    Vec3,
+};
+use crate::convert::CancelToken;
+use crate::edits::{region, tiles, Members, RegionPoint, Tile};
+use crate::grid::{around, build_grid, nearest, Grid};
+use crate::register::linalg::{invert_similarity, sym_eigen, transform_point};
+use crate::{Error, NodeData, Octree, Result};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -80,6 +89,231 @@ pub fn m3c2_cores(
         .par_iter()
         .map(|&c| core(c, (reference, &g1), (compared, &g2), cell, axis, p))
         .collect()
+}
+
+/// Smallest level whose spacing <= core_spacing, capped at the deepest
+/// node depth of `octree`.
+pub fn core_level(octree: &Octree, core_spacing: f64) -> Result<u32> {
+    let mut deepest = 0;
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        deepest = deepest.max(octree.node_name(id).len() as u32 - 1);
+        stack.extend(octree.try_children(id)?);
+    }
+    let m = octree.metadata();
+    Ok((0..deepest)
+        .find(|&l| m.level_spacing(l) <= core_spacing)
+        .unwrap_or(deepest))
+}
+
+/// M3C2 at `cores` (indices into `compared`); then each of `targets`
+/// (indices into `compared`) takes its own value when it is a core, else
+/// its nearest core's within `2·core_spacing` (ties to the lower core
+/// index), else NaN. Values in `targets` order.
+fn solve(
+    compared: &[Vec3],
+    cores: &[usize],
+    targets: &[usize],
+    reference: &[Vec3],
+    axis: [f64; 2],
+    p: &M3c2Params,
+) -> (Vec<Core>, Vec<f32>) {
+    let positions: Vec<Vec3> = cores.iter().map(|&i| compared[i]).collect();
+    let out = m3c2_cores(&positions, compared, reference, axis, p);
+    let mut slot = vec![None; compared.len()];
+    for (k, &i) in cores.iter().enumerate() {
+        slot[i] = Some(k);
+    }
+    let cell = 2.0 * p.core_spacing;
+    let grid = build_grid(&positions, cell);
+    let values = targets
+        .par_iter()
+        .map(|&i| {
+            slot[i]
+                .or_else(|| nearest(&grid, cell, &positions, compared[i], cell))
+                .map_or(f32::NAN, |k| out[k].d)
+        })
+        .collect();
+    (out, values)
+}
+
+type TileOut = (Vec<RegionPoint>, Vec<f32>, Vec<Core>, [Duration; 2]);
+
+/// As `c2c::c2c`: compared tiles of at most `tile_points`, read with
+/// margin `p.margin()` (all points; cores = depth <= core_level within the
+/// tile grown by 2·core_spacing), the reference in the tile's world box
+/// grown by `p.margin()`; `m3c2_cores`, then the fill for the tile's owned
+/// points. `write` gets runs per node of owned points (and kept ones when
+/// `keep`); `cores` gets the owned cores' results (world positions) per
+/// tile, in tile order. A tile with no owned kept point is skipped after
+/// its read. `stats.cores` counts owned cores; `read` and `query` as C2C
+/// (normals, cylinders and the fill count as query; `grid` stays zero).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn m3c2(
+    compared: &C2cCloud,
+    reference: &C2cCloud,
+    p: &M3c2Params,
+    tile_points: u64,
+    threads: usize,
+    keep: Option<&Members>,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64) + Sync),
+    write: &mut dyn FnMut(&str, u32, &[f32]) -> Result<()>,
+    cores: &mut dyn FnMut(&[Core]) -> Result<()>,
+) -> Result<C2cStats> {
+    let tiles = tiles(compared.octree, tile_points)?;
+    let level = core_level(compared.octree, p.core_spacing)?;
+    let margin = p.margin();
+    let mut stats = C2cStats {
+        signed: true,
+        tiles: tiles.len(),
+        ..Default::default()
+    };
+    let axis = axis(reference);
+    let to_reference = invert_similarity(&reference.local_to_world);
+    let all = |_: &str, data: &NodeData| vec![true; data.positions.len()];
+    let done = AtomicU64::new(0);
+    let run = |tile: &Tile| -> Result<Option<TileOut>> {
+        let t = Instant::now();
+        let points = region(compared.octree, tile, margin, &all, cancel)?;
+        let kept = |q: &RegionPoint| {
+            keep.is_none_or(|m| m.get(&q.node).is_some_and(|s| s.contains(q.index)))
+        };
+        let targets: Vec<usize> = (0..points.len())
+            .filter(|&i| points[i].owned && kept(&points[i]))
+            .collect();
+        if targets.is_empty() {
+            return Ok(None);
+        }
+        // ponytail: cores within 2·core_spacing of the tile are computed by
+        // both neighbouring tiles; share them if it shows in timings.
+        let core_box = shift(compared.octree, &tile.bbox, -1.0).expanded(2.0 * p.core_spacing);
+        let core_idx: Vec<usize> = (0..points.len())
+            .filter(|&i| {
+                points[i].node.len() as u32 - 1 <= level && core_box.contains(points[i].position)
+            })
+            .collect();
+        let world = world_box(
+            &compared.local_to_world,
+            &shift(compared.octree, &tile.bbox, -1.0),
+        );
+        let centre = world.center();
+        let box_local = world_box(&to_reference, &world.expanded(margin));
+        let reference_tile = Tile {
+            bbox: shift(reference.octree, &box_local, 1.0),
+        };
+        let m = &reference.local_to_world;
+        let found: Vec<Vec3> = region(reference.octree, &reference_tile, 0.0, &all, cancel)?
+            .iter()
+            .map(|q| rel(transform_point(m, q.position), centre))
+            .collect();
+        let queries: Vec<Vec3> = points
+            .iter()
+            .map(|q| {
+                rel(
+                    transform_point(&compared.local_to_world, q.position),
+                    centre,
+                )
+            })
+            .collect();
+        let read = t.elapsed();
+        let t = Instant::now();
+        let axis = [axis[0] - centre[0], axis[1] - centre[1]];
+        let (out, values) = solve(&queries, &core_idx, &targets, &found, axis, p);
+        let owned: Vec<Core> = out
+            .into_iter()
+            .zip(&core_idx)
+            .filter(|(_, &i)| points[i].owned)
+            .map(|(c, _)| world_core(c, centre))
+            .collect();
+        let n = targets.len() as u64;
+        progress(done.fetch_add(n, Ordering::Relaxed) + n);
+        let written = targets.iter().map(|&i| points[i].clone()).collect();
+        Ok(Some((written, values, owned, [read, t.elapsed()])))
+    };
+    // `threads` tiles at a time; writes stay in tile order.
+    for chunk in tiles.chunks(threads.max(1)) {
+        let outs = chunk.par_iter().map(run).collect::<Result<Vec<_>>>()?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        for (points, values, owned, [read, query]) in outs.into_iter().flatten() {
+            stats.read += read;
+            stats.query += query;
+            write_runs(&points, &values, write)?;
+            cores(&owned)?;
+            stats.compared += points.len() as u64;
+            stats.with_value += values.iter().filter(|v| !v.is_nan()).count() as u64;
+            stats.cores += owned.len() as u64;
+        }
+    }
+    Ok(stats)
+}
+
+/// `c` with its position moved from `centre`-relative to world.
+fn world_core(mut c: Core, centre: Vec3) -> Core {
+    c.position = std::array::from_fn(|k| c.position[k] + centre[k]);
+    c
+}
+
+/// One pass over the named nodes of each cloud, as `c2c_loaded`; cores
+/// are the loaded compared points at depth <= core_level.
+#[allow(clippy::type_complexity)]
+pub fn m3c2_loaded(
+    compared: &C2cCloud,
+    reference: &C2cCloud,
+    p: &M3c2Params,
+    compared_nodes: &[String],
+    reference_nodes: &[String],
+    cancel: &CancelToken,
+) -> Result<(Vec<(String, Vec<f32>)>, Vec<Core>, C2cStats)> {
+    let t = Instant::now();
+    let level = core_level(compared.octree, p.core_spacing)?;
+    let centre = root_world(compared).center();
+    let world = |m: &[[f64; 4]; 4], data: &NodeData| -> Vec<Vec3> {
+        data.positions
+            .iter()
+            .map(|q| rel(transform_point(m, q.map(f64::from)), centre))
+            .collect()
+    };
+    let mut targets = Vec::new();
+    for (_, data) in read_named(reference.octree, reference_nodes, cancel)? {
+        targets.extend(world(&reference.local_to_world, &data));
+    }
+    let nodes = read_named(compared.octree, compared_nodes, cancel)?;
+    let (mut queries, mut core_idx) = (Vec::new(), Vec::new());
+    for (name, data) in &nodes {
+        if name.len() as u32 - 1 <= level {
+            core_idx.extend(queries.len()..queries.len() + data.positions.len());
+        }
+        queries.extend(world(&compared.local_to_world, data));
+    }
+    let mut stats = C2cStats {
+        compared: queries.len() as u64,
+        signed: true,
+        tiles: 1,
+        read: t.elapsed(),
+        cores: core_idx.len() as u64,
+        ..Default::default()
+    };
+    let t = Instant::now();
+    let a = axis(reference);
+    let a = [a[0] - centre[0], a[1] - centre[1]];
+    let all: Vec<usize> = (0..queries.len()).collect();
+    let (out, mut values) = solve(&queries, &core_idx, &all, &targets, a, p);
+    stats.query = t.elapsed();
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    stats.with_value = values.iter().filter(|v| !v.is_nan()).count() as u64;
+    let cores = out.into_iter().map(|c| world_core(c, centre)).collect();
+    let mut per_node = Vec::new();
+    for (name, data) in nodes.into_iter().rev() {
+        let rest = values.split_off(values.len() - data.positions.len());
+        per_node.push((name, rest));
+    }
+    per_node.reverse();
+    Ok((per_node, cores, stats))
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {

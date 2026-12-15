@@ -34,10 +34,12 @@ pub struct C2cStats {
     pub read: Duration,
     pub grid: Duration,
     pub query: Duration,
+    /// M3C2 core points owned by the run's tiles; 0 for C2C.
+    pub cores: u64,
 }
 
 /// World AABB of `b`'s 8 corners through `m`.
-fn world_box(m: &[[f64; 4]; 4], b: &Aabb) -> Aabb {
+pub(crate) fn world_box(m: &[[f64; 4]; 4], b: &Aabb) -> Aabb {
     let mut out = Aabb::new([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for i in 0..8 {
         let c = std::array::from_fn(|k| if i >> k & 1 == 1 { b.max[k] } else { b.min[k] });
@@ -51,24 +53,24 @@ fn world_box(m: &[[f64; 4]; 4], b: &Aabb) -> Aabb {
 }
 
 /// `b` (global, as node boxes) in the local frame, or back with `sign` +1.
-fn shift(octree: &Octree, b: &Aabb, sign: f64) -> Aabb {
+pub(crate) fn shift(octree: &Octree, b: &Aabb, sign: f64) -> Aabb {
     let o = octree.metadata().offset;
     let f = |p: Vec3| std::array::from_fn(|k| p[k] + sign * o[k]);
     Aabb::new(f(b.min), f(b.max))
 }
 
-fn root_world(cloud: &C2cCloud) -> Aabb {
+pub(crate) fn root_world(cloud: &C2cCloud) -> Aabb {
     let root = cloud.octree.node(cloud.octree.root()).bbox;
     world_box(&cloud.local_to_world, &shift(cloud.octree, &root, -1.0))
 }
 
 /// `w − centre`, rounded to `f32`.
-fn rel(w: Vec3, centre: Vec3) -> Vec3 {
+pub(crate) fn rel(w: Vec3, centre: Vec3) -> Vec3 {
     std::array::from_fn(|k| (w[k] - centre[k]) as f32 as f64)
 }
 
 /// A local normal in the world: the linear part, normalised.
-fn world_normal(m: &[[f64; 4]; 4], n: [f32; 3]) -> Vec3 {
+pub(crate) fn world_normal(m: &[[f64; 4]; 4], n: [f32; 3]) -> Vec3 {
     let v: Vec3 = std::array::from_fn(|r| (0..3).map(|c| m[c][r] * f64::from(n[c])).sum());
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if l > 0.0 {
@@ -78,7 +80,7 @@ fn world_normal(m: &[[f64; 4]; 4], n: [f32; 3]) -> Vec3 {
     }
 }
 
-fn axis(reference: &C2cCloud) -> [f64; 2] {
+pub(crate) fn axis(reference: &C2cCloud) -> [f64; 2] {
     let c = root_world(reference).center();
     [c[0], c[1]]
 }
@@ -203,15 +205,7 @@ pub fn c2c(
             stats.read += read;
             stats.grid += grid;
             stats.query += query;
-            let mut start = 0;
-            for i in 1..=points.len() {
-                let (a, b) = (&points[i - 1], points.get(i));
-                if b.is_none_or(|b| b.node != a.node || b.index != a.index + 1) {
-                    let s = &points[start];
-                    write(&s.node, s.index, &values[start..i])?;
-                    start = i;
-                }
-            }
+            write_runs(&points, &values, write)?;
             stats.compared += points.len() as u64;
             stats.with_value += values.iter().filter(|v| !v.is_nan()).count() as u64;
         }
@@ -219,9 +213,28 @@ pub fn c2c(
     Ok(stats)
 }
 
+/// Hands `write` runs of consecutive indices per node.
+#[allow(clippy::type_complexity)]
+pub(crate) fn write_runs(
+    points: &[RegionPoint],
+    values: &[f32],
+    write: &mut dyn FnMut(&str, u32, &[f32]) -> Result<()>,
+) -> Result<()> {
+    let mut start = 0;
+    for i in 1..=points.len() {
+        let (a, b) = (&points[i - 1], points.get(i));
+        if b.is_none_or(|b| b.node != a.node || b.index != a.index + 1) {
+            let s = &points[start];
+            write(&s.node, s.index, &values[start..i])?;
+            start = i;
+        }
+    }
+    Ok(())
+}
+
 /// `names`' nodes of `octree` with their data, in `names` order; names the
 /// octree lacks are skipped. Walks from the root into prefixes of a name.
-fn read_named(
+pub(crate) fn read_named(
     octree: &Octree,
     names: &[String],
     cancel: &CancelToken,
