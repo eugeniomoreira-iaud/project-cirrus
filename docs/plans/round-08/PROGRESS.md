@@ -57,7 +57,7 @@ File: [02-c2c.md](02-c2c.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Shared hash grid | todo | |
+| 1 | Shared hash grid | done | |
 | 2 | Point-level C2C and normal orientation | todo | |
 | 3 | C2C over tiles with margin, loaded-node preview, test generator | todo | |
 | 4 | `c2c` bench and the CPU throughput record | todo | |

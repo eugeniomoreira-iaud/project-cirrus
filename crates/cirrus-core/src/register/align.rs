@@ -18,7 +18,7 @@ use super::sample::{
     Region,
 };
 use super::{Similarity, Vec3};
-use crate::edits::{key, Grid};
+use crate::grid::{around, build_grid, key, nearest, Grid};
 use crate::{Aabb, CancelToken, Error, Result};
 
 /// Samples are summed in fixed chunks of this many points, in chunk order, so
@@ -320,43 +320,6 @@ fn centroid(points: &[Vec3]) -> Vec3 {
         .iter()
         .fold([0.0; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
     sum.map(|x| x / points.len().max(1) as f64)
-}
-
-fn build_grid(points: &[Vec3], cell: f64) -> Grid {
-    let mut grid = Grid::new();
-    for (i, &p) in points.iter().enumerate() {
-        grid.entry(key(p, cell)).or_default().push(i as u32);
-    }
-    grid
-}
-
-/// Indices of the points in the 27 cells around `p`, which hold every point
-/// within one `cell` of it.
-fn around<'a>(grid: &'a Grid, cell: f64, p: Vec3) -> impl Iterator<Item = usize> + 'a {
-    let c = key(p, cell);
-    (-1..=1).flat_map(move |dx| {
-        (-1..=1).flat_map(move |dy| {
-            (-1..=1).flat_map(move |dz| {
-                grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz])
-                    .into_iter()
-                    .flatten()
-                    .map(|&j| j as usize)
-            })
-        })
-    })
-}
-
-/// The point of `points` (on `grid`, cell at least `within`) nearest to `p`
-/// and within `within`; ties go to the lower index.
-fn nearest(grid: &Grid, cell: f64, points: &[Vec3], p: Vec3, within: f64) -> Option<usize> {
-    let mut best: Option<(f64, usize)> = None;
-    for j in around(grid, cell, p) {
-        let d2 = dot(sub(p, points[j]), sub(p, points[j]));
-        if d2 <= within * within && best.is_none_or(|(b, bj)| d2 < b || (d2 == b && j < bj)) {
-            best = Some((d2, j));
-        }
-    }
-    best.map(|b| b.1)
 }
 
 /// PCA normal of each point from its neighbours within `radius`: none with
