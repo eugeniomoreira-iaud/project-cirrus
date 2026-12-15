@@ -2,7 +2,7 @@
 //! plane selected. A point's effective class comes from the last layer that
 //! contains it. Points are identified by node name and index within the node.
 
-mod filter;
+pub(crate) mod filter;
 mod filter_info;
 mod layer;
 mod members;

@@ -120,7 +120,7 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 
 | # | Task | Model | Status | Commit |
 |---|---|---|---|---|
-| 1 | PCA normals with a halo | sonnet | todo | |
+| 1 | PCA normals with a halo | sonnet | done | |
 | 2 | Normals pass in the converter, CLI and app option | opus | todo | |
 | 3 | Normal upload and two-sided G-buffer normals | opus | todo | |
 | 4 | Sun, sky and soft sun shadows | opus | todo | |
@@ -152,6 +152,7 @@ File: [03-normals-and-light.md](03-normals-and-light.md)
 - R86: Shadow map size reaches the renderer as a `render_sample` parameter and a `StillSettings` field, not a `Look` field — spec 5.2 makes it a render setting — none.
 - R87: Auto inputs for shadow area and occlusion come from `RenderStats.visible_bounds` and `finest_spacing` over the selected nodes — the engine already holds the selection — in perspective, far selected nodes widen the bounds until the R76 cap.
 - R88: The no-normals message shows only while `lighting > 0` — irrelevant for flat looks — none.
+- R89: `estimate` infers the halo reach from the halo itself (farthest halo point outside `cell`) and flags an owned point when its 16th neighbour is farther than its nearest face distance plus that reach; `k_nearest` returns others (self excluded, as `nearest` did), so `estimate` asks for 15 and adds the point — signature has no margin parameter — an underestimated reach (sparse halo edge) only over-flags, growing the halo more than needed; cloud boundary faces always flag, so the Task 2 caps must end the growth.
 
 ## Plan 04 — Views and path
 

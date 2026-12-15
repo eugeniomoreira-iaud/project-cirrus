@@ -2,7 +2,7 @@
 //! Everything here works on world points as plain `f64` arrays.
 
 mod align;
-mod linalg;
+pub(crate) mod linalg;
 mod pairs;
 mod quality;
 mod sample;

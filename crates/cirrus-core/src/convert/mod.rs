@@ -9,6 +9,8 @@ pub(crate) mod chunker;
 pub mod indexer;
 mod memory;
 pub(crate) mod merge;
+#[allow(dead_code)] // consumed by the normals pass in plan 03 task 2
+pub(crate) mod normals;
 pub mod progress;
 pub mod sampler;
 pub(crate) mod writer;
