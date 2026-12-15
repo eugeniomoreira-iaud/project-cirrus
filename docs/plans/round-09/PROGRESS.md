@@ -5,6 +5,8 @@ Plans are written one at a time, in the order of the spec's section 13.
 Plans 01 and 03 run on branch `r09-ground`; 02 and 04 need round 08
 finished and are written after it merges.
 
+Status: **round 09 complete** (plans 01 to 04). Acceptance: [round-09-acceptance](../../round-09-acceptance/README.md); laptop, 2B+ and owner real-app checks owed. Round 10 is on hold by owner decision.
+
 Update the row's status and short SHA in the same commit as the task.
 
 Rulings (what — why — cost if wrong) are recorded under each plan.

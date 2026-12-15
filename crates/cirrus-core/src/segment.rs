@@ -211,7 +211,9 @@ mod tests {
         }
         let t = std::time::Instant::now();
         let got = label_planes(&planes);
-        assert!(t.elapsed().as_secs_f64() < 1.0);
+        let seconds = t.elapsed().as_secs_f64();
+        eprintln!("label_planes: 1000 planes in {:.1} ms", seconds * 1e3);
+        assert!(seconds < 1.0);
         assert_eq!(got.iter().filter(|&&l| l == Label::Roof).count(), 100);
     }
 }
