@@ -405,6 +405,30 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_results_panel() {
+        use crate::section::Section;
+        use glam::DVec3;
+        let mut harness = harness_with_records();
+        let app = harness.state_mut();
+        app.scene.registrations = vec![record(1, 10, 2)];
+        app.scene.add_sections(
+            vec![
+                Section::horizontal(DVec3::new(0.0, 0.0, 1.1), 0.05),
+                Section::vertical(DVec3::ZERO, DVec3::X, 0.05).unwrap(),
+            ],
+            false,
+        );
+        app.scene.sections[1].points = Some(1_204_330);
+        app.scene.sections[0].applied = true;
+        show_results(&mut harness);
+        harness.snapshot_options(
+            "results_panel",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn window_menu_lists_results() {
         assert!(Panel::MENU.contains(&Panel::Results));
         let mut harness = harness_with_records();

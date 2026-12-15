@@ -219,5 +219,22 @@ File: [09-results-and-section.md](09-results-and-section.md)
 | 3 | Third clip slot and dim bit | done | 8dd3a5f |
 | 4 | Section tool: picks, options bar, handle, status | done | 1485008 |
 | 5 | Series | done | 2f0c598 |
-| 6 | Look along section and the Inspector | done | |
-| 7 | Design system, manual and snapshots | todo | |
+| 6 | Look along section and the Inspector | done | a1d6e8d |
+| 7 | Design system, manual and snapshots | done | |
+
+GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots of the dock, rail and menus refreshed for the Results tab and the Section tool; only the known failures remain (`performance_popover`, two Potree tests needing `lion.octree`, `real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`). Owner real-app check pending: cut a plan at 1.10 m, a vertical section along a wall, a series of five plans; toggle each from Results; Look along section; switch Show to dimmed and confirm measures snap only to the cut.
+
+### Plan 09 rulings
+
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 7's in a final docs commit — a commit cannot hold its own SHA — none.
+- Ruling: Task 1 declares only `ResultRow::Registration`; Task 2 adds `Section` — an unconstructed variant fails clippy `-D warnings` — none.
+- Ruling: Results rows stay enabled when their cloud is closed; a click then only changes the Results selection — a disabled row could not open Export report… or join a multi-selection — none.
+- Ruling: section rows toggle applied on click and ignore Ctrl/Shift multi-select — Export section, its only user, is plan 10 — plan 10 adds multi-select to section rows.
+- Ruling: `validate` also rejects duplicate section ids, and load keeps only the first `applied` section — keeps the one-applied invariant on hand-edited files — slightly more code.
+- Ruling: the dim scales the encoded (sRGB) colour by 0.25, not the linear colour — linear 0.25 shows about 54 % on an sRGB target and fails the 25 % brightness constraint — darker context than intended if the owner meant linear.
+- Ruling: `SectionView` carries a `captured` flag (plus a `label` for the height / offset text); a press that began on the handle never reaches `section_pick` — otherwise a handle drag would orbit and re-place — none.
+- Ruling: `series`, `step`, `count` join the tool state in Task 5, not Task 4 — never-read fields fail clippy — none.
+- Ruling: replacing the scene resets the Section tool's pending pick and leaves the tool, like Clip — a stale pick across scenes — an odd first click.
+- Ruling: Look along section in the Results menu only moves the camera; it does not apply the section — the brief names a camera action — one extra click to apply.
+- Ruling: the `results_panel` snapshot is an in-crate ignored test (the scene and `test_support` are private to the crate) — `tests/ui_snapshots.rs` cannot build the scene — none.
+- Ruling: parked minors — section ids reuse max+1 after removing the highest; `update_section` does not enforce one-applied (no caller passes it); Thickness shows 2 decimals so a clamped 0.001 m reads `0.00 m`; re-placing keeps `flip` across a kind change; Esc does not cancel a handle drag; dimmed context writes depth, so a click through it picks the slab point behind; untested: handle drag, vertical re-place, rename, duplicate ids, horizontal look-along framing — judged not merge-blocking — small follow-ups.

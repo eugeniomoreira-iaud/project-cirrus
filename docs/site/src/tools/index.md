@@ -4,12 +4,14 @@ Each tool group on the rail has a page here:
 
 - [Select: lasso and plane](select.md) picks points to delete or classify.
 - [Clip box](clip.md) hides everything outside (or inside) a box.
+- [Section](section.md) cuts a thin slab, a plan or an elevation, to look at.
 - [Transform](transform.md) moves, rotates and scales clouds, and keeps a
   history of every change.
 - [Measure and inspect](measure.md) measures distances and reads point values.
 - [Classify](classify.md) manages point classes and deleted points.
 - [Filters](filters.md) finds noise and outliers.
 - [Export](export.md) writes LAS or LAZ files and a processing report.
+- [Results](../results.md) lists registrations and sections.
 
 Registration has its own chapter: [Registration](../registration/index.md).
 
