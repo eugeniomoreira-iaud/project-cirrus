@@ -172,7 +172,13 @@ pub fn plane_selection(run: &AnalysisRun, index: usize) -> Option<PlaneGeometry>
         bounds: Some(ClipFrame::oriented(
             point(plane.box_centre),
             [axis(plane.plane.axes[0]), axis(plane.plane.axes[1]), normal],
-            plane.half.map(|h| h / scale),
+            // Two grid cells (4·s) of in-plane margin take back the edge
+            // points whose normals blend with a neighbouring plane, at any
+            // turn of the box's axes.
+            {
+                let g = 4.0 * s.stats.spacing;
+                [plane.half[0] + g, plane.half[1] + g, plane.half[2]].map(|h| h / scale)
+            },
         )),
     })
 }

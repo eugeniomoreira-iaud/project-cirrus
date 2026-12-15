@@ -56,6 +56,7 @@ pub enum Command {
     CloudToCloud,
     M3c2,
     FlatnessVerticality,
+    DetectPlanes,
     CommandPalette,
     KeyboardShortcuts,
     Tool(Tool),
@@ -121,6 +122,7 @@ impl Command {
             Self::CloudToCloud => "Cloud-to-cloud distance…".into(),
             Self::M3c2 => "M3C2 distance…".into(),
             Self::FlatnessVerticality => "Flatness and verticality".into(),
+            Self::DetectPlanes => "Detect planes…".into(),
             Self::CommandPalette => "Command palette".into(),
             Self::KeyboardShortcuts => "Keyboard shortcuts".into(),
             Self::Tool(tool) => match tool {
@@ -246,6 +248,7 @@ impl Command {
             Self::KeyboardShortcuts => icons::KEYBOARD,
             Self::CloudToCloud | Self::M3c2 => icons::CLOUD_DISTANCE,
             Self::FlatnessVerticality => icons::LEVEL,
+            Self::DetectPlanes => icons::POLYGON,
             Self::Tool(Tool::Navigate) => icons::HAND,
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Move) => icons::ARROWS_OUT_CARDINAL,
@@ -407,7 +410,12 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         title: "Analyse",
-        items: &[I(C::CloudToCloud), I(C::M3c2), I(C::FlatnessVerticality)],
+        items: &[
+            I(C::CloudToCloud),
+            I(C::M3c2),
+            I(C::FlatnessVerticality),
+            I(C::DetectPlanes),
+        ],
     },
     Menu {
         title: "Tools",
@@ -769,6 +777,7 @@ mod tests {
             C::CloudToCloud => 45,
             C::M3c2 => 46,
             C::FlatnessVerticality => 47,
+            C::DetectPlanes => 48,
         }
     }
 
@@ -807,6 +816,7 @@ mod tests {
             C::CloudToCloud,
             C::M3c2,
             C::FlatnessVerticality,
+            C::DetectPlanes,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -845,7 +855,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 48);
+        assert_eq!(seen.len(), 49);
     }
 
     #[test]
@@ -882,6 +892,7 @@ mod tests {
             C::CloudToCloud,
             C::M3c2,
             C::FlatnessVerticality,
+            C::DetectPlanes,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -1075,11 +1086,13 @@ mod tests {
             [
                 MenuItem::Command(C::CloudToCloud),
                 MenuItem::Command(C::M3c2),
-                MenuItem::Command(C::FlatnessVerticality)
+                MenuItem::Command(C::FlatnessVerticality),
+                MenuItem::Command(C::DetectPlanes)
             ]
         ));
         assert_eq!(C::CloudToCloud.label(), "Cloud-to-cloud distance…");
         assert_eq!(C::M3c2.label(), "M3C2 distance…");
+        assert_eq!(C::DetectPlanes.label(), "Detect planes…");
     }
 
     #[test]

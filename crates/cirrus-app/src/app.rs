@@ -47,6 +47,7 @@ mod ortho_export;
 mod palette;
 mod panels;
 mod path_job;
+mod planes;
 pub(crate) mod preview;
 mod register_panel;
 mod render_dialog;
@@ -77,8 +78,10 @@ const SECTION_JOB: u64 = u64::MAX - 2;
 const ORTHO_JOB: u64 = u64::MAX - 3;
 /// The running distance job's key in `jobs`.
 const C2C_JOB: u64 = u64::MAX - 4;
-/// The running plane fit's key in `jobs`; the lowest reserved key.
+/// The running plane fit's key in `jobs`.
 const FLAT_JOB: u64 = u64::MAX - 6;
+/// The running plane detection's key in `jobs`; the lowest reserved key.
+const PLANES_JOB: u64 = u64::MAX - 7;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -350,6 +353,9 @@ pub struct CirrusApp {
     flat_run: Option<flatness::FlatRun>,
     /// Metres; kept for the next plane fit.
     flat_straightedge: f64,
+    planes_dialog: planes::PlanesDialog,
+    /// The running plane detection, with its row in `jobs` under `PLANES_JOB`.
+    planes_run: Option<planes::PlanesRun>,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// The LAS file a running split writes; it opens as a cloud when done.
@@ -651,6 +657,8 @@ impl CirrusApp {
             c2c_dialog: Default::default(),
             c2c_run: None,
             flat_run: None,
+            planes_dialog: Default::default(),
+            planes_run: None,
             flat_straightedge: 2.0,
             section_pngs: Vec::new(),
             split_open: None,
@@ -1182,6 +1190,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling plane fit"
+        } else if job == PLANES_JOB {
+            if let Some(run) = &self.planes_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling plane detection"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -1921,6 +1934,7 @@ impl CirrusApp {
                 Err("Open two clouds first")
             }
             Command::FlatnessVerticality => self.flat_reason().map(|_| ()),
+            Command::DetectPlanes => self.planes_reason(),
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
@@ -2095,6 +2109,7 @@ impl CirrusApp {
                 Ok(work) => self.start_flat(ctx, work, None),
                 Err(reason) => self.transient_error = Some(reason),
             },
+            Command::DetectPlanes => self.open_planes_dialog(),
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
@@ -2446,6 +2461,9 @@ impl CirrusApp {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(run) = &self.flat_run {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(run) = &self.planes_run {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.edit_tool.progress = None;
@@ -2869,6 +2887,7 @@ impl eframe::App for CirrusApp {
         self.poll_section_job();
         self.poll_c2c_job();
         self.poll_flat_job();
+        self.poll_planes_job();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
@@ -2963,6 +2982,7 @@ impl eframe::App for CirrusApp {
         self.shortcut_sheet_ui(ctx);
         self.filter_dialogs(ctx);
         self.c2c_dialog_ui(ctx);
+        self.planes_dialog_ui(ctx);
         self.matrix_dialog(ctx);
         self.transform_dialog(ctx);
         self.select_dialog(ctx);
@@ -3202,7 +3222,7 @@ impl eframe::App for CirrusApp {
             None => self.look.resolve(&self.auto_inputs()),
         });
         let scrub_time = self.timeline.time.map(f64::to_bits);
-        let guides = match &self.snap_guides {
+        let mut guides = match &self.snap_guides {
             Some((at, lines)) if at.elapsed() < Duration::from_secs(1) => {
                 ctx.request_repaint_after(Duration::from_secs(1) - at.elapsed());
                 lines.clone()
@@ -3212,6 +3232,11 @@ impl eframe::App for CirrusApp {
                 Vec::new()
             }
         };
+        guides.extend(
+            self.plane_guides()
+                .into_iter()
+                .flat_map(|(.., lines)| lines),
+        );
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -3272,6 +3297,23 @@ impl eframe::App for CirrusApp {
         if let Some(view) = cube_face {
             view.apply(&mut self.scene);
         }
+        // In Navigate a click on a shown plane outline selects that plane.
+        let plane_hit =
+            (self.tool == Tool::Navigate && viewport_frame.clicked && cube_face.is_none())
+                .then_some(viewport_frame.pointer_pixel)
+                .flatten()
+                .and_then(|[x, y]| {
+                    self.plane_at(
+                        glam::DVec2::new(f64::from(x), f64::from(y)),
+                        viewport_frame.viewport,
+                    )
+                });
+        if let Some((run, index)) = plane_hit {
+            self.results_selected = vec![results_panel::ResultRow::Plane(run, index)];
+            if let Err(error) = self.select_plane(run, index) {
+                self.transient_error = Some(error);
+            }
+        }
         if let (true, true, Some(pixel), Some(engine)) = (
             matches!(
                 self.tool,
@@ -3284,7 +3326,7 @@ impl eframe::App for CirrusApp {
             ) || register_picks
                 || self.tool == Tool::Georeference
                 || (self.tool == Tool::Clip && self.clip_edit.align.is_some()),
-            viewport_frame.clicked && cube_face.is_none(),
+            viewport_frame.clicked && cube_face.is_none() && plane_hit.is_none(),
             viewport_frame.pointer_pixel,
             self.engine.as_mut(),
         ) {
@@ -3379,6 +3421,7 @@ impl eframe::App for CirrusApp {
             || self.register.as_ref().is_some_and(|s| s.running())
             || self.c2c_run.is_some()
             || self.flat_run.is_some()
+            || self.planes_run.is_some()
         {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));

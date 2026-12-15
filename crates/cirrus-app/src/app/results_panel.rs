@@ -16,6 +16,8 @@ pub(crate) enum ResultRow {
     Section(u64),
     Analysis(u64),
     Georeference,
+    /// Plane `index` (0-based) of Planes run `id`, shown under its run.
+    Plane(u64, u32),
 }
 
 /// Every row, oldest `created` first.
@@ -85,6 +87,10 @@ pub(crate) fn row_text(scene: &Scene, row: ResultRow) -> Option<(String, String)
             };
             Some((run.title.clone(), metric))
         }
+        ResultRow::Plane(id, index) => {
+            let run = scene.analysis.runs.iter().find(|run| run.id == id)?;
+            crate::planes_job::plane_text(run, index as usize)
+        }
         ResultRow::Georeference => {
             let record = scene.georeference.as_ref()?;
             let points = record.residuals.iter().flatten().count();
@@ -117,7 +123,7 @@ impl CirrusApp {
     }
 
     pub(super) fn results_section(&mut self, ui: &mut egui::Ui) {
-        let rows = result_rows(&self.scene);
+        let rows = self.with_plane_rows(result_rows(&self.scene));
         self.results_selected.retain(|row| rows.contains(row));
         if rows.is_empty() {
             ui.label(
@@ -141,7 +147,8 @@ impl CirrusApp {
         let mut export_section = None;
         let mut export_georef = false;
         let mut export_analysis = None;
-        for (index, row) in rows.iter().copied().enumerate() {
+        let mut number = 0;
+        for row in rows.iter().copied() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
             };
@@ -158,7 +165,10 @@ impl CirrusApp {
                             .find(|cloud| cloud.persistent_cloud_id == record.moving.id)
                             .map(|cloud| cloud.key)
                     }),
-                ResultRow::Section(_) | ResultRow::Analysis(_) | ResultRow::Georeference => None,
+                ResultRow::Section(_)
+                | ResultRow::Analysis(_)
+                | ResultRow::Georeference
+                | ResultRow::Plane(..) => None,
             };
             let selected = match row {
                 ResultRow::Section(id) => {
@@ -168,9 +178,14 @@ impl CirrusApp {
                 _ => self.results_selected.contains(&row),
             };
             ui.horizontal(|ui| {
-                ui.label(
-                    theme::mono(format!("#{}", index + 1), theme::COUNT_TEXT).color(theme::INK_3),
-                );
+                if matches!(row, ResultRow::Plane(..)) {
+                    ui.add_space(ui.spacing().indent);
+                } else {
+                    number += 1;
+                    ui.label(
+                        theme::mono(format!("#{number}"), theme::COUNT_TEXT).color(theme::INK_3),
+                    );
+                }
                 if let ResultRow::Section(id) = row {
                     if let Some((_, name)) =
                         self.results_renaming.as_mut().filter(|(at, _)| *at == id)
@@ -280,21 +295,20 @@ impl CirrusApp {
                             }
                             ResultRow::Analysis(id) => {
                                 let run = self.scene.analysis.runs.iter().find(|r| r.id == id);
-                                if run
+                                let charted = run
                                     .and_then(|r| {
                                         crate::c2c_job::charts(r)
                                             .or_else(|| crate::flatness_job::charts(r))
                                     })
-                                    .is_some()
-                                {
-                                    if ui.button("Show chart").clicked() {
-                                        show_chart = Some(row);
-                                        ui.close();
-                                    }
-                                    if ui.button("Export report…").clicked() {
-                                        export_analysis = Some(id);
-                                        ui.close();
-                                    }
+                                    .is_some();
+                                if charted && ui.button("Show chart").clicked() {
+                                    show_chart = Some(row);
+                                    ui.close();
+                                }
+                                let planes = run.is_some_and(|r| r.kind == crate::planes_job::KIND);
+                                if (charted || planes) && ui.button("Export report…").clicked() {
+                                    export_analysis = Some(id);
+                                    ui.close();
                                 }
                                 let first = self
                                     .scene
@@ -341,6 +355,7 @@ impl CirrusApp {
                                     ui.close();
                                 }
                             }
+                            ResultRow::Plane(..) => {}
                             ResultRow::Georeference => {
                                 if ui.button("Show chart").clicked() {
                                     show_chart = Some(row);
@@ -377,6 +392,11 @@ impl CirrusApp {
                 self.results_selected = if applied { Vec::new() } else { vec![row] };
             } else {
                 self.results_selected = vec![row];
+                if let ResultRow::Plane(run, index) = row {
+                    if let Err(error) = self.select_plane(run, index) {
+                        self.transient_error = Some(error);
+                    }
+                }
             }
             if let (Some(key), true) = (open, self.results_selected.contains(&row)) {
                 self.scene.select_only(key);
