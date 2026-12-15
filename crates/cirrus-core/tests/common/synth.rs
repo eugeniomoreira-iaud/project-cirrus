@@ -293,7 +293,7 @@ pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
             }
         }
     }
-    // Per tree 3 % of n in the trunk, 12 % / 5 in the crown.
+    // Per tree 0.6 % of n in the trunk, 2.4 % in the crown (3 % per tree).
     for &(x, y) in &TREES {
         for _ in 0..n * 3 / 500 {
             let (dx, dy) = (rng.next_unit() * 0.3 - 0.15, rng.next_unit() * 0.3 - 0.15);

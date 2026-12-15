@@ -152,6 +152,26 @@ mod scene {
     }
 
     #[test]
+    #[ignore = "10 M points, slow"]
+    fn ground_10m_meets_accuracy() {
+        let (_dir, octree) = octree(&ground_scene(10_000_000, 3), 0.05);
+        let start = std::time::Instant::now();
+        let members = find(&octree, &all);
+        let secs = start.elapsed().as_secs_f64();
+        let points = tagged(&octree, &members);
+        let wrong = points
+            .iter()
+            .filter(|(p, hit)| *hit != ((p[2] - terrain_z(p[0], p[1])).abs() < 0.05))
+            .count();
+        let error = wrong as f64 / points.len() as f64;
+        println!(
+            "10m: error {error:.4}, {secs:.1} s, {:.1} M pts/s",
+            points.len() as f64 / secs / 1e6
+        );
+        assert!(error < 0.05, "{error}");
+    }
+
+    #[test]
     fn ground_results_do_not_depend_on_tile_size() {
         let (_dir, octree) = octree(&ground_scene(60_000, 3), 0.1);
         let run = |tile| run_filter(&octree, &ground(), &all, tile, &cancel(), &|_, _| {}).unwrap();

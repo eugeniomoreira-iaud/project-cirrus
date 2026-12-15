@@ -25,8 +25,8 @@ File: [01-ground.md](01-ground.md)
 | 1 | Terrain raster and cloth | done | 8d6d94a |
 | 2 | Ground filter and the synthetic terrain scene | done (total error 0.56 %, constants unchanged) | 591aaec |
 | 3 | Ground model record, scene file, Results row and report | done | 60e5bbd, 772b4f4 |
-| 4 | Ground in the filter dialog and the ground model job | done | |
-| 5 | Bench and the 10 M accuracy fixture | todo | |
+| 4 | Ground in the filter dialog and the ground model job | done | de4430f, 811fd1c |
+| 5 | Bench and the 10 M accuracy fixture | done (10m 27.3 M pts/s vs 30 M target, 1m 9.4 M pts/s, 64 rayon threads; 10 M error 0.90 %, 0.4 s) | this commit |
 | 6 | Design system, manual and snapshot | todo | |
 
 ### Plan 01 rulings
