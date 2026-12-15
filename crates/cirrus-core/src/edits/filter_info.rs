@@ -224,9 +224,64 @@ static HAG: FilterInfo = FilterInfo {
     citations: &[],
 };
 
-/// Statistical, radius, small cluster, ground, height above ground: the
-/// order of the Filters menu.
-pub const FILTERS: [&FilterInfo; 5] = [&STATISTICAL, &RADIUS, &SMALL_CLUSTER, &GROUND, &HAG];
+const WEINMANN_2015: Citation = Citation {
+    authors: "M. Weinmann, B. Jutzi, S. Hinz, C. Mallet",
+    title: "Semantic point cloud interpretation based on optimal neighborhoods, \
+        relevant features and efficient classifiers",
+    venue: "ISPRS Journal of Photogrammetry and Remote Sensing 105, 286–304",
+    year: 2015,
+    link: "https://doi.org/10.1016/j.isprsjprs.2015.01.016",
+};
+
+static VEGETATION: FilterInfo = FilterInfo {
+    name: "Vegetation",
+    description: "Among the points within the height range above the ground model, \
+        selects those whose 16 nearest points spread in all directions: the \
+        smallest of their three principal spreads (scatter) is large enough and \
+        the points do not lie on a plane (planarity). Hidden and deleted points \
+        are ignored.",
+    removes: "Selects foliage and tree crowns, leaving out walls, roofs and the \
+        ground, which are planar.",
+    misses: "Trunks, wires and other thin linear parts, which are not scattered, \
+        and very sparse foliage. Building edges and rough clutter at vegetation \
+        height can be selected.",
+    parameters: &[
+        ParameterInfo {
+            name: "From",
+            unit: "m",
+            help: "Lowest height above ground that is searched.",
+        },
+        ParameterInfo {
+            name: "To",
+            unit: "m",
+            help: "Highest height above ground that is searched.",
+        },
+        ParameterInfo {
+            name: "Scatter over",
+            unit: "",
+            help: "A point is selected only when its neighbourhood's smallest spread, \
+                relative to the largest, is over this. Higher selects less.",
+        },
+        ParameterInfo {
+            name: "Planarity under",
+            unit: "",
+            help: "A point is selected only when its neighbourhood's planarity is \
+                under this. Lower selects less.",
+        },
+    ],
+    citations: &[WEINMANN_2015],
+};
+
+/// Statistical, radius, small cluster, ground, height above ground,
+/// vegetation: the order of the Filters menu.
+pub const FILTERS: [&FilterInfo; 6] = [
+    &STATISTICAL,
+    &RADIUS,
+    &SMALL_CLUSTER,
+    &GROUND,
+    &HAG,
+    &VEGETATION,
+];
 
 pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
     match filter {
@@ -236,6 +291,7 @@ pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
         FilterSpec::Overlap { .. } => &OVERLAP,
         FilterSpec::Ground { .. } => FILTERS[3],
         FilterSpec::HeightAboveGround { .. } => FILTERS[4],
+        FilterSpec::Vegetation { .. } => FILTERS[5],
     }
 }
 
@@ -258,6 +314,14 @@ pub fn default_filter(kind: usize, metadata: &Metadata) -> FilterSpec {
             model: 0,
             low: 0.5,
             high: 2.0,
+            to_ground: None,
+        },
+        5 => FilterSpec::Vegetation {
+            model: 0,
+            low: 0.2,
+            high: 1000.0,
+            scatter_over: 0.15,
+            planarity_under: 0.7,
             to_ground: None,
         },
         _ => FilterSpec::SmallCluster {
@@ -305,6 +369,7 @@ mod tests {
             ),
             ("Ground (cloth simulation)", 3, vec!["10.3390/rs8060501"]),
             ("Height above ground", 2, vec![]),
+            ("Vegetation", 4, vec!["10.1016/j.isprsjprs.2015.01.016"]),
         ];
         for (kind, (name, fields, links)) in cases.into_iter().enumerate() {
             let spec = default_filter(kind, &m);
@@ -331,7 +396,7 @@ mod tests {
     #[test]
     fn defaults_are_valid() {
         let m = metadata(8.0);
-        for kind in 0..5 {
+        for kind in 0..FILTERS.len() {
             assert!(default_filter(kind, &m).is_valid(m.cube_edge()));
         }
     }

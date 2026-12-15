@@ -41,7 +41,6 @@ fn covariance(near: &[Vec3]) -> [f64; 9] {
 
 /// Eigenvalues of the neighbourhood covariance, descending; `[0; 3]` with
 /// fewer than 3 points.
-#[allow(dead_code)] // used by the vegetation filter (task 3)
 pub(crate) fn pca_eigenvalues(near: &[Vec3]) -> [f64; 3] {
     if near.len() < 3 {
         return [0.0; 3];
@@ -51,7 +50,6 @@ pub(crate) fn pca_eigenvalues(near: &[Vec3]) -> [f64; 3] {
 }
 
 /// (planarity, scatter) of descending eigenvalues; `None` when the largest is 0.
-#[allow(dead_code)] // used by the vegetation filter (task 3)
 pub(crate) fn shape(eigen: [f64; 3]) -> Option<(f64, f64)> {
     (eigen[0] > 0.0).then(|| ((eigen[1] - eigen[2]) / eigen[0], eigen[2] / eigen[0]))
 }

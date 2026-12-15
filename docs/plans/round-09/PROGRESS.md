@@ -64,8 +64,8 @@ File: [02-hag-and-vegetation.md](02-hag-and-vegetation.md)
 | # | Task | Status | Commit |
 |---|---|---|---|
 | 1 | Terrain registry and the HAG filter | done | f42aa10 |
-| 2 | PCA eigenvalue features | done | |
-| 3 | Vegetation filter and calibration | todo | |
+| 2 | PCA eigenvalue features | done | 8fb8710 |
+| 3 | Vegetation filter and calibration | done (P 97.0 %, R 97.1 %) | |
 | 4 | HAG and Vegetation dialogs | todo | |
 | 5 | Height above ground as a scalar field | todo | |
 | 6 | Vegetation report and benches | todo | |
@@ -78,3 +78,4 @@ File: [02-hag-and-vegetation.md](02-hag-and-vegetation.md)
 - Ruling R13: the Assign suggestion is the Enter class (`edit_tool.last_class`) set to 3, 4 or 5 after a vegetation run — there is no other suggestion mechanism — a user who pressed Enter expecting their previous class gets the vegetation class.
 - Ruling R14: the HAG field uses the existing diverging ramp with a default clamp of −10 to 10 m, not a new sequential ramp — a ramp flag touches `ColorMode::Scalar` in about twenty places and the shader — the 0 to 10 m half reads white to red, and points below ground read blue, which flags noise.
 - Ruling R15: the stale-model check compares transforms only — plan 01 records no octree identity — a cloud rebuilt from a new scan with the same transform is not flagged.
+- Ruling R16: vegetation defaults are scatter over 0.15 and planarity under 0.7 (D10), from the sweep in `vegetation_calibration_sweep` (400 k-point `ground_scene_parts`, seed 7, band All; positives are tree points 0.2 m or more above ground, walls are building points under 4 m). The brief's 3 × 3 grid (scatter 0.02/0.05/0.1, planarity 0.3/0.5/0.7) peaks at 0.1/0.7 (P 95.3 %, R 99.2 %) but selects 1.06 % of wall points, all within 1 m of a building corner, where two walls form an L; the grid was extended to scatter 0.15/0.2 and planarity 0.8. Precision / recall / walls: 0.02: 0.3 95.7/59.5/0.45, 0.5 93.5/92.7/1.56, 0.7 91.5/99.7/2.60, 0.8 91.0/100.0/2.87; 0.05: 0.3 96.1/59.5/0.38, 0.5 94.5/92.7/1.23, 0.7 93.3/99.7/1.84, 0.8 93.0/99.9/1.95; 0.1: 0.3 97.0/59.3/0.18, 0.5 96.0/92.3/0.69, 0.7 95.3/99.2/1.06, 0.8 95.2/99.5/1.12; 0.15: 0.3 97.8/58.6/0.06, 0.5 97.3/90.7/0.29, 0.7 97.0/97.1/0.48, 0.8 96.9/97.3/0.50; 0.2: 0.3 98.5/56.4/0.02, 0.5 98.3/86.1/0.10, 0.7 98.1/91.5/0.16, 0.8 98.1/91.6/0.17 (%). 0.15/0.7 has the highest min(precision, recall), 97.0 %, and keeps walls under 1 % — the synthetic trees are Gaussian crowns of uniform density and dense trunks, cleaner than real foliage — on real scans corners and clutter may lower precision, and sparse crowns may fall under scatter 0.15; the user can lower it in the dialog.

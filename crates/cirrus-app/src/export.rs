@@ -83,6 +83,13 @@ fn kind_text(kind: &LayerKind) -> String {
                     max_distance,
                 } => format!("rigidness = {rigidness}, cell = {cell:.2} m, max distance = {max_distance:.2} m"),
                 HeightAboveGround { low, high, .. } => format!("{low:.2} to {high:.2} m"),
+                Vegetation {
+                    low,
+                    high,
+                    scatter_over,
+                    planarity_under,
+                    ..
+                } => format!("{low:.2} to {high:.2} m, scatter > {scatter_over:.2}, planarity < {planarity_under:.2}"),
             };
             format!("{} ({parameters})", spec.name())
         }

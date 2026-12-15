@@ -414,6 +414,16 @@ pub fn terrain(model: i64) -> Option<Arc<Terrain>> {
 /// applied to local positions.
 pub type ToGround = Option<[[f64; 4]; 4]>;
 
+/// Local position `p` of a cloud of offset `offset` in the ground file frame.
+pub(crate) fn ground_point(offset: [f64; 3], to_ground: &ToGround, p: [f64; 3]) -> [f64; 3] {
+    match to_ground {
+        None => [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]],
+        Some(m) => {
+            std::array::from_fn(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r])
+        }
+    }
+}
+
 /// The points of `octree` whose height above `terrain` is within `range`
 /// (inclusive); points outside the raster are never members. `progress`
 /// counts points read.
@@ -427,17 +437,8 @@ pub fn hag_members(
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Members> {
     let offset = octree.metadata().offset;
-    let ground = |p: [f32; 3]| -> [f64; 3] {
-        let p = p.map(f64::from);
-        match &to_ground {
-            None => [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]],
-            Some(m) => {
-                std::array::from_fn(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r])
-            }
-        }
-    };
     member_nodes(octree, eligible, cancel, progress, |p| {
-        let g = ground(p);
+        let g = ground_point(offset, &to_ground, p.map(f64::from));
         terrain
             .height(g[0], g[1])
             .is_some_and(|t| (range[0]..=range[1]).contains(&(g[2] - t)))

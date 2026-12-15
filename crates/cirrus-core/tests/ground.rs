@@ -79,12 +79,13 @@ fn cloth_refuses_more_than_16m_cells() {
 
 mod scene {
     use super::*;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     use cirrus_core::edits::{default_filter, run_filter, FilterSpec, Members, TILE_POINTS};
     use cirrus_core::ground::{set_terrain, Terrain};
+    use cirrus_core::vegetation::vegetation;
     use cirrus_core::Octree;
-    use common::synth::{ground_scene, terrain_z};
+    use common::synth::{ground_scene, ground_scene_parts, terrain_z, Part};
 
     fn cancel() -> Arc<AtomicBool> {
         Arc::new(AtomicBool::new(false))
@@ -335,5 +336,122 @@ mod scene {
             assert!(matches!(result, Err(Error::Invalid(_))), "{spec:?}");
         }
         assert!(default_filter(3, octree.metadata()).is_valid(octree.metadata().cube_edge()));
+    }
+
+    fn vegetation_spec(scatter_over: f64, planarity_under: f64) -> FilterSpec {
+        FilterSpec::Vegetation {
+            model: 3,
+            low: 0.2,
+            high: 1000.0,
+            scatter_over,
+            planarity_under,
+            to_ground: None,
+        }
+    }
+
+    /// The labelled scene as an octree, with its points' parts by position.
+    fn labelled() -> (tempfile::TempDir, Octree, HashMap<[i64; 3], Part>) {
+        set_terrain(3, Some(terrain()));
+        let parts = ground_scene_parts(400_000, 7);
+        let points: Vec<_> = parts.iter().map(|(p, _)| *p).collect();
+        let (dir, octree) = octree(&points, 0.05);
+        let by_key = parts.iter().map(|(p, part)| (key(p), *part)).collect();
+        (dir, octree, by_key)
+    }
+
+    /// (precision, recall, share of wall points selected): trees are the
+    /// tree points 0.2 m or more above ground, walls the building points
+    /// under 4 m (every roof is higher).
+    fn score(octree: &Octree, parts: &HashMap<[i64; 3], Part>, members: &Members) -> [f64; 3] {
+        let (mut hits, mut true_hits, mut trees, mut walls, mut wall_hits) = (0, 0, 0, 0, 0);
+        for (p, hit) in tagged(octree, members) {
+            // The conversion quantises a point up to a millimetre away.
+            let k = key(&p);
+            let part = (0..27)
+                .find_map(|d| {
+                    parts.get(&[k[0] + d % 3 - 1, k[1] + d / 3 % 3 - 1, k[2] + d / 9 - 1])
+                })
+                .expect("every point has a part");
+            let over = p[2] - terrain_z(p[0], p[1]);
+            let tree = *part == Part::Tree && over >= 0.2;
+            let wall = *part == Part::Building && over < 4.0;
+            hits += hit as usize;
+            true_hits += (hit && tree) as usize;
+            trees += tree as usize;
+            walls += wall as usize;
+            wall_hits += (hit && wall) as usize;
+        }
+        [
+            true_hits as f64 / hits as f64,
+            true_hits as f64 / trees as f64,
+            wall_hits as f64 / walls as f64,
+        ]
+    }
+
+    #[test]
+    fn vegetation_precision_and_recall_over_90_percent() {
+        let (_dir, octree, parts) = labelled();
+        let FilterSpec::Vegetation {
+            scatter_over,
+            planarity_under,
+            ..
+        } = default_filter(5, octree.metadata())
+        else {
+            panic!("filter 5 is vegetation");
+        };
+        let members = run(&octree, &vegetation_spec(scatter_over, planarity_under)).unwrap();
+        let [precision, recall, walls] = score(&octree, &parts, &members);
+        println!("precision {precision:.4}, recall {recall:.4}, walls {walls:.4}");
+        assert!(precision > 0.9 && recall > 0.9 && walls < 0.01);
+    }
+
+    #[test]
+    #[ignore = "calibration sweep, prints a table"]
+    fn vegetation_calibration_sweep() {
+        let (_dir, octree, parts) = labelled();
+        println!("| scatter over | planarity under | precision | recall | walls |");
+        for scatter in [0.02, 0.05, 0.1, 0.15, 0.2] {
+            for planarity in [0.3, 0.5, 0.7, 0.8] {
+                let members = run(&octree, &vegetation_spec(scatter, planarity)).unwrap();
+                let [p, r, w] = score(&octree, &parts, &members);
+                println!(
+                    "| {scatter} | {planarity} | {:.1} % | {:.1} % | {:.2} % |",
+                    100.0 * p,
+                    100.0 * r,
+                    100.0 * w
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vegetation_results_do_not_depend_on_tile_size() {
+        set_terrain(3, Some(terrain()));
+        let (_dir, octree) = octree(&ground_scene(60_000, 3), 0.1);
+        let spec = vegetation_spec(0.05, 0.5);
+        let run = |tile| run_filter(&octree, &spec, &all, tile, &cancel(), &|_, _| {}).unwrap();
+        let whole = run(TILE_POINTS);
+        assert!(!tagged(&octree, &whole).iter().all(|t| !t.1));
+        assert_eq!(whole, run(20_000));
+    }
+
+    #[test]
+    fn stats_count_selected_points() {
+        let (_dir, octree) = octree(&ground_scene(60_000, 3), 0.1);
+        let (members, stats) = vegetation(
+            &octree,
+            &terrain(),
+            &vegetation_spec(0.05, 0.5),
+            &all,
+            TILE_POINTS,
+            &cancel(),
+            &|_, _| {},
+        )
+        .unwrap();
+        let selected = tagged(&octree, &members).iter().filter(|t| t.1).count() as u64;
+        assert!(selected > 0);
+        assert_eq!(stats.bands.iter().sum::<u64>(), selected);
+        assert_eq!(stats.scatter.iter().sum::<u64>(), selected);
+        assert!(stats.candidates >= selected);
     }
 }

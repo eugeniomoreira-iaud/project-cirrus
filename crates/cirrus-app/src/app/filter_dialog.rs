@@ -309,6 +309,38 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
                     egui::DragValue::new(high).range(HAG_RANGE).speed(0.05),
                 );
             }
+            FilterSpec::Vegetation {
+                low,
+                high,
+                scatter_over,
+                planarity_under,
+                ..
+            } => {
+                row(
+                    ui,
+                    0,
+                    egui::DragValue::new(low).range(HAG_RANGE).speed(0.05),
+                );
+                row(
+                    ui,
+                    1,
+                    egui::DragValue::new(high).range(HAG_RANGE).speed(0.05),
+                );
+                row(
+                    ui,
+                    2,
+                    egui::DragValue::new(scatter_over)
+                        .range(0.0..=1.0)
+                        .speed(0.01),
+                );
+                row(
+                    ui,
+                    3,
+                    egui::DragValue::new(planarity_under)
+                        .range(0.0..=1.0)
+                        .speed(0.01),
+                );
+            }
             FilterSpec::Overlap { voxel, .. } => row(ui, 0, length(voxel)),
         }
     });

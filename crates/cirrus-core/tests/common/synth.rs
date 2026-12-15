@@ -309,11 +309,28 @@ pub fn terrain_z(x: f64, y: f64) -> f64 {
     0.8 * (x / 18.0).sin() * (y / 23.0).cos() + 0.03 * x
 }
 
+/// What a `ground_scene_parts` point belongs to.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Part {
+    Terrain,
+    Building,
+    Tree,
+}
+
+/// `ground_scene_parts` without the labels.
+pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
+    ground_scene_parts(n, seed)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
+}
+
 /// 100 × 100 m from (0, 0): terrain (60 % of `n`, uniform), two box
 /// buildings 12 × 16 m (flat roof at +6 m; pitched roof +5 to +8 m) with
 /// walls and roof but no ground under them, five trees (trunk 0.3 m wide to
-/// +2 m, Gaussian crown σ 1.5 m at +5 m); noise 0.01 m.
-pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
+/// +2 m, Gaussian crown σ 1.5 m at +5 m); noise 0.01 m. Each point comes
+/// with its part.
+pub fn ground_scene_parts(n: usize, seed: u64) -> Vec<(Vec3, Part)> {
     // (x0, y0, pitched)
     const BUILDINGS: [(f64, f64, bool); 2] = [(20.0, 20.0, false), (60.0, 55.0, true)];
     const TREES: [(f64, f64); 5] = [
@@ -329,7 +346,7 @@ pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
     let on_ground = |x: f64, y: f64, dz: f64| [x, y, terrain_z(x, y) + dz];
     for _ in 0..n * 60 / 100 {
         let (x, y) = (rng.next_unit() * 100.0, rng.next_unit() * 100.0);
-        points.push(on_ground(x, y, 0.0));
+        points.push((on_ground(x, y, 0.0), Part::Terrain));
     }
     // Per building 12.5 % of n, roof and walls by area.
     let walls = 2.0 * (w + d) * 6.0;
@@ -344,7 +361,7 @@ pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
                 } else {
                     6.0
                 };
-                points.push([x, y, base + roof]);
+                points.push(([x, y, base + roof], Part::Building));
             } else {
                 // A wall point: along the perimeter, from the ground to the eave.
                 let t = a * 2.0 * (w + d);
@@ -357,7 +374,7 @@ pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
                 } else {
                     (x0, y0 + 2.0 * (w + d) - t)
                 };
-                points.push([x, y, terrain_z(x, y) + b * 6.0]);
+                points.push(([x, y, terrain_z(x, y) + b * 6.0], Part::Building));
             }
         }
     }
@@ -365,15 +382,18 @@ pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
     for &(x, y) in &TREES {
         for _ in 0..n * 3 / 500 {
             let (dx, dy) = (rng.next_unit() * 0.3 - 0.15, rng.next_unit() * 0.3 - 0.15);
-            points.push(on_ground(x + dx, y + dy, rng.next_unit() * 2.0));
+            points.push((on_ground(x + dx, y + dy, rng.next_unit() * 2.0), Part::Tree));
         }
         for _ in 0..n * 12 / 500 {
             let p = [x + 1.5 * gauss(&mut rng), y + 1.5 * gauss(&mut rng)];
-            points.push(on_ground(p[0], p[1], 5.0 + 1.5 * gauss(&mut rng)));
+            points.push((
+                on_ground(p[0], p[1], 5.0 + 1.5 * gauss(&mut rng)),
+                Part::Tree,
+            ));
         }
     }
     points
         .iter_mut()
-        .for_each(|p| *p = jitter(*p, 0.01, &mut rng));
+        .for_each(|(p, _)| *p = jitter(*p, 0.01, &mut rng));
     points
 }
