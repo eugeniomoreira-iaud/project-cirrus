@@ -494,7 +494,7 @@ pub fn cores_path(field: &Path) -> PathBuf {
 
 /// Tiles run at once: as many as half the free RAM holds at about 300 bytes
 /// per tile point (compared and reference reads, grid), at most one per core.
-fn tile_threads() -> usize {
+pub(crate) fn tile_threads() -> usize {
     let (_, available) = crate::open_jobs::memory_total_and_available();
     let fit = available / 2 / (TILE_POINTS * 300);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());

@@ -141,6 +141,25 @@ static SMALL_CLUSTER: FilterInfo = FilterInfo {
     citations: &[ESTER_1996, RUSU_2010],
 };
 
+/// Thin overlaps' selection; not in the Filters menu.
+pub const OVERLAP: FilterInfo = FilterInfo {
+    name: "Overlap thinning",
+    description: "Divides the scene into world voxels and counts the points of every \
+        chosen cloud in each, ignoring classes, clip boxes and deletions. Selects \
+        the thinned cloud's points in voxels where another chosen cloud has more \
+        points, or as many and comes earlier in the scene.",
+    removes: "Duplicate coverage where scans overlap, leaving the densest scan in \
+        each voxel.",
+    misses: "Overlaps between clouds that were not chosen, and misaligned \
+        overlaps whose points fall in different voxels.",
+    parameters: &[ParameterInfo {
+        name: "Voxel size (v)",
+        unit: "scene units",
+        help: "Edge of the world voxels the clouds are counted in.",
+    }],
+    citations: &[],
+};
+
 /// Statistical, radius, small cluster: the order of the Filters menu.
 pub const FILTERS: [&FilterInfo; 3] = [&STATISTICAL, &RADIUS, &SMALL_CLUSTER];
 
@@ -149,6 +168,7 @@ pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
         FilterSpec::StatisticalOutlier { .. } => FILTERS[0],
         FilterSpec::RadiusOutlier { .. } => FILTERS[1],
         FilterSpec::SmallCluster { .. } => FILTERS[2],
+        FilterSpec::Overlap { .. } => &OVERLAP,
     }
 }
 

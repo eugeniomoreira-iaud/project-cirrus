@@ -34,6 +34,7 @@ pub mod scene_file;
 pub mod section;
 pub mod section_job;
 pub mod theme;
+pub mod thin_job;
 pub mod transform_steps;
 pub mod undo;
 pub mod view_cube;

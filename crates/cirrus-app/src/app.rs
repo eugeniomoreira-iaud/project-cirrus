@@ -59,6 +59,7 @@ mod select_dialog;
 mod snapping;
 mod split;
 mod states;
+mod thin_dialog;
 mod timeline;
 mod transform_handles;
 mod views_panel;
@@ -80,8 +81,10 @@ const ORTHO_JOB: u64 = u64::MAX - 3;
 const C2C_JOB: u64 = u64::MAX - 4;
 /// The running plane fit's key in `jobs`.
 const FLAT_JOB: u64 = u64::MAX - 6;
-/// The running plane detection's key in `jobs`; the lowest reserved key.
+/// The running plane detection's key in `jobs`.
 const PLANES_JOB: u64 = u64::MAX - 7;
+/// The running overlap thinning's key in `jobs`; the lowest reserved key.
+const THIN_JOB: u64 = u64::MAX - 8;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -356,6 +359,9 @@ pub struct CirrusApp {
     planes_dialog: planes::PlanesDialog,
     /// The running plane detection, with its row in `jobs` under `PLANES_JOB`.
     planes_run: Option<planes::PlanesRun>,
+    thin_dialog: thin_dialog::ThinDialog,
+    /// The running overlap thinning, with its row in `jobs` under `THIN_JOB`.
+    thin_run: Option<thin_dialog::ThinRun>,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// The LAS file a running split writes; it opens as a cloud when done.
@@ -659,6 +665,8 @@ impl CirrusApp {
             flat_run: None,
             planes_dialog: Default::default(),
             planes_run: None,
+            thin_dialog: Default::default(),
+            thin_run: None,
             flat_straightedge: 2.0,
             section_pngs: Vec::new(),
             split_open: None,
@@ -1195,6 +1203,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling plane detection"
+        } else if job == THIN_JOB {
+            if let Some(run) = &self.thin_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling overlap thinning"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -1935,6 +1948,7 @@ impl CirrusApp {
             }
             Command::FlatnessVerticality => self.flat_reason().map(|_| ()),
             Command::DetectPlanes => self.planes_reason(),
+            Command::ThinOverlaps => self.thin_reason(),
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
@@ -2110,6 +2124,7 @@ impl CirrusApp {
                 Err(reason) => self.transient_error = Some(reason),
             },
             Command::DetectPlanes => self.open_planes_dialog(),
+            Command::ThinOverlaps => self.open_thin_dialog(),
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
@@ -2464,6 +2479,9 @@ impl CirrusApp {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(run) = &self.planes_run {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(run) = &self.thin_run {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.edit_tool.progress = None;
@@ -2888,6 +2906,7 @@ impl eframe::App for CirrusApp {
         self.poll_c2c_job();
         self.poll_flat_job();
         self.poll_planes_job();
+        self.poll_thin_job();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
@@ -2983,6 +3002,7 @@ impl eframe::App for CirrusApp {
         self.filter_dialogs(ctx);
         self.c2c_dialog_ui(ctx);
         self.planes_dialog_ui(ctx);
+        self.thin_dialog_ui(ctx);
         self.matrix_dialog(ctx);
         self.transform_dialog(ctx);
         self.select_dialog(ctx);
@@ -3422,6 +3442,7 @@ impl eframe::App for CirrusApp {
             || self.c2c_run.is_some()
             || self.flat_run.is_some()
             || self.planes_run.is_some()
+            || self.thin_run.is_some()
         {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));

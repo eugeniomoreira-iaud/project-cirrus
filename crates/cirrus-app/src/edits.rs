@@ -463,6 +463,8 @@ type FilterKey = (
     Vec<(u64, LayerState, bool)>,
 );
 type FilterCache = Vec<(FilterKey, Arc<Members>)>;
+/// Hits computed elsewhere (overlap thinning) by cloud and filter.
+type Seeds = Vec<(u64, FilterSpec, Arc<Members>)>;
 
 /// Filter jobs report their filters' progress in the first 800 of this
 /// total and the selection's in the rest.
@@ -514,6 +516,7 @@ pub struct EditJobs {
     /// The last filter job's hits, one entry per distinct filter, so adding
     /// a lasso to a filter selection does not recompute the filter.
     filters: Arc<Mutex<FilterCache>>,
+    seeds: Arc<Mutex<Seeds>>,
     /// Passes over the rest wait while a test holds this for writing.
     #[cfg(test)]
     pub(crate) hold: Arc<RwLock<()>>,
@@ -533,6 +536,7 @@ impl EditJobs {
             local: Vec::new(),
             wake: Arc::new(wake),
             filters: Arc::default(),
+            seeds: Arc::default(),
             #[cfg(test)]
             hold: Arc::default(),
         }
@@ -626,6 +630,14 @@ impl EditJobs {
         }
     }
 
+    /// Hits for `filter` on cloud `cloud` (persistent id), used instead of
+    /// `run_filter` while the pending selection uses that exact spec.
+    pub fn seed_hits(&mut self, cloud: u64, filter: FilterSpec, members: Arc<Members>) {
+        let mut seeds = self.seeds.lock().unwrap_or_else(|p| p.into_inner());
+        seeds.retain(|(c, ..)| *c != cloud);
+        seeds.push((cloud, filter, members));
+    }
+
     /// Stops every job without events, for a scene replacement.
     pub fn cancel_all(&mut self) {
         let ids = self.live.keys().copied().collect::<Vec<_>>();
@@ -637,6 +649,7 @@ impl EditJobs {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clear();
+        self.seeds.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
 
     pub fn is_busy(&self) -> bool {
@@ -702,6 +715,7 @@ impl EditJobs {
         let sender = self.sender.clone();
         let wake = Arc::clone(&self.wake);
         let cache = Arc::clone(&self.filters);
+        let seeds = Arc::clone(&self.seeds);
         #[cfg(test)]
         let hold = Arc::clone(&self.hold);
         std::thread::Builder::new()
@@ -769,8 +783,15 @@ impl EditJobs {
                             spec.scene_clip,
                             below.clone(),
                         );
-                        let members = match cached.iter().find(|(known, _)| *known == key) {
-                            Some((_, members)) => Arc::clone(members),
+                        let seeded = seeds
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .iter()
+                            .find(|(c, f, _)| *c == cloud && f == filter)
+                            .map(|(.., members)| Arc::clone(members));
+                        let known = cached.iter().find(|(known, _)| *known == key);
+                        let members = match seeded.or_else(|| known.map(|(_, m)| Arc::clone(m))) {
+                            Some(members) => members,
                             None => Arc::new(run_filter(
                                 &octree,
                                 filter,

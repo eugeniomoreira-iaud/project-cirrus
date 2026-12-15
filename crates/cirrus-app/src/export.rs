@@ -76,6 +76,7 @@ fn kind_text(kind: &LayerKind) -> String {
                     min_neighbours,
                 } => format!("r = {radius:.3}, N = {min_neighbours}"),
                 SmallCluster { voxel, min_points } => format!("v = {voxel:.3}, M = {min_points}"),
+                Overlap { voxel, run } => format!("v = {voxel:.3}, run #{run}"),
             };
             format!("{} ({parameters})", spec.name())
         }
@@ -284,7 +285,8 @@ pub fn report(
                 op
             {
                 let info = filter_info(f);
-                if !cited.iter().any(|seen| std::ptr::eq(*seen, info)) {
+                if !info.citations.is_empty() && !cited.iter().any(|seen| std::ptr::eq(*seen, info))
+                {
                     cited.push(info);
                 }
             }

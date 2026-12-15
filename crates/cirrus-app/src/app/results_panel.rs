@@ -305,8 +305,11 @@ impl CirrusApp {
                                     show_chart = Some(row);
                                     ui.close();
                                 }
-                                let planes = run.is_some_and(|r| r.kind == crate::planes_job::KIND);
-                                if (charted || planes) && ui.button("Export report…").clicked() {
+                                let tabled = run.is_some_and(|r| {
+                                    [crate::planes_job::KIND, crate::thin_job::KIND]
+                                        .contains(&r.kind.as_str())
+                                });
+                                if (charted || tabled) && ui.button("Export report…").clicked() {
                                     export_analysis = Some(id);
                                     ui.close();
                                 }

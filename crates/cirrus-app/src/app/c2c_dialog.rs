@@ -307,6 +307,7 @@ impl CirrusApp {
                 c2c_job::report(run)
                     .or_else(|| crate::flatness_job::report(run))
                     .or_else(|| crate::planes_job::report(run))
+                    .or_else(|| crate::thin_job::report(run))
             });
         let Some(report) = report else {
             self.transient_error = Some(format!(

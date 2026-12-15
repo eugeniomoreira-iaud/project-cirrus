@@ -242,6 +242,7 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
                 row(0, length(voxel));
                 row(1, egui::DragValue::new(min_points).range(MIN_POINTS_RANGE));
             }
+            FilterSpec::Overlap { voxel, .. } => row(0, length(voxel)),
         }
     });
 }

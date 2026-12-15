@@ -219,8 +219,8 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 | 3 | `ransac_planes` and `plane_fit` benches | done | 240de8f, 3507e24 |
 | 4 | The planes job: run, record, rows, report, selection and outlines | done | b05bc08 |
 | 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | done | 726bdee |
-| 6 | Overlap thinning in core, `thin_overlaps` bench | done | |
-| 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | pending | |
+| 6 | Overlap thinning in core, `thin_overlaps` bench | done | 7c8fa72 |
+| 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | done | |
 | 8 | Round-close measurements | pending | |
 | 9 | Design system, manual, snapshots and round close | pending | |
 
@@ -238,6 +238,9 @@ See the plan's Rulings section.
 - Ruling: the Detect planes primary also reads `A plane detection is running` while a run is going — the plan lists the hover only for the menu, but one detection at a time also binds the open dialog — none.
 - Ruling: a Planes run's context menu offers `Export report…` without `Show chart` — the planes report has no chart, and the menu showed both only for charted runs — none.
 - Ruling: `matches_brute_force` checks `tiles > 1` at 2,000 tile points only when thinning A — B (9,045 points) and C (5,151) convert to a single root node, which `tiles` cannot cut — a tile-edge bug showing only on a rotated thinned cloud goes unseen.
+- Ruling: the thin status line counts with `format_points` (`18.2 M`), not `format_count` — the plan's copy shows the compact form and names `format_count` beside it; the copy wins — small counts read exact (`999`), mid ones in `k`.
+- Ruling: a Thin run's context menu offers `Export report…` without `Show chart`, as a Planes run — its report has tables and no chart — none.
+- Ruling: the operation report's Citations section skips filters without citations, so an Overlap thinning layer adds no empty heading — overlap thinning has no citation (plan) — none.
 
 ### Plan 06 measurements
 

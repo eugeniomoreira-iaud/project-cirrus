@@ -16,9 +16,24 @@ use crate::{Error, NodeData, Octree, Result};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FilterSpec {
-    StatisticalOutlier { k: u32, n: f64 },
-    RadiusOutlier { radius: f64, min_neighbours: u32 },
-    SmallCluster { voxel: f64, min_points: u32 },
+    StatisticalOutlier {
+        k: u32,
+        n: f64,
+    },
+    RadiusOutlier {
+        radius: f64,
+        min_neighbours: u32,
+    },
+    SmallCluster {
+        voxel: f64,
+        min_points: u32,
+    },
+    /// Thin overlaps' selection: hits come from the thinning run `run`
+    /// (an analysis run id), never from `run_filter`.
+    Overlap {
+        voxel: f64,
+        run: u64,
+    },
 }
 
 /// Parameter limits, shared with the filter dialog.
@@ -41,6 +56,7 @@ impl FilterSpec {
             FilterSpec::SmallCluster { voxel, min_points } => {
                 length(voxel) && MIN_POINTS_RANGE.contains(&min_points)
             }
+            FilterSpec::Overlap { voxel, .. } => voxel.is_finite() && voxel > 0.0,
         }
     }
 
@@ -49,6 +65,7 @@ impl FilterSpec {
             FilterSpec::StatisticalOutlier { .. } => "Statistical outlier",
             FilterSpec::RadiusOutlier { .. } => "Radius outlier",
             FilterSpec::SmallCluster { .. } => "Small cluster",
+            FilterSpec::Overlap { .. } => "Overlap thinning",
         }
     }
 }
@@ -81,6 +98,9 @@ pub fn run_filter(
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Members> {
+    if let FilterSpec::Overlap { .. } = filter {
+        return Err(Error::Invalid("Run Thin overlaps again".into()));
+    }
     let valid = filter.is_valid(octree.metadata().cube_edge());
     if !valid {
         return Err(Error::Invalid(format!(
@@ -127,6 +147,7 @@ pub fn run_filter(
         .map_err(std::io::Error::other)?;
     pool.install(|| -> Result<()> {
         match *filter {
+            FilterSpec::Overlap { .. } => unreachable!("refused above"),
             FilterSpec::RadiusOutlier {
                 radius,
                 min_neighbours,

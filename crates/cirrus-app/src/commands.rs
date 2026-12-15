@@ -57,6 +57,7 @@ pub enum Command {
     M3c2,
     FlatnessVerticality,
     DetectPlanes,
+    ThinOverlaps,
     CommandPalette,
     KeyboardShortcuts,
     Tool(Tool),
@@ -123,6 +124,7 @@ impl Command {
             Self::M3c2 => "M3C2 distance…".into(),
             Self::FlatnessVerticality => "Flatness and verticality".into(),
             Self::DetectPlanes => "Detect planes…".into(),
+            Self::ThinOverlaps => "Thin overlaps…".into(),
             Self::CommandPalette => "Command palette".into(),
             Self::KeyboardShortcuts => "Keyboard shortcuts".into(),
             Self::Tool(tool) => match tool {
@@ -249,6 +251,7 @@ impl Command {
             Self::CloudToCloud | Self::M3c2 => icons::CLOUD_DISTANCE,
             Self::FlatnessVerticality => icons::LEVEL,
             Self::DetectPlanes => icons::POLYGON,
+            Self::ThinOverlaps => icons::INTERSECT,
             Self::Tool(Tool::Navigate) => icons::HAND,
             Self::Tool(Tool::Transform) => icons::ARROWS_OUT_CARDINAL,
             Self::TransformMode(TransformMode::Move) => icons::ARROWS_OUT_CARDINAL,
@@ -376,6 +379,8 @@ pub const MENUS: &[Menu] = &[
             I(C::AssignLastClass),
             MenuItem::Classes,
             I(C::NewClassFromSelection),
+            S,
+            I(C::ThinOverlaps),
             S,
             I(C::ResetTransform),
             I(C::ResetClip),
@@ -778,6 +783,7 @@ mod tests {
             C::M3c2 => 46,
             C::FlatnessVerticality => 47,
             C::DetectPlanes => 48,
+            C::ThinOverlaps => 49,
         }
     }
 
@@ -817,6 +823,7 @@ mod tests {
             C::M3c2,
             C::FlatnessVerticality,
             C::DetectPlanes,
+            C::ThinOverlaps,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -855,7 +862,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 49);
+        assert_eq!(seen.len(), 50);
     }
 
     #[test]
@@ -893,6 +900,7 @@ mod tests {
             C::M3c2,
             C::FlatnessVerticality,
             C::DetectPlanes,
+            C::ThinOverlaps,
             C::CommandPalette,
             C::KeyboardShortcuts,
             C::ExportLas,
@@ -1093,6 +1101,25 @@ mod tests {
         assert_eq!(C::CloudToCloud.label(), "Cloud-to-cloud distance…");
         assert_eq!(C::M3c2.label(), "M3C2 distance…");
         assert_eq!(C::DetectPlanes.label(), "Detect planes…");
+    }
+
+    #[test]
+    fn edit_menu_lists_thin_overlaps() {
+        let edit = MENUS.iter().find(|menu| menu.title == "Edit").unwrap();
+        let at = edit
+            .items
+            .iter()
+            .position(|item| matches!(item, MenuItem::Command(C::NewClassFromSelection)))
+            .unwrap();
+        assert!(matches!(
+            edit.items[at + 1..at + 4],
+            [
+                MenuItem::Separator,
+                MenuItem::Command(C::ThinOverlaps),
+                MenuItem::Separator
+            ]
+        ));
+        assert_eq!(C::ThinOverlaps.label(), "Thin overlaps…");
     }
 
     #[test]
