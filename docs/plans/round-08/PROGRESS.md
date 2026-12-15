@@ -224,7 +224,7 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 | 6 | Overlap thinning in core, `thin_overlaps` bench | done | 7c8fa72 |
 | 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | done | 3d97067 |
 | 8 | Round-close measurements | done | 431d4d3 |
-| 9 | Design system, manual, snapshots and round close | done | |
+| 9 | Design system, manual, snapshots and round close | done | 053fa7e |
 
 ### Plan 06 rulings
 
