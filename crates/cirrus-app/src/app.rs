@@ -3222,6 +3222,7 @@ impl eframe::App for CirrusApp {
             None => self.look.resolve(&self.auto_inputs()),
         });
         let scrub_time = self.timeline.time.map(f64::to_bits);
+        let draw_contours = self.prepare_contours();
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -3247,6 +3248,11 @@ impl eframe::App for CirrusApp {
                 .map(|look| (look, &mut self.preview, self.render_still.size, scrub_time)),
             section_view.as_ref(),
             render_view,
+            if draw_contours {
+                self.contours_dialog.drawn()
+            } else {
+                &[]
+            },
         );
         self.advance_ortho(ctx);
         if let Some(error) = viewport_frame.preview_error.clone() {

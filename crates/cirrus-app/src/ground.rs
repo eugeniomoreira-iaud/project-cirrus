@@ -59,23 +59,51 @@ impl Default for ContourSettings {
     }
 }
 
+/// The world z of file z 0 when `file_to_world` moves z by a pure
+/// translation (z row `[0, 0, 1, tz]`, column-major), else 0.
+fn z_shift(model: &GroundModel) -> f64 {
+    let f = &model.file_to_world;
+    if f[0][2] == 0.0 && f[1][2] == 0.0 && f[2][2] == 1.0 {
+        f[3][2]
+    } else {
+        0.0
+    }
+}
+
+/// The raster's z range as the contour levels see it (world z when untilted).
+pub fn world_z_range(model: &GroundModel, terrain: &Terrain) -> [f64; 2] {
+    let r = cirrus_core::contour::z_range(terrain);
+    let shift = z_shift(model);
+    [r[0] + shift, r[1] + shift]
+}
+
 /// World-space contours of the model (vertices mapped by `file_to_world`).
+/// When the transform moves z by a pure translation the levels are round in
+/// world z. With a tilt the levels stay round in file z and each contour is
+/// a file-level line mapped as it is (not a world-level one).
 pub fn world_contours(model: &GroundModel, terrain: &Terrain) -> Vec<Contour> {
     let m = DMat4::from_cols_array_2d(&model.file_to_world);
     let settings = &model.contours;
+    let shift = z_shift(model);
     let range = settings
         .range
-        .unwrap_or_else(|| cirrus_core::contour::z_range(terrain));
-    cirrus_core::contour::contours(terrain, settings.interval, settings.index_every, range)
-        .into_iter()
-        .map(|mut c| {
-            for p in &mut c.points {
-                *p = m.transform_point3(DVec3::from(*p)).to_array();
-            }
-            c.level = c.points.first().map_or(c.level, |p| p[2]);
-            c
-        })
-        .collect()
+        .unwrap_or_else(|| world_z_range(model, terrain));
+    cirrus_core::contour::contours(
+        terrain,
+        settings.interval,
+        settings.index_every,
+        range,
+        shift,
+    )
+    .into_iter()
+    .map(|mut c| {
+        for p in &mut c.points {
+            *p = m.transform_point3(DVec3::from(*p)).to_array();
+        }
+        c.level = c.points.first().map_or(c.level, |p| p[2]);
+        c
+    })
+    .collect()
 }
 
 /// Writes world-space `contours` as a DXF with the index lines on their own layer.
@@ -384,7 +412,7 @@ pub(crate) mod tests {
             DMat4::from_translation(DVec3::new(100.0, 200.0, 10.0)).to_cols_array_2d();
         m.contours.interval = 1.0;
         let t = cone();
-        let file = cirrus_core::contour::contours(&t, 1.0, 5, [0.0, 3.0]);
+        let file = cirrus_core::contour::contours(&t, 1.0, 5, [0.0, 3.0], 0.0);
         let world = world_contours(&m, &t);
         assert_eq!(file.len(), world.len());
         assert!(!file.is_empty());
@@ -392,6 +420,23 @@ pub(crate) mod tests {
             assert_eq!(w.level, f.level + 10.0);
             assert_eq!(w.points[0][0], f.points[0][0] + 100.0);
             assert_eq!(w.points[0][1], f.points[0][1] + 200.0);
+        }
+    }
+
+    #[test]
+    fn levels_are_round_in_world_z() {
+        let mut m = model();
+        m.file_to_world =
+            DMat4::from_translation(DVec3::new(100.0, 200.0, 10.3)).to_cols_array_2d();
+        m.contours.interval = 0.5;
+        let c = world_contours(&m, &cone());
+        assert!(!c.is_empty());
+        for c in &c {
+            assert!(
+                (c.level / 0.5 - (c.level / 0.5).round()).abs() < 1e-6,
+                "{}",
+                c.level
+            );
         }
     }
 

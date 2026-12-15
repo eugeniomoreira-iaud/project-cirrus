@@ -47,8 +47,8 @@ File: [03-contours.md](03-contours.md)
 |---|---|---|---|
 | 1 | Marching squares and chaining | done (16 M cells: 0.07 s) | 1973bc0 |
 | 2 | POLYLINE in the DXF writer | done | fb0f632 |
-| 3 | Export contours dialog | done | |
-| 4 | Contours in the viewport | todo | |
+| 3 | Export contours dialog | done | 7bec6d8 |
+| 4 | Contours in the viewport | done | |
 | 5 | Docs, snapshot and real-app check | todo | |
 
 ### Plan 03 rulings

@@ -33,13 +33,16 @@ struct Seg {
 
 const NONE: u32 = u32::MAX;
 
-/// Levels `k · interval` inside `range`; index contours when
-/// `k % index_every == 0`.
+/// Levels `k · interval` in world z inside `range` (world z too); index
+/// contours when `k % index_every == 0`. The terrain is in file coordinates,
+/// where world z = file z + `z_shift`, so a level sits at `k · interval -
+/// z_shift` and the contour points carry that file z.
 pub fn contours(
     terrain: &Terrain,
     interval: f64,
     index_every: u32,
     range: [f64; 2],
+    z_shift: f64,
 ) -> Vec<Contour> {
     let (cols, rows) = (terrain.cols, terrain.rows);
     if cols < 2
@@ -60,7 +63,7 @@ pub fn contours(
         .flat_map_iter(|r| {
             let mut out = Vec::new();
             for c in 0..cols - 1 {
-                cell(terrain, c, r, interval, kmin, kmax, &mut out);
+                cell(terrain, c, r, interval, z_shift, kmin, kmax, &mut out);
             }
             out
         })
@@ -78,7 +81,10 @@ pub fn contours(
         .par_iter()
         .flat_map_iter(|g| {
             let k = g[0].k;
-            let (level, index) = (k as f64 * interval, k.rem_euclid(index_every) == 0);
+            let (level, index) = (
+                k as f64 * interval - z_shift,
+                k.rem_euclid(index_every) == 0,
+            );
             chain(g)
                 .into_iter()
                 .map(move |(pts, closed)| Contour {
@@ -92,7 +98,17 @@ pub fn contours(
         .collect()
 }
 
-fn cell(t: &Terrain, c: usize, r: usize, interval: f64, kmin: i64, kmax: i64, out: &mut Vec<Seg>) {
+#[allow(clippy::too_many_arguments)]
+fn cell(
+    t: &Terrain,
+    c: usize,
+    r: usize,
+    interval: f64,
+    z_shift: f64,
+    kmin: i64,
+    kmax: i64,
+    out: &mut Vec<Seg>,
+) {
     let n = t.cols;
     let i = r * n + c;
     // Corners around the cell: a (c,r), b (c+1,r), cc (c+1,r+1), d (c,r+1).
@@ -115,13 +131,13 @@ fn cell(t: &Terrain, c: usize, r: usize, interval: f64, kmin: i64, kmax: i64, ou
         let kind = u64::from(f.0 == s.0); // 1 = vertical
         (((f.1 * n + f.0) as u64) * 2 + kind, [f, s])
     };
-    let mut k = ((lo / interval).floor() as i64).max(kmin - 1);
-    while (k as f64) * interval <= lo {
+    let mut k = (((lo + z_shift) / interval).floor() as i64).max(kmin - 1);
+    while (k as f64) * interval - z_shift <= lo {
         k += 1;
     }
     k = k.max(kmin);
-    while k <= kmax && (k as f64) * interval <= hi {
-        let level = k as f64 * interval;
+    while k <= kmax && (k as f64) * interval - z_shift <= hi {
+        let level = k as f64 * interval - z_shift;
         let above = z.map(|v| v >= level);
         let cross = |e: usize| above[e] != above[(e + 1) % 4];
         let point = |e: usize| -> (u64, [f64; 2]) {
@@ -244,7 +260,7 @@ mod tests {
 
     #[test]
     fn cone_gives_closed_concentric_contours() {
-        let cs = contours(&cone(), 1.0, 5, [12.5, 19.5]);
+        let cs = contours(&cone(), 1.0, 5, [12.5, 19.5], 0.0);
         assert_eq!(cs.len(), 7);
         for (i, c) in cs.iter().enumerate() {
             let level = 13.0 + i as f64;
@@ -263,7 +279,7 @@ mod tests {
         let wave = raster(60, 60, 0.2, |x, y| x.sin() * y.cos());
         for t in [cone(), wave] {
             let r = z_range(&t);
-            let cs = contours(&t, 0.1, 5, r);
+            let cs = contours(&t, 0.1, 5, r, 0.0);
             assert!(!cs.is_empty());
             for c in &cs {
                 for p in &c.points {
@@ -283,7 +299,7 @@ mod tests {
             rows: 2,
             z: z.to_vec(),
         };
-        contours(&t, 0.5, 5, [0.5, 0.5])
+        contours(&t, 0.5, 5, [0.5, 0.5], 0.0)
     }
 
     fn ends(c: &Contour) -> Vec<[f64; 2]> {
@@ -328,12 +344,12 @@ mod tests {
     fn range_bounds_are_tolerant_and_bad_input_is_empty() {
         let t = cone();
         // 0.1 * 3 != 0.3 in floating point; the level at the bound must stay.
-        let cs = contours(&t, 0.1, 5, [12.3, 12.3]);
+        let cs = contours(&t, 0.1, 5, [12.3, 12.3], 0.0);
         assert_eq!(cs.len(), 1);
         for range in [[f64::NAN, 15.0], [12.0, f64::INFINITY], [15.0, 12.0]] {
-            assert!(contours(&t, 1.0, 5, range).is_empty());
+            assert!(contours(&t, 1.0, 5, range, 0.0).is_empty());
         }
-        assert!(contours(&t, f64::NAN, 5, [12.0, 15.0]).is_empty());
+        assert!(contours(&t, f64::NAN, 5, [12.0, 15.0], 0.0).is_empty());
     }
 
     #[test]
@@ -346,7 +362,7 @@ mod tests {
             }
         });
         for level in [10.0, 9.5] {
-            let cs = contours(&t, 0.5, 5, [level, level]);
+            let cs = contours(&t, 0.5, 5, [level, level], 0.0);
             assert_eq!(cs.len(), 1, "level {level}");
             let c = &cs[0];
             assert!(c.closed);
@@ -360,7 +376,7 @@ mod tests {
     #[test]
     fn tilted_plane_gives_open_lines() {
         let t = raster(41, 31, 0.5, |x, _| 0.1 * x);
-        let cs = contours(&t, 0.25, 5, z_range(&t));
+        let cs = contours(&t, 0.25, 5, z_range(&t), 0.0);
         assert!(!cs.is_empty());
         for c in &cs {
             assert!(!c.closed);
@@ -381,7 +397,7 @@ mod tests {
         });
         let r = z_range(&t);
         let start = std::time::Instant::now();
-        let cs = contours(&t, 0.5, 5, r);
+        let cs = contours(&t, 0.5, 5, r, 0.0);
         let dt = start.elapsed();
         eprintln!("contours: {} in {dt:?}", cs.len());
         assert!(dt.as_secs_f64() < 1.0, "{dt:?}");

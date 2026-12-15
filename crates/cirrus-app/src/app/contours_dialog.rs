@@ -3,14 +3,14 @@
 
 use std::path::Path;
 
-use cirrus_core::contour::{z_range, Contour};
+use cirrus_core::contour::Contour;
 use cirrus_core::ground::Terrain;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::dialogs::{dialog_title, footer, DialogChoice, Footer};
 use super::{format_count, CirrusApp, DialogKind};
-use crate::ground::{world_contours, write_contours};
+use crate::ground::{world_contours, world_z_range, write_contours, GroundModel};
 use crate::theme;
 
 /// Above this many vertices the viewport does not draw the contours.
@@ -30,6 +30,37 @@ pub(crate) struct ContoursDialog {
 }
 
 impl ContoursDialog {
+    /// Reads the raster and traces the contours again when the model or the
+    /// settings differ from what the cache holds.
+    pub(crate) fn refresh(&mut self, model: &GroundModel) {
+        let key = (model.created, model.path.clone());
+        if self.key.as_ref() != Some(&key) {
+            self.cache = Some(
+                Terrain::read(Path::new(&model.path))
+                    .map(|terrain| (terrain, Vec::new()))
+                    .map_err(|e| e.to_string()),
+            );
+            self.key = Some(key);
+            self.used = None;
+        }
+        let s = &model.contours;
+        let settings: Settings = (s.interval, s.index_every, s.range);
+        if self.used != Some(settings) {
+            if let Some(Ok((terrain, contours))) = &mut self.cache {
+                *contours = world_contours(model, terrain);
+            }
+            self.used = Some(settings);
+        }
+    }
+
+    /// The contours to draw: none when there are too many vertices.
+    pub(crate) fn drawn(&self) -> &[Contour] {
+        match &self.cache {
+            Some(Ok((_, contours))) if self.vertices() <= MAX_DRAWN_VERTICES => contours,
+            _ => &[],
+        }
+    }
+
     pub(crate) fn vertices(&self) -> usize {
         match &self.cache {
             Some(Ok((_, contours))) => contours.iter().map(|c| c.points.len()).sum(),
@@ -53,26 +84,9 @@ impl CirrusApp {
 
     fn contours_window(&mut self, ctx: &egui::Context, dialog: &mut ContoursDialog) {
         let model = self.scene.ground.as_ref().expect("checked by the caller");
-        let key = (model.created, model.path.clone());
-        if dialog.key.as_ref() != Some(&key) {
-            dialog.cache = Some(
-                Terrain::read(Path::new(&model.path))
-                    .map(|terrain| (terrain, Vec::new()))
-                    .map_err(|e| e.to_string()),
-            );
-            dialog.key = Some(key);
-            dialog.used = None;
-        }
-        let s = &model.contours;
-        let settings: Settings = (s.interval, s.index_every, s.range);
-        if dialog.used != Some(settings) {
-            if let Some(Ok((terrain, contours))) = &mut dialog.cache {
-                *contours = world_contours(model, terrain);
-            }
-            dialog.used = Some(settings);
-        }
+        dialog.refresh(model);
         let auto = match &dialog.cache {
-            Some(Ok((terrain, _))) => z_range(terrain),
+            Some(Ok((terrain, _))) => world_z_range(model, terrain),
             _ => [0.0, 0.0],
         };
         let mut edited = model.contours.clone();
@@ -173,6 +187,19 @@ impl CirrusApp {
         }
     }
 
+    /// Whether the viewport draws contours now (dialog open or `Show in
+    /// viewport` ticked); builds the cache when it is missing or stale.
+    pub(super) fn prepare_contours(&mut self) -> bool {
+        let Some(model) = &self.scene.ground else {
+            return false;
+        };
+        let draw = self.contours_dialog.open || model.contours.shown;
+        if draw {
+            self.contours_dialog.refresh(model);
+        }
+        draw
+    }
+
     pub(super) fn save_contours(&mut self, path: &Path) {
         let (Some(model), Some(Ok((_, contours)))) =
             (&self.scene.ground, &self.contours_dialog.cache)
@@ -234,6 +261,49 @@ mod tests {
         }
         harness.get_by_label_contains(" contours · ");
         harness.get_by_label_contains(" vertices");
+    }
+
+    fn app_with_ground(
+        dir: &std::path::Path,
+    ) -> egui_kittest::Harness<'static, crate::app::CirrusApp> {
+        let mut harness = app_harness();
+        let mut m = model();
+        m.path = raster(dir);
+        m.file_to_world = glam::DMat4::IDENTITY.to_cols_array_2d();
+        m.contours.interval = 1.0;
+        harness.state_mut().scene.ground = Some(m);
+        harness
+    }
+
+    #[test]
+    fn contours_are_drawn_when_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_ground(dir.path());
+        let app = harness.state_mut();
+        assert!(!app.prepare_contours());
+        app.scene.ground.as_mut().unwrap().contours.shown = true;
+        assert!(app.prepare_contours());
+        assert!(!app.contours_dialog.drawn().is_empty());
+        app.scene.ground.as_mut().unwrap().contours.shown = false;
+        app.contours_dialog.open = true;
+        assert!(app.prepare_contours());
+        app.contours_dialog.open = false;
+        assert!(!app.prepare_contours());
+    }
+
+    #[test]
+    fn too_many_vertices_are_not_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_ground(dir.path());
+        let app = harness.state_mut();
+        let model = app.scene.ground.as_mut().unwrap();
+        model.contours.shown = true;
+        // A tiny interval on the 5 x 5 cone: far above the cap per level.
+        model.contours.interval = 0.000_01;
+        model.contours.range = Some([0.0, 3.0]);
+        assert!(app.prepare_contours());
+        assert!(app.contours_dialog.drawn().is_empty());
+        assert!(app.contours_dialog.vertices() > super::MAX_DRAWN_VERTICES);
     }
 
     #[test]
