@@ -132,6 +132,9 @@ pub fn apply_view(scene: &mut Scene, view: &ViewDto) -> LookDto {
         let color = ColorMode::from(saved.color);
         if color_supported(color, available.rgb, available.intensity) {
             cloud.view.color = color;
+            if !matches!(color, ColorMode::Scalar { .. }) {
+                scene.analysis.shown.remove(&saved.id);
+            }
         }
         cloud.view.visible = saved.visible;
         cloud.view.point_size = saved.point_size;
@@ -175,6 +178,22 @@ mod tests {
             scene.clouds[1].view.color,
             ColorMode::Uniform([1.0, 0.0, 0.0])
         );
+    }
+
+    #[test]
+    fn apply_view_drops_shown_field_for_non_scalar_color() {
+        let mut scene = two_cloud_scene();
+        let view = capture_view(&scene, &LookDto::default(), "a");
+        scene.analysis.shown.insert(
+            1,
+            crate::analysis::Shown {
+                field: 0,
+                low: 0.0,
+                high: 1.0,
+            },
+        );
+        apply_view(&mut scene, &view);
+        assert!(scene.analysis.shown.is_empty());
     }
 
     #[test]

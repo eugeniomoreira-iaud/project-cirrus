@@ -23,7 +23,7 @@ File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
 | 5 | Display popover: Scalar entry, chooser, clamp, histogram | done | 96c35f3 |
 | 6 | Analysis rows in Results, Remove with undo | done | 09c4766, b06e200 |
 | 7 | LAS extra bytes export | done | 620764f |
-| 8 | Design system, manual and snapshots | done | |
+| 8 | Design system, manual and snapshots | done | 3b6c53c |
 
 ### Plan 01 rulings
 
@@ -42,6 +42,14 @@ File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
 - Ruling: where an analysis job writes its field file (edits folder of a saved scene, a temp folder otherwise) is plan 02's call; records store an absolute path made scene-relative on save, as cloud paths are — the store reads any path — fields of a never-saved scene live in the OS temp folder until plan 02 moves them on save.
 - Ruling: merged LAS export unions fields by name; clouds without a field of that name write NaN, and a cloud with two fields of one name exports the newest — one LAS file has one attribute list — two runs with the same name on one cloud export only one.
 - Ruling: the Commit cell of task N is filled in task N+1's commit, task 8's in a final docs commit — a commit cannot hold its own SHA — none.
+
+### Plan 02 handoff
+
+- `sync_fields` opens the file once per field id and caches a failure as all-NaN; call `add_run` and `show_field` only after `FieldWriter::finish`.
+- Recompute must issue a new field id (new run via `add_run`), never rewrite the same path: `fields_shown` keys on the id and keeps the old table and cached values.
+- `add_run` renumbers field ids, so the writer cannot know `<id>.field` up front; pick a collision-free provisional name or rename after `add_run`.
+- Field files are never copied into the edits folder on first save or Save As; plan 02's move-on-save must copy into the target edits folder and rewrite `path`, or A's next save can prune B's files.
+- On Windows a `FieldFile::values` read can race the `.tmp` to `.field` rename (retry or tolerate); orphaned `*.field.tmp` files after a crash are never pruned.
 
 ### Owed to the owner
 

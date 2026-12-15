@@ -24,8 +24,10 @@ const RESIDUAL_LEGEND_HEIGHT: f32 = 90.0;
 pub(super) struct FieldView {
     pub field: u64,
     /// Values of nodes read under this overlay, by node name; pruned to the
-    /// loaded set when the histogram is rebuilt.
+    /// loaded set every 250 ms by `sync_fields`.
     pub values: NodeValues,
+    /// When `values` was last pruned.
+    pub pruned: Option<Instant>,
     /// Loaded set it was built from, bins.
     pub histogram: Option<(Vec<String>, Vec<u32>)>,
     /// When the histogram was last checked for a changed loaded set.
@@ -136,6 +138,13 @@ pub(super) fn field_overlay(file: Option<Arc<FieldFile>>, values: NodeValues) ->
     })
 }
 
+/// Drops values of nodes no longer loaded.
+fn prune_values(values: &NodeValues, loaded: &[String]) {
+    if let Ok(mut values) = values.lock() {
+        values.retain(|name, _| loaded.contains(name));
+    }
+}
+
 impl CirrusApp {
     /// Reruns the run with its params. Plan 01 knows no kind.
     pub(super) fn recompute(&mut self, run: u64) -> Result<(), String> {
@@ -212,10 +221,24 @@ impl CirrusApp {
                 FieldView {
                     field,
                     values,
+                    pruned: None,
                     histogram: None,
                     checked: None,
                 },
             );
+        }
+        if let Some(engine) = &self.engine {
+            for (key, view) in &mut self.fields_shown {
+                if view
+                    .pruned
+                    .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+                {
+                    continue;
+                }
+                view.pruned = Some(Instant::now());
+                let loaded = engine.loaded_nodes(*key);
+                prune_values(&view.values, &loaded);
+            }
         }
     }
 
@@ -423,6 +446,20 @@ mod tests {
         app.residual_shown = Some((key, cirrus_core::register::Similarity::IDENTITY));
         app.sync_fields();
         assert!(app.fields_shown.is_empty());
+    }
+
+    #[test]
+    fn prune_keeps_only_loaded_nodes() {
+        let values = NodeValues::default();
+        for name in ["r", "r0"] {
+            values
+                .lock()
+                .unwrap()
+                .insert(name.to_owned(), vec![1.0].into());
+        }
+        prune_values(&values, &["r0".to_owned()]);
+        let kept: Vec<String> = values.lock().unwrap().keys().cloned().collect();
+        assert_eq!(kept, ["r0"]);
     }
 
     #[test]
