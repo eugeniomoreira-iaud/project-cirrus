@@ -12,13 +12,28 @@ use super::members::Members;
 use super::tiles::{region, tiles, RegionPoint, Tile};
 use crate::convert::CancelToken;
 use crate::grid::{key, Grid};
+use crate::ground::{cloth, ground_members};
 use crate::{Error, NodeData, Octree, Result};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FilterSpec {
-    StatisticalOutlier { k: u32, n: f64 },
-    RadiusOutlier { radius: f64, min_neighbours: u32 },
-    SmallCluster { voxel: f64, min_points: u32 },
+    StatisticalOutlier {
+        k: u32,
+        n: f64,
+    },
+    RadiusOutlier {
+        radius: f64,
+        min_neighbours: u32,
+    },
+    SmallCluster {
+        voxel: f64,
+        min_points: u32,
+    },
+    Ground {
+        rigidness: u32,
+        cell: f64,
+        max_distance: f64,
+    },
 }
 
 /// Parameter limits, shared with the filter dialog.
@@ -26,6 +41,9 @@ pub const K_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
 pub const N_RANGE: std::ops::RangeInclusive<f64> = 0.1..=10.0;
 pub const MIN_NEIGHBOURS_RANGE: std::ops::RangeInclusive<u32> = 1..=1000;
 pub const MIN_POINTS_RANGE: std::ops::RangeInclusive<u32> = 2..=1_000_000;
+pub const RIGIDNESS_RANGE: std::ops::RangeInclusive<u32> = 1..=3;
+pub const CELL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=5.0;
+pub const MAX_DISTANCE_RANGE: std::ops::RangeInclusive<f64> = 0.01..=2.0;
 
 impl FilterSpec {
     /// Whether the parameters are within the limits, for a cloud of cube
@@ -41,6 +59,15 @@ impl FilterSpec {
             FilterSpec::SmallCluster { voxel, min_points } => {
                 length(voxel) && MIN_POINTS_RANGE.contains(&min_points)
             }
+            FilterSpec::Ground {
+                rigidness,
+                cell,
+                max_distance,
+            } => {
+                RIGIDNESS_RANGE.contains(&rigidness)
+                    && CELL_RANGE.contains(&cell)
+                    && MAX_DISTANCE_RANGE.contains(&max_distance)
+            }
         }
     }
 
@@ -49,6 +76,7 @@ impl FilterSpec {
             FilterSpec::StatisticalOutlier { .. } => "Statistical outlier",
             FilterSpec::RadiusOutlier { .. } => "Radius outlier",
             FilterSpec::SmallCluster { .. } => "Small cluster",
+            FilterSpec::Ground { .. } => "Ground",
         }
     }
 }
@@ -86,6 +114,36 @@ pub fn run_filter(
         return Err(Error::Invalid(format!(
             "filter parameters out of range: {filter:?}"
         )));
+    }
+    if let FilterSpec::Ground {
+        rigidness,
+        cell,
+        max_distance,
+    } = *filter
+    {
+        let all = octree.metadata().points;
+        let cloth_total = AtomicU64::new(0);
+        let (terrain, _) = cloth(
+            octree,
+            rigidness,
+            cell,
+            max_distance,
+            eligible,
+            cancel,
+            &|done, total| {
+                cloth_total.store(total, Ordering::Relaxed);
+                progress(done, total + all)
+            },
+        )?;
+        let before = cloth_total.load(Ordering::Relaxed);
+        return ground_members(
+            octree,
+            &terrain,
+            max_distance,
+            eligible,
+            cancel,
+            &|done, total| progress(before + done, before + total),
+        );
     }
     let tiles = tiles(octree, tile_points)?;
     let mut nodes = Vec::new();
@@ -181,6 +239,7 @@ pub fn run_filter(
                         Ok(())
                     })?
             }
+            FilterSpec::Ground { .. } => unreachable!("handled above"),
             FilterSpec::SmallCluster { voxel, min_points } => {
                 tiles.par_iter().try_for_each(|tile| -> Result<()> {
                     let (hits, owned) =

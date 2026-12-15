@@ -141,14 +141,56 @@ static SMALL_CLUSTER: FilterInfo = FilterInfo {
     citations: &[ESTER_1996, RUSU_2010],
 };
 
-/// Statistical, radius, small cluster: the order of the Filters menu.
-pub const FILTERS: [&FilterInfo; 3] = [&STATISTICAL, &RADIUS, &SMALL_CLUSTER];
+const ZHANG_2016: Citation = Citation {
+    authors: "W. Zhang, J. Qi, P. Wan, H. Wang, D. Xie, X. Wang, G. Yan",
+    title: "An Easy-to-Use Airborne LiDAR Data Filtering Method Based on Cloth Simulation",
+    venue: "Remote Sensing 8(6), 501",
+    year: 2016,
+    link: "https://doi.org/10.3390/rs8060501",
+};
+
+static GROUND: FilterInfo = FilterInfo {
+    name: "Ground (cloth simulation)",
+    description: "Turns the cloud upside down and drops a cloth onto it. The cloth \
+        rests on the lowest points and follows the terrain; points within the max \
+        distance of the cloth are selected as ground. Hidden and deleted points \
+        are ignored.",
+    removes: "Selects the bare ground: streets, fields, slopes and the floor around \
+        buildings, without the buildings, trees and other objects above it.",
+    misses: "Ground under dense low vegetation, which the cloth cannot reach, and \
+        low objects within the max distance of the cloth, such as kerbs and low \
+        walls, which are selected as ground.",
+    parameters: &[
+        ParameterInfo {
+            name: "Terrain",
+            unit: "",
+            help: "How stiff the cloth is: Flat (3), Gentle slope (2) or Steep (1). \
+                A stiffer cloth bridges objects better but cuts hills.",
+        },
+        ParameterInfo {
+            name: "Cloth cell",
+            unit: "m",
+            help: "Distance between cloth nodes. Larger cells bridge wider objects \
+                but follow small terrain features less.",
+        },
+        ParameterInfo {
+            name: "Max distance",
+            unit: "m",
+            help: "A point this close to the cloth, above or below, is ground.",
+        },
+    ],
+    citations: &[ZHANG_2016],
+};
+
+/// Statistical, radius, small cluster, ground: the order of the Filters menu.
+pub const FILTERS: [&FilterInfo; 4] = [&STATISTICAL, &RADIUS, &SMALL_CLUSTER, &GROUND];
 
 pub fn filter_info(filter: &FilterSpec) -> &'static FilterInfo {
     match filter {
         FilterSpec::StatisticalOutlier { .. } => FILTERS[0],
         FilterSpec::RadiusOutlier { .. } => FILTERS[1],
         FilterSpec::SmallCluster { .. } => FILTERS[2],
+        FilterSpec::Ground { .. } => FILTERS[3],
     }
 }
 
@@ -161,6 +203,11 @@ pub fn default_filter(kind: usize, metadata: &Metadata) -> FilterSpec {
         1 => FilterSpec::RadiusOutlier {
             radius: 4.0 * s,
             min_neighbours: 4,
+        },
+        3 => FilterSpec::Ground {
+            rigidness: 2,
+            cell: 0.5,
+            max_distance: 0.2,
         },
         _ => FilterSpec::SmallCluster {
             voxel: 2.0 * s,
@@ -205,6 +252,7 @@ mod tests {
                 2,
                 vec!["KDD96-037", "10.1007/s13218-010-0059-6"],
             ),
+            ("Ground (cloth simulation)", 3, vec!["10.3390/rs8060501"]),
         ];
         for (kind, (name, fields, links)) in cases.into_iter().enumerate() {
             let spec = default_filter(kind, &m);
@@ -227,7 +275,7 @@ mod tests {
     #[test]
     fn defaults_are_valid() {
         let m = metadata(8.0);
-        for kind in 0..3 {
+        for kind in 0..4 {
             assert!(default_filter(kind, &m).is_valid(m.cube_edge()));
         }
     }

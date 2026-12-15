@@ -11,6 +11,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::convert::CancelToken;
+use crate::edits::Members;
 use crate::m3c2::core_level;
 use crate::{Error, NodeData, Octree, Result};
 
@@ -119,11 +120,22 @@ pub struct ClothStats {
     pub cloth_seconds: f64,
 }
 
+/// Grid nodes of a `w` by `h` extent at `cell`, saturating.
+fn node_count(w: f64, h: f64, cell: f64) -> (u64, u64, u64) {
+    let nodes = |len: f64| (len / cell).ceil() as u64 + 1;
+    let (cols, rows) = (nodes(w), nodes(h));
+    (cols, rows, cols.saturating_mul(rows))
+}
+
 /// Smallest cell (rounded up to 0.01 m) that keeps the grid within `MAX_CELLS`.
 fn smallest_cell(w: f64, h: f64) -> f64 {
     let m = MAX_CELLS as f64;
     let t = (-(w + h) + ((w + h).powi(2) + 4.0 * w * h * (m - 1.0)).sqrt()) / (2.0 * w * h);
-    ((1.0 / t) / 0.01 - 1e-9).ceil() * 0.01
+    let mut cell = ((1.0 / t) / 0.01 - 1e-9).ceil() * 0.01;
+    while node_count(w, h, cell).2 > MAX_CELLS {
+        cell += 0.01;
+    }
+    cell
 }
 
 /// Runs the cloth simulation on the eligible points of the octree's coarse
@@ -146,15 +158,19 @@ pub fn cloth(
     let m = octree.metadata();
     let (min, max) = (m.bounding_box.min, m.bounding_box.max);
     let (w, h) = (max[0] - min[0], max[1] - min[1]);
-    let cols = (w / cell).ceil() as usize + 1;
-    let rows = (h / cell).ceil() as usize + 1;
-    if cols as u64 * rows as u64 > MAX_CELLS {
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        return Err(Error::Invalid(
+            "The cloud has no extent in plan to build a cloth over.".into(),
+        ));
+    }
+    let (cols, rows, cells) = node_count(w, h, cell);
+    if cells > MAX_CELLS {
         return Err(Error::Invalid(format!(
-            "The cloth would have {} cells, more than 16 M. Use a cloth cell of at least {:.2} m.",
-            cols as u64 * rows as u64,
+            "The cloth would have {cells} cells, more than 16 M. Use a cloth cell of at least {:.2} m.",
             smallest_cell(w, h)
         )));
     }
+    let (cols, rows) = (cols as usize, rows as usize);
     let level = core_level(octree, cell / 4.0)?;
     let mut nodes = Vec::new();
     let mut stack = vec![octree.root()];
@@ -337,6 +353,57 @@ pub fn cloth(
         cloth_seconds,
     };
     Ok((terrain, stats))
+}
+
+/// The points of `octree` within `max_distance` of `terrain`, eligible
+/// points only, at full resolution. `progress` counts points read.
+pub fn ground_members(
+    octree: &Octree,
+    terrain: &Terrain,
+    max_distance: f64,
+    eligible: Eligible,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<Members> {
+    let offset = octree.metadata().offset;
+    let mut nodes = Vec::new();
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        if octree.node(id).num_points > 0 {
+            nodes.push(id);
+        }
+        stack.extend(octree.try_children(id)?);
+    }
+    let total = octree.metadata().points;
+    let done = AtomicU64::new(0);
+    let hits = nodes
+        .par_iter()
+        .map(|&id| {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let data = octree.read_node(id)?;
+            let keep = eligible(&octree.node_name(id), &data);
+            let ground: Vec<u32> = (0..data.len())
+                .filter(|&i| {
+                    let p = data.positions[i];
+                    keep[i]
+                        && terrain
+                            .height(p[0] as f64 + offset[0], p[1] as f64 + offset[1])
+                            .is_some_and(|t| (p[2] as f64 + offset[2] - t).abs() <= max_distance)
+                })
+                .map(|i| i as u32)
+                .collect();
+            let seen = done.fetch_add(data.len() as u64, Ordering::AcqRel) + data.len() as u64;
+            progress(seen, total);
+            Ok((octree.node_name(id), octree.node(id).num_points, ground))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut members = Members::default();
+    for (name, points, ground) in hits {
+        members.insert(&name, points, ground);
+    }
+    Ok(members)
 }
 
 #[cfg(test)]

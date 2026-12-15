@@ -242,6 +242,20 @@ fn parameter_rows(ui: &mut egui::Ui, spec: &mut FilterSpec, edge: f64) {
                 row(0, length(voxel));
                 row(1, egui::DragValue::new(min_points).range(MIN_POINTS_RANGE));
             }
+            FilterSpec::Ground {
+                rigidness,
+                cell,
+                max_distance,
+            } => {
+                row(0, egui::DragValue::new(rigidness).range(1..=3));
+                row(1, egui::DragValue::new(cell).range(0.05..=5.0).speed(0.01));
+                row(
+                    2,
+                    egui::DragValue::new(max_distance)
+                        .range(0.01..=2.0)
+                        .speed(0.01),
+                );
+            }
         }
     });
 }

@@ -76,3 +76,144 @@ fn cloth_refuses_more_than_16m_cells() {
         "{message}"
     );
 }
+
+mod scene {
+    use super::*;
+    use std::collections::HashSet;
+
+    use cirrus_core::edits::{default_filter, run_filter, FilterSpec, Members, TILE_POINTS};
+    use cirrus_core::Octree;
+    use common::synth::{ground_scene, terrain_z};
+
+    fn cancel() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(false))
+    }
+
+    fn ground() -> FilterSpec {
+        FilterSpec::Ground {
+            rigidness: 2,
+            cell: 0.5,
+            max_distance: 0.2,
+        }
+    }
+
+    fn find(octree: &Octree, eligible: &(dyn Fn(&str, &NodeData) -> Vec<bool> + Sync)) -> Members {
+        run_filter(
+            octree,
+            &ground(),
+            eligible,
+            TILE_POINTS,
+            &cancel(),
+            &|_, _| {},
+        )
+        .unwrap()
+    }
+
+    /// Every point as `(global position, is a member)`.
+    fn tagged(octree: &Octree, members: &Members) -> Vec<([f64; 3], bool)> {
+        let offset = octree.metadata().offset;
+        let mut out = Vec::new();
+        let mut stack = vec![octree.root()];
+        while let Some(id) = stack.pop() {
+            stack.extend(octree.try_children(id).unwrap());
+            let data = octree.read_node(id).unwrap();
+            let hit = members.get(&octree.node_name(id));
+            for (i, p) in data.positions.iter().enumerate() {
+                let global = [
+                    p[0] as f64 + offset[0],
+                    p[1] as f64 + offset[1],
+                    p[2] as f64 + offset[2],
+                ];
+                out.push((global, hit.is_some_and(|h| h.contains(i as u32))));
+            }
+        }
+        out
+    }
+
+    fn key(p: &[f64; 3]) -> [i64; 3] {
+        p.map(|v| (v * 1000.0).round() as i64)
+    }
+
+    #[test]
+    fn ground_scene_error_under_5_percent() {
+        let (_dir, octree) = octree(&ground_scene(400_000, 7), 0.05);
+        let members = find(&octree, &all);
+        let points = tagged(&octree, &members);
+        let (mut wrong, mut roof_hits) = (0usize, 0usize);
+        for (p, hit) in &points {
+            let over = p[2] - terrain_z(p[0], p[1]);
+            wrong += (*hit != (over.abs() < 0.05)) as usize;
+            roof_hits += (*hit && over > 4.0) as usize;
+        }
+        let error = wrong as f64 / points.len() as f64;
+        println!("total error {error:.4}");
+        assert!(error < 0.05, "{error}");
+        assert_eq!(roof_hits, 0);
+    }
+
+    #[test]
+    fn ground_results_do_not_depend_on_tile_size() {
+        let (_dir, octree) = octree(&ground_scene(60_000, 3), 0.1);
+        let run = |tile| run_filter(&octree, &ground(), &all, tile, &cancel(), &|_, _| {}).unwrap();
+        assert_eq!(run(TILE_POINTS), run(50_000));
+    }
+
+    #[test]
+    fn ineligible_points_are_ignored() {
+        let scene = ground_scene(200_000, 5);
+        let (_dir, full) = octree(&scene, 0.1);
+        let offset = full.metadata().offset;
+        let left = move |_: &str, data: &NodeData| -> Vec<bool> {
+            data.positions
+                .iter()
+                .map(|p| (p[0] as f64 + offset[0]) < 50.0)
+                .collect()
+        };
+        let masked = tagged(&full, &find(&full, &left));
+        assert!(masked.iter().all(|(p, hit)| !hit || p[0] < 50.0));
+        let cut: Vec<_> = scene.iter().copied().filter(|p| p[0] < 50.0).collect();
+        let (_dir2, half) = octree(&cut, 0.1);
+        let reference: HashSet<_> = tagged(&half, &find(&half, &all))
+            .iter()
+            .filter(|(_, hit)| *hit)
+            .map(|(p, _)| key(p))
+            .collect();
+        let found: HashSet<_> = masked
+            .iter()
+            .filter(|(_, hit)| *hit)
+            .map(|(p, _)| key(p))
+            .collect();
+        // The two conversions quantise a point up to a millimetre apart.
+        let near = |set: &HashSet<[i64; 3]>, k: &[i64; 3]| {
+            (-1..=1).any(|a| {
+                (-1..=1).any(|b| (-1..=1).any(|c| set.contains(&[k[0] + a, k[1] + b, k[2] + c])))
+            })
+        };
+        let differ = found.iter().filter(|k| !near(&reference, k)).count()
+            + reference.iter().filter(|k| !near(&found, k)).count();
+        assert!(differ * 200 < cut.len(), "{differ} of {}", cut.len());
+    }
+
+    #[test]
+    fn cancel_stops_the_ground_filter() {
+        let (_dir, octree) = octree(&ground_scene(20_000, 1), 0.2);
+        let stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        let result = run_filter(&octree, &ground(), &all, TILE_POINTS, &stop, &|_, _| {});
+        assert!(matches!(result, Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn bad_ground_parameters_are_rejected() {
+        let (_dir, octree) = octree(&ground_scene(20_000, 1), 0.2);
+        for (rigidness, cell) in [(0, 0.5), (2, 0.01)] {
+            let spec = FilterSpec::Ground {
+                rigidness,
+                cell,
+                max_distance: 0.2,
+            };
+            let result = run_filter(&octree, &spec, &all, TILE_POINTS, &cancel(), &|_, _| {});
+            assert!(matches!(result, Err(Error::Invalid(_))), "{spec:?}");
+        }
+        assert!(default_filter(3, octree.metadata()).is_valid(octree.metadata().cube_edge()));
+    }
+}

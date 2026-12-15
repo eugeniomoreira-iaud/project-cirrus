@@ -10,7 +10,8 @@ mod select;
 mod tiles;
 
 pub use filter::{
-    run_filter, FilterHits, FilterSpec, K_RANGE, MIN_NEIGHBOURS_RANGE, MIN_POINTS_RANGE, N_RANGE,
+    run_filter, FilterHits, FilterSpec, CELL_RANGE, K_RANGE, MAX_DISTANCE_RANGE,
+    MIN_NEIGHBOURS_RANGE, MIN_POINTS_RANGE, N_RANGE, RIGIDNESS_RANGE,
 };
 pub use filter_info::{default_filter, filter_info, Citation, FilterInfo, ParameterInfo, FILTERS};
 pub use layer::{

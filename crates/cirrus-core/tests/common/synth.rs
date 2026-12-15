@@ -235,3 +235,77 @@ pub fn cloud(points: Vec<Vec3>, spacing: f64) -> CloudPoints {
         points,
     }
 }
+
+/// Ground height of the terrain scene.
+pub fn terrain_z(x: f64, y: f64) -> f64 {
+    0.8 * (x / 18.0).sin() * (y / 23.0).cos() + 0.03 * x
+}
+
+/// 100 × 100 m from (0, 0): terrain (60 % of `n`, uniform), two box
+/// buildings 12 × 16 m (flat roof at +6 m; pitched roof +5 to +8 m) with
+/// walls and roof but no ground under them, five trees (trunk 0.3 m wide to
+/// +2 m, Gaussian crown σ 1.5 m at +5 m); noise 0.01 m.
+pub fn ground_scene(n: usize, seed: u64) -> Vec<Vec3> {
+    // (x0, y0, pitched)
+    const BUILDINGS: [(f64, f64, bool); 2] = [(20.0, 20.0, false), (60.0, 55.0, true)];
+    const TREES: [(f64, f64); 5] = [
+        (10.0, 80.0),
+        (40.0, 60.0),
+        (80.0, 20.0),
+        (85.0, 85.0),
+        (45.0, 10.0),
+    ];
+    let (w, d) = (12.0, 16.0);
+    let mut rng = Rng::new(seed);
+    let mut points = Vec::with_capacity(n);
+    let on_ground = |x: f64, y: f64, dz: f64| [x, y, terrain_z(x, y) + dz];
+    for _ in 0..n * 60 / 100 {
+        let (x, y) = (rng.next_unit() * 100.0, rng.next_unit() * 100.0);
+        points.push(on_ground(x, y, 0.0));
+    }
+    // Per building 12.5 % of n, roof and walls by area.
+    let walls = 2.0 * (w + d) * 6.0;
+    for &(x0, y0, pitched) in &BUILDINGS {
+        let base = terrain_z(x0 + w / 2.0, y0 + d / 2.0);
+        for _ in 0..n * 125 / 1000 {
+            let (a, b) = (rng.next_unit(), rng.next_unit());
+            if rng.next_unit() * (w * d + walls) < w * d {
+                let (x, y) = (x0 + a * w, y0 + b * d);
+                let roof = if pitched {
+                    8.0 - 3.0 * (x - x0 - w / 2.0).abs() / (w / 2.0)
+                } else {
+                    6.0
+                };
+                points.push([x, y, base + roof]);
+            } else {
+                // A wall point: along the perimeter, from the ground to the eave.
+                let t = a * 2.0 * (w + d);
+                let (x, y) = if t < w {
+                    (x0 + t, y0)
+                } else if t < w + d {
+                    (x0 + w, y0 + t - w)
+                } else if t < 2.0 * w + d {
+                    (x0 + 2.0 * w + d - t, y0 + d)
+                } else {
+                    (x0, y0 + 2.0 * (w + d) - t)
+                };
+                points.push([x, y, terrain_z(x, y) + b * 6.0]);
+            }
+        }
+    }
+    // Per tree 3 % of n in the trunk, 12 % / 5 in the crown.
+    for &(x, y) in &TREES {
+        for _ in 0..n * 3 / 500 {
+            let (dx, dy) = (rng.next_unit() * 0.3 - 0.15, rng.next_unit() * 0.3 - 0.15);
+            points.push(on_ground(x + dx, y + dy, rng.next_unit() * 2.0));
+        }
+        for _ in 0..n * 12 / 500 {
+            let p = [x + 1.5 * gauss(&mut rng), y + 1.5 * gauss(&mut rng)];
+            points.push(on_ground(p[0], p[1], 5.0 + 1.5 * gauss(&mut rng)));
+        }
+    }
+    points
+        .iter_mut()
+        .for_each(|p| *p = jitter(*p, 0.01, &mut rng));
+    points
+}
