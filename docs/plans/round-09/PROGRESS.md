@@ -68,7 +68,7 @@ File: [02-hag-and-vegetation.md](02-hag-and-vegetation.md)
 | 3 | Vegetation filter and calibration | done (P 97.0 %, R 97.1 %) | e635e72, 15f1894 |
 | 4 | HAG and Vegetation dialogs | done | 8bd53a5 |
 | 5 | Height above ground as a scalar field | done | 64f1909, 14e2a3b |
-| 6 | Vegetation report and benches | done (HAG 10m 102 M pts/s vs 50 M target; vegetation before: 10m 30.4 s, 3.92 M candidates of 10 M = 129 K candidate pts/s; 1m 3.02 s, 392 K candidates = 130 K/s; after the speed-up: 10m 1.84 s = 2.13 M candidate pts/s (5.4 M pts/s total), 1m 0.149 s = 2.63 M candidate pts/s; 5 M target MISSED ~2.3x, see R17; 64 rayon threads) | ff3cab9 |
+| 6 | Vegetation report and benches | done (HAG 10m 102 M pts/s vs 50 M target; vegetation before: 10m 30.4 s, 3.92 M candidates of 10 M = 129 K candidate pts/s; 1m 3.02 s, 392 K candidates = 130 K/s; after the speed-up: 10m 1.84 s = 2.13 M candidate pts/s (5.4 M pts/s total), 1m 0.149 s = 2.63 M candidate pts/s; 5 M target MISSED ~2.3x, see R17; 64 rayon threads) | ff3cab9, da6904a |
 | 7 | Docs and snapshots | todo | |
 
 ### Plan 02 rulings
