@@ -120,8 +120,8 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 | 4 | The flatness job: run, records, charts, report | done | a8c353f |
 | 5 | Flatness in the app: job and Inspector section | done | a5adb4f |
 | 6 | Snapping in the Measure tool | done | 30c6198, 8ab7d07 |
-| 7 | Analyse menu, Results row and Charts hooks | done | |
-| 8 | Design system, manual, snapshots and owner check | todo | |
+| 7 | Analyse menu, Results row and Charts hooks | done | 69fa1b9 |
+| 8 | Design system, manual, snapshots and owner check | done | |
 
 ### Plan 05 rulings
 
@@ -158,3 +158,8 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 - Ruling: `FLAT_JOB` is now the lowest reserved job key, so the Scene panel's opening rows and the first-open state filter `< FLAT_JOB` instead of `< C2C_JOB` — otherwise the plane fit shows as an opening with Cancel opening — a merge must keep the filter on the lowest reserved key.
 - Ruling: a straightedge change commits on drag stop or focus loss and reruns only when the value differs from the run's and the pending selection is complete and on the run's cloud; a scene open cancels a running plane fit like C2C — Task 5 leaves the commit moment open — a rerun on another cloud's selection needs the menu (Task 7).
 - Ruling: the snap radius is capped at 1 m (default 0.25 m) — snap runs on the UI thread and must finish under 50 ms — gathers and the subsampled RANSAC grow with radius — a user needing wider snaps must raise the cap and move the snap to a job.
+
+### Plan 05 owed to the owner
+
+- Real-app check (this machine has no GPU): select a wall of a real scan, run Flatness and verticality from both sides, check the Inspector lines, Colour by deviation, Charts, Export report…; select a floor and check the fall direction; in Measure, snap to a room corner and a wall edge, move the cloud, Save and reopen; `cargo run -p cirrus-app -- --open <scan> --screenshot .shots/flatness.png`; compare one wall's tilt and RMS with CloudCompare's plane fit; time a 10 M point selection's report against the 2 s target (spec 14). Also in `docs/design/divergences.md`, Owner real-app checklist.
+- Snapshots `plane_fit_inspector` and `measure_snap_options` were recorded headless (no wgpu); all 33 ignored snapshots pass.

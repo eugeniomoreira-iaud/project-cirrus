@@ -2676,6 +2676,26 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_measure_snap_options() {
+        let mut harness = super::super::tests::app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        app.run_command(&ctx, Command::Tool(Tool::Measure));
+        harness.run();
+        harness.get_by_value("Nearest point").click();
+        harness.run();
+        harness.get_by_label("Plane intersection").click();
+        harness.run();
+        harness.snapshot_options(
+            "measure_snap_options",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn display_controls_without_cloud() {
         let mut edl = EdlSettings {
             enabled: false,

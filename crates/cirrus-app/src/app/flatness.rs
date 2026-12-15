@@ -403,6 +403,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_plane_fit_inspector() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut harness, work) = floor(dir.path());
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_flat(&ctx, work, None);
+        finish(&mut harness);
+        harness.snapshot_options(
+            "plane_fit_inspector",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn straightedge_change_needs_the_selection() {
         let dir = tempfile::tempdir().unwrap();
         let (mut harness, work) = floor(dir.path());
