@@ -2694,6 +2694,35 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_display_scalar() {
+        let mut mode = ColorMode::Scalar {
+            low: -0.05,
+            high: 0.1,
+        };
+        let (mut size, mut edl, mut adaptive) = (2.0, EdlSettings::default(), true);
+        let mut controls = scalar_controls_for(&[(7, "C2C to Scan 1"), (3, "C2C to Scan 2")]);
+        controls.shown = Some(7);
+        controls.clamp = [-0.05, 0.1];
+        controls.bins = Some(
+            (0..64u32)
+                .map(|bin| 10 + 400 / (1 + bin.abs_diff(28).pow(2)))
+                .collect(),
+        );
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(300.0, 560.0))
+            .build_ui(|ui| {
+                let cloud = Some((&mut mode, &mut size, ColorAvailability::default(), false));
+                display_controls(ui, cloud, Some(&mut controls), &mut edl, &mut adaptive);
+            });
+        harness.run();
+        harness.snapshot_options(
+            "display_scalar",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn uniform_colour_picker_is_inline() {
         let height = |mut mode: ColorMode| {
             let mut height = 0.0;

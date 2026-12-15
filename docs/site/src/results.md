@@ -3,7 +3,7 @@
 ![The Results panel](../images/results_panel.png)
 
 The **Results** tab in the dock, beside Inspector and History, lists what you have produced: every
-registration, georeference and section, oldest first, numbered #1, #2, and so on. Open
+registration, georeference, analysis run and section, oldest first, numbered #1, #2, and so on. Open
 it from **Window > Results**. A layout saved before this panel existed has no
 Results tab; Window > Results adds it.
 
@@ -11,6 +11,7 @@ Results tab; Window > Results adds it.
 |---|---|---|
 | Registration | Registration · Scan 3 to Scan 1 | the score or pair RMSE, as in the Inspector |
 | Georeference | Georeference · 4 points · EPSG:25829 | the RMS of the control points, in mm |
+| Analysis | C2C · Scan 3 to Scan 1 | the run's metric, or Not current in amber when a cloud moved since |
 | Section | Section 1 · horizontal 3.200 m, or Section 2 · vertical 0.05 m | a dash until the section has been extracted |
 
 The tab title shows the count ("Results 3").
@@ -22,6 +23,10 @@ The tab title shows the count ("Results 3").
 - **Show chart:** a registration row's menu has **Show chart**, which opens
   [Charts](registration/charts.md) for it. A selected section row shows its
   line-fit residuals there once lines are fitted.
+- **Analysis:** right-click for **Colour by this** (when the run has a scalar
+  field), **Recompute** (only when Not current, and available once an
+  operation supports it) or **Remove**. Ctrl Z restores a removed run with its
+  field. Hovering a Not current row says which cloud moved.
 - **Section:** click a row to apply it, click again to turn it off. Ctrl or
   Shift click adds rows to a selection for **Export section…** without changing
   the applied one. Right-click

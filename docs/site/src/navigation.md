@@ -39,8 +39,19 @@ The dark bar at the bottom centre of the viewport has, from left to right:
 - **Perspective** and **Orthographic** (5 toggles between them);
 - **Eye-dome lighting** (E), a shading effect that brings out edges and depth
   in clouds without normals;
-- **Display**: the colour mode (RGB, Intensity, Class, Elevation, Uniform),
-  the point size and adaptive point size.
+- **Display**: the colour mode (RGB, Intensity, Class, Elevation, Uniform,
+  Scalar), the point size and adaptive point size.
+
+![Display with Scalar](images/display_scalar.png)
+
+**Scalar** colours the cloud by a field an analysis produced. It is greyed
+until the cloud has one. Choose the field under **Field**, then set **Low** and
+**High**, or drag the two handles on the histogram, which shows how the values
+spread. Low and High must stay in order; an inverted pair is ignored. Points
+beyond the range, or with no value, draw grey. A legend at the viewport's
+bottom left shows the field name, the colour ramp, the range with its unit and
+"grey: no value or beyond the range", and "Not current: Scan 3 moved since" when
+a cloud has moved since the field was computed.
 
 A colour mode is unavailable when the cloud lacks that data, for example RGB
 on a cloud without colour.

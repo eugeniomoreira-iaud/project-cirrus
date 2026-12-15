@@ -69,9 +69,10 @@ Each round has a `PROGRESS.md` with task rows and short SHAs.
 | 06 | [10-section-output](plans/round-06/10-section-output.md) | Section extraction, line fitting and DXF | done | `91b0423`..task 7 and docs |
 | 06 | [11-orthophoto-export](plans/round-06/11-orthophoto-export.md) | Orthophoto export | done | `a498fd8`..task 8 and docs |
 | 06 | [12-georeference](plans/round-06/12-georeference.md) | Georeference and EPSG | done | `8f1b1f1`..task 6 and docs |
+| 08 | [01-scalar-fields-and-results](plans/round-08/01-scalar-fields-and-results.md) | Scalar fields, Results analysis rows, LAS extra bytes | done | `782e4df`..task 8 and docs |
 | 06 | [07-clip-box-drafts](plans/round-06/07-clip-box-drafts.md) | Clip box drafts, cloud box yaw | done | `d951db2`..`38ff58d` and docs |
 
-Progress trackers: [round 02](plans/round-02/PROGRESS.md), [03](plans/round-03/PROGRESS.md), [04](plans/round-04/PROGRESS.md), [05](plans/round-05/PROGRESS.md), [06](plans/round-06/PROGRESS.md).
+Progress trackers: [round 02](plans/round-02/PROGRESS.md), [03](plans/round-03/PROGRESS.md), [04](plans/round-04/PROGRESS.md), [05](plans/round-05/PROGRESS.md), [06](plans/round-06/PROGRESS.md), [08](plans/round-08/PROGRESS.md).
 
 ## Design
 

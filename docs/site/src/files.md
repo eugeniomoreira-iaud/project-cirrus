@@ -36,7 +36,8 @@ The scene stores:
   step and hold seconds, and the path frame rate;
 - the still and path render settings (`render_still`, `render_path`);
 - edit layers, registration records, the reference cloud, and each cloud's
-  transform history.
+  transform history;
+- analysis runs and the scalar fields they produced, with the field shown on each cloud and its range.
 
 It does not store the undo history, the current selection, registration
 sessions in progress, or the panel layout.
@@ -51,6 +52,13 @@ Edits are saved in a folder next to the scene, `<scene name>.cirrus-edits/`,
 one `.layer` file per edit. Keep it with the scene file. If a layer cannot be
 read, the scene opens without that edit and says so. If a cloud's source has
 changed since an edit was made, that edit is disabled.
+
+### Scalar fields (`.field`)
+
+An analysis that produces a scalar field saves it as `<id>.field` in the same
+edits folder, one little-endian 32-bit float per point, NaN meaning no value.
+Removing an analysis run keeps its `.field` file while Ctrl Z or Ctrl Shift Z
+can still bring the run back; the next save deletes files no run uses.
 
 Scenes saved by this version may contain history steps (Move, Rotate) that
 earlier builds cannot read.

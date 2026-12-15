@@ -13,6 +13,9 @@ applied. The source files and the cache are not changed.
 4. Under **Format**, choose **LAS 1.4 PDRF 7 (RGB)** to keep colour, or
    **LAS 1.4 PDRF 6** without colour. Tick **LAZ (compressed)** for smaller
    files.
+   Leave **Include scalar fields** ticked to write the clouds' current
+   whole-cloud scalar fields as LAS extra bytes. It is greyed when the ticked
+   clouds have none.
 5. Under **Classes to include**, tick the classes to write. These are the same
    switches as the export icons in the Classes panel. Deleted layers are left
    out unless you tick them.
@@ -31,8 +34,12 @@ exists in the folder, choose another folder.
 - Every point at full resolution whose class is ticked, with the cloud's
   transform (move, rotation, scale and registration) applied.
 - X, Y, Z, intensity, RGB (PDRF 7 only) and classification. Points without
-  intensity or colour get 0. Other per-point values (normals, extra scalars)
-  are not exported.
+  intensity or colour get 0. Normals are not exported.
+- With **Include scalar fields**, each field is an extra-bytes attribute (32-bit
+  float) named after the field. Points without a value, and clouds without a
+  field of that name in a merged file, carry NaN, declared as the no-data
+  value. Fields that are Not current, preview only, or whose file is missing
+  are skipped and listed under **Scalar fields** in the report.
 - Deleted points, when you include them, carry the LAS **withheld** flag and
   the class they would have without the deletion.
 - Coordinates keep the precision of the cache, with an offset at the first
@@ -113,6 +120,7 @@ The report is a Markdown text file with:
   registration;
 - **Edits**: a table of every edit (the selection shapes or filter parameters,
   the target class and the number of points);
+- **Scalar fields**: the fields written and the ones skipped, with the reason;
 - **Citations**: the published methods of any filter used.
 
 It is written to document a deliverable: it states that the source point data

@@ -667,6 +667,12 @@ mod tests {
         record.created = 15;
         app.scene.georeference = Some(record);
         app.scene.crs = Some(25829);
+        {
+            use crate::test_support::{analysis_run, field_record};
+            let mut field = field_record(std::path::Path::new("d"), 0, &app.scene.clouds[0], 16);
+            field.cloud.transform.translation[0] += 1.0;
+            app.scene.add_run(analysis_run(0, 16), vec![field]);
+        }
         show_results(&mut harness);
         harness.snapshot_options(
             "results_panel",
