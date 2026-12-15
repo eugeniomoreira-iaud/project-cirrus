@@ -2060,6 +2060,52 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn snapshot_drops_preview_fields() {
+        use crate::analysis::{Coverage, Shown};
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let shown = Shown {
+            field: 0,
+            low: -0.05,
+            high: 0.05,
+        };
+        let mut preview = field_record(Path::new("f"), 0, &scene.clouds[0], 5);
+        preview.coverage = Coverage::VisiblePart;
+        scene.add_run(analysis_run(0, 1), vec![preview]);
+        let whole = field_record(Path::new("f"), 0, &scene.clouds[1], 5);
+        scene.add_run(analysis_run(0, 2), vec![whole]);
+        let [preview, whole] = [0, 1].map(|i| scene.analysis.fields[i].id);
+        scene.analysis.shown.insert(
+            1,
+            Shown {
+                field: preview,
+                ..shown
+            },
+        );
+        scene.analysis.shown.insert(
+            2,
+            Shown {
+                field: whole,
+                ..shown
+            },
+        );
+        let file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        let saved = &file.analysis;
+        assert_eq!(saved.runs.len(), 1);
+        assert_eq!(saved.runs[0].id, scene.analysis.fields[1].run);
+        assert_eq!(saved.fields.len(), 1);
+        assert_eq!(saved.fields[0].id, whole);
+        assert_eq!(saved.shown.len(), 1);
+        assert_eq!(saved.shown[&2].field, whole);
+    }
+
+    #[test]
     fn snapshot_keeps_missing_and_drops_closed_moving_clouds() {
         let key = |id| cirrus_render::CloudKey { id, generation: 0 };
         let scene = || {
