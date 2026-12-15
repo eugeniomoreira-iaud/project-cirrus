@@ -1026,6 +1026,19 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn vegetation_dialog() {
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        harness.state_mut().filter_dialog.open(5);
+        harness.run();
+        harness.snapshot_options(
+            "vegetation_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
+    #[ignore]
     fn snapshot_welcome() {
         let mut harness = app_harness();
         harness.state_mut().startup_error = None;

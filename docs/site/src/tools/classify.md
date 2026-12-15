@@ -39,6 +39,9 @@ from a LAS source.
      class > Assign selection here, picks any class;
    - **New class…** creates a class and assigns the points to it.
 
+After a [Vegetation](filters.md#vegetation) run, **Enter** assigns the
+vegetation class (3, 4 or 5) instead of your last class.
+
 Each assignment is one undo step.
 
 ## New class

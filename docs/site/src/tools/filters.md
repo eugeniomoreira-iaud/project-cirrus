@@ -59,3 +59,24 @@ report…** in the dialog writes the report. Its counts and residual histogram
 come from a coarse sample of the cloud, so shares differ slightly from the
 pending selection. **File > Export contours…** turns the ground model into
 contour lines; see [Export](export.md#export-contours).
+
+## Height above ground
+
+**Filters > Height above ground…** selects the points between two heights
+above the ground model. Set **From** and **To** in metres and click **Find
+points**; the result is a pending selection. It needs a ground model: run
+[Ground](#ground) first, or the dialog says **Run Ground first**. A line in the
+dialog warns when the cloud changed since the ground run. The
+**Scalar** colour chooser also offers **Height above ground**, drawn with the
+diverging ramp clamped to −10 to 10 m; the field is not exported.
+
+## Vegetation
+
+**Filters > Vegetation…** selects points that look like foliage: scattered
+rather than flat. Pick a **Band** (Low, Medium, High or All) to set the height
+above ground; High and All have no upper limit (shown as ∞). **Scatter** (over
+0.15) and **Planarity** (under 0.7) set how irregular a neighbourhood must be;
+lower scatter to catch sparse crowns. Click **Find vegetation**. The Enter
+class becomes 3, 4 or 5 for the band, created if missing, so Enter assigns the
+result. **Export report…** writes the feature counts after a run. Like Height
+above ground, it needs a ground model.
