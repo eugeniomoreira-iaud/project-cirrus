@@ -350,7 +350,7 @@ impl CirrusApp {
             icons::IMAGE_SQUARE,
             "Export orthophoto",
             Footer {
-                note: Some(&note),
+                note: None,
                 secondary: &[],
                 cancel: true,
                 primary: "Export orthophoto",
@@ -407,6 +407,11 @@ impl CirrusApp {
                     );
                     ui.label(pixels);
                 });
+                ui.label(
+                    egui::RichText::new(&note)
+                        .size(theme::COUNT_TEXT)
+                        .color(theme::INK_3),
+                );
                 ui.horizontal(|ui| {
                     ui.label("Gaps");
                     ui.label("Fill holes up to");
