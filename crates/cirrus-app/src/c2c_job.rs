@@ -60,7 +60,7 @@ impl C2cSide {
         }
     }
 
-    fn record(&self) -> FieldCloud {
+    pub(crate) fn record(&self) -> FieldCloud {
         FieldCloud {
             id: self.id,
             name: self.name.clone(),
