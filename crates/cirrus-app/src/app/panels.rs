@@ -782,7 +782,7 @@ impl CirrusApp {
         for (job, status) in self
             .jobs
             .iter()
-            .filter(|(job, _)| **job < super::REGISTER_JOB)
+            .filter(|(job, _)| **job < super::SECTION_JOB)
         {
             ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);
@@ -1509,9 +1509,11 @@ impl CirrusApp {
                     .then(|| self.scene.sections.last())
                     .flatten()
             })
-            .map(|s| (s.id, s.kind, s.thickness, s.name.clone(), s.points));
-        if let Some((id, kind, thickness, name, points)) = section {
-            let kind = match kind {
+            .cloned();
+        if let Some(mut section) = section {
+            let (id, thickness, points) = (section.id, section.thickness, section.points);
+            let name = section.name.clone();
+            let kind = match section.kind {
                 crate::section::SectionKind::Horizontal => "horizontal",
                 crate::section::SectionKind::Vertical => "vertical",
             };
@@ -1525,6 +1527,35 @@ impl CirrusApp {
             ));
             if ui.button("Look along section").clicked() {
                 self.scene.look_along(id, self.viewport);
+            }
+            let (tolerance, min_length) = (section.tolerance, section.min_length);
+            ui.horizontal(|ui| {
+                ui.label("Tolerance");
+                ui.add(
+                    egui::DragValue::new(&mut section.tolerance)
+                        .speed(0.001)
+                        .range(0.001..=1.0)
+                        .suffix(" m"),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label("Min length");
+                ui.add(
+                    egui::DragValue::new(&mut section.min_length)
+                        .speed(0.001)
+                        .range(0.0..=10.0)
+                        .suffix(" m"),
+                );
+            });
+            if (section.tolerance, section.min_length) != (tolerance, min_length) {
+                self.scene.update_section(section);
+            }
+            let state = self.section_job_state();
+            let fit = ui.add_enabled(state.is_ok(), egui::Button::new("Fit lines"));
+            if let Err(reason) = state {
+                fit.on_disabled_hover_text(reason);
+            } else if fit.clicked() {
+                self.start_fit_lines(ui.ctx(), id);
             }
             ui.separator();
         }
@@ -1887,6 +1918,8 @@ impl CirrusApp {
                             }
                             let waiting = if *id == super::EXPORT_JOB {
                                 "Waiting"
+                            } else if *id == super::SECTION_JOB {
+                                "Working"
                             } else {
                                 "Opening"
                             };

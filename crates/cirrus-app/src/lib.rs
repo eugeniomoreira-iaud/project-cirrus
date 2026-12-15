@@ -24,6 +24,7 @@ pub mod report;
 pub mod scene;
 pub mod scene_file;
 pub mod section;
+pub mod section_job;
 pub mod theme;
 pub mod transform_steps;
 pub mod undo;

@@ -85,6 +85,7 @@ impl CirrusApp {
         let mut rename = None;
         let mut remove_id = None;
         let mut look = None;
+        let mut fit_id = None;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
@@ -166,6 +167,15 @@ impl CirrusApp {
                                     look = Some(id);
                                     ui.close();
                                 }
+                                let state = self.section_job_state();
+                                let fit =
+                                    ui.add_enabled(state.is_ok(), egui::Button::new("Fit lines"));
+                                if let Err(reason) = state {
+                                    fit.on_disabled_hover_text(reason);
+                                } else if fit.clicked() {
+                                    fit_id = Some(id);
+                                    ui.close();
+                                }
                                 if ui.button("Rename").clicked() {
                                     let name = self.scene.sections.iter().find(|s| s.id == id);
                                     self.results_renaming = Some((
@@ -216,6 +226,9 @@ impl CirrusApp {
         }
         if let Some(id) = look {
             self.scene.look_along(id, self.viewport);
+        }
+        if let Some(id) = fit_id {
+            self.start_fit_lines(ui.ctx(), id);
         }
         if let Some(id) = remove_id {
             self.scene.remove_section(id);

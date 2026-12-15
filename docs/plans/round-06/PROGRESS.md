@@ -246,12 +246,12 @@ File: [10-section-output.md](10-section-output.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | RANSAC line fit in core, with bench | done | |
-| 2 | Slab extraction job and Fit lines | todo | |
+| 1 | RANSAC line fit in core, with bench | done | 91b0423 |
+| 2 | Slab extraction job and Fit lines | done | |
 | 3 | Fitted lines display and click removal | todo | |
 | 4 | DXF R12 writer | todo | |
 | 5 | Export section dialog, files and report | todo | |
 | 6 | Charts panel shows Results charts | todo | |
 | 7 | Design system, manual and snapshots | todo | |
 
-- Plan 10 Task 1: `fit_lines` bench `fit_lines/room_1m` median 17.4 ms (target 1 s).
+Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Task 2 `slab_extract/ply_10m` 25.5 ms (0.05 m slab through 10M points).

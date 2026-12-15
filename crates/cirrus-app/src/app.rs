@@ -42,6 +42,7 @@ mod palette;
 mod panels;
 mod register_panel;
 mod results_panel;
+mod section_output;
 mod section_tool;
 mod select_dialog;
 mod split;
@@ -57,6 +58,8 @@ const SCENE_OPENS_IN_FLIGHT: usize = 8;
 const EXPORT_JOB: u64 = u64::MAX;
 /// The running refine's key in `jobs`.
 const REGISTER_JOB: u64 = u64::MAX - 1;
+/// The running section job's key in `jobs`; the lowest reserved key.
+const SECTION_JOB: u64 = u64::MAX - 2;
 
 /// What needs the current scene saved or discarded first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,6 +296,11 @@ pub struct CirrusApp {
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
     export: Option<crate::export::ExportJob>,
+    /// The running section job, with its row in `jobs` under `SECTION_JOB`.
+    section_job: Option<(
+        FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>,
+        cirrus_core::CancelToken,
+    )>,
     /// The LAS file a running split writes; it opens as a cloud when done.
     split_open: Option<PathBuf>,
     /// What to continue with once the running save succeeds.
@@ -535,6 +543,7 @@ impl CirrusApp {
             filter_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
+            section_job: None,
             split_open: None,
             after_save: None,
             acceptance: None,
@@ -993,6 +1002,11 @@ impl CirrusApp {
                 session.cancel();
             }
             "Cancelling refine"
+        } else if job == SECTION_JOB {
+            if let Some((_, cancel)) = &self.section_job {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling section job"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -2569,6 +2583,7 @@ impl eframe::App for CirrusApp {
         self.poll_open_jobs();
         self.poll_edit_jobs();
         self.poll_export();
+        self.poll_section_job();
         self.poll_register();
         self.poll_engine_events();
         self.sync_selection();
