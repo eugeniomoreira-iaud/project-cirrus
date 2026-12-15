@@ -1,5 +1,5 @@
-//! The Results tab: one row per registration, section or the georeference,
-//! oldest first.
+//! The Results tab: one row per registration, section, analysis run or the
+//! georeference, oldest first.
 
 use eframe::egui;
 
@@ -14,6 +14,7 @@ use crate::theme;
 pub(crate) enum ResultRow {
     Registration(u64),
     Section(u64),
+    Analysis(u64),
     Georeference,
 }
 
@@ -28,6 +29,13 @@ pub(crate) fn result_rows(scene: &Scene) -> Vec<ResultRow> {
                 .sections
                 .iter()
                 .map(|section| (section.created, ResultRow::Section(section.id))),
+        )
+        .chain(
+            scene
+                .analysis
+                .runs
+                .iter()
+                .map(|run| (run.created, ResultRow::Analysis(run.id))),
         )
         .chain(
             scene
@@ -68,6 +76,15 @@ pub(crate) fn row_text(scene: &Scene, row: ResultRow) -> Option<(String, String)
                 .map_or("—".to_owned(), |n| format!("{} pts", format_count(n)));
             Some((title, metric))
         }
+        ResultRow::Analysis(id) => {
+            let run = scene.analysis.runs.iter().find(|run| run.id == id)?;
+            let metric = if stale_run(scene, id).is_some() {
+                "Not current".to_owned()
+            } else {
+                run.metric.clone()
+            };
+            Some((run.title.clone(), metric))
+        }
         ResultRow::Georeference => {
             let record = scene.georeference.as_ref()?;
             let points = record.residuals.iter().flatten().count();
@@ -78,6 +95,16 @@ pub(crate) fn row_text(scene: &Scene, row: ResultRow) -> Option<(String, String)
             ))
         }
     }
+}
+
+/// `Not current: Scan 3 moved since` for the first stale field of the run.
+fn stale_run(scene: &Scene, run: u64) -> Option<String> {
+    scene
+        .analysis
+        .fields
+        .iter()
+        .filter(|field| field.run == run)
+        .find_map(|field| crate::analysis::stale_text(scene, field))
 }
 
 impl CirrusApp {
@@ -94,8 +121,10 @@ impl CirrusApp {
         self.results_selected.retain(|row| rows.contains(row));
         if rows.is_empty() {
             ui.label(
-                egui::RichText::new("Registrations, sections and the georeference appear here.")
-                    .color(theme::INK_3),
+                egui::RichText::new(
+                    "Registrations, sections, the georeference and analysis runs appear here.",
+                )
+                .color(theme::INK_3),
             );
             return;
         }
@@ -105,6 +134,8 @@ impl CirrusApp {
         let mut rename = None;
         let mut remove_id = None;
         let mut look = None;
+        let mut colour = None;
+        let mut remove_run = None;
         let mut fit_id = None;
         let mut export_section = None;
         let mut export_georef = false;
@@ -125,7 +156,7 @@ impl CirrusApp {
                             .find(|cloud| cloud.persistent_cloud_id == record.moving.id)
                             .map(|cloud| cloud.key)
                     }),
-                ResultRow::Section(_) | ResultRow::Georeference => None,
+                ResultRow::Section(_) | ResultRow::Analysis(_) | ResultRow::Georeference => None,
             };
             let selected = match row {
                 ResultRow::Section(id) => {
@@ -157,7 +188,13 @@ impl CirrusApp {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(theme::mono(metric, theme::COUNT_TEXT).color(theme::INK_2));
+                    let color = if matches!(row, ResultRow::Analysis(_)) && metric == "Not current"
+                    {
+                        theme::WARNING
+                    } else {
+                        theme::INK_2
+                    };
+                    ui.label(theme::mono(metric, theme::COUNT_TEXT).color(color));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let mut response = ui.add(
                             egui::Button::selectable(selected, &title)
@@ -166,6 +203,11 @@ impl CirrusApp {
                         response = response.on_hover_text(
                             if open.is_none() && matches!(row, ResultRow::Registration(_)) {
                                 format!("{title}\nCloud not open")
+                            } else if let Some(text) = match row {
+                                ResultRow::Analysis(id) => stale_run(&self.scene, id),
+                                _ => None,
+                            } {
+                                format!("{title}\n{text}")
                             } else {
                                 title.clone()
                             },
@@ -234,6 +276,46 @@ impl CirrusApp {
                                     ui.close();
                                 }
                             }
+                            ResultRow::Analysis(id) => {
+                                let first = self
+                                    .scene
+                                    .analysis
+                                    .fields
+                                    .iter()
+                                    .find(|field| field.run == id);
+                                let cloud = first.and_then(|field| {
+                                    self.scene
+                                        .clouds
+                                        .iter()
+                                        .find(|c| c.persistent_cloud_id == field.cloud.id)
+                                        .map(|c| c.key)
+                                });
+                                if let Some(field) = first.map(|field| field.id) {
+                                    let button = ui.add_enabled(
+                                        cloud.is_some(),
+                                        egui::Button::new("Colour by this"),
+                                    );
+                                    if cloud.is_none() {
+                                        button.on_disabled_hover_text("Cloud not open");
+                                    } else if button.clicked() {
+                                        colour = Some((field, cloud));
+                                        ui.close();
+                                    }
+                                }
+                                if stale_run(&self.scene, id).is_some() {
+                                    // ponytail: plan 01 recompute only reports
+                                    // why it cannot run; enable on Ok when a kind exists.
+                                    if let Err(reason) = self.recompute(id) {
+                                        ui.add_enabled(false, egui::Button::new("Recompute"))
+                                            .on_disabled_hover_text(reason);
+                                    }
+                                }
+                                let remove = egui::RichText::new("Remove").color(theme::ERROR);
+                                if ui.button(remove).clicked() {
+                                    remove_run = Some(id);
+                                    ui.close();
+                                }
+                            }
                             ResultRow::Georeference => {
                                 if ui.button("Show chart").clicked() {
                                     show_chart = Some(row);
@@ -299,6 +381,21 @@ impl CirrusApp {
         }
         if let Some(id) = remove_id {
             self.scene.remove_section(id);
+        }
+        if let Some((field, cloud)) = colour {
+            if self.scene.show_field(field).is_ok() {
+                if let Some(key) = cloud {
+                    self.scene.select_only(key);
+                }
+            }
+        }
+        if let Some(id) = remove_run {
+            let title = row_text(&self.scene, ResultRow::Analysis(id)).map(|text| text.0);
+            if let (Some(title), true) = (title, self.scene.remove_run(id)) {
+                self.edit_tool.message = Some(format!(
+                    "Removed \u{201c}{title}\u{201d}. Ctrl Z restores it."
+                ));
+            }
         }
         if let Some(id) = export {
             self.start_picker(ui.ctx(), super::DialogKind::RegistrationReport { id });
@@ -608,6 +705,81 @@ mod tests {
         harness.get_by_label(title).click();
         harness.run();
         assert_eq!(harness.state().georef_marks().len(), 4);
+    }
+
+    /// Registration at 10, a stale run at 15, a section at 20.
+    fn analysis_scene() -> egui_kittest::Harness<'static, CirrusApp> {
+        use crate::section::Section;
+        use crate::test_support::{analysis_run, field_record};
+        use glam::DVec3;
+        let mut harness = crate::app::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        app.scene.registrations = vec![record(1, 10, 2)];
+        app.scene.add_sections(
+            vec![Section::horizontal(DVec3::new(0.0, 0.0, 3.2), 0.05)],
+            false,
+        );
+        app.scene.sections[0].created = 20;
+        let mut field = field_record(std::path::Path::new("d"), 0, &app.scene.clouds[0], 15);
+        field.cloud.transform.translation[0] += 1.0;
+        app.scene.add_run(analysis_run(0, 15), vec![field]);
+        harness.run();
+        show_results(&mut harness);
+        harness
+    }
+
+    #[test]
+    fn analysis_rows_sort_and_read() {
+        let harness = analysis_scene();
+        let scene = &harness.state().scene;
+        assert_eq!(
+            result_rows(scene),
+            [
+                ResultRow::Registration(1),
+                ResultRow::Analysis(1),
+                ResultRow::Section(1)
+            ]
+        );
+        assert_eq!(
+            row_text(scene, ResultRow::Analysis(1)),
+            Some(("Test · Cloud 1".to_owned(), "Not current".to_owned()))
+        );
+        harness.get_by_label("#2");
+    }
+
+    #[test]
+    fn analysis_row_menu() {
+        let mut harness = analysis_scene();
+        let open = |harness: &mut egui_kittest::Harness<'static, CirrusApp>| {
+            harness.get_by_label("Test · Cloud 1").click_secondary();
+            harness.run();
+        };
+        open(&mut harness);
+        harness.get_by_label("Recompute");
+        harness.get_by_label("Remove");
+        harness.get_by_label("Colour by this").click();
+        harness.run();
+        assert!(harness.state().scene.analysis.shown.contains_key(&1));
+        open(&mut harness);
+        harness.get_by_label("Remove").click();
+        harness.run();
+        let app = harness.state();
+        assert!(app.scene.analysis.runs.is_empty());
+        assert!(app.scene.analysis.fields.is_empty());
+        assert!(app.scene.analysis.shown.is_empty());
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Removed \u{201c}Test · Cloud 1\u{201d}. Ctrl Z restores it.")
+        );
+        let scene = &mut harness.state_mut().scene;
+        assert!(scene.undo());
+        assert_eq!(scene.analysis.runs.len(), 1);
+        assert_eq!(scene.analysis.fields.len(), 1);
+        assert!(scene.analysis.shown.contains_key(&1));
+        assert!(scene.redo());
+        assert!(scene.analysis.runs.is_empty() && scene.analysis.shown.is_empty());
     }
 
     #[test]

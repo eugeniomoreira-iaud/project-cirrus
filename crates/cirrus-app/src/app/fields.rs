@@ -137,6 +137,18 @@ pub(super) fn field_overlay(file: Option<Arc<FieldFile>>, values: NodeValues) ->
 }
 
 impl CirrusApp {
+    /// Reruns the run with its params. Plan 01 knows no kind.
+    pub(super) fn recompute(&mut self, run: u64) -> Result<(), String> {
+        let run = self
+            .scene
+            .analysis
+            .runs
+            .iter()
+            .find(|r| r.id == run)
+            .ok_or("No such analysis run.")?;
+        Err(format!("Recompute is not available for {} yet", run.kind))
+    }
+
     /// Installs, swaps or removes overlays so every open cloud with a
     /// `shown` entry draws its field; skips the cloud registration's
     /// residual map holds (`residual_shown`) and reinstalls once it is

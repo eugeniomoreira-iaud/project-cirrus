@@ -1,5 +1,6 @@
 use cirrus_render::{ClipBox, CloudKey, Transform};
 
+use crate::analysis::{AnalysisRun, FieldRecord, Shown};
 use crate::transform_steps::TransformStep;
 use crate::views::ViewsState;
 
@@ -40,6 +41,13 @@ pub enum EditCommand {
         before: ViewsState,
         after: ViewsState,
     },
+    /// An analysis run was removed with its fields and `shown` entries; undo
+    /// puts all three back.
+    RemoveRun {
+        run: AnalysisRun,
+        fields: Vec<FieldRecord>,
+        shown: Vec<(u64, Shown)>,
+    },
     /// Several clouds' `Transform` commands as one step (a handle drag).
     Group(Vec<EditCommand>),
 }
@@ -70,7 +78,7 @@ impl EditCommand {
     /// cloud of its inner commands.
     pub fn touches(&self, key: CloudKey) -> bool {
         match self {
-            Self::Views { .. } => false,
+            Self::Views { .. } | Self::RemoveRun { .. } => false,
             Self::Clip { target, .. } => *target == ClipTarget::Cloud(key),
             Self::Transform { key: own, .. }
             | Self::AddLayer { key: own, .. }
@@ -81,6 +89,20 @@ impl EditCommand {
 }
 
 impl UndoStack {
+    /// Names of the field files removed runs still need, over undo and redo.
+    pub fn removed_fields(&self) -> Vec<String> {
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .chain(self.draft.iter().flat_map(|d| &d.commands))
+            .flat_map(|command| match command {
+                EditCommand::RemoveRun { fields, .. } => fields.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|field| field.path.rsplit('/').next().map(str::to_owned))
+            .collect()
+    }
+
     /// Records an accepted edit, clears redo and drops the oldest command
     /// beyond the bound.
     pub fn push(&mut self, command: EditCommand) {

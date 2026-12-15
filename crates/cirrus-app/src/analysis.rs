@@ -86,6 +86,12 @@ pub struct Analysis {
     /// Per persistent cloud id.
     #[serde(default)]
     pub shown: BTreeMap<u64, Shown>,
+    /// Highest run and field id ever issued, so a removed id is never reused
+    /// (Undo of Remove would restore a duplicate).
+    #[serde(default)]
+    pub issued_run: u64,
+    #[serde(default)]
+    pub issued_field: u64,
 }
 
 /// Name of the first open cloud (compared, then reference) whose transform

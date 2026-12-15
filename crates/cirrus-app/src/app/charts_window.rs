@@ -43,6 +43,7 @@ impl CirrusApp {
             ResultRow::Section(id) => {
                 section_job::section_charts(self.scene.sections.iter().find(|s| s.id == *id)?)
             }
+            ResultRow::Analysis(_) => return None,
             ResultRow::Georeference => crate::georef::charts(self.scene.georeference.as_ref()?),
         };
         (!charts.is_empty()).then_some(charts)

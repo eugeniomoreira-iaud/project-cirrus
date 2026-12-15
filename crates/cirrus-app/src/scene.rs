@@ -912,7 +912,9 @@ impl Scene {
             EditCommand::Transform { before, after, .. } => before != after,
             EditCommand::Clip { before, after, .. } => before != after,
             EditCommand::Views { before, after } => before != after,
-            EditCommand::AddLayer { .. } | EditCommand::Restore { .. } => true,
+            EditCommand::AddLayer { .. }
+            | EditCommand::Restore { .. }
+            | EditCommand::RemoveRun { .. } => true,
             EditCommand::Group(commands) => commands.iter().any(|command| {
                 matches!(command, EditCommand::Transform { before, after, .. } if before != after)
             }),
@@ -1041,6 +1043,37 @@ impl Scene {
             }
             return;
         }
+        if let EditCommand::RemoveRun { run, fields, shown } = command {
+            let analysis = &mut self.analysis;
+            if undo {
+                analysis.runs.push(run.clone());
+                analysis.fields.extend(fields.iter().cloned());
+                analysis.shown.extend(shown.iter().copied());
+            } else {
+                analysis.runs.retain(|r| r.id != run.id);
+                analysis.fields.retain(|f| f.run != run.id);
+                for (cloud, _) in shown {
+                    analysis.shown.remove(cloud);
+                }
+            }
+            for &(cloud, entry) in shown {
+                if let Some(open) = self
+                    .clouds
+                    .iter_mut()
+                    .find(|open| open.persistent_cloud_id == cloud)
+                {
+                    open.view.color = if undo {
+                        ColorMode::Scalar {
+                            low: entry.low,
+                            high: entry.high,
+                        }
+                    } else {
+                        ColorMode::Elevation
+                    };
+                }
+            }
+            return;
+        }
         if let EditCommand::Views { before, after } = command {
             self.views = if undo { before } else { after }.clone();
             return;
@@ -1098,6 +1131,7 @@ impl Scene {
             EditCommand::AddLayer { .. }
             | EditCommand::Restore { .. }
             | EditCommand::Views { .. }
+            | EditCommand::RemoveRun { .. }
             | EditCommand::Group(_) => {
                 unreachable!("handled above")
             }
@@ -1352,18 +1386,54 @@ impl Scene {
     /// Numbers the run and its fields above every current id, sets each
     /// field's `run`, appends them; marks dirty. Returns the run id.
     pub fn add_run(&mut self, mut run: AnalysisRun, fields: Vec<FieldRecord>) -> u64 {
-        run.id = self.analysis.runs.iter().map(|r| r.id).max().unwrap_or(0) + 1;
-        let mut next = self.analysis.fields.iter().map(|f| f.id).max().unwrap_or(0);
+        let analysis = &mut self.analysis;
+        let top = |ids: &mut dyn Iterator<Item = u64>, issued: u64| ids.fold(issued, u64::max);
+        run.id = top(&mut analysis.runs.iter().map(|r| r.id), analysis.issued_run) + 1;
+        analysis.issued_run = run.id;
+        let mut next = top(
+            &mut analysis.fields.iter().map(|f| f.id),
+            analysis.issued_field,
+        );
         for mut field in fields {
             next += 1;
             field.id = next;
             field.run = run.id;
-            self.analysis.fields.push(field);
+            analysis.fields.push(field);
         }
+        analysis.issued_field = next;
         let id = run.id;
         self.analysis.runs.push(run);
         self.mark_dirty();
         id
+    }
+
+    /// Removes the run, its fields and their `shown` entries as one undo step;
+    /// undo puts all three back. False for an unknown id.
+    pub fn remove_run(&mut self, id: u64) -> bool {
+        let Some(at) = self.analysis.runs.iter().position(|run| run.id == id) else {
+            return false;
+        };
+        let run = self.analysis.runs[at].clone();
+        let fields: Vec<_> = self
+            .analysis
+            .fields
+            .iter()
+            .filter(|field| field.run == id)
+            .cloned()
+            .collect();
+        let shown = self
+            .analysis
+            .shown
+            .iter()
+            .filter(|(_, shown)| fields.iter().any(|field| field.id == shown.field))
+            .map(|(cloud, shown)| (*cloud, *shown))
+            .collect();
+        let command = EditCommand::RemoveRun { run, fields, shown };
+        self.commit_preview();
+        self.apply(&command, false);
+        self.history.push(command);
+        self.mark_dirty();
+        true
     }
 
     /// Fields of persistent cloud `cloud`, newest `created` first.
@@ -1894,6 +1964,24 @@ pub(crate) mod tests {
             analysis: Default::default(),
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
+    }
+
+    #[test]
+    fn removed_run_ids_are_not_reused() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let dir = std::path::Path::new("d");
+        let make = |scene: &Scene| vec![field_record(dir, 0, &scene.clouds[0], 5)];
+        let first = scene.add_run(analysis_run(0, 0), make(&scene));
+        assert!(scene.remove_run(first));
+        let second = scene.add_run(analysis_run(0, 0), make(&scene));
+        assert_ne!(first, second);
+        assert!(scene.undo()); // the add is not a command: this restores the first run
+        let ids: Vec<_> = scene.analysis.runs.iter().map(|r| r.id).collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        let fields: Vec<_> = scene.analysis.fields.iter().map(|f| f.id).collect();
+        assert_ne!(fields[0], fields[1]);
     }
 
     #[test]

@@ -91,6 +91,9 @@ pub struct SceneFileV1 {
     /// Analysis runs, fields and shown fields; absent in older files.
     #[serde(default)]
     pub analysis: Analysis,
+    /// Field file names that undo or redo of a removed run still needs.
+    #[serde(skip)]
+    pub kept_fields: Vec<String>,
     /// Contents of `layers`, one per entry, kept in the edits folder next to
     /// the scene rather than in its JSON.
     #[serde(skip)]
@@ -754,13 +757,20 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<(), String> {
         .iter()
         .map(|entry| folder.join(&entry.file))
         .collect::<HashSet<_>>();
+    let fields = file
+        .analysis
+        .fields
+        .iter()
+        .map(|field| field.path.rsplit('/').next().unwrap_or_default())
+        .chain(file.kept_fields.iter().map(String::as_str))
+        .collect::<HashSet<_>>();
     if let Ok(entries) = std::fs::read_dir(&folder) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "layer")
-                && !kept.contains(&path)
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            let name = entry.file_name();
+            if (extension == Some("layer") && !kept.contains(&path))
+                || (extension == Some("field") && !fields.contains(name.to_string_lossy().as_ref()))
             {
                 let _ = std::fs::remove_file(path);
             }
@@ -1040,6 +1050,7 @@ pub fn snapshot(
         // The app fills this in, like `render_still`.
         render_path: None,
         analysis,
+        kept_fields: scene.history.removed_fields(),
         layer_data: saved_layers.into_iter().map(|edit| edit.layer).collect(),
         layer_errors: Vec::new(),
     }
@@ -1255,6 +1266,7 @@ pub(crate) mod tests {
             path: None,
             render_path: None,
             analysis: Default::default(),
+            kept_fields: Vec::new(),
             layer_data: Vec::new(),
             layer_errors: Vec::new(),
         }
@@ -1937,6 +1949,55 @@ pub(crate) mod tests {
             error.contains("analysis.fields[0].run: no run with ID 7"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn removed_field_file_lives_while_undo_holds_it() {
+        use crate::test_support::{analysis_run, field_record};
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let path = root.join("scene.cirrus-scene");
+        let folder = root.join("scene.cirrus-edits");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut scene = two_cloud_scene();
+        let record = field_record(Path::new(&portable(&folder)), 0, &scene.clouds[0], 5);
+        let run = scene.add_run(analysis_run(0, 1), vec![record]);
+        let file = folder.join("0.field");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::write(folder.join("9.field"), b"x").unwrap();
+        let save = |scene: &Scene| {
+            let mut file = snapshot(
+                scene,
+                &[],
+                EdlSettings::default(),
+                &Default::default(),
+                &Default::default(),
+            );
+            for cloud in &mut file.clouds {
+                cloud.original_input = portable(&root.join("scan.las"));
+                cloud.output_path = portable(&root.join("scan.octree"));
+            }
+            save_to(&path, file).unwrap();
+        };
+        save(&scene);
+        assert!(file.exists());
+        assert!(!folder.join("9.field").exists(), "stray file");
+        assert!(scene.remove_run(run));
+        save(&scene);
+        assert!(file.exists(), "undo still holds it");
+        assert!(scene.undo());
+        save(&scene);
+        assert!(file.exists());
+        assert_eq!(scene.analysis.fields.len(), 1);
+        assert!(scene.redo());
+        for _ in 0..128 {
+            scene.history.push(crate::undo::EditCommand::Views {
+                before: scene.views.clone(),
+                after: ViewsState::default(),
+            });
+        }
+        save(&scene);
+        assert!(!file.exists(), "the command left the history");
     }
 
     #[test]

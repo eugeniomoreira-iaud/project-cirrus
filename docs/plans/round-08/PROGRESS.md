@@ -20,8 +20,8 @@ File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
 | 2 | Scalar clamp `[low, high]` in the renderer | done | abfce3c |
 | 3 | Analysis records, scene file and "Not current" | done | 8d9fef0 |
 | 4 | Field overlay from the store and the legend | done | e017bb8 |
-| 5 | Display popover: Scalar entry, chooser, clamp, histogram | done | |
-| 6 | Analysis rows in Results, Remove with undo | todo | |
+| 5 | Display popover: Scalar entry, chooser, clamp, histogram | done | 96c35f3 |
+| 6 | Analysis rows in Results, Remove with undo | done | |
 | 7 | LAS extra bytes export | todo | |
 | 8 | Design system, manual and snapshots | todo | |
 
