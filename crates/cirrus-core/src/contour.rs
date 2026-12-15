@@ -42,11 +42,19 @@ pub fn contours(
     range: [f64; 2],
 ) -> Vec<Contour> {
     let (cols, rows) = (terrain.cols, terrain.rows);
-    if cols < 2 || rows < 2 || interval <= 0.0 || !interval.is_finite() {
+    if cols < 2
+        || rows < 2
+        || interval <= 0.0
+        || !interval.is_finite()
+        || !range[0].is_finite()
+        || !range[1].is_finite()
+        || range[0] > range[1]
+    {
         return Vec::new();
     }
-    let kmin = (range[0] / interval).ceil() as i64;
-    let kmax = (range[1] / interval).floor() as i64;
+    // Tolerance so a bound that is a multiple of the interval keeps its level.
+    let kmin = (range[0] / interval - 1e-9).ceil() as i64;
+    let kmax = (range[1] / interval + 1e-9).floor() as i64;
     let mut segs: Vec<Seg> = (0..rows - 1)
         .into_par_iter()
         .flat_map_iter(|r| {
@@ -314,6 +322,18 @@ mod tests {
                 .iter()
                 .any(|p| (p[0] - w[0]).abs() < 1e-6 && (p[1] - w[1]).abs() < 1e-6));
         }
+    }
+
+    #[test]
+    fn range_bounds_are_tolerant_and_bad_input_is_empty() {
+        let t = cone();
+        // 0.1 * 3 != 0.3 in floating point; the level at the bound must stay.
+        let cs = contours(&t, 0.1, 5, [12.3, 12.3]);
+        assert_eq!(cs.len(), 1);
+        for range in [[f64::NAN, 15.0], [12.0, f64::INFINITY], [15.0, 12.0]] {
+            assert!(contours(&t, 1.0, 5, range).is_empty());
+        }
+        assert!(contours(&t, f64::NAN, 5, [12.0, 15.0]).is_empty());
     }
 
     #[test]

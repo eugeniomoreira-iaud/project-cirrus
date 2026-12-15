@@ -45,8 +45,8 @@ File: [03-contours.md](03-contours.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Marching squares and chaining | done (16 M cells: 0.07 s) | |
-| 2 | POLYLINE in the DXF writer | todo | |
+| 1 | Marching squares and chaining | done (16 M cells: 0.07 s) | 1973bc0 |
+| 2 | POLYLINE in the DXF writer | done | |
 | 3 | Export contours dialog | todo | |
 | 4 | Contours in the viewport | todo | |
 | 5 | Docs, snapshot and real-app check | todo | |
