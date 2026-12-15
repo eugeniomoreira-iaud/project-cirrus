@@ -426,7 +426,7 @@ impl CirrusApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -439,10 +439,10 @@ mod tests {
     use crate::commands::Command;
     use crate::test_support::{corner_lattice, lattice_cloud};
 
-    type Harness = egui_kittest::Harness<'static, CirrusApp>;
+    pub(in crate::app) type Harness = egui_kittest::Harness<'static, CirrusApp>;
 
     /// Cloud 1 on the corner lattice, open and selected, the dialog open.
-    fn corner(dir: &Path) -> Harness {
+    pub(in crate::app) fn corner(dir: &Path) -> Harness {
         let mut harness = app_harness();
         let app = harness.state_mut();
         app.startup_error = None;
@@ -483,7 +483,7 @@ mod tests {
     }
 
     /// Runs detection over every node (headless has no loaded nodes).
-    fn detect(harness: &mut Harness) -> u64 {
+    pub(in crate::app) fn detect(harness: &mut Harness) -> u64 {
         let mut work = harness.state().planes_work().unwrap();
         let names = field_nodes(&work.cloud.octree)
             .unwrap()

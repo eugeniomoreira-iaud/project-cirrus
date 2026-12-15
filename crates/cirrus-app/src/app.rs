@@ -55,6 +55,8 @@ mod render_job;
 mod results_panel;
 mod section_output;
 mod section_tool;
+#[allow(dead_code)] // wired up by the dialog task
+mod segment;
 mod select_dialog;
 mod snapping;
 mod split;
@@ -357,6 +359,8 @@ pub struct CirrusApp {
     /// Metres; kept for the next plane fit.
     flat_straightedge: f64,
     planes_dialog: planes::PlanesDialog,
+    #[allow(dead_code)]
+    segment_dialog: segment::SegmentDialog,
     /// The running plane detection, with its row in `jobs` under `PLANES_JOB`.
     planes_run: Option<planes::PlanesRun>,
     thin_dialog: thin_dialog::ThinDialog,
@@ -664,6 +668,7 @@ impl CirrusApp {
             c2c_run: None,
             flat_run: None,
             planes_dialog: Default::default(),
+            segment_dialog: Default::default(),
             planes_run: None,
             thin_dialog: Default::default(),
             thin_run: None,

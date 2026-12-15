@@ -116,6 +116,11 @@ fn parts(run: &AnalysisRun) -> Option<(PlanesParams, PlanesSummary, String)> {
     Some((p, s, name.to_owned()))
 }
 
+/// The summary of a Planes run; `None` for other kinds.
+pub fn summary(run: &AnalysisRun) -> Option<PlanesSummary> {
+    parts(run).map(|(_, s, _)| s)
+}
+
 pub fn plane_count(run: &AnalysisRun) -> usize {
     parts(run).map_or(0, |(_, s, _)| s.planes.len())
 }
