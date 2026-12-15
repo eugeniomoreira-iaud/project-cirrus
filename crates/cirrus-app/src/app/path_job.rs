@@ -254,7 +254,6 @@ fn merge(into: &mut JobReport, from: &JobReport) {
 }
 
 impl CirrusApp {
-    #[allow(dead_code)] // the Render path… command calls it in the next task
     pub(super) fn start_path_render(&mut self, folder: PathBuf, name: String, resume: bool) {
         let Some(state) = &self.render_state else {
             self.transient_error = Some("No GPU renderer".to_owned());

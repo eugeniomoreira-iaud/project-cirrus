@@ -414,6 +414,16 @@ impl Scene {
         self.revision += 1;
     }
 
+    /// Replaces the views and path settings as one undo step.
+    pub fn set_views(&mut self, after: ViewsState) {
+        if after == self.views {
+            return;
+        }
+        let before = std::mem::replace(&mut self.views, after.clone());
+        self.history.push(EditCommand::Views { before, after });
+        self.mark_dirty();
+    }
+
     /// Lists the classes a cloud's classification histogram contains; a cloud
     /// with no classification attribute is all code 0.
     pub fn register_classes(&mut self, metadata: &Metadata) {

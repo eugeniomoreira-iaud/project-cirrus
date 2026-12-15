@@ -53,6 +53,7 @@ mod select_dialog;
 mod split;
 mod states;
 mod transform_handles;
+mod views_panel;
 
 pub use dock::Panel;
 
@@ -338,6 +339,7 @@ pub struct CirrusApp {
     /// The Render tool's accumulating preview.
     preview: preview::PreviewState,
     look_panel: look_panel::LookPanel,
+    views_panel: views_panel::ViewsPanel,
     /// Set only by `--render`: output path and launch time.
     render_hook: Option<(PathBuf, Instant)>,
     /// Scene file `--open-scene` opens on the first frame.
@@ -412,6 +414,8 @@ enum DialogKind {
     SaveReport,
     /// Where to write the rendered still.
     RenderStill,
+    /// The folder a path render writes its frames to.
+    PathFolder,
     /// Save a cloud's transform history as CSV.
     TransformHistory {
         cloud: u64,
@@ -599,6 +603,7 @@ impl CirrusApp {
             path_run: None,
             preview: Default::default(),
             look_panel: Default::default(),
+            views_panel: Default::default(),
             render_hook: None,
             open_scene: None,
             render_message: None,
@@ -926,6 +931,9 @@ impl CirrusApp {
                         .add_filter("PNG", &["png"])
                         .set_file_name("render.png")
                         .save_file(),
+                    DialogKind::PathFolder => rfd::FileDialog::new()
+                        .set_title("Path folder")
+                        .pick_folder(),
                     DialogKind::RegistrationReport { .. } => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
@@ -1005,6 +1013,7 @@ impl CirrusApp {
                 DialogKind::SectionFolder => self.section_export.folder = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
                 DialogKind::RenderStill => self.render_picked(path),
+                DialogKind::PathFolder => self.views_panel.folder = Some(path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
                 DialogKind::TransformHistory { cloud } => {
                     self.save_transform_history(cloud, &path);
@@ -1833,6 +1842,8 @@ impl CirrusApp {
             {
                 Err("Open a cloud first")
             }
+            Command::RenderPath if self.scene.views.views.is_empty() => Err("Add a view first"),
+            Command::RenderPath if self.render_busy() => Err("A render is running"),
             Command::ExportLas if self.export.is_some() => Err("An export is running"),
             Command::ExportSection if self.export_section_targets().is_empty() => {
                 Err("Select or apply a section")
@@ -1886,6 +1897,10 @@ impl CirrusApp {
             Command::RenderStill => {
                 self.set_tool(Tool::Render);
                 self.look_panel.open_output = true;
+            }
+            Command::RenderPath => {
+                self.set_tool(Tool::Render);
+                self.views_panel.scroll_to_path = true;
             }
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Undo => self.undo(),
@@ -2320,6 +2335,7 @@ impl CirrusApp {
             .clone()
             .unwrap_or_else(|| look_panel::built_in_look("Classic").unwrap_or_default());
         self.look_panel = Default::default();
+        self.views_panel = Default::default();
         self.render_still = file.render_still.clone().unwrap_or_default();
         self.render_path = file.render_path.clone().unwrap_or_else(path_render_default);
         self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();

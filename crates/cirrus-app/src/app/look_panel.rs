@@ -156,6 +156,91 @@ pub(super) fn built_in_look(name: &str) -> Option<LookDto> {
         .map(|b| (b.look)(background))
 }
 
+/// The Output rows shared by the still and the path: size, samples, detail,
+/// point budget and shadow map.
+pub(super) fn output_rows(
+    ui: &mut egui::Ui,
+    still: &mut crate::looks::RenderSettingsDto,
+    custom_size: &mut bool,
+    auto_budget: u64,
+) {
+    let name = match SIZES.iter().find(|s| **s == still.size) {
+        Some(s) if !*custom_size => format!("{} × {}", s[0], s[1]),
+        _ => "Custom".to_owned(),
+    };
+    ui.horizontal(|ui| {
+        ui.label("Size");
+        egui::ComboBox::from_id_salt("render_size")
+            .selected_text(name)
+            .show_ui(ui, |ui| {
+                for size in SIZES {
+                    let label = format!("{} × {}", size[0], size[1]);
+                    if ui
+                        .selectable_label(!*custom_size && still.size == size, label)
+                        .clicked()
+                    {
+                        still.size = size;
+                        *custom_size = false;
+                    }
+                }
+                if ui.selectable_label(*custom_size, "Custom").clicked() {
+                    *custom_size = true;
+                }
+            });
+    });
+    if *custom_size || !SIZES.contains(&still.size) {
+        ui.horizontal(|ui| {
+            theme::with_mono_numbers(ui, |ui| {
+                ui.add(egui::DragValue::new(&mut still.size[0]).range(1..=u32::MAX));
+                ui.label("×");
+                ui.add(egui::DragValue::new(&mut still.size[1]).range(1..=u32::MAX));
+            });
+        });
+    }
+    drag(ui, "Samples", &mut still.samples, 1..=1024, 1.0);
+    drag(ui, "Detail", &mut still.detail, 1..=4, 0.1);
+    ui.horizontal(|ui| {
+        ui.label("Point budget");
+        let mut auto = still.point_budget.is_none();
+        let mut budget = still.point_budget.unwrap_or(auto_budget);
+        let changed = ui
+            .scope(|ui| {
+                if auto {
+                    ui.visuals_mut().override_text_color = Some(theme::MUTED);
+                }
+                theme::with_mono_numbers(ui, |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut budget)
+                            .range(1..=u64::MAX)
+                            .speed(100_000.0),
+                    )
+                    .changed()
+                })
+            })
+            .inner;
+        if changed {
+            still.point_budget = Some(budget);
+        }
+        if ui.checkbox(&mut auto, "Auto").changed() {
+            still.point_budget = (!auto).then_some(budget);
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Shadow map");
+        let name = still
+            .shadow_map
+            .map_or("Auto".to_owned(), |m| m.to_string());
+        egui::ComboBox::from_id_salt("shadow_map")
+            .selected_text(name)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut still.shadow_map, None, "Auto");
+                for size in SHADOW_MAPS {
+                    ui.selectable_value(&mut still.shadow_map, Some(size), size.to_string());
+                }
+            });
+    });
+}
+
 impl CirrusApp {
     /// Applies the built-in or saved preset called `name`.
     pub(super) fn apply_look_preset(&mut self, name: &str) {
@@ -456,83 +541,8 @@ impl CirrusApp {
             state.device.limits().max_texture_dimension_2d
         });
         let auto_budget = self.performance.tier().max_budget(self.performance.memory);
-        let panel = &mut self.look_panel;
         let still = &mut self.render_still;
-        let name = match SIZES.iter().find(|s| **s == still.size) {
-            Some(s) if !panel.custom_size => format!("{} × {}", s[0], s[1]),
-            _ => "Custom".to_owned(),
-        };
-        ui.horizontal(|ui| {
-            ui.label("Size");
-            egui::ComboBox::from_id_salt("render_size")
-                .selected_text(name)
-                .show_ui(ui, |ui| {
-                    for size in SIZES {
-                        let label = format!("{} × {}", size[0], size[1]);
-                        if ui
-                            .selectable_label(!panel.custom_size && still.size == size, label)
-                            .clicked()
-                        {
-                            still.size = size;
-                            panel.custom_size = false;
-                        }
-                    }
-                    if ui.selectable_label(panel.custom_size, "Custom").clicked() {
-                        panel.custom_size = true;
-                    }
-                });
-        });
-        if panel.custom_size || !SIZES.contains(&still.size) {
-            ui.horizontal(|ui| {
-                theme::with_mono_numbers(ui, |ui| {
-                    ui.add(egui::DragValue::new(&mut still.size[0]).range(1..=u32::MAX));
-                    ui.label("×");
-                    ui.add(egui::DragValue::new(&mut still.size[1]).range(1..=u32::MAX));
-                });
-            });
-        }
-        drag(ui, "Samples", &mut still.samples, 1..=1024, 1.0);
-        drag(ui, "Detail", &mut still.detail, 1..=4, 0.1);
-        ui.horizontal(|ui| {
-            ui.label("Point budget");
-            let mut auto = still.point_budget.is_none();
-            let mut budget = still.point_budget.unwrap_or(auto_budget);
-            let changed = ui
-                .scope(|ui| {
-                    if auto {
-                        ui.visuals_mut().override_text_color = Some(theme::MUTED);
-                    }
-                    theme::with_mono_numbers(ui, |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut budget)
-                                .range(1..=u64::MAX)
-                                .speed(100_000.0),
-                        )
-                        .changed()
-                    })
-                })
-                .inner;
-            if changed {
-                still.point_budget = Some(budget);
-            }
-            if ui.checkbox(&mut auto, "Auto").changed() {
-                still.point_budget = (!auto).then_some(budget);
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Shadow map");
-            let name = still
-                .shadow_map
-                .map_or("Auto".to_owned(), |m| m.to_string());
-            egui::ComboBox::from_id_salt("shadow_map")
-                .selected_text(name)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut still.shadow_map, None, "Auto");
-                    for size in SHADOW_MAPS {
-                        ui.selectable_value(&mut still.shadow_map, Some(size), size.to_string());
-                    }
-                });
-        });
+        output_rows(ui, still, &mut self.look_panel.custom_size, auto_budget);
         ui.checkbox(&mut still.transparent, "Transparent background");
         let size_check = check_output_size(still.size, max);
         let ready = self.engine.is_some()
@@ -590,6 +600,9 @@ mod tests {
     fn render_harness() -> egui_kittest::Harness<'static, crate::app::CirrusApp> {
         let mut harness = crate::app::tests::app_harness();
         harness.state_mut().set_tool(Tool::Render);
+        harness.run();
+        harness.get_by_label("Look").click();
+        harness.run();
         harness
     }
 
@@ -637,8 +650,7 @@ mod tests {
 
     #[test]
     fn built_in_cannot_be_renamed_or_deleted() {
-        let mut harness = crate::app::tests::app_harness();
-        harness.state_mut().set_tool(Tool::Render);
+        let mut harness = render_harness();
         harness.state_mut().apply_look_preset("Daylight");
         harness.run();
         for label in ["Rename", "Delete"] {

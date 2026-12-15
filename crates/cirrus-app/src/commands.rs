@@ -24,6 +24,7 @@ pub enum Command {
     ExportSection,
     ExportReport,
     RenderStill,
+    RenderPath,
     Quit,
     Undo,
     Redo,
@@ -78,6 +79,7 @@ impl Command {
             Self::ExportSection => "Export section…".into(),
             Self::ExportReport => "Export processing report…".into(),
             Self::RenderStill => "Render still…".into(),
+            Self::RenderPath => "Render path…".into(),
             Self::Quit => "Quit".into(),
             Self::Undo => "Undo".into(),
             Self::Redo => "Redo".into(),
@@ -226,6 +228,7 @@ impl Command {
             Self::ExportSection => icons::BLUEPRINT,
             Self::ExportReport => icons::FILE_TEXT,
             Self::RenderStill => icons::CAMERA,
+            Self::RenderPath => icons::FILM_STRIP,
             Self::Undo => icons::ARROW_U_UP_LEFT,
             Self::Redo => icons::ARROW_U_UP_RIGHT,
             Self::OpenLogFolder => icons::FOLDER_OPEN,
@@ -340,6 +343,7 @@ pub const MENUS: &[Menu] = &[
             I(C::ExportReport),
             S,
             I(C::RenderStill),
+            I(C::RenderPath),
             S,
             I(C::Quit),
         ],
@@ -599,6 +603,7 @@ pub fn member_id(command: Command) -> Option<&'static str> {
         C::ExportReport => "export_report",
         C::Tool(Tool::Render) => "render",
         C::RenderStill => "render_still",
+        C::RenderPath => "render_path",
         _ => return None,
     })
 }
@@ -723,6 +728,7 @@ mod tests {
             C::ExportLas => 34,
             C::ExportReport => 35,
             C::RenderStill => 40,
+            C::RenderPath => 42,
             C::ExportSection => 41,
             C::TransformMode(_) => 36,
             C::MeasureMode(_) => 40,
@@ -770,6 +776,7 @@ mod tests {
             C::ExportSection,
             C::ExportReport,
             C::RenderStill,
+            C::RenderPath,
             C::ToggleDebugMode,
             C::OpenLogFolder,
             C::TransformMode(TransformMode::Move),
@@ -798,7 +805,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 42);
+        assert_eq!(seen.len(), 43);
     }
 
     #[test]
@@ -838,6 +845,7 @@ mod tests {
             C::ExportSection,
             C::ExportReport,
             C::RenderStill,
+            C::RenderPath,
             C::Tool(Tool::Navigate),
             C::Tool(Tool::Transform),
             C::TransformMode(TransformMode::Move),
@@ -906,7 +914,8 @@ mod tests {
         assert_eq!(at(C::ExportLas) + 1, at(C::ExportSection));
         assert_eq!(at(C::ExportLas) + 2, at(C::ExportReport));
         assert_eq!(at(C::ExportReport) + 1, at(C::RenderStill));
-        assert_eq!(at(C::RenderStill) + 1, at(C::Quit));
+        assert_eq!(at(C::RenderStill) + 1, at(C::RenderPath));
+        assert_eq!(at(C::RenderPath) + 1, at(C::Quit));
     }
 
     #[test]
