@@ -5,10 +5,11 @@ use cirrus_render::PointRef;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
-use crate::register_tool::{cloud, pick_sigma};
+use crate::register_tool::{cloud, moved, pick_sigma};
 use crate::registration::PickRef;
 use crate::scene::Scene;
 use crate::theme::{MUTED, PAIR_COLOURS, SKY};
+use crate::transform_steps::StepSource;
 use crate::viewport::PickMark;
 
 /// A control point's pick: the cloud it was made on (persistent ID), the
@@ -151,6 +152,24 @@ impl GeorefSession {
             return Err("Pick at least 3 points.".to_owned());
         }
         solve_pairs(&pairs, self.options).map_err(|e| e.to_string())
+    }
+
+    /// Moves every open cloud by the solve as one undo command with one
+    /// `Georeference` history step each (rms = the solve's RMSE). Returns
+    /// the number of clouds moved.
+    pub fn apply(&self, scene: &mut Scene) -> Result<usize, String> {
+        let solve = self.solve(scene)?;
+        let values: Vec<_> = scene
+            .clouds
+            .iter()
+            .map(|c| {
+                let value = moved(&c.view.transform, c.metadata.offset, &solve.transform);
+                (c.key, value)
+            })
+            .collect();
+        scene.preview_transforms(&values)?;
+        scene.commit_preview_as(StepSource::Georeference, Some(solve.rmse));
+        Ok(values.len())
     }
 }
 
@@ -342,6 +361,48 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(numbers, [1, 2]);
         assert_eq!(picked_world(&scene, &session.points[2]), None);
+    }
+
+    #[test]
+    fn apply_moves_every_cloud_in_one_undo_step() {
+        let mut scene = two_cloud_scene();
+        let session = solvable(&scene);
+        let rmse = session.solve(&scene).unwrap().rmse;
+        let local = DVec3::new(0.3, -0.2, 0.7);
+        let world = |scene: &Scene, i: usize| {
+            let c = &scene.clouds[i];
+            c.view
+                .transform
+                .local_to_world(local, DVec3::from_array(c.metadata.offset))
+        };
+        let before: Vec<_> = (0..2).map(|i| scene.clouds[i].view.transform).collect();
+        let old: Vec<_> = (0..2).map(|i| world(&scene, i)).collect();
+        let undo_len = scene.history.undo_len();
+
+        assert_eq!(session.apply(&mut scene), Ok(2));
+        for i in 0..2 {
+            let want = DVec3::from_array(national().apply(old[i].to_array()));
+            assert!(world(&scene, i).distance(want) < 1e-6);
+            let id = scene.clouds[i].persistent_cloud_id;
+            let last = *scene.steps(id).last().unwrap();
+            assert_eq!(last.source.label(), "Georeference");
+            assert_eq!(last.rms, Some(rmse));
+        }
+        for p in &session.points {
+            let got = DVec3::from_array(picked_world(&scene, p).unwrap());
+            assert!(got.distance(DVec3::from_array(p.surveyed)) < 1e-6);
+        }
+        assert_eq!(scene.history.undo_len(), undo_len + 1);
+
+        assert!(scene.undo());
+        for i in 0..2 {
+            assert_eq!(scene.clouds[i].view.transform, before[i]);
+            let id = scene.clouds[i].persistent_cloud_id;
+            assert!(scene
+                .steps(id)
+                .iter()
+                .all(|s| s.source != StepSource::Georeference));
+        }
     }
 
     #[test]

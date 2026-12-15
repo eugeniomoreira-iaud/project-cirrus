@@ -38,6 +38,7 @@ pub enum StepSource {
     Matrix,
     Move,
     Rotate,
+    Georeference,
     /// The step number whose change was inverted.
     Inverse(u32),
 }
@@ -53,6 +54,7 @@ impl StepSource {
             Self::Matrix => "Matrix".into(),
             Self::Move => "Move".into(),
             Self::Rotate => "Rotate".into(),
+            Self::Georeference => "Georeference".into(),
             Self::Inverse(n) => format!("Inverse of {n}"),
         }
     }

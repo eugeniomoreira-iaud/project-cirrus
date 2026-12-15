@@ -8,7 +8,7 @@ use egui_phosphor::regular as icons;
 
 use super::panels::icon_button;
 use super::register_panel::caps_header;
-use super::{CirrusApp, DialogKind};
+use super::{CirrusApp, DialogKind, Tool};
 use crate::georef::{picked_world, GeorefSession};
 use crate::register_tool::pick_sigma;
 use crate::registration::mm;
@@ -192,8 +192,47 @@ impl CirrusApp {
         if let Some(index) = remove {
             session.remove(index);
         }
+        let count = scene.clouds.len();
+        let blocked = match (&solve, self.unresolved_clouds.first()) {
+            (Err(reason), _) => Some(reason.clone()),
+            (Ok(_), Some(cloud)) => Some(format!("Open or relink {} first", cloud.name)),
+            (Ok(_), None) => None,
+        };
+        let (mut cancel, mut apply) = (false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if count == 1 {
+                    "Apply to 1 cloud".to_owned()
+                } else {
+                    format!("Apply to {count} clouds")
+                };
+                let button = ui.add_enabled(blocked.is_none(), theme::primary_button(&label));
+                apply = match &blocked {
+                    Some(reason) => {
+                        button.on_disabled_hover_text(reason);
+                        false
+                    }
+                    None => button.clicked(),
+                };
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
         if import {
             self.start_picker(&ui.ctx().clone(), DialogKind::ControlPointsCsv);
+        }
+        if cancel {
+            self.georef = None;
+            self.set_tool(Tool::Navigate);
+        }
+        if apply {
+            let session = self.georef.as_ref().expect("checked above");
+            self.edit_tool.message = Some(match session.apply(&mut self.scene) {
+                Ok(1) => "Georeferenced 1 cloud. Ctrl Z undoes it.".to_owned(),
+                Ok(n) => format!("Georeferenced {n} clouds. Ctrl Z undoes it."),
+                Err(error) => error,
+            });
+            self.scene.fit_all(self.viewport);
+            self.georef = Some(GeorefSession::new(&self.scene));
         }
     }
 }
@@ -264,5 +303,55 @@ mod tests {
         harness.state_mut().scene.remove_cloud(key);
         harness.run();
         assert_eq!(harness.get_all_by_label("—").count(), 2);
+    }
+
+    #[test]
+    fn apply_waits_for_unresolved_clouds() {
+        use crate::scene::SourceIdentity;
+        use crate::scene_file::{CloudDto, ColorDto, TransformDto};
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        app.georef = Some(crate::georef::tests::solvable(&app.scene));
+        app.unresolved_clouds.push(CloudDto {
+            id: 9,
+            name: "Scan 9".into(),
+            original_input: "C:/data/scan9.las".into(),
+            output_path: "C:/data/scan9.octree".into(),
+            source_identity: SourceIdentity { files: Vec::new() },
+            visible: true,
+            point_size: 2.0,
+            color: ColorDto::Rgb,
+            transform: TransformDto {
+                translation: [0.0; 3],
+                pivot: [0.0; 3],
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+            },
+            clip: None,
+        });
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::Tool(Tool::Georeference));
+        harness.run();
+        // The disabled hover only shows on a disabled button.
+        harness.get_by_label("Apply to 2 clouds").hover();
+        harness.run();
+        harness.get_by_label("Open or relink Scan 9 first");
+        harness.get_by_label("Apply to 2 clouds").click();
+        harness.run();
+        assert_eq!(harness.state().edit_tool.message, None);
+
+        harness.state_mut().unresolved_clouds.clear();
+        harness.run();
+        harness.get_by_label("Apply to 2 clouds").click();
+        harness.run();
+        assert_eq!(
+            harness.state().edit_tool.message.as_deref(),
+            Some("Georeferenced 2 clouds. Ctrl Z undoes it.")
+        );
     }
 }
