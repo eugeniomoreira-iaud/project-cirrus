@@ -54,6 +54,16 @@ world Y; in a vertical section u is the distance along the section line from
 its start and v is world Z. The Inspector and the
 report state the frame.
 
+## PNG and the world file
+
+A section can also leave as a picture: **Export section** with **Orthophoto,
+one per** ticked writes `<name>.png` and `<name>.pgw`, and
+[Export orthophoto](export.md#export-orthophoto) renders a section view on its
+own. In a vertical section the frame runs left to right as you see it from the
+view side, so the image is not mirrored and its world file has a positive
+pixel width. A vertical section saved with fitted lines before this change
+shows them mirrored until you fit again.
+
 ## Look along section
 
 While a section is applied the Inspector shows a **Section** header such as

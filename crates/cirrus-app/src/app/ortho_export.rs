@@ -650,6 +650,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_export_ortho_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        harness.state_mut().ortho_dialog.file =
+            Some(std::path::PathBuf::from("C:/Cirrus/plan.png"));
+        open(&mut harness);
+        harness.snapshot_options(
+            "export_ortho_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn export_ortho_needs_a_cloud_and_a_file() {
         let harness = app_harness();
         assert_eq!(

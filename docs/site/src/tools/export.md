@@ -55,8 +55,11 @@ selected section, or the applied one, as a DXF R12 drawing.
 
 1. Under **DXF**, tick **Points, one per** (a spacing, 0.010 m by default)
    and/or **Fitted lines**.
-2. Under **Folder**, click **Choose…**.
-3. Click **Export N sections**.
+2. Tick **Orthophoto, one per** (2.0 mm/px by default) to also write each
+   section as a PNG with a world file, as in
+   [Export orthophoto](#export-orthophoto).
+3. Under **Folder**, click **Choose…**.
+4. Click **Export N sections**.
 
 Per section it writes `<name>.dxf` and a `<name>-report` folder with
 `report.md`, `lines.csv` and the residual chart as SVG. The drawing is in the
@@ -64,6 +67,34 @@ section's 2D frame; the report records the frame, plane, thickness, point
 count, timings and a table of the lines. A section not yet fitted is fitted
 first. Cirrus never overwrites: if a name exists in the folder the dialog says
 so.
+
+## Export orthophoto
+
+![The Export orthophoto dialog](../images/export_ortho_dialog.png)
+
+**File > Export orthophoto…** (also in the Export group on the rail) renders
+the visible clouds as a georeferenced PNG, flat as seen from above or along a
+section.
+
+1. Under **View**, choose **Top plan**, or **Section** and pick one. A section
+   view shows **Section depth**: **Slab only**, or **Beyond the plane** for
+   everything behind the slab (a facade).
+2. Under **Area**, choose **Visible extent** or **Current view**. The size in
+   metres is shown beside it.
+3. Set **Resolution** in mm/px. The line below shows the image size, the number
+   of files and an estimate of the size.
+4. Under **Gaps**, set how many pixels of empty space to fill from the nearest
+   points. Pixels still empty stay white.
+5. Tick **Split into tiles of 8192 px** for several files. Above 200 Mpx the
+   image is always split.
+6. Under **File**, click **Choose…**, then **Export orthophoto**.
+
+Next to `<name>.png` Cirrus writes `<name>.pgw`, the world file, so a CAD
+program places the image at its true position and scale, and a
+`<name>-report` folder with `report.md` and a coverage mask. Points are read
+at the level of detail the resolution needs, which can take longer than
+loading. The viewport shows each tile while it renders; you cannot orbit until
+the export ends. Follow and cancel it from the jobs button in the status line.
 
 ## Processing report
 

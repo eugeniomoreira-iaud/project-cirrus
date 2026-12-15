@@ -281,10 +281,14 @@ File: [11-orthophoto-export.md](11-orthophoto-export.md)
 | 4 | Assembly, hole fill, coverage mask, size cap | done | 213bcdd |
 | 5 | Ortho frame and world file writer | done | 48ef8fa |
 | 6 | Export orthophoto dialog, preview, job and report | done | 2adfab9 |
-| 7 | Section PNG option | done | cd85065 |
-| 8 | Design system, manual and snapshots | todo | |
+| 7 | Section PNG option | done | cd85065, 6d7aead |
+| 8 | Design system, manual and snapshots | done | |
+
+GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots refreshed (`menu_file_open`, `export_section_dialog`, new `export_ortho_dialog`); only the known failures remain (`performance_popover`, two Potree tests needing `lion.octree`, `real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`). The app screenshot run exits 2 on this disconnected desktop, so the GPU export path is unverified in the real app. Owner real-app check pending: export a top-plan orthophoto and insert it in CAD with its world file; export a vertical section with PNG and check the PNG overlays the DXF; Beyond the plane facade.
 
 ### Plan 11 rulings
 
 - Ruling: `fill_holes` keeps one i8 row offset per pixel and scans the 2r+1 rows above and below each empty pixel, instead of a u32 source index per pixel or a bare (2r+1)² window scan — the index added 800 MB at the 200 Mpx cap, and a window scan costs 16,641 probes per empty pixel at the 64 px maximum; the row scan is exact Euclidean (the two-pass propagation was approximate) at 1 byte a pixel — at a 64 px radius on a 200 Mpx image the fill takes tens of seconds.
 - Ruling: parked minors — a vertical section saved with fitted lines before a498fd8 shows them mirrored along the line (the frame origin moved from A to B); a failure in a later queued orthophoto removes the earlier finished ones too; a partly written coverage.png is left only inside the report folder, which the run removes; an area thinner than 1e-9 px gives a 0 px image (no tiles) — judged not merge-blocking — small follow-ups.
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 8's in a final docs commit — a commit cannot hold its own SHA — none.
+- Ruling: parked minors — vertical sections fitted before a498fd8 show mirrored lines until re-fitted; a failed queued orthophoto also removes earlier finished ones in the same run; EDL and splats can seam at 2048 px render-tile edges; an ortho export started during a section job takes over its done message; the file picker adds no default name or .png; truncated is flagged whenever the budget fills — judged not merge-blocking — small follow-ups.
