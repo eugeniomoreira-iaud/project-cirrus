@@ -312,9 +312,9 @@ Window, top to bottom: menu bar (A), options bar (B), main row, status line (G).
 | A. Menu bar | 36 high. File, Edit, Select, View, Classes, Filters, Tools, Window, Help. Centred scene name with "· N clouds" in `INK_3`; unsaved dot in `ACCENT_TEXT`. Right side: "Search commands" button with the `Ctrl K` key cap. |
 | B. Options bar | 40 high, below the menu bar. Left: active tool icon and name. Then the tool's hint and settings. Empty for Navigate except the orbit and speed settings. Fill is a light neutral, separated by 1 px rules. |
 | C. Tool rail | 48 wide. One 32 × 32 button per group (radius 6, 2 px gap, 8 px padding); a corner triangle marks a group with two or more members and its flyout lists them (section 16). Tool groups first (Navigate, Select, Clip, Transform, Measure, Register), one divider, then one-shot command groups (Filters, Classify, Analyse, Export). Preferences button pinned at the bottom. Order matches the Tools menu. |
-| D. Dock | Right column, 320 wide by default (280 to 480), tabbed panels in leaves that split, float, collapse and close (section 16). Default leaves top to bottom: Scene; Classes and Measures; Inspector and History. The Scene panel has a "+" add-clouds button on its tab row, its clouds on top and Classes below with a "+" New class button. The icon strip (40 wide) replaces the column when collapsed. |
+| D. Dock | Right column, 320 wide by default (280 to 480), tabbed panels in leaves that split, float, collapse and close (section 16). Default leaves top to bottom: Scene; Classes, Measures and Boxes; Inspector and History. The Scene panel has a "+" add-clouds button on its tab row, its clouds on top and Classes below with a "+" New class button. The icon strip (40 wide) replaces the column when collapsed. |
 | E. Viewport | `VIEWPORT` background. View cube top right, 74 × 74, 14 px inset. Scale bar bottom left with a mono label ("5 m · perspective"). View bar floating bottom centre. Selection bar floating above the view bar. Inspect card pinned or following the pick. |
-| F. Inspector panel | A dock tab. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box, and Registration on a cloud with a registration record. Transform and Clip box are always editable. With several clouds selected the Inspector shows only a summary: "{n} clouds selected", each name, then "Move or rotate them together with the Transform tool (T). Select one cloud to edit its values." While the Section tool is on or a section is applied, a "Section" header sits first ("Section 2 · vertical · 0.05 m · —" and a "Look along section" button). With none selected and clouds open it reads "Select a cloud to view its properties". Lives in the dock like every panel. |
+| F. Inspector panel | A dock tab. Header: cloud name (13, SemiBold) and a source line in `INK_3`. Sections: Info, Transform, Clip box, and Registration on a cloud with a registration record. Transform and Clip box are always editable. With several clouds selected the Inspector shows only a summary: "{n} clouds selected", each name, then "Move or rotate them together with the Transform tool (T). Select one cloud to edit its values." While the Section tool is on or a section is applied, a "Section" header sits first ("Section 2 · vertical · 0.050 m · —" and a "Look along section" button). With none selected and clouds open it reads "Select a cloud to view its properties". Lives in the dock like every panel. |
 | G. Status line | 28 high. Last message, then the Activity button ("1 job · 62%"), then the performance indicator. A compact readout holds two numbers (points, fps) and the health badge. |
 
 Scene panel rows:
@@ -367,7 +367,7 @@ Rules:
 | Classes | New class… · Rename… · Recolour… · Remove class · Show all · Hide all · Show only selected (Alt click) · Restore all deleted |
 | Filters | Statistical outlier (SOR)… · Radius outlier (ROR)… · Small clusters… · Run adds to selection (Shift Run) · Run subtracts (Alt Run) · About these filters. Note: "result = pending selection". |
 | Tools | Every tool member in rail group order, a separator between groups: Navigate (Esc) · Lasso (L), Plane (P) · Clip box (C), Section (S) · Transform (T), Move, Rotate · Measure (M), Inspect (I) · Align by pairs (R), Fine align (ICP). |
-| Window | One check row per closable panel with its icon (Scene, Classes, Measures, Inspector, History, Charts, Results) · Collapse panels to icons · Reset layout. |
+| Window | One check row per closable panel with its icon (Scene, Classes, Measures, Boxes, Inspector, History, Charts, Results) · Collapse panels to icons · Reset layout. |
 | Help | Command palette (Ctrl K) · Keyboard shortcuts (Ctrl /) · Filters guide · Diagnostics ▸ · Check for updates… · About Cirrus |
 
 Context menus (right-click without drag):
@@ -499,7 +499,7 @@ The performance indicator sits after the point count in the status line. Shape, 
 | Slow | Triangle | `WARNING` | Frame time over budget for 2 s. Point budget drops first. |
 | Memory low | Octagon with cross | `ERROR` | Cache cannot hold the visible set. Detail stays coarse until memory frees. |
 
-Compact status line: "Ready", after a section is applied "Section 1 applied" (`WARNING`), "1.8 M pts", "58 fps", then the health badge. Tier, budget and memory live in the Performance popover. Do not show "1.84 M / 2 M pts · GPU 1.1 GB · High · 58 fps" in the line.
+Compact status line: "Ready", after a section is applied "Section 1 applied" (`PENDING`), "1.8 M pts", "58 fps", then the health badge. Tier, budget and memory live in the Performance popover. Do not show "1.84 M / 2 M pts · GPU 1.1 GB · High · 58 fps" in the line.
 
 Other rules:
 
@@ -750,7 +750,7 @@ Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/r
 
 - One right column, 320 wide by default, 280 to 480, built on `egui_dock` 0.18. Panels (Scene, Classes, Measures, Inspector, History, Charts, Results, plus the contextual Pairs and Fine align) are tabs: split into leaves, drag between leaves, tear off into floating windows and back, collapse a leaf to its tab bar, close and reopen from the Window menu. Floating windows stay within the area below the menu and options bars.
 - Tab bar 28 high, panel name only in the label style (`INK_2`, active `INK` on `SURFACE`, 2 px `ACCENT` underline); the tab context menu offers Float and Close. Colours come from `theme::dock_style`.
-- Default layout, top to bottom: Scene 30 %, Classes, Measures and Results 25 %, Inspector and History 45 %. Charts opens floating when first shown.
+- Default layout, top to bottom: Scene 30 %, Classes, Measures, Boxes and Results 25 %, Inspector and History 45 %. Charts opens floating when first shown.
 - Contextual panels: Pairs exists only while Align by pairs is the tool, Fine align only while Fine align is; they cannot be closed. Other panels stay open whatever the tool.
 - Icon strip: the double-caret button at the tab bar's right end shrinks the column to a 40 px strip with one 32 × 32 icon per panel; a click opens the panel as a 300 wide popover left of the strip (up to 70 % of the window high), one at a time. Floating windows are unaffected.
 - Window menu: one check row per closable panel, Collapse panels to icons, Reset layout (default dock, expanded, every group's shown member reset, saved; not undoable).

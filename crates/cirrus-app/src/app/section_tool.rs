@@ -244,7 +244,7 @@ impl CirrusApp {
                 egui::DragValue::new(&mut thickness)
                     .range(MIN_THICKNESS..=f64::MAX)
                     .speed(0.01)
-                    .fixed_decimals(2)
+                    .fixed_decimals(3)
                     .suffix(" m"),
             )
         });

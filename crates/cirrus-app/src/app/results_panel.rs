@@ -132,44 +132,56 @@ impl CirrusApp {
                         return;
                     }
                 }
-                let mut response = ui.add(egui::Button::selectable(selected, &title));
-                if open.is_none() && matches!(row, ResultRow::Registration(_)) {
-                    response = response.on_hover_text("Cloud not open");
-                }
-                if response.clicked() {
-                    click = Some((
-                        row,
-                        open,
-                        ui.input(|i| i.modifiers.command || i.modifiers.shift),
-                    ));
-                }
-                response.context_menu(|ui| match row {
-                    ResultRow::Registration(id) => {
-                        if ui.button("Export report…").clicked() {
-                            export = Some(id);
-                            ui.close();
-                        }
-                    }
-                    ResultRow::Section(id) => {
-                        if ui.button("Look along section").clicked() {
-                            look = Some(id);
-                            ui.close();
-                        }
-                        if ui.button("Rename").clicked() {
-                            let name = self.scene.sections.iter().find(|s| s.id == id);
-                            self.results_renaming =
-                                Some((id, name.map_or_else(String::new, |s| s.name.clone())));
-                            ui.close();
-                        }
-                        let remove = egui::RichText::new("Remove").color(theme::ERROR);
-                        if ui.button(remove).clicked() {
-                            remove_id = Some(id);
-                            ui.close();
-                        }
-                    }
-                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(theme::mono(metric, theme::COUNT_TEXT).color(theme::INK_2));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let mut response = ui.add(
+                            egui::Button::selectable(selected, &title)
+                                .wrap_mode(egui::TextWrapMode::Truncate),
+                        );
+                        response = response.on_hover_text(
+                            if open.is_none() && matches!(row, ResultRow::Registration(_)) {
+                                format!("{title}\nCloud not open")
+                            } else {
+                                title.clone()
+                            },
+                        );
+                        if response.clicked() {
+                            click = Some((
+                                row,
+                                open,
+                                !matches!(row, ResultRow::Section(_))
+                                    && ui.input(|i| i.modifiers.command || i.modifiers.shift),
+                            ));
+                        }
+                        response.context_menu(|ui| match row {
+                            ResultRow::Registration(id) => {
+                                if ui.button("Export report…").clicked() {
+                                    export = Some(id);
+                                    ui.close();
+                                }
+                            }
+                            ResultRow::Section(id) => {
+                                if ui.button("Look along section").clicked() {
+                                    look = Some(id);
+                                    ui.close();
+                                }
+                                if ui.button("Rename").clicked() {
+                                    let name = self.scene.sections.iter().find(|s| s.id == id);
+                                    self.results_renaming = Some((
+                                        id,
+                                        name.map_or_else(String::new, |s| s.name.clone()),
+                                    ));
+                                    ui.close();
+                                }
+                                let remove = egui::RichText::new("Remove").color(theme::ERROR);
+                                if ui.button(remove).clicked() {
+                                    remove_id = Some(id);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
                 });
             });
         }

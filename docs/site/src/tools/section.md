@@ -39,7 +39,7 @@ set of plans every 0.5 m.
 ## Look along section
 
 While a section is applied the Inspector shows a **Section** header such as
-"Section 2 · vertical · 0.05 m · —" with a **Look along section** button. It
+"Section 2 · vertical · 0.050 m · —" with a **Look along section** button. It
 turns the camera to face the slab in an orthographic view. The same command is
 in a section's right-click menu in [Results](../results.md).
 

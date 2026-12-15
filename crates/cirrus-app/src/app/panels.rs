@@ -1520,7 +1520,7 @@ impl CirrusApp {
             });
             ui.label(theme::label_caps("Section"));
             ui.label(theme::mono(
-                format!("{name} · {kind} · {thickness:.2} m · {points}"),
+                format!("{name} · {kind} · {thickness:.3} m · {points}"),
                 theme::CHROME_TEXT,
             ));
             if ui.button("Look along section").clicked() {
@@ -2597,7 +2597,7 @@ mod tests {
             crate::section::Section::vertical(glam::DVec3::ZERO, glam::DVec3::X, 0.05).unwrap();
         app.scene.add_sections(vec![section], true);
         harness.run();
-        harness.get_by_label_contains("Section 1 · vertical · 0.05 m · —");
+        harness.get_by_label_contains("Section 1 · vertical · 0.050 m · —");
         harness.get_by_label("Look along section");
     }
 

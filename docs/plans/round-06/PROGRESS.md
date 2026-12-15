@@ -220,7 +220,7 @@ File: [09-results-and-section.md](09-results-and-section.md)
 | 4 | Section tool: picks, options bar, handle, status | done | 1485008 |
 | 5 | Series | done | 2f0c598 |
 | 6 | Look along section and the Inspector | done | a1d6e8d |
-| 7 | Design system, manual and snapshots | done | |
+| 7 | Design system, manual and snapshots | done | `531807c` |
 
 GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots of the dock, rail and menus refreshed for the Results tab and the Section tool; only the known failures remain (`performance_popover`, two Potree tests needing `lion.octree`, `real_adapter_upload_at_a_full_gpu_budget_drains`, `real_engine_streams_uploads_draws_and_reaches_idle`). Owner real-app check pending: cut a plan at 1.10 m, a vertical section along a wall, a series of five plans; toggle each from Results; Look along section; switch Show to dimmed and confirm measures snap only to the cut.
 
@@ -237,4 +237,5 @@ GPU and fixture tests (`--ignored`) ran on a real adapter; snapshots of the dock
 - Ruling: replacing the scene resets the Section tool's pending pick and leaves the tool, like Clip — a stale pick across scenes — an odd first click.
 - Ruling: Look along section in the Results menu only moves the camera; it does not apply the section — the brief names a camera action — one extra click to apply.
 - Ruling: the `results_panel` snapshot is an in-crate ignored test (the scene and `test_support` are private to the crate) — `tests/ui_snapshots.rs` cannot build the scene — none.
-- Ruling: parked minors — section ids reuse max+1 after removing the highest; `update_section` does not enforce one-applied (no caller passes it); Thickness shows 2 decimals so a clamped 0.001 m reads `0.00 m`; re-placing keeps `flip` across a kind change; Esc does not cancel a handle drag; dimmed context writes depth, so a click through it picks the slab point behind; untested: handle drag, vertical re-place, rename, duplicate ids, horizontal look-along framing — judged not merge-blocking — small follow-ups.
+- Ruling: parked minors — section ids reuse max+1 after removing the highest; `update_section` does not enforce one-applied (no caller passes it); re-placing keeps `flip` across a kind change; Esc does not cancel a handle drag; dimmed context writes depth, so a click through it picks the slab point behind; untested: handle drag, vertical re-place, rename, duplicate ids, horizontal look-along framing — judged not merge-blocking — small follow-ups.
+- Ruling: the Inspector and the Thickness field show thickness with 3 decimals; Results rows keep 2 per the plan's copy — the 0.001 m minimum read 0.00 m — a one-digit mismatch between Results and Inspector.
