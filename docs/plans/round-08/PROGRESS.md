@@ -62,8 +62,8 @@ File: [02-c2c.md](02-c2c.md)
 | 3 | C2C over tiles with margin, loaded-node preview, test generator | done | b7d2fb2 |
 | 4 | `c2c` bench and the CPU throughput record | done | ca03bba |
 | 5 | The C2C job: run, statistics, records, charts, report | done | 0a88231 |
-| 6 | Analyse menu, distance dialog and the job in the app | done | |
-| 7 | Visible part preview in memory | todo | |
+| 6 | Analyse menu, distance dialog and the job in the app | done | 5e25a64 |
+| 7 | Visible part preview in memory | done | |
 | 8 | Recompute and field files on save | todo | |
 | 9 | Design system, manual and snapshot | todo | |
 

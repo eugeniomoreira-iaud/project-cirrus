@@ -12,7 +12,7 @@ use glam::{DQuat, DVec3};
 
 use cirrus_core::edits::{read_layer, write_layer, Layer};
 
-use crate::analysis::Analysis;
+use crate::analysis::{Analysis, Coverage};
 use crate::classes::{ClassEntry, ClassTable};
 use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode, UNNUMBERED};
 use crate::edits::{EditLayer, EditStack, LayerState};
@@ -964,9 +964,25 @@ pub fn snapshot(
     // A field whose cloud is closed goes; one whose cloud is only missing on
     // disk (unresolved) stays.
     let mut analysis = scene.analysis.clone();
-    analysis
+    analysis.fields.retain(|field| {
+        field.coverage != Coverage::VisiblePart
+            && clouds.iter().any(|cloud| cloud.id == field.cloud.id)
+    });
+    let runs: HashSet<u64> = scene
+        .analysis
         .fields
-        .retain(|field| clouds.iter().any(|cloud| cloud.id == field.cloud.id));
+        .iter()
+        .filter(|f| f.coverage != Coverage::VisiblePart)
+        .map(|f| f.run)
+        .collect();
+    let previews: HashSet<u64> = scene
+        .analysis
+        .fields
+        .iter()
+        .filter(|f| f.coverage == Coverage::VisiblePart && !runs.contains(&f.run))
+        .map(|f| f.run)
+        .collect();
+    analysis.runs.retain(|run| !previews.contains(&run.id));
     let kept = analysis.fields.iter().map(|f| f.id).collect::<HashSet<_>>();
     analysis
         .shown

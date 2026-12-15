@@ -242,9 +242,16 @@ impl CirrusApp {
             }
         };
         let (record, field) = c2c_job::records(&run.work, &outcome, run.created);
+        self.scene.drop_previews(run.work.params.compared);
         let id = self.scene.add_run(record, vec![field]);
         let field = self.scene.analysis.fields.iter().find(|f| f.run == id);
+        let fields = &self.scene.analysis.fields;
+        self.field_previews
+            .retain(|field, _| fields.iter().any(|f| f.id == *field));
         if let Some(field) = field.map(|f| f.id) {
+            if let Some(preview) = outcome.preview {
+                self.field_previews.insert(field, Arc::new(preview));
+            }
             // The compared cloud may have closed meanwhile; the run stays.
             let _ = self.scene.show_field(field);
         }
@@ -504,7 +511,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = two_clouds(dir.path());
         harness.get_by_label("Compute distances").click();
-        harness.run();
+        harness.step();
         assert!(harness.state().c2c_run.is_some());
         let start = Instant::now();
         while harness.state().c2c_run.is_some() {
@@ -513,7 +520,7 @@ mod tests {
                 "distance job did not finish"
             );
             std::thread::sleep(Duration::from_millis(10));
-            harness.run();
+            harness.step();
         }
         let app = harness.state();
         let analysis = &app.scene.analysis;
@@ -537,6 +544,56 @@ mod tests {
         harness.run();
         harness.get_by_label("C2C · cloud 1 to cloud 2");
         harness.get_by_label("RMS 10.0 mm");
+    }
+
+    #[test]
+    fn visible_part_preview_replaces_the_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two_clouds(dir.path());
+        let run_once = |harness: &mut Harness, coverage| {
+            let app = harness.state_mut();
+            let params = C2cParams {
+                compared: 1,
+                reference: 2,
+                cutoff: 0.1,
+                tolerance: 0.005,
+                coverage,
+            };
+            let mut work = app.c2c_work(params).unwrap();
+            if coverage == Coverage::VisiblePart {
+                // The lattice fits the root node.
+                let names = |c: &C2cSide| vec![c.octree.node_name(c.octree.root())];
+                work.loaded = Some((names(&work.compared), names(&work.reference)));
+            }
+            let ctx = harness.ctx.clone();
+            harness.state_mut().start_c2c(&ctx, work, None);
+            let start = Instant::now();
+            while harness.state().c2c_run.is_some() {
+                assert!(start.elapsed().as_secs() < 10, "job did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+                harness.state_mut().poll_c2c_job();
+            }
+        };
+        run_once(&mut harness, Coverage::VisiblePart);
+        run_once(&mut harness, Coverage::VisiblePart);
+        let app = harness.state();
+        let analysis = &app.scene.analysis;
+        assert_eq!((analysis.runs.len(), analysis.fields.len()), (1, 1));
+        let field = &analysis.fields[0];
+        assert_eq!(field.path, "");
+        assert_eq!(app.field_previews.keys().collect::<Vec<_>>(), [&field.id]);
+        run_once(&mut harness, Coverage::WholeCloud);
+        let app = harness.state();
+        assert!(app
+            .scene
+            .analysis
+            .fields
+            .iter()
+            .all(|f| f.coverage == Coverage::WholeCloud));
+        assert!(app.field_previews.is_empty());
+        for field in &app.scene.analysis.fields {
+            let _ = std::fs::remove_file(&field.path);
+        }
     }
 
     fn fake_run(app: &CirrusApp, job: FileJob<cirrus_core::Result<C2cOutcome>>) -> C2cRun {

@@ -392,6 +392,8 @@ pub struct CirrusApp {
     residual_shown: Option<(CloudKey, cirrus_core::register::Similarity)>,
     /// The clouds drawing a scalar field from the store, and which.
     fields_shown: HashMap<CloudKey, fields::FieldView>,
+    /// Visible-part distance values by field id, never saved.
+    field_previews: HashMap<u64, fields::PreviewValues>,
     /// The selected History row: cloud ID and step index.
     history_row: Option<(u64, usize)>,
     /// The open Cloud matrix dialog.
@@ -674,6 +676,7 @@ impl CirrusApp {
             charts: None,
             residual_shown: None,
             fields_shown: HashMap::new(),
+            field_previews: HashMap::new(),
             history_row: None,
             matrix: None,
             handles: Default::default(),
@@ -2410,6 +2413,7 @@ impl CirrusApp {
         self.edit_tool.progress = None;
         self.scene = scene;
         self.fields_shown.clear();
+        self.field_previews.clear();
         // The old scene's draft went with it.
         self.clip_edit.draft = None;
         self.clip_edit.drag = None;
@@ -3321,7 +3325,10 @@ impl eframe::App for CirrusApp {
         {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
-        if self.export.is_some() || self.register.as_ref().is_some_and(|s| s.running()) {
+        if self.export.is_some()
+            || self.register.as_ref().is_some_and(|s| s.running())
+            || self.c2c_run.is_some()
+        {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));
         }

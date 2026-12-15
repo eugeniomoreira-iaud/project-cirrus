@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use cirrus_render::{
 };
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
-use crate::analysis::{Analysis, AnalysisRun, FieldRecord, Shown};
+use crate::analysis::{Analysis, AnalysisRun, Coverage, FieldRecord, Shown};
 use crate::classes::ClassTable;
 use crate::cloud_tree::CloudTree;
 use crate::edits::{EditStack, LayerState};
@@ -1441,6 +1442,34 @@ impl Scene {
         true
     }
 
+    /// Removes runs whose fields are all VisiblePart on persistent cloud
+    /// `cloud`, their fields and `shown` entries. Not undoable, not dirty.
+    pub fn drop_previews(&mut self, cloud: u64) {
+        let analysis = &mut self.analysis;
+        let is_preview =
+            |f: &FieldRecord| f.cloud.id == cloud && f.coverage == Coverage::VisiblePart;
+        let runs: Vec<u64> = analysis
+            .runs
+            .iter()
+            .map(|run| run.id)
+            .filter(|id| {
+                let mut fields = analysis.fields.iter().filter(|f| f.run == *id).peekable();
+                fields.peek().is_some() && fields.all(is_preview)
+            })
+            .collect();
+        let gone: HashSet<u64> = analysis
+            .fields
+            .iter()
+            .filter(|f| runs.contains(&f.run))
+            .map(|f| f.id)
+            .collect();
+        analysis.runs.retain(|run| !runs.contains(&run.id));
+        analysis.fields.retain(|f| !gone.contains(&f.id));
+        analysis
+            .shown
+            .retain(|_, shown| !gone.contains(&shown.field));
+    }
+
     /// Fields of persistent cloud `cloud`, newest `created` first.
     pub fn cloud_fields(&self, cloud: u64) -> Vec<&FieldRecord> {
         let mut fields: Vec<_> = self
@@ -2006,6 +2035,44 @@ pub(crate) mod tests {
         let fields: Vec<_> = scene.analysis.fields.iter().map(|f| f.id).collect();
         assert_ne!(runs[0], runs[1]);
         assert_ne!(fields[0], fields[1]);
+    }
+
+    #[test]
+    fn drop_previews_removes_preview_runs_only() {
+        use crate::analysis::Coverage;
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let dir = std::path::Path::new("d");
+        let add = |scene: &mut Scene, cloud: usize, coverage| {
+            let mut field = field_record(dir, 0, &scene.clouds[cloud], 0);
+            field.coverage = coverage;
+            let run = scene.add_run(analysis_run(0, 0), vec![field]);
+            scene
+                .analysis
+                .fields
+                .iter()
+                .find(|f| f.run == run)
+                .unwrap()
+                .id
+        };
+        let preview = add(&mut scene, 0, Coverage::VisiblePart);
+        let whole = add(&mut scene, 0, Coverage::WholeCloud);
+        let other = add(&mut scene, 1, Coverage::VisiblePart);
+        scene.analysis.shown.insert(
+            1,
+            crate::analysis::Shown {
+                field: preview,
+                low: 0.0,
+                high: 1.0,
+            },
+        );
+        let history = scene.history.undo_len();
+        scene.drop_previews(1);
+        let ids: Vec<u64> = scene.analysis.fields.iter().map(|f| f.id).collect();
+        assert_eq!(ids, [whole, other]);
+        assert_eq!(scene.analysis.runs.len(), 2);
+        assert!(scene.analysis.shown.is_empty());
+        assert_eq!(scene.history.undo_len(), history);
     }
 
     #[test]

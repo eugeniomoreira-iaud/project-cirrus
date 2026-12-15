@@ -12,7 +12,7 @@ use eframe::egui;
 use super::panels::view_bar_style;
 use super::register_panel::ramp_bar;
 use super::CirrusApp;
-use crate::analysis::{clamp_text, histogram, histogram_range, stale_text};
+use crate::analysis::{clamp_text, histogram, histogram_range, stale_text, Coverage};
 use crate::registration::mm;
 use crate::theme;
 
@@ -120,17 +120,30 @@ pub(super) fn scalar_controls(ui: &mut egui::Ui, controls: &mut ScalarControls) 
     }
 }
 
-/// Reads the node's values from `file` and keeps a copy in `values`. A
-/// missing file, unknown node or a count other than `data.positions.len()`
-/// gives all-NaN (grey), never None (raw intensity).
-pub(super) fn field_overlay(file: Option<Arc<FieldFile>>, values: NodeValues) -> ScalarOverlay {
+pub(super) type PreviewValues = Arc<HashMap<String, Arc<[f32]>>>;
+
+/// Where an overlay's values come from.
+pub(super) enum FieldSource {
+    File(Option<Arc<FieldFile>>),
+    Memory(PreviewValues),
+}
+
+/// Reads the node's values from `source` and keeps a copy in `values`. A
+/// missing file or node and a count other than `data.positions.len()` give
+/// all-NaN (grey), never None (raw intensity).
+pub(super) fn field_overlay(source: FieldSource, values: NodeValues) -> ScalarOverlay {
     Arc::new(move |name, data| {
         let count = data.positions.len();
-        let read = file
-            .as_ref()
-            .and_then(|file| file.values(name).ok().flatten())
-            .filter(|read| read.len() == count);
-        let read: Arc<[f32]> = read.map_or_else(|| vec![f32::NAN; count].into(), Into::into);
+        let read: Option<Arc<[f32]>> = match &source {
+            FieldSource::File(file) => file
+                .as_ref()
+                .and_then(|file| file.values(name).ok().flatten())
+                .map(Into::into),
+            FieldSource::Memory(nodes) => nodes.get(name).cloned(),
+        };
+        let read = read
+            .filter(|read| read.len() == count)
+            .unwrap_or_else(|| vec![f32::NAN; count].into());
         if let Ok(mut values) = values.lock() {
             values.insert(name.to_owned(), read.clone());
         }
@@ -204,17 +217,24 @@ impl CirrusApp {
                 .fields
                 .iter()
                 .find(|record| record.id == field);
-            let file = record.and_then(|record| match FieldFile::open(Path::new(&record.path)) {
-                Ok(file) => Some(Arc::new(file)),
-                Err(_) => {
-                    self.edit_tool.message =
-                        Some(format!("Scalar field file missing: {}", record.name));
-                    None
-                }
-            });
+            let source = match record {
+                Some(record) if record.coverage == Coverage::VisiblePart => FieldSource::Memory(
+                    self.field_previews.get(&field).cloned().unwrap_or_default(),
+                ),
+                _ => FieldSource::File(record.and_then(|record| {
+                    match FieldFile::open(Path::new(&record.path)) {
+                        Ok(file) => Some(Arc::new(file)),
+                        Err(_) => {
+                            self.edit_tool.message =
+                                Some(format!("Scalar field file missing: {}", record.name));
+                            None
+                        }
+                    }
+                })),
+            };
             let values = NodeValues::default();
             if let Some(engine) = &mut self.engine {
-                engine.set_scalar_overlay(key, Some(field_overlay(file, values.clone())));
+                engine.set_scalar_overlay(key, Some(field_overlay(source, values.clone())));
                 engine.reload_nodes(key, &engine.loaded_nodes(key));
             }
             self.fields_shown.insert(
@@ -372,7 +392,7 @@ mod tests {
         let file = Arc::new(FieldFile::open(Path::new(&record.path)).unwrap());
 
         let values = NodeValues::default();
-        let overlay = field_overlay(Some(file.clone()), values.clone());
+        let overlay = field_overlay(FieldSource::File(Some(file.clone())), values.clone());
         let expected: Vec<f32> = (0..count).map(|p| p as f32).collect();
         assert_eq!(overlay(&name, &data), Some(expected.clone()));
         assert_eq!(&*values.lock().unwrap()[&name], &expected[..]);
@@ -382,13 +402,37 @@ mod tests {
             assert_eq!(read.len(), len);
             assert!(read.iter().all(|v| v.is_nan()));
         };
-        let none = field_overlay(None, NodeValues::default());
+        let none = field_overlay(FieldSource::File(None), NodeValues::default());
         all_nan(none(&name, &data), count);
-        let overlay = field_overlay(Some(file), NodeValues::default());
+        let overlay = field_overlay(FieldSource::File(Some(file)), NodeValues::default());
         let mut short = data.clone();
         short.positions.pop();
         all_nan(overlay(&name, &short), count - 1);
         all_nan(overlay("r999", &data), count);
+    }
+
+    #[test]
+    fn overlay_reads_memory_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let points: Vec<[f64; 3]> = (0..8).map(|i| [i as f64, 0.0, 0.0]).collect();
+        let (_, octree) = lattice_cloud(dir.path(), 1, &points);
+        let root = octree.root();
+        let (name, data) = (octree.node_name(root), octree.read_node(root).unwrap());
+        let count = data.positions.len();
+        let mut nodes = HashMap::new();
+        let given: Arc<[f32]> = (0..count).map(|p| p as f32).collect::<Vec<_>>().into();
+        nodes.insert(name.clone(), given.clone());
+        let overlay = field_overlay(FieldSource::Memory(Arc::new(nodes)), NodeValues::default());
+        assert_eq!(overlay(&name, &data), Some(given.to_vec()));
+        let all_nan = |read: Option<Vec<f32>>, len: usize| {
+            let read = read.unwrap();
+            assert_eq!(read.len(), len);
+            assert!(read.iter().all(|v| v.is_nan()));
+        };
+        all_nan(overlay("r999", &data), count);
+        let mut short = data.clone();
+        short.positions.pop();
+        all_nan(overlay(&name, &short), count - 1);
     }
 
     #[test]
