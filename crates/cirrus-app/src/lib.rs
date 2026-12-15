@@ -25,6 +25,7 @@ pub mod open_jobs;
 pub mod ortho;
 pub mod path;
 pub mod performance;
+pub mod planes_job;
 pub mod register_tool;
 pub mod registration;
 pub mod report;

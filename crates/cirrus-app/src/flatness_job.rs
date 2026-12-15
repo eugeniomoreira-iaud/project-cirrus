@@ -173,7 +173,7 @@ fn signed_mm(metres: f64) -> String {
     format!("{:+.1}", metres * 1000.0).replace('-', "−")
 }
 
-fn grouped(n: u64) -> String {
+pub(crate) fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {

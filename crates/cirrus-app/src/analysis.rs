@@ -14,6 +14,7 @@ pub enum Coverage {
     VisiblePart,
     Selection,
     WholeCloud,
+    ClipBox,
 }
 
 impl Coverage {
@@ -22,6 +23,7 @@ impl Coverage {
             Coverage::VisiblePart => "Visible part",
             Coverage::Selection => "Selection",
             Coverage::WholeCloud => "Whole cloud",
+            Coverage::ClipBox => "Clip box",
         }
     }
 }

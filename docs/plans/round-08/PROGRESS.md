@@ -216,8 +216,8 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 |---|---|---|---|
 | 1 | Point-level plane detection | done | dc400b5 |
 | 2 | Planes over an octree, plane selection clipped to a box | done | 1c37f10 |
-| 3 | `ransac_planes` and `plane_fit` benches | done | |
-| 4 | The planes job: run, record, rows, report, selection and outlines | pending | |
+| 3 | `ransac_planes` and `plane_fit` benches | done | 240de8f, 3507e24 |
+| 4 | The planes job: run, record, rows, report, selection and outlines | done | |
 | 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | pending | |
 | 6 | Overlap thinning in core, `thin_overlaps` bench | pending | |
 | 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | pending | |
@@ -232,6 +232,7 @@ See the plan's Rulings section.
 - Ruling: `keep_limits_the_scope` keeps world z < 0.1 rather than local z < 0.1 — the converter's offset is the min of a cube centred on the tight box, so local z < 0.1 holds no points — none.
 - Ruling: the snap bench picks the fixed point (0.02, 0.01, 0.015) of the corner, not the nearest sampled point; the flatness bench prints the run's phase seconds once — the plan names a pick 2 cm from the corner only — a pick on a sample shifts the time by noise.
 - Ruling: flatness on 10 M first missed spec 14's 2 s (2.80 s, straightedge phase 1.96 s); fixed by collecting the valued cells once per line and slicing them per window with a reused hull buffer (results identical) — now 1.82 s, met — the scan stays O(cells × window); a monotone-queue hull if it regresses.
+- Ruling: the planes report's `total` timing is read + normals + detect, and the `azimuth` column is the row's text (empty under 1° of tilt) with `nx`, `ny`, `nz` the camera-oriented normal — `PlaneStats` has no total and the plan fixes `PlanesSummary`'s fields; the table names no unit for azimuth — `total` omits the few ms outside the three phases.
 
 ### Plan 06 measurements
 
