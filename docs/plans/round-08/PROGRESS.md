@@ -114,7 +114,7 @@ File: [04-m3c2.md](04-m3c2.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Point-level M3C2 | todo | |
+| 1 | Point-level M3C2 | done | |
 | 2 | M3C2 over tiles with core fill, loaded-node preview | todo | |
 | 3 | `m3c2` bench and the throughput record | todo | |
 | 4 | M3C2 in the distance job: run, records, charts, report, core CSV | todo | |
