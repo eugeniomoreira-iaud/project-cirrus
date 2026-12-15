@@ -256,6 +256,7 @@ impl CirrusApp {
                     ui.end_row();
                     ui.label("Against");
                     ui.vertical(|ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         for (id, name) in &others {
                             let mut checked = dialog.against.contains(id);
                             if ui.checkbox(&mut checked, name).changed() {
@@ -380,6 +381,17 @@ mod tests {
         }
         harness.run();
         harness.state().scene.analysis.runs[0].id
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_thin_overlaps_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = two(dir.path());
+        harness.snapshot_options(
+            "thin_overlaps_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 
     #[test]

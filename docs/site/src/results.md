@@ -13,6 +13,8 @@ Results tab; Window > Results adds it.
 | Georeference | Georeference · 4 points · EPSG:25829 | the RMS of the control points, in mm |
 | Analysis | C2C · Scan 3 to Scan 1 | the run's metric, or Not current in amber when a cloud moved since |
 | Analysis | Flatness · Scan 3 wall | RMS in mm, or Not current in amber when the cloud moved since |
+| Planes | Planes · Scan 3 · Visible part | the number of planes found; select it to list its planes and outline them in the viewport, and click a plane to select its points |
+| Thin | Thin overlaps · Scan 2 | the share of points selected in overlaps |
 | Section | Section 1 · horizontal 3.200 m, or Section 2 · vertical 0.05 m | a dash until the section has been extracted |
 
 The tab title shows the count ("Results 3").

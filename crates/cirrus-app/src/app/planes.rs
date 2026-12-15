@@ -528,6 +528,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_detect_planes_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = corner(dir.path());
+        harness.snapshot_options(
+            "detect_planes_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn detect_dialog_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = corner(dir.path());

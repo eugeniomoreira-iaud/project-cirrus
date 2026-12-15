@@ -13,6 +13,8 @@ Each tool group on the rail has a page here:
 - [Export](export.md) writes LAS or LAZ files and a processing report.
 - [Render](render.md) sets the look and saves still images.
 - [Flatness and verticality](flatness.md) checks a wall or floor against its best-fit plane.
+- [Plane detection](planes.md) finds the walls and floors of a cloud.
+- [Overlap thinning](thin.md) selects doubled-up points where scans overlap.
 - [Results](../results.md) lists registrations and sections.
 
 Registration has its own chapter: [Registration](../registration/index.md).

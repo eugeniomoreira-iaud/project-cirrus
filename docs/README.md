@@ -73,7 +73,7 @@ Each round has a `PROGRESS.md` with task rows and short SHAs.
 | 08 | [02-c2c](plans/round-08/02-c2c.md) | Cloud-to-cloud distance on the CPU, Analyse menu, Recompute | done | `df10234`..task 9 and docs |
 | 08 | [04-m3c2](plans/round-08/04-m3c2.md) | M3C2 distance on the CPU, core points, LoD | done | `da47ccb`..task 6 and docs |
 | 08 | [05-plane-fit-and-snapping](plans/round-08/05-plane-fit-and-snapping.md) | Flatness and verticality, plane snapping in Measure | done | `1fbd49b`..task 8 and docs |
-| 08 | [06-planes-thinning-acceptance](plans/round-08/06-planes-thinning-acceptance.md) | Plane detection, overlap thinning, round-close measurements | planned | — |
+| 08 | [06-planes-thinning-acceptance](plans/round-08/06-planes-thinning-acceptance.md) | Plane detection, overlap thinning, round-close measurements | done | `dc400b5`..task 9 and docs |
 | 06 | [07-clip-box-drafts](plans/round-06/07-clip-box-drafts.md) | Clip box drafts, cloud box yaw | done | `d951db2`..`38ff58d` and docs |
 
 Progress trackers: [round 02](plans/round-02/PROGRESS.md), [03](plans/round-03/PROGRESS.md), [04](plans/round-04/PROGRESS.md), [05](plans/round-05/PROGRESS.md), [06](plans/round-06/PROGRESS.md), [08](plans/round-08/PROGRESS.md).

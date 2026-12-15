@@ -10,6 +10,8 @@ Update the row's status and short SHA in the same commit as the task.
 
 Rulings (what — why — cost if wrong) are recorded under each plan.
 
+Status: round 08 complete (plans 01, 02, 04, 05, 06); plan 03 (GPU C2C) deferred.
+
 ## Plan 01 — Scalar fields and results
 
 File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
@@ -143,7 +145,7 @@ See the plan's Rulings section.
 - Ruling: `run_writes_field_and_cores` checks the median within one bin (0.1/4096 m) and the mean within 1e-6, not the median within 1e-6 — the median comes from 4,096 bins over `[0, max depth]` (plan 02 ruling), so 1e-6 is below its resolution — none.
 - Ruling: `C2cSummary` gains `level_spacing` (metres, `#[serde(default)]`) beside `core_level` — the report's `Core level` line (`level 4, 4.1 cm spacing`) is rebuilt from the run record without the octree — one more number per run in the scene file.
 - Ruling: `field_path(dir, kind, ms)` takes the kind (`c2c-`/`m3c2-` prefix); the core CSV writes `significant` as `true`/`false` and no-value cores as `NaN` — the plan names neither — a consumer wanting `1`/`0` needs a one-line change.
-- Ruling: the `m3c2_dialog` and re-recorded `c2c_dialog` PNGs are not recorded and the manual's `m3c2_dialog.png` does not exist yet — this machine has no GPU and the snapshot tests are `#[ignore]`d, so nothing is faked — the mdBook shows a broken image until the owner records them (owner check above).
+- Ruling: the `m3c2_dialog` and re-recorded `c2c_dialog` PNGs were not recorded here and the manual's `m3c2_dialog.png` was missing — no GPU and `#[ignore]`d snapshots — recorded headless and copied in plan 06 task 9.
 - Ruling: the divergence is D-137, the next free number — plan 05 runs in parallel and may take it — renumber at merge.
 
 ### Owed to the owner
@@ -221,8 +223,8 @@ File: [06-planes-thinning-acceptance.md](06-planes-thinning-acceptance.md)
 | 5 | Detect planes in the app: menu, dialog, rows, outlines, click to select | done | 726bdee |
 | 6 | Overlap thinning in core, `thin_overlaps` bench | done | 7c8fa72 |
 | 7 | Thin overlaps in the app: Edit menu, dialog, job, selection, Results row and report | done | 3d97067 |
-| 8 | Round-close measurements | done | |
-| 9 | Design system, manual, snapshots and round close | pending | |
+| 8 | Round-close measurements | done | 431d4d3 |
+| 9 | Design system, manual, snapshots and round close | done | |
 
 ### Plan 06 rulings
 
@@ -242,6 +244,8 @@ See the plan's Rulings section.
 - Ruling: a Thin run's context menu offers `Export report…` without `Show chart`, as a Planes run — its report has tables and no chart — none.
 - Ruling: the operation report's Citations section skips filters without citations, so an Overlap thinning layer adds no empty heading — overlap thinning has no citation (plan) — none.
 - Ruling: the round-close numbers come from this QEMU VM (64 vCPU, no GPU), not the RTX 4050 laptop; the Plan 06 numbers above are superseded by the one-session re-run — spec 14 wants the laptop — the laptop may differ either way.
+- Ruling: a thin dialog's Against list does not wrap cloud names (`TextWrapMode::Extend`) — the snapshot showed `cloud 1` broken over two lines in the narrow checkbox column — none.
+- Ruling: the `detect_planes_dialog` and `thin_overlaps_dialog` snapshots are recorded headless (no wgpu) and copied with `m3c2_dialog.png` to `docs/site/src/images/`; the manual never had the latter — they show the flat `VIEWPORT` fill, no planes or outlines — the viewport overlays stay in the owner's real-app check.
 
 ### Plan 06 measurements
 
@@ -251,3 +255,12 @@ See the plan's Rulings section.
 - Snap pick (gather radius 0.25 + Intersection snap, 750 k points, every node loaded): 22.5 ms. Under 50 ms: met. Corner found 0.8 mm from the origin.
 - Overlap thinning (`offset_pair`, voxel 0.05, `TILE_POINTS`, 64 rayon threads; pts/s counts 2n, the points of both clouds): 1 M per cloud -> 176 ms, 11.4 M pts/s (one tile, so one thread); 10 M -> 518 ms, 38.6 M pts/s. 10 M at 20 M pts/s or more: met. One 10 M run: 8 tiles, 31.9 M points read with margins and box overreads, read 2.12 s and count 0.84 s summed over tiles, 27.9 % selected.
 - Round close: `docs/round-08-acceptance/README.md` (all rows re-run in one session on the CPU). Target missed: LAS export with fields, 6.89 M pts/s against 20 M pts/s. All other CPU targets met.
+
+## Owed to the owner (round 08)
+
+- Plan 03 (GPU C2C) on a GPU machine, or smaller query cells first (plan 02 measurements); the 50 M pts/s gate stands.
+- Real-app checks of plans 01, 02, 04, 05 and 06: the Owner real-app checklist in `docs/design/divergences.md` and each plan's owner step.
+- The py4dgeo fixture for M3C2.
+- Laptop acceptance (RTX 4050) of the spec 14 table and the 2B+ project: `docs/round-08-acceptance/README.md`. Measured here on a QEMU VM (64 vCPU, no GPU): LAS export with fields 6.89 M pts/s against the 20 M pts/s target; all other CPU targets met.
+- CloudCompare comparisons of C2C, M3C2, plane fit and plane detection.
+- Orbit p95 during each job (decision 22).
