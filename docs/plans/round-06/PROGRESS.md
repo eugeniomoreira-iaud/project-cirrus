@@ -252,7 +252,7 @@ File: [10-section-output.md](10-section-output.md)
 | 4 | DXF R12 writer | done | 82f9241 |
 | 5 | Export section dialog, files and report | done | a696c9b, 39eec42 |
 | 6 | Charts panel shows Results charts | done | ad33d81, fb1d667 |
-| 7 | Design system, manual and snapshots | done | |
+| 7 | Design system, manual and snapshots | done | 2d7c48c |
 
 Benches (`--quick`, median): Task 1 `fit_lines/room_1m` 17.4 ms (target 1 s); Task 2 `slab_extract/ply_10m` 25.5 ms (0.05 m slab through 10M points).
 
