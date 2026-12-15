@@ -31,6 +31,10 @@ The scene stores:
 - the camera, the memory limits and the eye-dome lighting settings;
 - measurements;
 - the class table;
+- the saved views: each view's camera, cloud and folder visibility (folders
+  carry stable IDs), colour modes, point sizes, clip boxes, class styles, look,
+  step and hold seconds, and the path frame rate;
+- the still and path render settings (`render_still`, `render_path`);
 - edit layers, registration records, the reference cloud, and each cloud's
   transform history.
 

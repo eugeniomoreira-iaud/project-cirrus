@@ -52,6 +52,7 @@ mod section_tool;
 mod select_dialog;
 mod split;
 mod states;
+mod timeline;
 mod transform_handles;
 mod views_panel;
 
@@ -340,6 +341,9 @@ pub struct CirrusApp {
     preview: preview::PreviewState,
     look_panel: look_panel::LookPanel,
     views_panel: views_panel::ViewsPanel,
+    timeline: timeline::TimelineState,
+    /// The path state the timeline scrubs to, for this frame only.
+    scrub: Option<crate::path::FrameState>,
     /// Set only by `--render`: output path and launch time.
     render_hook: Option<(PathBuf, Instant)>,
     /// Scene file `--open-scene` opens on the first frame.
@@ -604,6 +608,8 @@ impl CirrusApp {
             preview: Default::default(),
             look_panel: Default::default(),
             views_panel: Default::default(),
+            timeline: Default::default(),
+            scrub: None,
             render_hook: None,
             open_scene: None,
             render_message: None,
@@ -2739,11 +2745,16 @@ impl eframe::App for CirrusApp {
         }
         self.poll_render(ctx);
         self.poll_path(ctx);
+        self.scrub = self.scrub_state(ctx);
         self.sync_selection();
         // The engine ignores an unchanged palette, so pushing every frame also
         // covers table edits, scene replacement and engine rebuilds.
         if let Some(engine) = self.engine.as_mut().filter(|_| self.path_run.is_none()) {
-            engine.set_class_styles(&self.scene.classes.styles());
+            let styles = match &self.scrub {
+                Some(state) => state.classes.clone(),
+                None => self.scene.classes.styles(),
+            };
+            engine.set_class_styles(&styles);
         }
         self.poll_scene_files(ctx);
         self.finish_scene_replace(ctx);
@@ -2807,6 +2818,7 @@ impl eframe::App for CirrusApp {
         if !self.dock_icons && !exact && !self.reset_width {
             self.dock_width = side.response.rect.width();
         }
+        self.timeline_strip(ctx);
         if std::mem::take(&mut self.clamp_windows) {
             crate::layout::clamp_windows(&mut self.dock, bounds);
         }
@@ -2888,7 +2900,10 @@ impl eframe::App for CirrusApp {
 
         // With the views below, so no frame draws Scalar without its values.
         self.sync_residual_map();
-        let mut cloud_views = self.scene.cloud_views();
+        let mut cloud_views = match &self.scrub {
+            Some(state) => state.clouds.clone(),
+            None => self.scene.cloud_views(),
+        };
         let (register_step, pair_marks) = match self.session() {
             Some(session) => {
                 session.display(&self.scene, &mut cloud_views);
@@ -3034,7 +3049,11 @@ impl eframe::App for CirrusApp {
             }
         }
         let previewing = self.tool == Tool::Render && !self.render_busy();
-        let preview_look = previewing.then(|| self.look.resolve(&self.auto_inputs()));
+        let preview_look = previewing.then(|| match &self.scrub {
+            Some(state) => state.look.clone(),
+            None => self.look.resolve(&self.auto_inputs()),
+        });
+        let scrub_time = self.timeline.time.map(f64::to_bits);
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -3057,7 +3076,7 @@ impl eframe::App for CirrusApp {
             Some(&clip_view),
             preview_look
                 .as_ref()
-                .map(|look| (look, &mut self.preview, self.render_still.size)),
+                .map(|look| (look, &mut self.preview, self.render_still.size, scrub_time)),
             section_view.as_ref(),
         );
         if let Some(error) = viewport_frame.preview_error.clone() {

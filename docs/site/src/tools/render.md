@@ -80,3 +80,48 @@ transparent.
 
 **Render still…** asks where to save the PNG, then renders. The status line
 shows progress and, at the end, the time taken.
+
+## Views and camera path
+
+The **Views** tab (beside **Look**) saves the camera, which clouds and
+folders are shown, their colour modes and point sizes, clip boxes, class
+visibility and the look as a named view. **Add view** saves the current state;
+**Apply** restores a view, **Update from current** overwrites it (its timing is
+kept) and **Delete** removes it. Drag a row's handle to reorder. Every list or
+timing edit is one undo step; Apply is not.
+
+Each view after the first has a **Step**: the seconds spent travelling into it
+(at least 0.1 s). Each view has a **Hold**: the seconds the camera rests on it.
+**Frame rate** is 24, 30 or 60 fps. The panel shows the total time and frame
+count. The camera follows a smooth curve through the views and eases to a stop
+at the first and last view and at any view with a hold. Visibility and colour
+fade between views (a cloud appearing or disappearing dissolves), and look
+values blend; a change of mode (solid to see-through) cross-fades.
+
+### Timeline
+
+While Render is open and at least one view exists, a strip under the viewport
+shows a ruler in seconds with a marker where the camera reaches each view.
+Click or drag the ruler to scrub: the viewport shows the path's camera,
+visibility and look at that time as the rendered preview (a mode cross-fade
+previews the nearer mode). Play and Loop run it in real time. Drag a marker to
+change the step into that view. Moving the camera or applying a view leaves
+the timeline and returns to the live scene.
+
+### Render path…
+
+**Path output** in the Views tab, or **File > Render path…**, renders every
+frame with the Output settings above as `<name>_00001.png`, `<name>_00002.png`
+and so on in the chosen folder (default: the scene's folder). The PNG sequence
+is always kept. **Resume** skips frames whose PNG already exists and decodes.
+`<name>_report.txt` lists, per frame, the wait for detail and whether it timed
+out or was limited by GPU memory.
+
+When `ffmpeg` is on `PATH`, Cirrus then makes the video in that folder with
+
+```text
+ffmpeg -y -framerate <fps> -i <name>_%05d.png -c:v libx264 -pix_fmt yuv420p -crf 18 <name>.mp4
+```
+
+Without `ffmpeg`, or if it fails, the status line shows this command so you can
+run it yourself in the folder.

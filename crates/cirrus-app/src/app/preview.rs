@@ -7,8 +7,8 @@ use eframe::egui;
 /// Samples the preview accumulates before it stops.
 const PREVIEW_SAMPLES: u32 = 64;
 
-/// Camera, viewport and resolved look; a change restarts the preview.
-pub type PreviewKey = (Camera, [u32; 2], Look);
+/// Camera, viewport, resolved look and scrub time bits; a change restarts the preview.
+pub type PreviewKey = (Camera, [u32; 2], Look, Option<u64>);
 
 #[derive(Default)]
 pub struct PreviewState {
@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn preview_accumulates_to_64_then_stops_and_restarts_on_change() {
-        let key = (camera(), [100, 100], Look::default());
+        let key = (camera(), [100, 100], Look::default(), None);
         let mut state = PreviewState::default();
         for i in 0..64 {
             assert_eq!(state.next(key.clone()), Some((i, i)));
@@ -79,12 +79,25 @@ mod tests {
         state.next(key.clone());
         state.next(key.clone());
         assert_eq!(
-            state.next((key.0.clone(), [200, 100], key.2.clone())),
+            state.next((key.0.clone(), [200, 100], key.2.clone(), None)),
             Some((0, 0))
         );
         let mut look = key.2.clone();
         look.exposure += 0.5;
-        assert_eq!(state.next((key.0, [200, 100], look)), Some((0, 0)));
+        assert_eq!(
+            state.next((key.0.clone(), [200, 100], look, None)),
+            Some((0, 0))
+        );
+    }
+
+    #[test]
+    fn preview_restarts_when_the_scrub_time_changes() {
+        let key = (camera(), [100, 100], Look::default(), None);
+        let mut state = PreviewState::default();
+        state.next(key.clone());
+        assert_eq!(state.next(key.clone()), Some((1, 1)));
+        let scrubbed = (key.0, key.1, key.2, Some(1.5f64.to_bits()));
+        assert_eq!(state.next(scrubbed), Some((0, 0)));
     }
 
     #[test]

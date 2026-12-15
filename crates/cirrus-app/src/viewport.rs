@@ -246,6 +246,7 @@ pub fn show(
         &cirrus_render::quality::Look,
         &mut crate::app::preview::PreviewState,
         [u32; 2],
+        Option<u64>,
     )>,
     section: Option<&SectionView>,
 ) -> ViewportFrame {
@@ -371,7 +372,7 @@ pub fn show(
             engine.prepare_frame(&render_state.device, &render_state.queue, &mut encoder);
             render_state.queue.submit([encoder.finish()]);
             engine.after_submit(&render_state.queue);
-            if let Some((look, state, _)) = preview.as_mut() {
+            if let Some((look, state, _, scrub)) = preview.as_mut() {
                 // A finished still drops the targets, and detail still
                 // streaming in changes the image: start over.
                 if !engine.quality_resident()
@@ -380,7 +381,7 @@ pub fn show(
                     **state = Default::default();
                 }
                 if let Some((index, accumulated)) =
-                    state.next((camera.clone(), viewport, (*look).clone()))
+                    state.next((camera.clone(), viewport, (*look).clone(), *scrub))
                 {
                     let (device, queue) = (&render_state.device, &render_state.queue);
                     let mut encoder =
@@ -428,7 +429,7 @@ pub fn show(
                     egui::Color32::WHITE,
                 );
             }
-            if let Some((_, _, output)) = preview {
+            if let Some((_, _, output, _)) = preview {
                 let guide = crate::app::preview::frame_guide(rect, output);
                 let painter = ui.painter_at(rect);
                 for side in [

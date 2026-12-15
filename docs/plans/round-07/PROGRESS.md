@@ -1,5 +1,7 @@
 # Round 07 Progress
 
+Round 07 complete.
+
 Spec: [render-and-camera-path.md](../../specs/round-07/render-and-camera-path.md).
 Plans are written one at a time, in the order of the spec's section 10:
 01 render core, 02 looks and presets, 03 normals and light, 04 views and path.
@@ -187,8 +189,8 @@ File: [04-views-and-path.md](04-views-and-path.md)
 | 2 | Dissolve, colour blend, clip and class fades in the renderer | opus | done | 3c51329 |
 | 3 | Path interpolation | opus | done | ba1578c |
 | 4 | Path render, resume and ffmpeg | sonnet | done | db017e5 |
-| 5 | Views panel and Render path… | sonnet | done | |
-| 6 | Timeline strip, scrubbed preview, docs and round close | sonnet | todo | |
+| 5 | Views panel and Render path… | sonnet | done | 53ca8a3 |
+| 6 | Timeline strip, scrubbed preview, docs and round close | sonnet | done | |
 
 ### Plan 04 rulings (owner to review)
 
@@ -219,3 +221,7 @@ File: [04-views-and-path.md](04-views-and-path.md)
 - R136: View list and timing edits work on a copy of `scene.views` and become one `EditCommand::Views` (`Scene::set_views`) once no drag runs and no text field has focus — one undo step per slider drag or typed value, not per frame — undoing while a field is still focused sees the state before the edit.
 - R137: The `Render path…` command only opens the Render tool and scrolls to the path output; the panel button starts the job; the folder defaults to the scene file's folder, so an unsaved scene must pick one — keeps the command side-effect free like `Render still…` — an unsaved scene cannot render until a folder is picked.
 - R138: `Panel::Views` is contextual beside `Look` (not closable, not saved in the layout); both share the Output rows through `output_rows`; the `look_panel` snapshot now clicks the Look tab because Views opens last — none.
+- R139: Task 6 real-app check owed: `--screenshot` found no Vulkan driver (`vkCreateInstance: Found no drivers`, as R129), so `--render --view "View 2"`, the timeline `--screenshot` and the GUI 2 s path render with and without `ffmpeg` did not run; the harness tests and the `views_panel` snapshot cover the strip and scrub logic — run them in a connected session — a live-GPU scrub or encode regression would go unseen until then.
+- R140: The scrub resolves `PathFrames` every frame while a time is set (arcs are 64 samples per step) and detaches when `scene.camera` differs from the camera the scrub wrote, so any camera change (orbit, cube, Apply, undo) leaves the playhead one frame later — no cache, no viewport-side interaction hook (the harness has no engine) — a very long path costs a little CPU per scrubbed frame.
+
+Owed to the owner (spec 11): church renders, a 10-second path without flicker, and timings on the Mac and an integrated-GPU Windows machine; plus the R129 and R139 real-app checks.

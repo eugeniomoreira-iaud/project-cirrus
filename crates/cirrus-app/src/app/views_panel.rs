@@ -22,7 +22,7 @@ pub(super) struct ViewsPanel {
     /// Scroll to the path output on the next frame (Render path…).
     pub scroll_to_path: bool,
     /// The views before an edit still in progress; one undo step when it ends.
-    before: Option<ViewsState>,
+    pub(super) before: Option<ViewsState>,
 }
 
 impl Default for ViewsPanel {
