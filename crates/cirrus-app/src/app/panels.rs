@@ -761,6 +761,31 @@ impl CirrusApp {
                         self.run_command(&ui.ctx().clone(), command);
                     }
                 }
+                ui.separator();
+                use cirrus_core::snap::SnapMode;
+                let name = |mode: Option<SnapMode>| match mode {
+                    None => "Nearest point",
+                    Some(SnapMode::Plane) => "Plane",
+                    Some(SnapMode::Intersection) => "Plane intersection",
+                };
+                egui::ComboBox::from_label("Snap to")
+                    .selected_text(name(self.measure.snap))
+                    .show_ui(ui, |ui| {
+                        for mode in [None, Some(SnapMode::Plane), Some(SnapMode::Intersection)] {
+                            ui.selectable_value(&mut self.measure.snap, mode, name(mode));
+                        }
+                    });
+                if self.measure.snap.is_some() {
+                    ui.label("Radius");
+                    theme::with_mono_numbers(ui, |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.measure.radius)
+                                .range(0.01..=1.0)
+                                .speed(0.01)
+                                .fixed_decimals(3),
+                        )
+                    });
+                }
             }
             if self.tool == Tool::Section {
                 self.section_options(ui);
@@ -787,7 +812,7 @@ impl CirrusApp {
     pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let mut cancel = None;
         // The export and the refine have their own status line and popover row.
-        for (job, status) in self.jobs.iter().filter(|(job, _)| **job < super::C2C_JOB) {
+        for (job, status) in self.jobs.iter().filter(|(job, _)| **job < super::FLAT_JOB) {
             ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);
             ui.horizontal(|ui| {
@@ -1505,6 +1530,7 @@ impl CirrusApp {
             );
             ui.separator();
         }
+        self.plane_fit_section(ui);
         let section = self
             .scene
             .applied_section()
@@ -1830,6 +1856,14 @@ impl CirrusApp {
                     None => {
                         ui.small("A measured cloud is missing or its source changed.");
                     }
+                }
+                if measurement.points.iter().any(|end| end.snap.is_some()) {
+                    let ends: Vec<&str> = measurement
+                        .points
+                        .iter()
+                        .map(|end| crate::measurements::snap_text(end.snap))
+                        .collect();
+                    ui.small(format!("Snap: {}", ends.join(" · ")));
                 }
             }
         }
@@ -2601,6 +2635,64 @@ mod tests {
         harness.get_by_label_contains("· 2 legs");
         harness.get_by_label_contains("#2 Δz ");
         assert!(harness.query_by_label_contains("Δx").is_none());
+    }
+
+    #[test]
+    fn measure_options_offer_snap() {
+        use crate::measurements::{endpoint, Measurement};
+        use cirrus_core::snap::SnapKind;
+        let mut harness = super::super::tests::app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let points = (0..2)
+            .map(|i| {
+                let point = cirrus_render::PointRef {
+                    cloud: app.scene.clouds[0].key,
+                    node_name: "r0".to_owned(),
+                    record_index: i,
+                    local_position: DVec3::new(i as f64, 0.0, 0.0),
+                };
+                endpoint(&app.scene, &point).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut points = points;
+        points[0].snap = Some(SnapKind::Corner);
+        app.scene.add_measurement(Measurement {
+            id: 0,
+            kind: MeasureKind::Distance,
+            points,
+        });
+        app.run_command(&ctx, Command::Tool(Tool::Measure));
+        harness.run();
+        harness.get_by_value("Nearest point").click();
+        harness.run();
+        harness.get_by_label("Plane intersection").click();
+        harness.run();
+        harness.get_by_label("Radius");
+        harness.get_by_value("0.250");
+        harness.get_by_label("Snap: corner of 3 planes · nearest point");
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_measure_snap_options() {
+        let mut harness = super::super::tests::app_harness();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        app.run_command(&ctx, Command::Tool(Tool::Measure));
+        harness.run();
+        harness.get_by_value("Nearest point").click();
+        harness.run();
+        harness.get_by_label("Plane intersection").click();
+        harness.run();
+        harness.snapshot_options(
+            "measure_snap_options",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
     }
 
     #[test]

@@ -151,3 +151,59 @@ See the plan's Rulings section.
 - Plan 03 (GPU C2C) is deferred: write and verify it on a machine with a GPU, or first try smaller query cells (see plan 02 measurements); the 50 M pts/s gate stands.
 
 - Real-app check for plan 01 (no GPU on the task 8 machine): see the task 8 "Owner, real app" step in the plan and the Owner real-app checklist in `docs/design/divergences.md`.
+
+## Plan 05 — Plane fit and snapping
+
+File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Plane primitives and the straightedge | done | 1fbd49b |
+| 2 | Flatness over a selection, streamed | done | 855dbcf |
+| 3 | Local plane snapping | done | beb0568, 097d967 |
+| 4 | The flatness job: run, records, charts, report | done | a8c353f |
+| 5 | Flatness in the app: job and Inspector section | done | a5adb4f |
+| 6 | Snapping in the Measure tool | done | 30c6198, 8ab7d07 |
+| 7 | Analyse menu, Results row and Charts hooks | done | 69fa1b9 |
+| 8 | Design system, manual, snapshots and owner check | done | b97d57a |
+
+### Plan 05 rulings
+
+- Ruling: Flatness and verticality fits one cloud, the one holding the pending selection — spec 8 says "any number of clouds", but `Scene.selection` is one layer on one cloud — none today; a multi-cloud fit is a loop over `PlaneSums` once selections span clouds.
+- Ruling: the fit reads the selection twice, node by node over `Members::nodes()` (pass 1 sums, pass 2 residuals, statistics, raster and field values), never holding the points — spec 8 asks for streamed sums with constant memory and selections can cover a whole cloud — twice the reads of an in-memory fit; reads are the cost on 10 M points.
+- Ruling: RMS is sqrt of the smallest covariance eigenvalue after pass 1; p95 comes from 4,096 `|r|` bins over `[0, 8 × RMS]` with the top bin absorbing larger values — pass 2 cannot sort 10 M values in constant memory — p95 is off by at most RMS/512, or wrong when more than 5 % of points lie beyond 8 × RMS.
+- Ruling: the straightedge raster is a sparse map of mean residual per cell; step = max(finest selected node spacing, length/200, the step that keeps about 1 M cells); axes are horizontal and up-slope for walls, principal axes for floors; the line rests on the upper-hull edge spanning the window centre; windows slide one cell and need two valued cells, so holes are skipped — spec 17 leaves the grid step to the builder and a physical straightedge rests stably on the hull edge under its middle — gaps narrower than one step are averaged away.
+- Ruling: the job always writes the "Distance to plane" field, its file table holding only the selected nodes (absent nodes read as no value); Colour by deviation just shows it — writing on demand would need the selection again; a whole-cloud table writes 4 bytes per point of the cloud — the field costs 4 bytes per point of every touched node per run.
+- Ruling: the straightedge length lives in the Inspector's Plane fit section (default 2.0 m, kept for the next run); a change reruns the fit on the current pending selection and replaces the run, disabled with the reason when that selection is gone — spec 8 says "editable" without a place, and there is no dialog — changing it after clearing the selection needs a reselect.
+- Ruling: Recompute is not offered for Flatness runs (the existing `Recompute is not available for Flatness yet`) — the run's selection is not stored — a moved cloud's fit says "Not current" and needs a manual rerun.
+- Ruling: the field is named `Distance to plane` without a number — spec 4's `#5` names a detected plane (plan 06) — none.
+- Ruling: azimuths are whole degrees clockwise from +Y towards +X, as compass bearings when georeferenced (grid north of the scene's CRS, not true north) — decision 15 — grid convergence is ignored.
+- Ruling: residual sign uses `eye = scene.camera.origin()` at command time, stored in the run's params, and the report states the side — decision 14 — the sign flips when run from the other side.
+- Ruling: the Inspector shows the Plane fit section while the selected Results row is a Flatness run, and a finished run selects its row — the Inspector has no other anchor for an analysis result — the section hides when another row is selected.
+- Ruling: snapping subsamples a neighbourhood above 20,000 points by a fixed stride before RANSAC — spec asks under 50 ms per pick and RANSAC is 256 passes over every point — a thin feature may lose inliers; raise the cap or sample randomly if it misses.
+- Ruling: Plane mode finds up to 3 planes like Intersection and projects onto the one nearest the pick — the plane under the cursor, not the biggest, is what a pick means — plane-centre distance is not the nearest bounded patch on a large plane.
+- Ruling: `c2c::world_box` and `c2c::shift` became `pub(crate)` so `snap::gather` reuses them — only C2C visibility touched — none, merge-trivial.
+- Ruling: the straightedge step is clamped to length/2 even when that exceeds the 1 M cell cap, since a larger step leaves no window — a huge plane with a short straightedge may exceed 1 M cells (memory and time rise).
+- Ruling: raster step uses `sqrt(12·sqrt(spread[0]·spread[1]) / 1e6)` — the plan's `sqrt(12·s0 · 12·s1 / 1e6)` is not a length, and `spread` holds variances — about 1 M cells as intended; a wrong area makes the step too fine or coarse.
+- Ruling: `floor_level_and_fall` asserts `gap < 2e-3`, not `< 1e-6` — LAS test data quantises to 1 mm, so a noise-free ramp reads about one step — the test no longer proves a perfect plane reads zero.
+- Ruling: the straightedge window centre is `s + (window - 1) / 2` (task 1 review) — cells `s..s+window-1` — none.
+- Ruling: snapping gathers points from every visible open cloud's loaded nodes (every node when there is no engine, as in tests) and runs synchronously on the pick event — spec 10 says "points of loaded nodes" and decision 24 allows planes from two clouds — a slow disk could stall one frame beyond the 50 ms target.
+- Ruling: RANSAC uses `spacing = sqrt(π r² / n)`, 256 samples from a fixed seed, at least `max(30, n/20)` inliers, and two PCA refits (the second on points within 3 × the first refit's RMS) — spec 10 gives only "2 × local spacing" and "PCA refit"; the second refit drops the neighbouring planes' edge strips that bias a corner — a fixed seed means a hard pick fails the same way every time.
+- Ruling: in Plane intersection, one plane found falls back to the nearest point (not the plane), a third plane under 20° to the others is dropped (edge only), and any result farther than the radius from the pick falls back — spec 10 lists only too few points and near-parallel — a user wanting the plane picks Snap to Plane.
+- Ruling: the snap flash draws through a new `guides` parameter of `viewport::show` (a square of half-size radius per plane, a cross at the result) for one second — `slab` draws in PENDING and spec 10 asks for GUIDE — one more viewport argument.
+- Ruling: `EndpointDto.snap` is `#[serde(default, skip_serializing_if = "Option::is_none")]` — existing scene files and snapshots stay byte-identical — none.
+- Ruling: Snap to and Radius live on the tool and are not saved in the scene; Radius shows only when Snap to is not Nearest point — spec 10 is silent — the choice resets on restart.
+- Ruling: `FLAT_JOB = u64::MAX - 6`, command order index 46 and the next free `D-` number are taken now and renumbered at merge if plan 04 took them; the Analyse menu test asserts order, not the exact list — plan 04 edits the same menu in parallel — a merge renumber.
+- Ruling: charts and the report dispatch through `.or_else(|| flatness_job::…)` at the three existing call sites rather than a new dispatcher — C2C and M3C2 code stays untouched — a third kind adds a third `or_else`.
+- Ruling: no flatness or snapping bench; each run's report carries phase timings, and the spec 14 rows are measured at round close (plan 06) on the laptop — spec 14 names benches only for c2c, m3c2 and ransac_planes — none.
+- Ruling: the profile chart plots position (height for walls, distance along the principal axis for floors) on x and mean residual on y, one point per raster line; the histogram spans the default clamp `±3 × RMS` (at least ±1 mm) with edge bins absorbing the rest — `Chart` draws y over x and the clamp keeps the chart and the ramp aligned — walls read sideways from a plumb-line sketch.
+- Ruling: offset and fall are `span × tan(tilt)` with span = the selection's world z extent (walls) or its extent along the principal in-plane axis (floors) — spec 8's "over the selection's height/length" — a floor's fall is measured along its long axis, not along the fall direction.
+- Ruling: the Commit cell of task N is filled in task N+1's commit, task 8's in a final docs commit — as plans 01 and 02 — none.
+- Ruling: `FLAT_JOB` is now the lowest reserved job key, so the Scene panel's opening rows and the first-open state filter `< FLAT_JOB` instead of `< C2C_JOB` — otherwise the plane fit shows as an opening with Cancel opening — a merge must keep the filter on the lowest reserved key.
+- Ruling: a straightedge change commits on drag stop or focus loss and reruns only when the value differs from the run's and the pending selection is complete and on the run's cloud; a scene open cancels a running plane fit like C2C — Task 5 leaves the commit moment open — a rerun on another cloud's selection needs the menu (Task 7).
+- Ruling: the snap radius is capped at 1 m (default 0.25 m) — snap runs on the UI thread and must finish under 50 ms — gathers and the subsampled RANSAC grow with radius — a user needing wider snaps must raise the cap and move the snap to a job.
+
+### Plan 05 owed to the owner
+
+- Real-app check (this machine has no GPU): select a wall of a real scan, run Flatness and verticality from both sides, check the Inspector lines, Colour by deviation, Charts, Export report…; select a floor and check the fall direction; in Measure, snap to a room corner and a wall edge, move the cloud, Save and reopen; `cargo run -p cirrus-app -- --open <scan> --screenshot .shots/flatness.png`; compare one wall's tilt and RMS with CloudCompare's plane fit; time a 10 M point selection's report against the 2 s target (spec 14). Also in `docs/design/divergences.md`, Owner real-app checklist.
+- Snapshots `plane_fit_inspector` and `measure_snap_options` were recorded headless (no wgpu); all 33 ignored snapshots pass.

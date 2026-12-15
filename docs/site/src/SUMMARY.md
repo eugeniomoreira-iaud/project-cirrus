@@ -15,6 +15,7 @@
   - [Classify](tools/classify.md)
   - [Filters](tools/filters.md)
   - [Cloud-to-cloud distance](tools/distance.md)
+  - [Flatness and verticality](tools/flatness.md)
   - [Export](tools/export.md)
   - [Render](tools/render.md)
 - [Results](results.md)

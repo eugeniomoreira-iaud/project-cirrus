@@ -12,6 +12,7 @@ Results tab; Window > Results adds it.
 | Registration | Registration · Scan 3 to Scan 1 | the score or pair RMSE, as in the Inspector |
 | Georeference | Georeference · 4 points · EPSG:25829 | the RMS of the control points, in mm |
 | Analysis | C2C · Scan 3 to Scan 1 | the run's metric, or Not current in amber when a cloud moved since |
+| Analysis | Flatness · Scan 3 wall | RMS in mm, or Not current in amber when the cloud moved since |
 | Section | Section 1 · horizontal 3.200 m, or Section 2 · vertical 0.05 m | a dash until the section has been extracted |
 
 The tab title shows the count ("Results 3").
@@ -25,7 +26,7 @@ The tab title shows the count ("Results 3").
   line-fit residuals there once lines are fitted.
 - **Analysis:** right-click for **Colour by this** (when the run has a scalar
   field), **Show chart** and **Export report…** (cloud-to-cloud and M3C2 runs; see
-  [Cloud-to-cloud distance](tools/distance.md)); M3C2 rows show the share of
+  [Cloud-to-cloud distance](tools/distance.md); Flatness runs show **Show chart** and **Export report…** too, see [Flatness and verticality](tools/flatness.md)); M3C2 rows show the share of
   significant cores as their metric, **Recompute** (only when Not
   current; disabled with a reason when it cannot run) or **Remove**. Ctrl Z restores a removed run with its
   field. Hovering a Not current row says which cloud moved.

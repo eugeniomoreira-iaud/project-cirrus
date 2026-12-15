@@ -78,7 +78,7 @@ impl C2cSide {
         }
     }
 
-    fn record(&self) -> FieldCloud {
+    pub(crate) fn record(&self) -> FieldCloud {
         FieldCloud {
             id: self.id,
             name: self.name.clone(),
@@ -507,9 +507,15 @@ pub fn field_path(dir: &Path, kind: &str, unix_ms: i64) -> PathBuf {
     let kind = kind.to_lowercase();
     (unix_ms..)
         .map(|ms| dir.join(format!("{kind}-{ms}.field")))
-        .find(|path| !path.exists())
+        .find(|path| !path.exists() && TAKEN.lock().unwrap().insert(path.clone()))
         .expect("a free name")
 }
+
+/// Names handed out by `field_path` in this process: a job writes its file
+/// only when it ends, so two jobs started in one millisecond would otherwise
+/// share a name.
+static TAKEN: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 fn field_name(kind: &str, reference: &str) -> String {
     format!("{kind} to {reference}")

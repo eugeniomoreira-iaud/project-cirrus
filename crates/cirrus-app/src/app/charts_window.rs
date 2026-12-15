@@ -45,7 +45,7 @@ impl CirrusApp {
             }
             ResultRow::Analysis(id) => {
                 let run = self.scene.analysis.runs.iter().find(|r| r.id == *id)?;
-                crate::c2c_job::charts(run)?
+                crate::c2c_job::charts(run).or_else(|| crate::flatness_job::charts(run))?
             }
             ResultRow::Georeference => crate::georef::charts(self.scene.georeference.as_ref()?),
         };

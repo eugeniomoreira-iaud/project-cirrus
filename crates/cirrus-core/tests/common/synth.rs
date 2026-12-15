@@ -235,3 +235,42 @@ pub fn cloud(points: Vec<Vec3>, spacing: f64) -> CloudPoints {
         points,
     }
 }
+
+/// centre + a·u + b·v, a ∈ [−width/2, width/2], b ∈ [−height/2, height/2]
+/// on a `spacing` grid, jittered by Gaussian `noise` along u × v.
+#[allow(clippy::too_many_arguments)]
+pub fn patch(
+    centre: Vec3,
+    u: Vec3,
+    v: Vec3,
+    width: f64,
+    height: f64,
+    spacing: f64,
+    noise: f64,
+    seed: u64,
+) -> Vec<Vec3> {
+    let mut rng = Rng::new(seed);
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let (na, nb) = (
+        (width / spacing).round() as i64,
+        (height / spacing).round() as i64,
+    );
+    let mut points = Vec::new();
+    for i in 0..=na {
+        for j in 0..=nb {
+            let (a, b) = (
+                i as f64 * spacing - width / 2.0,
+                j as f64 * spacing - height / 2.0,
+            );
+            let e = noise * gauss(&mut rng);
+            points.push(std::array::from_fn(|k| {
+                centre[k] + a * u[k] + b * v[k] + e * n[k]
+            }));
+        }
+    }
+    points
+}

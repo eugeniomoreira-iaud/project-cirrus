@@ -77,6 +77,7 @@ fn endpoint(cloud: &CloudState, local: DVec3) -> MeasurementEndpoint {
         node_name: "r".to_owned(),
         record_index: 0,
         local_position: local,
+        snap: None,
     }
 }
 

@@ -10,9 +10,11 @@ pub mod field;
 pub mod format;
 pub(crate) mod grid;
 pub mod m3c2;
+pub mod plane;
 pub mod reader;
 pub mod register;
 pub mod section;
+pub mod snap;
 pub mod source;
 
 pub use convert::{

@@ -38,6 +38,7 @@ pub(crate) mod dock;
 mod export_dialog;
 mod fields;
 mod filter_dialog;
+mod flatness;
 mod georef_panel;
 mod history_panel;
 mod look_panel;
@@ -54,6 +55,7 @@ mod results_panel;
 mod section_output;
 mod section_tool;
 mod select_dialog;
+mod snapping;
 mod split;
 mod states;
 mod timeline;
@@ -73,8 +75,10 @@ const REGISTER_JOB: u64 = u64::MAX - 1;
 const SECTION_JOB: u64 = u64::MAX - 2;
 /// The running orthophoto export's key in `jobs`.
 const ORTHO_JOB: u64 = u64::MAX - 3;
-/// The running distance job's key in `jobs`; the lowest reserved key.
+/// The running distance job's key in `jobs`.
 const C2C_JOB: u64 = u64::MAX - 4;
+/// The running plane fit's key in `jobs`; the lowest reserved key.
+const FLAT_JOB: u64 = u64::MAX - 6;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -224,6 +228,8 @@ pub struct CirrusApp {
     measure: crate::measurements::MeasurementTool,
     /// The last measure click hit no displayed point.
     measure_missed: bool,
+    /// The last snap's planes and result, flashed for a second.
+    snap_guides: Option<(Instant, Vec<[glam::DVec3; 2]>)>,
     /// Physical pixel of the last right click without drag, for the viewport menu.
     context_pixel: Option<[u32; 2]>,
     /// Measurement highlighted in the viewport; UI state, not scene state.
@@ -340,6 +346,10 @@ pub struct CirrusApp {
     c2c_dialog: c2c_dialog::C2cDialog,
     /// The running distance job, with its row in `jobs` under `C2C_JOB`.
     c2c_run: Option<c2c_dialog::C2cRun>,
+    /// The running plane fit, with its row in `jobs` under `FLAT_JOB`.
+    flat_run: Option<flatness::FlatRun>,
+    /// Metres; kept for the next plane fit.
+    flat_straightedge: f64,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// The LAS file a running split writes; it opens as a cloud when done.
@@ -566,6 +576,7 @@ impl CirrusApp {
             inspector: Default::default(),
             measure: Default::default(),
             measure_missed: false,
+            snap_guides: None,
             context_pixel: None,
             selected_measurement: None,
             open_manager: OpenManager::new(),
@@ -639,6 +650,8 @@ impl CirrusApp {
             ortho_run: None,
             c2c_dialog: Default::default(),
             c2c_run: None,
+            flat_run: None,
+            flat_straightedge: 2.0,
             section_pngs: Vec::new(),
             split_open: None,
             after_save: None,
@@ -1164,6 +1177,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling distance job"
+        } else if job == FLAT_JOB {
+            if let Some(run) = &self.flat_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling plane fit"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -1766,7 +1784,9 @@ impl CirrusApp {
     /// Feeds an accepted pick to the measure tool; a miss keeps the pending
     /// first endpoint.
     fn measure_pick(&mut self, hit: Option<PickHit>) {
-        let endpoint = hit.and_then(|hit| crate::measurements::endpoint(&self.scene, &hit.point));
+        let endpoint = hit
+            .and_then(|hit| crate::measurements::endpoint(&self.scene, &hit.point))
+            .map(|endpoint| self.snap_endpoint(endpoint));
         self.measure_missed = endpoint.is_none();
         if let Some(measurement) = endpoint.and_then(|endpoint| self.measure.click(endpoint)) {
             self.scene.add_measurement(measurement);
@@ -1900,6 +1920,7 @@ impl CirrusApp {
             Command::CloudToCloud | Command::M3c2 if self.scene.clouds.len() < 2 => {
                 Err("Open two clouds first")
             }
+            Command::FlatnessVerticality => self.flat_reason().map(|_| ()),
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
@@ -2070,6 +2091,10 @@ impl CirrusApp {
             Command::FiltersGuide => self.filter_dialog.help = true,
             Command::CloudToCloud => self.open_c2c_dialog(false),
             Command::M3c2 => self.open_c2c_dialog(true),
+            Command::FlatnessVerticality => match self.flat_work() {
+                Ok(work) => self.start_flat(ctx, work, None),
+                Err(reason) => self.transient_error = Some(reason),
+            },
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
@@ -2418,6 +2443,9 @@ impl CirrusApp {
         self.edit_jobs.cancel_all();
         // A distance run belongs to the scene it started in.
         if let Some(run) = &self.c2c_run {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(run) = &self.flat_run {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.edit_tool.progress = None;
@@ -2840,6 +2868,7 @@ impl eframe::App for CirrusApp {
         self.poll_export();
         self.poll_section_job();
         self.poll_c2c_job();
+        self.poll_flat_job();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
@@ -3173,6 +3202,16 @@ impl eframe::App for CirrusApp {
             None => self.look.resolve(&self.auto_inputs()),
         });
         let scrub_time = self.timeline.time.map(f64::to_bits);
+        let guides = match &self.snap_guides {
+            Some((at, lines)) if at.elapsed() < Duration::from_secs(1) => {
+                ctx.request_repaint_after(Duration::from_secs(1) - at.elapsed());
+                lines.clone()
+            }
+            _ => {
+                self.snap_guides = None;
+                Vec::new()
+            }
+        };
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -3188,6 +3227,7 @@ impl eframe::App for CirrusApp {
             self.performance.moving_cap(),
             (self.tool == Tool::Lasso || register_lasso).then_some(&mut self.edit_tool.lasso),
             &slab,
+            &guides,
             &selection_edges,
             &plane_picks,
             &pair_marks,
@@ -3338,6 +3378,7 @@ impl eframe::App for CirrusApp {
         if self.export.is_some()
             || self.register.as_ref().is_some_and(|s| s.running())
             || self.c2c_run.is_some()
+            || self.flat_run.is_some()
         {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -3637,6 +3678,7 @@ mod tests {
             node_name: String::new(),
             record_index,
             local_position: glam::DVec3::ZERO,
+            snap: None,
         }
     }
 
