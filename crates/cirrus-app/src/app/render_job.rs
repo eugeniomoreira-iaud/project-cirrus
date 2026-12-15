@@ -94,7 +94,7 @@ impl CirrusApp {
                     let look = if self.look_from_file {
                         self.look.clone()
                     } else {
-                        super::look_panel::built_in_look("Classic").unwrap_or_default()
+                        super::look_panel::built_in_look("Draft").unwrap_or_default()
                     };
                     let look = look.resolve(&self.auto_inputs());
                     self.render_hook = None;
