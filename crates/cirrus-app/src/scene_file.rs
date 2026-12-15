@@ -15,6 +15,7 @@ use cirrus_core::edits::{read_layer, write_layer, Layer};
 use crate::classes::{ClassEntry, ClassTable};
 use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode};
 use crate::edits::{EditLayer, EditStack, LayerState};
+use crate::georef::GeorefRecord;
 use crate::measurements::{MeasureKind, Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
 use crate::scene::{
@@ -60,6 +61,12 @@ pub struct SceneFileV1 {
     /// Saved sections; absent in older files.
     #[serde(default)]
     pub sections: Vec<Section>,
+    /// The last applied georeference; absent in older files.
+    #[serde(default)]
+    pub georeference: Option<GeorefRecord>,
+    /// EPSG code; absent in older files.
+    #[serde(default)]
+    pub crs: Option<u32>,
     /// The Clouds panel's folders; absent in older files, which open flat.
     #[serde(default)]
     pub tree: Vec<TreeNodeDto>,
@@ -871,6 +878,8 @@ pub fn snapshot(scene: &Scene, unresolved: &[CloudDto], edl: EdlSettings) -> Sce
         transform_steps,
         scene_clip: scene.scene_clip.as_ref().map(ClipDto::from),
         sections: scene.sections.clone(),
+        georeference: scene.georeference.clone(),
+        crs: scene.crs,
         saved_boxes: scene
             .saved_boxes
             .iter()
@@ -974,6 +983,8 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
             sections
         },
         section_dim: false,
+        georeference: file.georeference.clone(),
+        crs: file.crs,
         scene_clip: file.scene_clip.as_ref().map(ClipBox::from),
         saved_boxes: file
             .saved_boxes
@@ -1087,6 +1098,8 @@ pub(crate) mod tests {
             reference: None,
             transform_steps: Vec::new(),
             sections: Vec::new(),
+            georeference: None,
+            crs: None,
             scene_clip: None,
             saved_boxes: Vec::new(),
             tree: Vec::new(),
@@ -1418,6 +1431,31 @@ pub(crate) mod tests {
             serde_json::from_str(r#"{"min":[0,0,0],"max":[1,1,1],"keep_inside":true}"#).unwrap();
         let old = ClipBox::from(&old);
         assert!(old.active && old.shown && old.yaw == 0.0);
+    }
+
+    #[test]
+    fn georeference_and_crs_round_trip() {
+        let mut scene = two_cloud_scene();
+        for cloud in &mut scene.clouds {
+            cloud.original_input = PathBuf::from("C:/data/scan.las");
+            cloud.output_path = PathBuf::from("C:/data/scan.octree");
+        }
+        crate::georef::tests::solvable(&scene)
+            .apply(&mut scene)
+            .unwrap();
+        scene.set_crs(Some(25829));
+        let file = snapshot(&scene, &[], EdlSettings::default());
+        let json = serde_json::to_value(&file).unwrap();
+        let read: SceneFileV1 = serde_json::from_value(json.clone()).unwrap();
+        let back = scene_from_file(&read);
+        assert_eq!(back.georeference, scene.georeference);
+        assert_eq!(back.crs, Some(25829));
+        let mut old = json;
+        for key in ["georeference", "crs"] {
+            old.as_object_mut().unwrap().remove(key);
+        }
+        let old = scene_from_file(&serde_json::from_value(old).unwrap());
+        assert_eq!((old.georeference, old.crs), (None, None));
     }
 
     #[test]

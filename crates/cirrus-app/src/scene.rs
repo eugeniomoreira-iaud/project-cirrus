@@ -18,6 +18,7 @@ use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 use crate::classes::ClassTable;
 use crate::cloud_tree::CloudTree;
 use crate::edits::{EditStack, LayerState};
+use crate::georef::GeorefRecord;
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
 use crate::registration::RegistrationRecord;
@@ -67,6 +68,10 @@ pub struct Scene {
     pub sections: Vec<Section>,
     /// Draw the clipped-away points dimmed; not saved.
     pub section_dim: bool,
+    /// The last applied georeference.
+    pub georeference: Option<GeorefRecord>,
+    /// EPSG code of the world coordinates.
+    pub crs: Option<u32>,
 }
 
 /// A named clip box kept with the scene.
@@ -572,6 +577,20 @@ impl Scene {
     pub fn remove_section(&mut self, id: u64) {
         self.sections.retain(|section| section.id != id);
         self.mark_dirty();
+    }
+
+    /// Replaces the record (one per scene); outside undo, as registrations.
+    pub fn set_georeference(&mut self, record: GeorefRecord) {
+        self.georeference = Some(record);
+        self.mark_dirty();
+    }
+
+    /// Marks dirty only on change.
+    pub fn set_crs(&mut self, crs: Option<u32>) {
+        if self.crs != crs {
+            self.crs = crs;
+            self.mark_dirty();
+        }
     }
 
     /// Numbers `record` above every current ID, then replaces the record of
@@ -1767,6 +1786,8 @@ pub(crate) mod tests {
             transform_steps: Vec::new(),
             sections: Vec::new(),
             section_dim: false,
+            georeference: None,
+            crs: None,
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
         }
     }

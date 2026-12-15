@@ -186,6 +186,30 @@ impl CirrusApp {
                 },
             );
         });
+        let mut crs = None;
+        ui.horizontal(|ui| {
+            let label = ui.label("EPSG");
+            let code = |text: &str| text.trim().parse::<u32>().ok().filter(|&c| c > 0);
+            let text = session.epsg.trim();
+            let valid = text.is_empty() || code(text).is_some();
+            let mut edit = egui::TextEdit::singleline(&mut session.epsg).desired_width(80.0);
+            if !valid {
+                edit = edit.text_color(theme::ERROR);
+            }
+            let mut response = ui.add(edit).labelled_by(label.id);
+            if !valid {
+                response = response.on_hover_text("EPSG codes are whole numbers above 0");
+            }
+            // The code is scene data, written as typed; invalid text leaves it.
+            if response.changed() {
+                let text = session.epsg.trim();
+                if text.is_empty() {
+                    crs = Some(None);
+                } else if let Some(c) = code(text) {
+                    crs = Some(Some(c));
+                }
+            }
+        });
         if let Some(index) = clicked {
             session.selected = (session.selected != Some(index)).then_some(index);
         }
@@ -217,6 +241,9 @@ impl CirrusApp {
                 cancel = ui.button("Cancel").clicked();
             });
         });
+        if let Some(crs) = crs {
+            self.scene.set_crs(crs);
+        }
         if import {
             self.start_picker(&ui.ctx().clone(), DialogKind::ControlPointsCsv);
         }
@@ -303,6 +330,36 @@ mod tests {
         harness.state_mut().scene.remove_cloud(key);
         harness.run();
         assert_eq!(harness.get_all_by_label("—").count(), 2);
+    }
+
+    #[test]
+    fn epsg_field_sets_the_crs() {
+        use eframe::egui::{Event, Key};
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        harness.run();
+        let ctx = harness.ctx.clone();
+        harness
+            .state_mut()
+            .run_command(&ctx, Command::Tool(Tool::Georeference));
+        harness.run();
+        harness
+            .get_by_role_and_label(eframe::egui::accesskit::Role::TextInput, "EPSG")
+            .click();
+        harness.run();
+        harness.event(Event::Text("25829".into()));
+        harness.run();
+        assert_eq!(harness.state().scene.crs, Some(25829));
+        harness.event(Event::Text("abc".into()));
+        harness.run();
+        assert_eq!(harness.state().scene.crs, Some(25829));
+        for _ in 0..8 {
+            harness.key_press(Key::Backspace);
+        }
+        harness.run();
+        assert_eq!(harness.state().scene.crs, None);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Georeference: surveyed control points picked on the clouds.
 
-use cirrus_core::register::{solve_pairs, Pair, PairOptions, PairSolve};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cirrus_core::register::{solve_pairs, Pair, PairOptions, PairSolve, Similarity};
 use cirrus_render::PointRef;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -30,25 +32,55 @@ pub struct ControlPoint {
     pub enabled: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Residual {
+    /// World point before Apply.
+    pub picked: [f64; 3],
+    /// Metres.
+    pub error: f64,
+}
+
+/// The last applied georeference, kept with the scene.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GeorefRecord {
+    /// Unix seconds, UTC.
+    pub created: i64,
+    pub software: String,
+    pub points: Vec<ControlPoint>,
+    pub options: PairOptions,
+    pub transform: Similarity,
+    pub rms: f64,
+    /// One per point; None when the point was not in the solve.
+    pub residuals: Vec<Option<Residual>>,
+}
+
 pub struct GeorefSession {
     pub points: Vec<ControlPoint>,
     pub selected: Option<usize>,
     pub options: PairOptions,
-    /// The EPSG field's text (Task 4).
+    /// The EPSG field's text.
     pub epsg: String,
 }
 
 impl GeorefSession {
-    /// Empty rows, Keep vertical on, Estimate scale off.
-    pub fn new(_scene: &Scene) -> GeorefSession {
+    /// The stored record's rows and options, else empty rows, Keep vertical
+    /// on, Estimate scale off; the EPSG text is the scene's code.
+    pub fn new(scene: &Scene) -> GeorefSession {
+        let (points, options) = match &scene.georeference {
+            Some(record) => (record.points.clone(), record.options),
+            None => (
+                Vec::new(),
+                PairOptions {
+                    keep_vertical: true,
+                    estimate_scale: false,
+                },
+            ),
+        };
         GeorefSession {
-            points: Vec::new(),
+            points,
             selected: None,
-            options: PairOptions {
-                keep_vertical: true,
-                estimate_scale: false,
-            },
-            epsg: String::new(),
+            options,
+            epsg: scene.crs.map(|c| c.to_string()).unwrap_or_default(),
         }
     }
 
@@ -154,21 +186,46 @@ impl GeorefSession {
         solve_pairs(&pairs, self.options).map_err(|e| e.to_string())
     }
 
-    /// Moves every open cloud by the solve as one undo command with one
-    /// `Georeference` history step each (rms = the solve's RMSE). Returns
-    /// the number of clouds moved.
-    pub fn apply(&self, scene: &mut Scene) -> Result<usize, String> {
+    /// What Apply stores now (created = now, software = this version).
+    pub fn record(&self, scene: &Scene) -> Result<GeorefRecord, String> {
         let solve = self.solve(scene)?;
+        let mut residuals = vec![None; self.points.len()];
+        for ((index, pair), error) in self.pairs(scene).into_iter().zip(&solve.errors) {
+            residuals[index] = Some(Residual {
+                picked: pair.moving,
+                error: *error,
+            });
+        }
+        let created = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        Ok(GeorefRecord {
+            created,
+            software: env!("CARGO_PKG_VERSION").to_owned(),
+            points: self.points.clone(),
+            options: self.options,
+            transform: solve.transform,
+            rms: solve.rmse,
+            residuals,
+        })
+    }
+
+    /// Moves every open cloud by the solve as one undo command with one
+    /// `Georeference` history step each (rms = the solve's RMSE), then
+    /// stores the record. Returns the number of clouds moved.
+    pub fn apply(&self, scene: &mut Scene) -> Result<usize, String> {
+        let record = self.record(scene)?;
         let values: Vec<_> = scene
             .clouds
             .iter()
             .map(|c| {
-                let value = moved(&c.view.transform, c.metadata.offset, &solve.transform);
+                let value = moved(&c.view.transform, c.metadata.offset, &record.transform);
                 (c.key, value)
             })
             .collect();
         scene.preview_transforms(&values)?;
-        scene.commit_preview_as(StepSource::Georeference, Some(solve.rmse));
+        scene.commit_preview_as(StepSource::Georeference, Some(record.rms));
+        scene.set_georeference(record);
         Ok(values.len())
     }
 }
@@ -402,6 +459,66 @@ pub(crate) mod tests {
                 .steps(id)
                 .iter()
                 .all(|s| s.source != StepSource::Georeference));
+        }
+    }
+
+    #[test]
+    fn apply_stores_the_record() {
+        let mut scene = two_cloud_scene();
+        let mut session = solvable(&scene);
+        session.add_point();
+        let before: Vec<_> = session
+            .points
+            .iter()
+            .map(|p| picked_world(&scene, p))
+            .collect();
+        let solve = session.solve(&scene).unwrap();
+        session.apply(&mut scene).unwrap();
+        let record = scene.georeference.as_ref().unwrap();
+        assert_eq!(record.points, session.points);
+        assert_eq!(record.options, session.options);
+        assert_eq!(record.transform, solve.transform);
+        assert_eq!(record.rms, solve.rmse);
+        assert_eq!(record.residuals.len(), 5);
+        for (residual, want) in record.residuals.iter().zip(before) {
+            assert_eq!(residual.as_ref().map(|r| r.picked), want);
+        }
+        assert_eq!(record.residuals[4], None);
+    }
+
+    #[test]
+    fn reopening_resolves_the_rest() {
+        let mut scene = two_cloud_scene();
+        scene.crs = Some(25829);
+        let session = solvable(&scene);
+        session.apply(&mut scene).unwrap();
+        let again = GeorefSession::new(&scene);
+        assert_eq!(again.points, session.points);
+        assert_eq!(again.epsg, "25829");
+        let solve = again.solve(&scene).unwrap();
+        assert!(solve.rmse < 1e-6, "{}", solve.rmse);
+        let t = solve.transform;
+        assert!(t.rotation[3].abs() > 1.0 - 1e-9, "{t:?}");
+        // At national coordinates a 1e-11 rotation trades off translation,
+        // so judge the transform by what it does to the surveyed points.
+        for p in &again.points {
+            let moved = DVec3::from_array(t.apply(p.surveyed));
+            assert!(
+                moved.distance(DVec3::from_array(p.surveyed)) < 1e-6,
+                "{t:?}"
+            );
+        }
+
+        assert!(scene.undo());
+        assert!(scene.georeference.is_some());
+        let solve = GeorefSession::new(&scene).solve(&scene).unwrap();
+        for (got, want) in solve
+            .transform
+            .translation
+            .iter()
+            .zip(national().translation)
+        {
+            assert!((got - want).abs() < 1e-6);
         }
     }
 
