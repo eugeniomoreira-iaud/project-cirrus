@@ -13,7 +13,7 @@ Rulings (what — why — cost if wrong) are recorded under each plan.
 |---|---|---|
 | 01 | [Ground](01-ground.md) | done |
 | 02 | Height above ground and vegetation | not written |
-| 03 | Contours | not written |
+| 03 | [Contours](03-contours.md) | in progress |
 | 04 | Geometric segmentation and round acceptance | not written |
 
 ## Plan 01 — Ground
@@ -37,3 +37,21 @@ File: [01-ground.md](01-ground.md)
 - Ruling R4: no "Preview · coarse" pass; the edit job's progress starts within the raster pass — existing filters have no preview and filter selections skip the loaded-node pass — the user waits for the full pass (about a minute at 2B) to see the result; a loaded-node preview is a later edit-job change.
 - Ruling R5: report counts and the residual histogram come from the coarse sample level, labelled as such; the full-resolution ground count is the pending selection's — avoids a second full pass — shares differ slightly from full resolution.
 - Ruling R6: the 10m bench reads 27.3 M pts/s, under the 30 M target; accepted for now — at 10 M the fixed cloth time weighs more than at 2B, and the target binds on the 2B+ acceptance project (plan 04) — if the acceptance run misses it, the classify pass moves to a dedicated pool or a compute shader (D1).
+- Ruling R8: final review fix 90bdb3b — the cloth loop holds about 16 bytes per cell (three f32 height buffers and the f32 samples), 256 MB at the 16 M cap against the spec's about 200 MB; the selection job and the model job each run a cloth at once — f32 heights relative to the highest sample keep metre precision and dropping a buffer saves little — at the cap two concurrent cloths peak near 512 MB; sharing one cloth between the jobs is the fix if that matters.
+
+## Plan 03 — Contours
+
+File: [03-contours.md](03-contours.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Marching squares and chaining | todo | |
+| 2 | POLYLINE in the DXF writer | todo | |
+| 3 | Export contours dialog | todo | |
+| 4 | Contours in the viewport | todo | |
+| 5 | Docs, snapshot and real-app check | todo | |
+
+### Plan 03 rulings
+
+- Ruling R7: the viewport skips contours above 200,000 vertices and says so in the dialog — egui paints line segments on the CPU each frame, and a fine interval on a 16 M-cell raster gives millions — a user who wants fine contours on screen sees none; a GPU line pass in the renderer is the upgrade.
+- Ruling R9: the Export contours settings (interval, index, range, shown) live on the ground model and are saved with the scene — the spec says contours show "until the dialog's toggle is cleared", and keeping that state on the model lets a reopened scene (and the real-app screenshot) show them — a new ground run inherits the old settings, which the user may not expect.
