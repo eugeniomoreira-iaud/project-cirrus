@@ -477,7 +477,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = room_harness(dir.path());
         harness.get_by_label("Fit lines").click();
-        harness.run();
+        // One frame: a finished job would be polled away by the next.
+        harness.step();
         assert!(harness.state().jobs.contains_key(&SECTION_JOB));
         finish(&mut harness);
         let app = harness.state();
@@ -600,7 +601,8 @@ mod tests {
         app.run_command(&ctx, Command::ExportSection);
         harness.run();
         harness.get_by_label("Export 1 section").click();
-        harness.run();
+        // `run` panics once the png run repaints every frame.
+        harness.step();
         while harness.state().ortho_run.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(10));
             harness.step();
