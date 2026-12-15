@@ -105,6 +105,24 @@ loading. With an [EPSG code](../registration/georeference.md#epsg) set, the
 report has a `CRS` line; the world file cannot carry it. The viewport shows each tile while it renders; you cannot orbit until
 the export ends. Follow and cancel it from the jobs button in the status line.
 
+## Export contours
+
+**File > Export contours…** writes the ground model's contour lines as a DXF.
+It needs a ground model: run **Filters > Ground (cloth simulation)…** first.
+
+- **Interval** is the spacing between lines in metres (0.50 by default). Lines
+  lie at whole multiples of the interval.
+- **Index every** makes every n-th line an index contour (5 by default), drawn
+  on its own layer.
+- **Range** limits the elevations. **Auto** uses the lowest and highest point
+  of the ground model.
+- **Show in viewport** draws the lines over the cloud until it is cleared. The
+  viewport skips lines above 200,000 vertices and the dialog says so; the DXF
+  is still written in full.
+
+The DXF holds 3D polylines in world coordinates, with a CRS comment when the
+scene has one. The settings are saved with the scene.
+
 ## Processing report
 
 With **Processing report** ticked, each export writes `<file>.report.md` next

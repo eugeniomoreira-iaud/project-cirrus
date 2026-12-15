@@ -13,7 +13,7 @@ Rulings (what — why — cost if wrong) are recorded under each plan.
 |---|---|---|
 | 01 | [Ground](01-ground.md) | done |
 | 02 | Height above ground and vegetation | not written |
-| 03 | [Contours](03-contours.md) | in progress |
+| 03 | [Contours](03-contours.md) | done |
 | 04 | Geometric segmentation and round acceptance | not written |
 
 ## Plan 01 — Ground
@@ -48,8 +48,8 @@ File: [03-contours.md](03-contours.md)
 | 1 | Marching squares and chaining | done (16 M cells: 0.07 s) | 1973bc0 |
 | 2 | POLYLINE in the DXF writer | done | fb0f632 |
 | 3 | Export contours dialog | done | 7bec6d8 |
-| 4 | Contours in the viewport | done | |
-| 5 | Docs, snapshot and real-app check | todo | |
+| 4 | Contours in the viewport | done | 6a433a0 |
+| 5 | Docs, snapshot and real-app check | done (real app: `--open-scene` on a 400 k-point synthetic terrain saved `.shots/contours.png`; contour lines visible over the cloud in the GUIDE colour, index lines thicker; made by the ignored `make_contour_scene` in `tests/scene_roundtrip.rs`) | this commit |
 
 ### Plan 03 rulings
 

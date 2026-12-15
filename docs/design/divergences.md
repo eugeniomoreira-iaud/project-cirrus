@@ -161,6 +161,8 @@ Column values:
 | D-140 | 09 | Ground filter (classify spec section 4) | The cloth extent is the eligible points' box. | The extent is the octree's bounding box in plan, known before the raster pass. A clip box over a small part of a large cloud allocates unused cells and meets the 16 M cell cap sooner. | performance | defer | |
 | D-141 | 09 | Ground filter (classify spec section 4) | A "Preview · coarse" pass shows a result before the full run. | No preview pass. The edit job's progress starts within the raster pass, because existing filters have no preview. The user waits for the full pass (about a minute at 2B points) to see the result. | missing feature | defer | |
 | D-142 | 09 | Ground filter report (classify spec section 4) | Report counts and the residual histogram are full resolution. | They come from the coarse sample level and are labelled as such. The full-resolution ground count is the pending selection's, so shares differ slightly. | performance | defer | |
+| D-143 | 09 | Contours (classify spec section 5) | Contours show in the viewport at any interval. | The viewport skips contours above 200,000 vertices and the dialog says so, because egui paints line segments on the CPU each frame; the DXF is still written. A GPU line pass in the renderer is the upgrade. | performance | defer | |
+| D-144 | 09 | Contours (classify spec section 5) | Export contours settings are a dialog's own state. | Interval, index, range and the Show in viewport toggle live on the ground model and are saved with the scene, so a reopened scene shows its contours; a new ground run inherits the old settings, which the user may not expect. | behaviour | defer | |
 
 ## Plan 03 rulings
 

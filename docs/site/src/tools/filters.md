@@ -57,4 +57,5 @@ as the scene's ground model and saved with the scene as
 the model. The ground model appears in [Results](../results.md); **Export
 report…** in the dialog writes the report. Its counts and residual histogram
 come from a coarse sample of the cloud, so shares differ slightly from the
-pending selection.
+pending selection. **File > Export contours…** turns the ground model into
+contour lines; see [Export](export.md#export-contours).

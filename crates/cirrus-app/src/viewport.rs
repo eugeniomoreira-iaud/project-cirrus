@@ -837,20 +837,21 @@ fn paint_contours(
         let width = crate::theme::GUIDE_WIDTH * if contour.index { 2.0 } else { 1.0 };
         let stroke = egui::Stroke::new(width, crate::theme::GUIDE);
         let point = |p: &[f64; 3]| DVec3::from(*p);
-        let mut legs: Vec<[DVec3; 2]> = contour
-            .points
-            .windows(2)
-            .map(|w| [point(&w[0]), point(&w[1])])
-            .collect();
-        if let (true, Some(last), Some(first)) = (
+        let closing = match (
             contour.closed,
             contour.points.last(),
             contour.points.first(),
         ) {
-            legs.push([point(last), point(first)]);
-        }
+            (true, Some(last), Some(first)) => Some([last, first]),
+            _ => None,
+        };
+        let legs = contour
+            .points
+            .windows(2)
+            .map(|w| [&w[0], &w[1]])
+            .chain(closing);
         for [start, end] in legs {
-            if let Some([a, b]) = project_segment(camera, viewport, start, end) {
+            if let Some([a, b]) = project_segment(camera, viewport, point(start), point(end)) {
                 painter.line_segment([to_screen(a), to_screen(b)], stroke);
             }
         }

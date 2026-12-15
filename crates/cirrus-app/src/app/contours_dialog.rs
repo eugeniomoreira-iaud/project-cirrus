@@ -276,6 +276,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn contours_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_ground(dir.path());
+        harness.state_mut().startup_error = None;
+        harness.state_mut().contours_dialog.open = true;
+        harness.run();
+        harness.snapshot_options(
+            "contours_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn contours_are_drawn_when_shown() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = app_with_ground(dir.path());
