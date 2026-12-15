@@ -12,7 +12,7 @@ File: [04-segment-planes.md](04-segment-planes.md)
 | 1 | Labelling rules and the two-storey generator | done | 6158d64 |
 | 2 | Select a label's planes into its class | done | 24e2233 |
 | 3 | Segment planes dialog and menu item | done | de45923 |
-| 4 | Report, Export report… and docs | done | |
+| 4 | Report, Export report… and docs | done | 128090b |
 
 ### Plan 04 rulings
 
