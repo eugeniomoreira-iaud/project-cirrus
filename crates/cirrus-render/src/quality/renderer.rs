@@ -775,7 +775,8 @@ fn sun_view_projection(
     } else {
         DVec3::Z
     };
-    let view = DMat4::look_at_rh(target + sun * (nearest + pad), target, up);
+    // look_to: the eye may sit at or below the target when the box lies under it.
+    let view = DMat4::look_to_rh(target + sun * (nearest + pad), -sun, up);
     let half = f64::from(area) * 0.5;
     DMat4::orthographic_rh(
         -half,
