@@ -117,8 +117,8 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 | 1 | Plane primitives and the straightedge | done | 1fbd49b |
 | 2 | Flatness over a selection, streamed | done | 855dbcf |
 | 3 | Local plane snapping | done | beb0568, 097d967 |
-| 4 | The flatness job: run, records, charts, report | done | |
-| 5 | Flatness in the app: job and Inspector section | todo | |
+| 4 | The flatness job: run, records, charts, report | done | a8c353f |
+| 5 | Flatness in the app: job and Inspector section | done | |
 | 6 | Snapping in the Measure tool | todo | |
 | 7 | Analyse menu, Results row and Charts hooks | todo | |
 | 8 | Design system, manual, snapshots and owner check | todo | |
@@ -155,3 +155,5 @@ File: [05-plane-fit-and-snapping.md](05-plane-fit-and-snapping.md)
 - Ruling: the profile chart plots position (height for walls, distance along the principal axis for floors) on x and mean residual on y, one point per raster line; the histogram spans the default clamp `±3 × RMS` (at least ±1 mm) with edge bins absorbing the rest — `Chart` draws y over x and the clamp keeps the chart and the ramp aligned — walls read sideways from a plumb-line sketch.
 - Ruling: offset and fall are `span × tan(tilt)` with span = the selection's world z extent (walls) or its extent along the principal in-plane axis (floors) — spec 8's "over the selection's height/length" — a floor's fall is measured along its long axis, not along the fall direction.
 - Ruling: the Commit cell of task N is filled in task N+1's commit, task 8's in a final docs commit — as plans 01 and 02 — none.
+- Ruling: `FLAT_JOB` is now the lowest reserved job key, so the Scene panel's opening rows and the first-open state filter `< FLAT_JOB` instead of `< C2C_JOB` — otherwise the plane fit shows as an opening with Cancel opening — a merge must keep the filter on the lowest reserved key.
+- Ruling: a straightedge change commits on drag stop or focus loss and reruns only when the value differs from the run's and the pending selection is complete and on the run's cloud; a scene open cancels a running plane fit like C2C — Task 5 leaves the commit moment open — a rerun on another cloud's selection needs the menu (Task 7).

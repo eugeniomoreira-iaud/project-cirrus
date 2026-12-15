@@ -38,6 +38,7 @@ pub(crate) mod dock;
 mod export_dialog;
 mod fields;
 mod filter_dialog;
+mod flatness;
 mod georef_panel;
 mod history_panel;
 mod look_panel;
@@ -73,8 +74,10 @@ const REGISTER_JOB: u64 = u64::MAX - 1;
 const SECTION_JOB: u64 = u64::MAX - 2;
 /// The running orthophoto export's key in `jobs`.
 const ORTHO_JOB: u64 = u64::MAX - 3;
-/// The running distance job's key in `jobs`; the lowest reserved key.
+/// The running distance job's key in `jobs`.
 const C2C_JOB: u64 = u64::MAX - 4;
+/// The running plane fit's key in `jobs`; the lowest reserved key.
+const FLAT_JOB: u64 = u64::MAX - 6;
 
 type SectionJob = FileJob<cirrus_core::Result<Vec<crate::section_job::SectionOutcome>>>;
 
@@ -340,6 +343,10 @@ pub struct CirrusApp {
     c2c_dialog: c2c_dialog::C2cDialog,
     /// The running distance job, with its row in `jobs` under `C2C_JOB`.
     c2c_run: Option<c2c_dialog::C2cRun>,
+    /// The running plane fit, with its row in `jobs` under `FLAT_JOB`.
+    flat_run: Option<flatness::FlatRun>,
+    /// Metres; kept for the next plane fit.
+    flat_straightedge: f64,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// The LAS file a running split writes; it opens as a cloud when done.
@@ -639,6 +646,8 @@ impl CirrusApp {
             ortho_run: None,
             c2c_dialog: Default::default(),
             c2c_run: None,
+            flat_run: None,
+            flat_straightedge: 2.0,
             section_pngs: Vec::new(),
             split_open: None,
             after_save: None,
@@ -1164,6 +1173,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling distance job"
+        } else if job == FLAT_JOB {
+            if let Some(run) = &self.flat_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling plane fit"
         } else {
             self.open_manager.cancel(job);
             "Cancelling opening"
@@ -2417,6 +2431,9 @@ impl CirrusApp {
         if let Some(run) = &self.c2c_run {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        if let Some(run) = &self.flat_run {
+            run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         self.edit_tool.progress = None;
         self.scene = scene;
         self.fields_shown.clear();
@@ -2837,6 +2854,7 @@ impl eframe::App for CirrusApp {
         self.poll_export();
         self.poll_section_job();
         self.poll_c2c_job();
+        self.poll_flat_job();
         self.poll_register();
         self.poll_engine_events();
         if let Some(path) = self.open_scene.take() {
@@ -3335,6 +3353,7 @@ impl eframe::App for CirrusApp {
         if self.export.is_some()
             || self.register.as_ref().is_some_and(|s| s.running())
             || self.c2c_run.is_some()
+            || self.flat_run.is_some()
         {
             // Events wake the UI; this catches a job thread that died silently.
             ctx.request_repaint_after(Duration::from_millis(250));
