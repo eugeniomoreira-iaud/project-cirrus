@@ -650,3 +650,81 @@ fn real_adapter_cancel_releases_quality() -> Result<(), String> {
     assert!(!still.engine.quality_resident());
     Ok(())
 }
+
+/// Copies a 64-px-wide RGBA8 texture back as tight rows.
+fn read_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Result<Vec<u8>, String> {
+    let size = texture.size();
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(size.width * size.height * 4),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width * 4),
+                rows_per_image: Some(size.height),
+            },
+        },
+        size,
+    );
+    queue.submit([encoder.finish()]);
+    readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| error.to_string())?;
+    let pixels = readback.slice(..).get_mapped_range().to_vec();
+    Ok(pixels)
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_preview_matches_the_still_finish() -> Result<(), String> {
+    let (_, device, queue) = real_device()?;
+    let fixture = test_octree(1000, &[1000]);
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+        RenderLimits::default(),
+    );
+    engine.attach(view(1).key, Arc::clone(&fixture.octree));
+    engine.set_view(
+        Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0),
+        [64, 64],
+        vec![view(1)],
+    );
+    assert_eq!(
+        settle(&device, &queue, &mut engine)?,
+        SelectionStatus::Complete
+    );
+    let look = Look::default();
+    for index in 0..4 {
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        engine.render_sample(&device, &queue, &mut encoder, &look, index, index)?;
+        queue.submit([encoder.finish()]);
+    }
+    let mut encoder =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    engine.finish_preview(&queue, &mut encoder)?;
+    queue.submit([encoder.finish()]);
+    let (view, _) = engine.preview_view().ok_or("no preview")?;
+    let preview = read_texture(&device, &queue, view.texture())?;
+    let still = engine.finish_image(&device, &queue, false)?;
+    assert_eq!(preview, still.rgba);
+
+    engine.release_quality();
+    assert!(engine.preview_view().is_none());
+    Ok(())
+}

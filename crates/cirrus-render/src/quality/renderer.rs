@@ -46,11 +46,16 @@ pub(crate) struct QualityState {
     /// `[i]` reads `means[i]`.
     finish_groups: [wgpu::BindGroup; 2],
     output: wgpu::Texture,
+    pub(crate) output_view: wgpu::TextureView,
+    /// Distinct for every `QualityState` created in this process.
+    pub(crate) generation: u64,
     params: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     /// Index into `means` of the latest mean.
     front: usize,
 }
+
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl QualityState {
     pub(crate) fn new(
@@ -265,8 +270,9 @@ impl QualityState {
         let output = texture(
             "cirrus quality output",
             OUTPUT,
-            wgpu::TextureUsages::COPY_SRC,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
         );
+        let output_view = output.create_view(&Default::default());
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cirrus quality parameters"),
             size: PARAMS_BYTES,
@@ -306,6 +312,8 @@ impl QualityState {
             combine_groups,
             finish_groups,
             output,
+            output_view,
+            generation: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             params,
             uniforms: create_uniform_buffer(device, gpu.uniform_stride),
             front: 0,
@@ -468,6 +476,40 @@ impl QualityState {
         self.front = target;
     }
 
+    /// Encodes the latest mean to sRGB into `output` (alpha = coverage when
+    /// `transparent`, else 1).
+    pub(crate) fn encode_finish(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        transparent: bool,
+    ) {
+        // `flags.y` of `Quality`.
+        queue.write_buffer(
+            &self.params,
+            68,
+            bytemuck::bytes_of(&f32::from(u8::from(transparent))),
+        );
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cirrus quality finish pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.output_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.finish);
+        pass.set_bind_group(0, &self.finish_groups[self.front], &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     /// Encodes the latest mean to sRGB, reads it back and unpads the rows.
     pub(crate) fn finish(
         &self,
@@ -475,12 +517,6 @@ impl QualityState {
         queue: &wgpu::Queue,
         transparent: bool,
     ) -> Result<RenderedImage, String> {
-        // `flags.y` of `Quality`.
-        queue.write_buffer(
-            &self.params,
-            68,
-            bytemuck::bytes_of(&f32::from(u8::from(transparent))),
-        );
         let [width, height] = self.size;
         let row = width * 4;
         let padded =
@@ -494,27 +530,7 @@ impl QualityState {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("cirrus quality finish"),
         });
-        {
-            let view = self.output.create_view(&Default::default());
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cirrus quality finish pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(&self.finish);
-            pass.set_bind_group(0, &self.finish_groups[self.front], &[]);
-            pass.draw(0..3, 0..1);
-        }
+        self.encode_finish(queue, &mut encoder, transparent);
         encoder.copy_texture_to_buffer(
             self.output.as_image_copy(),
             wgpu::TexelCopyBufferInfo {

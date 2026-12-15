@@ -831,6 +831,27 @@ impl ViewerEngine {
             .finish(device, queue, transparent)
     }
 
+    /// Encodes the finish pass (opaque) into `encoder` without readback.
+    pub fn finish_preview(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), String> {
+        self.quality
+            .as_ref()
+            .ok_or("no samples rendered")?
+            .encode_finish(queue, encoder, false);
+        Ok(())
+    }
+
+    /// The quality output (`Rgba8UnormSrgb`, `TEXTURE_BINDING | COPY_SRC`)
+    /// and a counter that changes whenever the targets are recreated.
+    pub fn preview_view(&self) -> Option<(&wgpu::TextureView, u64)> {
+        self.quality
+            .as_ref()
+            .map(|quality| (&quality.output_view, quality.generation))
+    }
+
     /// Drops the quality targets and buffers.
     pub fn release_quality(&mut self) {
         self.quality = None;
