@@ -532,6 +532,21 @@ impl CirrusApp {
         }
     }
 
+    pub(super) fn save_ground_report(&mut self, folder: &Path) {
+        let Some(model) = &self.scene.ground else {
+            self.transient_error =
+                Some("Report not saved: the ground model no longer exists.".to_owned());
+            return;
+        };
+        let mut report = model.report();
+        report
+            .metadata
+            .extend(crate::report::crs_row(self.scene.crs));
+        if let Err(error) = report.write(folder) {
+            self.transient_error = Some(format!("Report not saved: {error}"));
+        }
+    }
+
     pub(super) fn save_georef_report(&mut self, folder: &Path) {
         let Some(record) = &self.scene.georeference else {
             self.transient_error =

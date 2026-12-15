@@ -16,6 +16,7 @@ pub(crate) enum ResultRow {
     Section(u64),
     Analysis(u64),
     Georeference,
+    Ground,
 }
 
 /// Every row, oldest `created` first.
@@ -42,6 +43,12 @@ pub(crate) fn result_rows(scene: &Scene) -> Vec<ResultRow> {
                 .georeference
                 .iter()
                 .map(|record| (record.created, ResultRow::Georeference)),
+        )
+        .chain(
+            scene
+                .ground
+                .iter()
+                .map(|model| (model.created / 1000, ResultRow::Ground)),
         )
         .collect();
     rows.sort_by_key(|row| row.0);
@@ -94,6 +101,7 @@ pub(crate) fn row_text(scene: &Scene, row: ResultRow) -> Option<(String, String)
                 format!("RMS {} mm", crate::registration::mm(record.rms)),
             ))
         }
+        ResultRow::Ground => Some(scene.ground.as_ref()?.row_text()),
     }
 }
 
@@ -141,6 +149,7 @@ impl CirrusApp {
         let mut export_section = None;
         let mut export_georef = false;
         let mut export_analysis = None;
+        let mut export_ground = false;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
@@ -158,7 +167,10 @@ impl CirrusApp {
                             .find(|cloud| cloud.persistent_cloud_id == record.moving.id)
                             .map(|cloud| cloud.key)
                     }),
-                ResultRow::Section(_) | ResultRow::Analysis(_) | ResultRow::Georeference => None,
+                ResultRow::Section(_)
+                | ResultRow::Analysis(_)
+                | ResultRow::Georeference
+                | ResultRow::Ground => None,
             };
             let selected = match row {
                 ResultRow::Section(id) => {
@@ -345,6 +357,16 @@ impl CirrusApp {
                                     ui.close();
                                 }
                             }
+                            ResultRow::Ground => {
+                                if ui.button("Show chart").clicked() {
+                                    show_chart = Some(row);
+                                    ui.close();
+                                }
+                                if ui.button("Export report…").clicked() {
+                                    export_ground = true;
+                                    ui.close();
+                                }
+                            }
                         });
                     });
                 });
@@ -428,6 +450,9 @@ impl CirrusApp {
         if let Some(id) = export_analysis {
             self.start_picker(ui.ctx(), super::DialogKind::AnalysisReport { id });
         }
+        if export_ground {
+            self.start_picker(ui.ctx(), super::DialogKind::GroundReport);
+        }
     }
 }
 
@@ -455,6 +480,27 @@ mod tests {
             result_rows(&scene),
             [ResultRow::Registration(2), ResultRow::Registration(1)]
         );
+    }
+
+    #[test]
+    fn ground_row_follows_creation_time() {
+        let mut scene = two_cloud_scene();
+        scene.registrations = vec![record(1, 30, 1), record(2, 10, 2)];
+        let mut model = crate::ground::tests::model();
+        model.created = 20_000;
+        scene.ground = Some(model);
+        assert_eq!(
+            result_rows(&scene),
+            [
+                ResultRow::Registration(2),
+                ResultRow::Ground,
+                ResultRow::Registration(1)
+            ]
+        );
+        assert!(row_text(&scene, ResultRow::Ground)
+            .unwrap()
+            .0
+            .starts_with("Ground model"));
     }
 
     #[test]

@@ -79,6 +79,8 @@ pub struct Scene {
     pub views: ViewsState,
     /// Analysis runs, their scalar fields and the field each cloud shows.
     pub analysis: Analysis,
+    /// The last ground model found by the Ground filter.
+    pub ground: Option<crate::ground::GroundModel>,
 }
 
 /// A named clip box kept with the scene.
@@ -2002,6 +2004,7 @@ pub(crate) mod tests {
             views: Default::default(),
             analysis: Default::default(),
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
+            ground: None,
         }
     }
 

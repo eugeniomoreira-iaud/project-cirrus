@@ -461,6 +461,8 @@ enum DialogKind {
     },
     /// The control points CSV Georeference imports.
     ControlPointsCsv,
+    /// The empty folder for the ground model report.
+    GroundReport,
 }
 
 struct JobStatus {
@@ -558,6 +560,7 @@ impl CirrusApp {
                 views: Default::default(),
                 analysis: Default::default(),
                 tree: Default::default(),
+                ground: None,
             },
             startup_error,
             engine,
@@ -983,7 +986,8 @@ impl CirrusApp {
                         .save_file(),
                     DialogKind::RegistrationReport { .. }
                     | DialogKind::GeorefReport
-                    | DialogKind::AnalysisReport { .. } => rfd::FileDialog::new()
+                    | DialogKind::AnalysisReport { .. }
+                    | DialogKind::GroundReport => rfd::FileDialog::new()
                         .set_title("Report folder")
                         .pick_folder(),
                     DialogKind::RenderStill => rfd::FileDialog::new()
@@ -1043,6 +1047,7 @@ impl CirrusApp {
                     | DialogKind::AnalysisReport { .. }
                     | DialogKind::TransformHistory { .. }
                     | DialogKind::ControlPointsCsv
+                    | DialogKind::GroundReport
             );
         if matches!(kind, DialogKind::SaveScene) && (stale || !matches!(result, Ok(Some(_)))) {
             self.after_save = None;
@@ -1085,6 +1090,7 @@ impl CirrusApp {
                     self.save_transform_history(cloud, &path);
                 }
                 DialogKind::ControlPointsCsv => self.import_control_points(&path),
+                DialogKind::GroundReport => self.save_ground_report(&path),
             },
             Ok(None) => {}
             Err(error) => self.transient_error = Some(error),
@@ -2318,6 +2324,11 @@ impl CirrusApp {
                         let fields = &mut self.scene.analysis.fields;
                         if let Some(field) = fields.iter_mut().find(|f| f.id == id) {
                             field.path = path;
+                        }
+                    }
+                    if let Some(ground) = &mut self.scene.ground {
+                        if let Some(path) = crate::scene_file::saved_ground_raster(&save.path) {
+                            ground.path = path;
                         }
                     }
                     // Edits made while saving keep the scene dirty.

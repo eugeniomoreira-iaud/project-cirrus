@@ -48,6 +48,7 @@ impl CirrusApp {
                 crate::c2c_job::charts(run)?
             }
             ResultRow::Georeference => crate::georef::charts(self.scene.georeference.as_ref()?),
+            ResultRow::Ground => vec![self.scene.ground.as_ref()?.chart()],
         };
         (!charts.is_empty()).then_some(charts)
     }

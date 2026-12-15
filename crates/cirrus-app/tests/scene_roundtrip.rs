@@ -108,6 +108,7 @@ fn new_scene() -> Scene {
         views: Default::default(),
         analysis: Default::default(),
         tree: Default::default(),
+        ground: None,
     }
 }
 
