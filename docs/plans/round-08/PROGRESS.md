@@ -16,7 +16,7 @@ File: [01-scalar-fields-and-results.md](01-scalar-fields-and-results.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Field file format | todo | |
+| 1 | Field file format | done | |
 | 2 | Scalar clamp `[low, high]` in the renderer | todo | |
 | 3 | Analysis records, scene file and "Not current" | todo | |
 | 4 | Field overlay from the store and the legend | todo | |

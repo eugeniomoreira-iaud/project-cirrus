@@ -502,3 +502,17 @@ fn nothing_exported_writes_an_empty_file() {
     assert_eq!(summary.points, 0);
     assert_eq!(read_points(&path).1.len(), 0);
 }
+
+#[test]
+fn field_nodes_follow_export_order() {
+    let (_dir, octree) = multi_node(1);
+    let expected: Vec<(String, u32)> = nodes_in_order(&octree)
+        .into_iter()
+        .filter(|id| octree.node(*id).num_points > 0)
+        .map(|id| (octree.node_name(id), octree.node(id).num_points))
+        .collect();
+    let got = cirrus_core::field::field_nodes(&octree).unwrap();
+    assert_eq!(got, expected);
+    let total: u64 = got.iter().map(|(_, n)| u64::from(*n)).sum();
+    assert_eq!(total, octree.metadata().points);
+}

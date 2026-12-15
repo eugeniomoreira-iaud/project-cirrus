@@ -5,6 +5,7 @@ pub mod convert;
 pub mod edits;
 pub mod error;
 pub mod export;
+pub mod field;
 pub mod format;
 pub mod reader;
 pub mod register;
