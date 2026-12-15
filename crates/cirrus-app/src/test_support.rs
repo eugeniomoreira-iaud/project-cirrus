@@ -120,7 +120,6 @@ pub fn field_record(dir: &Path, id: u64, cloud: &CloudState, created: i64) -> Fi
 }
 
 /// Writes `record.path` for `octree` with value `value(node_index, point_index)`.
-#[allow(dead_code)] // used from task 4
 pub fn write_field(record: &FieldRecord, octree: &Octree, value: impl Fn(usize, usize) -> f32) {
     let nodes = field_nodes(octree).unwrap();
     let header = FieldHeader {

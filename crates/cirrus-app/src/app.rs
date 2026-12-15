@@ -35,6 +35,7 @@ mod clip_tool;
 mod dialogs;
 pub(crate) mod dock;
 mod export_dialog;
+mod fields;
 mod filter_dialog;
 mod georef_panel;
 mod history_panel;
@@ -383,6 +384,8 @@ pub struct CirrusApp {
     charts: Option<String>,
     /// The cloud and result the residual overlay is installed for.
     residual_shown: Option<(CloudKey, cirrus_core::register::Similarity)>,
+    /// The clouds drawing a scalar field from the store, and which.
+    fields_shown: HashMap<CloudKey, fields::FieldView>,
     /// The selected History row: cloud ID and step index.
     history_row: Option<(u64, usize)>,
     /// The open Cloud matrix dialog.
@@ -658,6 +661,7 @@ impl CirrusApp {
             georef: None,
             charts: None,
             residual_shown: None,
+            fields_shown: HashMap::new(),
             history_row: None,
             matrix: None,
             handles: Default::default(),
@@ -2380,6 +2384,7 @@ impl CirrusApp {
         self.edit_jobs.cancel_all();
         self.edit_tool.progress = None;
         self.scene = scene;
+        self.fields_shown.clear();
         // The old scene's draft went with it.
         self.clip_edit.draft = None;
         self.clip_edit.drag = None;
@@ -2968,6 +2973,7 @@ impl eframe::App for CirrusApp {
 
         // With the views below, so no frame draws Scalar without its values.
         self.sync_residual_map();
+        self.sync_fields();
         let mut cloud_views = match &self.scrub {
             Some(state) => state.clouds.clone(),
             None => self.scene.cloud_views(),
@@ -3233,6 +3239,7 @@ impl eframe::App for CirrusApp {
         }
         // By the area, which is the viewport's but also exists headless.
         self.residual_legend(ctx, viewport_frame.area);
+        self.field_legend(ctx, viewport_frame.area);
         self.viewport = viewport_frame.viewport;
         self.performance.edl_touched |= self.edl.enabled != edl_after_tier;
         let view = |camera: &Camera| {

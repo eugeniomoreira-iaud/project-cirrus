@@ -1341,7 +1341,9 @@ impl Scene {
         if cloud.view.color != mode {
             cloud.view.color = mode;
             let id = cloud.persistent_cloud_id;
-            self.analysis.shown.remove(&id);
+            if !matches!(mode, ColorMode::Scalar { .. }) {
+                self.analysis.shown.remove(&id);
+            }
             self.mark_dirty();
         }
         Ok(())
