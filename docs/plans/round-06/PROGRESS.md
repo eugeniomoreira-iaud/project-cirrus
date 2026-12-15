@@ -281,5 +281,10 @@ File: [11-orthophoto-export.md](11-orthophoto-export.md)
 | 4 | Assembly, hole fill, coverage mask, size cap | done | 213bcdd |
 | 5 | Ortho frame and world file writer | done | 48ef8fa |
 | 6 | Export orthophoto dialog, preview, job and report | done | 2adfab9 |
-| 7 | Section PNG option | done | |
+| 7 | Section PNG option | done | cd85065 |
 | 8 | Design system, manual and snapshots | todo | |
+
+### Plan 11 rulings
+
+- Ruling: `fill_holes` keeps one i8 row offset per pixel and scans the 2r+1 rows above and below each empty pixel, instead of a u32 source index per pixel or a bare (2r+1)² window scan — the index added 800 MB at the 200 Mpx cap, and a window scan costs 16,641 probes per empty pixel at the 64 px maximum; the row scan is exact Euclidean (the two-pass propagation was approximate) at 1 byte a pixel — at a 64 px radius on a 200 Mpx image the fill takes tens of seconds.
+- Ruling: parked minors — a vertical section saved with fitted lines before a498fd8 shows them mirrored along the line (the frame origin moved from A to B); a failure in a later queued orthophoto removes the earlier finished ones too; a partly written coverage.png is left only inside the report folder, which the run removes; an area thinner than 1e-9 px gives a 0 px image (no tiles) — judged not merge-blocking — small follow-ups.

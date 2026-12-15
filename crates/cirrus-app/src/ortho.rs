@@ -122,67 +122,64 @@ impl Raster {
     }
 
     /// Fills each empty pixel from the nearest covered one within `radius`
-    /// px (Euclidean); the mask is unchanged. `Err(Cancelled)` when `cancel`
-    /// is set.
+    /// px (Euclidean, at most 127); the mask is unchanged. Sources are
+    /// covered pixels, which the fill never writes. `Err(Cancelled)` when
+    /// `cancel` is set.
     pub fn fill_holes(&mut self, radius: u32, cancel: &CancelToken) -> cirrus_core::Result<()> {
-        if radius == 0 {
+        let r = radius.min(127) as usize;
+        if r == 0 {
             return Ok(());
         }
-        let (w, h) = (self.rect.w as i64, self.rect.h as i64);
-        const NONE: u32 = u32::MAX;
-        let mut src: Vec<u32> = self
-            .mask
-            .iter()
-            .enumerate()
-            .map(|(i, &m)| if m != 0 { i as u32 } else { NONE })
-            .collect();
-        let dist = |i: i64, s: u32| -> i64 {
-            let (dx, dy) = (i % w - i64::from(s) % w, i / w - i64::from(s) / w);
-            dx * dx + dy * dy
-        };
-        // Forward over top-left neighbours, then backward over bottom-right.
-        for pass in 0..2 {
-            let rows: Vec<i64> = if pass == 0 {
-                (0..h).collect()
-            } else {
-                (0..h).rev().collect()
-            };
-            let sign = if pass == 0 { -1 } else { 1 };
-            let neighbours = [(-1, 0), (-1, sign), (0, sign), (1, sign)];
-            for y in rows {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(Error::Cancelled);
+        let (w, h) = (self.rect.w as usize, self.rect.h as usize);
+        // Per pixel, the column offset of the nearest covered pixel in its
+        // row within r, or i8::MIN: one byte a pixel.
+        let mut near = vec![i8::MIN; w * h];
+        for (row, out) in self.mask.chunks(w).zip(near.chunks_mut(w)) {
+            let mut last = None;
+            for x in 0..w {
+                if row[x] != 0 {
+                    last = Some(x);
                 }
-                let xs: Vec<i64> = if pass == 0 {
-                    (0..w).collect()
-                } else {
-                    (0..w).rev().collect()
-                };
-                for x in xs {
-                    let i = y * w + x;
-                    let mut best = src[i as usize];
-                    for (dx, dy) in neighbours {
-                        // The in-row neighbour is the one scanned just before.
-                        let dx = if dy == 0 { sign } else { dx };
-                        let (nx, ny) = (x + dx, y + dy);
-                        if nx < 0 || ny < 0 || nx >= w || ny >= h {
-                            continue;
-                        }
-                        let s = src[(ny * w + nx) as usize];
-                        if s != NONE && (best == NONE || dist(i, s) < dist(i, best)) {
-                            best = s;
-                        }
+                if let Some(l) = last.filter(|&l| x - l <= r) {
+                    out[x] = -((x - l) as i8);
+                }
+            }
+            let mut next = None;
+            for x in (0..w).rev() {
+                if row[x] != 0 {
+                    next = Some(x);
+                }
+                if let Some(n) = next.filter(|&n| n - x <= r) {
+                    if out[x] == i8::MIN || n - x < out[x].unsigned_abs() as usize {
+                        out[x] = (n - x) as i8;
                     }
-                    src[i as usize] = best;
                 }
             }
         }
-        let r2 = i64::from(radius) * i64::from(radius);
-        for i in 0..(w * h) as usize {
-            let s = src[i];
-            if self.mask[i] == 0 && s != NONE && dist(i as i64, s) <= r2 {
-                let s = s as usize;
-                self.rgb.copy_within(s * 3..s * 3 + 3, i * 3);
+        // ponytail: O(r) rows per empty pixel; a full distance transform if
+        // large radii get slow.
+        let r2 = (r * r) as i64;
+        for y in 0..h {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            for x in 0..w {
+                let i = y * w + x;
+                if self.mask[i] != 0 {
+                    continue;
+                }
+                let mut best: Option<(i64, usize)> = None;
+                for ny in y.saturating_sub(r)..(y + r + 1).min(h) {
+                    let o = near[ny * w + x];
+                    let dy = ny as i64 - y as i64;
+                    let d = i64::from(o).pow(2) + dy * dy;
+                    if o != i8::MIN && d <= r2 && best.is_none_or(|(b, _)| d < b) {
+                        best = Some((d, ny * w + (x as i64 + i64::from(o)) as usize));
+                    }
+                }
+                if let Some((_, s)) = best {
+                    self.rgb.copy_within(s * 3..s * 3 + 3, i * 3);
+                }
             }
         }
         Ok(())
@@ -886,6 +883,17 @@ mod tests {
         r.fill_holes(2, &token()).unwrap();
         assert_eq!(r.rgb[3..6], [255, 0, 0]);
         assert_eq!(r.rgb[9..12], [0, 255, 0]);
+    }
+
+    #[test]
+    fn fill_radius_is_euclidean() {
+        let mut r = Raster::new(rect(3, 3));
+        put(&mut r, 0, [0, 0, 255]);
+        r.fill_holes(2, &token()).unwrap();
+        for (x, y, filled) in [(2, 0, true), (1, 1, true), (2, 1, false), (2, 2, false)] {
+            let i = (y * 3 + x) * 3;
+            assert_eq!(r.rgb[i] == 0, filled, "({x}, {y})");
+        }
     }
 
     fn request(dir: &Path, frame: OrthoFrame, split: bool) -> OrthoRequest {
