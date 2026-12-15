@@ -449,6 +449,8 @@ pub struct OrthoRequest {
     pub png: PathBuf,
     /// The report folder, `<stem>-report`.
     pub report: Option<PathBuf>,
+    /// EPSG code for the report.
+    pub crs: Option<u32>,
 }
 
 impl OrthoRequest {
@@ -626,7 +628,7 @@ pub fn ortho_report(request: &OrthoRequest, stats: &OrthoStats) -> OperationRepo
         .map(|(name, level, spacing)| format!("{name}: {level} ({} mm)", mm_text(*spacing)))
         .collect::<Vec<_>>()
         .join(", ");
-    let metadata = [
+    let mut metadata: Vec<(String, String)> = [
         ("View", view),
         ("Plane", plane),
         ("Frame", frame.frame_text()),
@@ -653,6 +655,7 @@ pub fn ortho_report(request: &OrthoRequest, stats: &OrthoStats) -> OperationRepo
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
     .collect();
+    metadata.splice(3..3, crate::report::crs_row(request.crs));
     let title = request
         .png
         .file_name()
@@ -904,6 +907,7 @@ mod tests {
             gaps: 0,
             report: Some(report_folder(&png)),
             png,
+            crs: None,
         }
     }
 
@@ -988,5 +992,25 @@ mod tests {
         let report = ortho_report(&request(Path::new("out"), frame, false), &stats);
         let coverage = report.metadata.iter().find(|(k, _)| k == "Coverage");
         assert_eq!(coverage.map(|(_, v)| v.as_str()), Some("94.2 %"));
+    }
+
+    #[test]
+    fn ortho_report_states_the_crs() {
+        let frame = OrthoFrame {
+            view: OrthoView::Top,
+            area: [0.0, 0.0, 4.0, 4.0],
+            gsd: 1.0,
+        };
+        let request = OrthoRequest {
+            crs: Some(25829),
+            ..request(Path::new("out"), frame, false)
+        };
+        let report = ortho_report(&request, &OrthoStats::default());
+        let keys: Vec<_> = report.metadata.iter().map(|(k, _)| k.as_str()).collect();
+        let at = keys.iter().position(|k| *k == "Frame").unwrap();
+        assert_eq!(
+            report.metadata[at + 1],
+            ("CRS".to_owned(), "EPSG:25829".to_owned())
+        );
     }
 }

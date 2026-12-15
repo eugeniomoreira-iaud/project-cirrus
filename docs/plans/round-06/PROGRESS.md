@@ -302,6 +302,6 @@ File: [12-georeference.md](12-georeference.md)
 | 1 | Control points panel, picking and CSV import | done | 8f1b1f1 |
 | 2 | Live solve | done | 6278447 |
 | 3 | Apply to all clouds with undo and history | done | a9d02b5 |
-| 4 | Record, scene file and EPSG | done | |
-| 5 | Results row, report and EPSG in DXF and reports | todo | |
+| 4 | Record, scene file and EPSG | done | 1c0d916 |
+| 5 | Results row, report and EPSG in DXF and reports | done | |
 | 6 | Design system, manual and snapshots | todo | |

@@ -295,6 +295,7 @@ impl CirrusApp {
                 gaps: dialog.gaps,
                 report: Some(report_folder(&png)),
                 png,
+                crs: self.scene.crs,
             });
         // ponytail: stats the targets every frame the dialog is open, as the section dialog does.
         let taken = request
@@ -651,6 +652,7 @@ mod tests {
             gaps: 3,
             report: Some(report_folder(&png)),
             png,
+            crs: None,
         }
     }
 

@@ -399,6 +399,8 @@ enum DialogKind {
     RegistrationReport {
         id: u64,
     },
+    /// The empty folder for the georeference report.
+    GeorefReport,
     /// The control points CSV Georeference imports.
     ControlPointsCsv,
 }
@@ -890,9 +892,11 @@ impl CirrusApp {
                         .add_filter("Markdown", &["md"])
                         .set_file_name(report_name)
                         .save_file(),
-                    DialogKind::RegistrationReport { .. } => rfd::FileDialog::new()
-                        .set_title("Report folder")
-                        .pick_folder(),
+                    DialogKind::RegistrationReport { .. } | DialogKind::GeorefReport => {
+                        rfd::FileDialog::new()
+                            .set_title("Report folder")
+                            .pick_folder()
+                    }
                     DialogKind::TransformHistory { .. } => rfd::FileDialog::new()
                         .add_filter("CSV", &["csv"])
                         .set_file_name(history_name)
@@ -939,6 +943,7 @@ impl CirrusApp {
                     | DialogKind::Relink { .. }
                     | DialogKind::SaveReport
                     | DialogKind::RegistrationReport { .. }
+                    | DialogKind::GeorefReport
                     | DialogKind::TransformHistory { .. }
                     | DialogKind::ControlPointsCsv
             );
@@ -975,6 +980,7 @@ impl CirrusApp {
                 DialogKind::OrthoFile => self.ortho_dialog.file = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
                 DialogKind::RegistrationReport { id } => self.save_registration_report(id, &path),
+                DialogKind::GeorefReport => self.save_georef_report(&path),
                 DialogKind::TransformHistory { cloud } => {
                     self.save_transform_history(cloud, &path);
                 }
@@ -2809,15 +2815,7 @@ impl eframe::App for CirrusApp {
                 session.display(&self.scene, &mut cloud_views);
                 (Some(session.step), session.marks(&self.scene))
             }
-            None => (
-                None,
-                match (&self.georef, self.tool) {
-                    (Some(g), Tool::Georeference) => {
-                        crate::georef::marks(&self.scene, &g.points, g.selected)
-                    }
-                    _ => Vec::new(),
-                },
-            ),
+            None => (None, self.georef_marks()),
         };
         // Clicks pick pairs in Pairs; a left drag draws the region in Region.
         let register_picks = register_step == Some(crate::register_tool::Step::Pairs);

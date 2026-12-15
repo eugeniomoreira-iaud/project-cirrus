@@ -8,7 +8,8 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::register_tool::{cloud, moved, pick_sigma};
-use crate::registration::PickRef;
+use crate::registration::{chart, mm, series, utc_date_time, PickRef};
+use crate::report::{crs_row, Block, Cell, Chart, Kind, OperationReport, Table};
 use crate::scene::Scene;
 use crate::theme::{MUTED, PAIR_COLOURS, SKY};
 use crate::transform_steps::StepSource;
@@ -269,6 +270,97 @@ pub fn marks(scene: &Scene, points: &[ControlPoint], selected: Option<usize>) ->
         .collect()
 }
 
+/// "Residual per point": one `Kind::Points` series, x = row number, y = mm.
+pub fn charts(record: &GeorefRecord) -> Vec<Chart> {
+    let points = record
+        .residuals
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| Some([i as f64 + 1.0, r.as_ref()?.error * 1000.0]))
+        .collect();
+    vec![chart(
+        "Residual per point",
+        "Point",
+        "Residual (mm)",
+        vec![series("Residual", Kind::Points, points)],
+    )]
+}
+
+/// The georeference report: metadata, the transform, the control points
+/// table and the charts.
+pub fn report(record: &GeorefRecord, crs: Option<u32>) -> OperationReport {
+    let yes_no = |on: bool| if on { "yes" } else { "no" }.to_owned();
+    let mut metadata = vec![
+        (
+            "Date".to_owned(),
+            format!("{} UTC", utc_date_time(record.created)),
+        ),
+        ("Software".to_owned(), format!("Cirrus {}", record.software)),
+    ];
+    metadata.extend(crs_row(crs));
+    metadata.extend([
+        (
+            "Keep vertical".to_owned(),
+            yes_no(record.options.keep_vertical),
+        ),
+        (
+            "Estimate scale".to_owned(),
+            yes_no(record.options.estimate_scale),
+        ),
+        ("RMS".to_owned(), format!("{} mm", mm(record.rms))),
+    ]);
+    let t = &record.transform;
+    let [x, y, z, w] = t.rotation;
+    let [tx, ty, tz] = t.translation;
+    let transform = format!(
+        "## Transform\n\n- Scale: {:.6}\n- Rotation (x, y, z, w): {x:.9}, {y:.9}, {z:.9}, {w:.9}\n- Translation (m): {tx:.3}, {ty:.3}, {tz:.3}",
+        t.scale
+    );
+    let rows = record
+        .points
+        .iter()
+        .zip(&record.residuals)
+        .map(|(p, r)| {
+            let mut row = vec![Cell::Text(p.name.clone())];
+            row.extend(p.surveyed.map(Cell::Num));
+            match r {
+                Some(r) => {
+                    row.extend(r.picked.map(Cell::Num));
+                    row.push(Cell::Num(r.error * 1000.0));
+                }
+                None => row.extend((0..4).map(|_| Cell::Text(String::new()))),
+            }
+            row.push(Cell::Text(yes_no(p.enabled)));
+            row
+        })
+        .collect();
+    let table = Table {
+        title: "Control points".to_owned(),
+        name: "control_points".to_owned(),
+        columns: [
+            "name",
+            "surveyed_x_m",
+            "surveyed_y_m",
+            "surveyed_z_m",
+            "picked_x_m",
+            "picked_y_m",
+            "picked_z_m",
+            "residual_mm",
+            "enabled",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        rows,
+    };
+    let mut blocks = vec![Block::Text(transform), Block::Table(table)];
+    blocks.extend(charts(record).into_iter().map(Block::Chart));
+    OperationReport {
+        title: "Georeference".to_owned(),
+        metadata,
+        blocks,
+    }
+}
+
 /// Name, X, Y, Z per line. The separator is `;` when the line holds one,
 /// else tab, else `,`, else runs of spaces; with `;` or tab a `,` in a number
 /// is a decimal comma. Blank lines are skipped, and so is a first line whose
@@ -520,6 +612,57 @@ pub(crate) mod tests {
         {
             assert!((got - want).abs() < 1e-6);
         }
+    }
+
+    /// The Task 4 record: four solved rows and a fifth left unpicked.
+    pub(crate) fn applied_record() -> GeorefRecord {
+        let mut scene = two_cloud_scene();
+        let mut session = solvable(&scene);
+        session.add_point();
+        session.apply(&mut scene).unwrap();
+        scene.georeference.unwrap()
+    }
+
+    #[test]
+    fn report_lists_points_and_chart() {
+        let record = applied_record();
+        let report = report(&record, Some(25829));
+        let row = |key: &str| report.metadata.iter().find(|(k, _)| k == key);
+        assert_eq!(
+            row("CRS"),
+            Some(&("CRS".to_owned(), "EPSG:25829".to_owned()))
+        );
+        assert_eq!(row("RMS").unwrap().1, format!("{} mm", mm(record.rms)));
+        let tables: Vec<_> = report
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Table(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tables[0].name, "control_points");
+        assert_eq!(tables[0].rows.len(), 5);
+        assert_eq!(tables[0].columns.len(), 9);
+        let charts: Vec<_> = report
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Chart(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(charts.len(), 1);
+        assert_eq!(charts[0].title, "Residual per point");
+        assert_eq!(charts[0].series[0].points.len(), 4);
+        let dir = tempfile::tempdir().unwrap();
+        report.write(dir.path()).unwrap();
+        assert!(dir.path().join("report.md").exists());
+        assert!(dir.path().join("control_points.csv").exists());
+        assert!(super::report(&record, None)
+            .metadata
+            .iter()
+            .all(|(k, _)| k != "CRS"));
     }
 
     #[test]

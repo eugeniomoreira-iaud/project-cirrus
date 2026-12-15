@@ -50,6 +50,23 @@ impl CirrusApp {
         self.edit_tool.message = Some(message);
     }
 
+    /// The session's marks in Georeference; else the record's while its
+    /// Results row is selected.
+    pub(super) fn georef_marks(&self) -> Vec<crate::viewport::PickMark> {
+        let row = super::results_panel::ResultRow::Georeference;
+        match (&self.georef, &self.scene.georeference, self.tool) {
+            (Some(g), _, Tool::Georeference) => {
+                crate::georef::marks(&self.scene, &g.points, g.selected)
+            }
+            (_, Some(record), tool)
+                if tool != Tool::Georeference && self.results_selected.contains(&row) =>
+            {
+                crate::georef::marks(&self.scene, &record.points, None)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub(super) fn georef_hint(&self) -> String {
         let Some(session) = &self.georef else {
             return "Add a point or Import CSV…".to_owned();

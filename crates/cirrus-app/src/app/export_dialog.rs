@@ -433,7 +433,22 @@ impl CirrusApp {
                 return;
             }
         };
-        if let Err(error) = crate::registration::report(&record).write(folder) {
+        let mut report = crate::registration::report(&record);
+        report
+            .metadata
+            .extend(crate::report::crs_row(self.scene.crs));
+        if let Err(error) = report.write(folder) {
+            self.transient_error = Some(format!("Report not saved: {error}"));
+        }
+    }
+
+    pub(super) fn save_georef_report(&mut self, folder: &Path) {
+        let Some(record) = &self.scene.georeference else {
+            self.transient_error =
+                Some("Report not saved: the georeference no longer exists.".to_owned());
+            return;
+        };
+        if let Err(error) = crate::georef::report(record, self.scene.crs).write(folder) {
             self.transient_error = Some(format!("Report not saved: {error}"));
         }
     }

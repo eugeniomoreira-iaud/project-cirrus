@@ -27,6 +27,8 @@ pub struct SectionExport {
     pub spacing: f64,
     pub points: bool,
     pub lines: bool,
+    /// EPSG code for the DXF comments and the report.
+    pub crs: Option<u32>,
 }
 
 /// One section to extract, with the clouds it cuts.
@@ -161,9 +163,10 @@ pub fn section_report(
     section: &Section,
     clouds: &[String],
     timings: [Duration; 3],
+    crs: Option<u32>,
 ) -> OperationReport {
     let seconds = |d: Duration| format!("{:.2} s", d.as_secs_f64());
-    let metadata = [
+    let mut metadata: Vec<(String, String)> = [
         ("Clouds", clouds.join(", ")),
         ("Frame", section.frame_text()),
         ("Plane", section.plane_text()),
@@ -181,6 +184,7 @@ pub fn section_report(
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
     .collect();
+    metadata.splice(2..2, crate::report::crs_row(crs));
     let lines = Table {
         title: "Fitted lines".to_owned(),
         name: "lines".to_owned(),
@@ -264,12 +268,15 @@ pub fn run(
                     Vec::new()
                 };
                 let lines: &[Segment] = if export.lines { &section.lines } else { &[] };
-                let comments = [
+                let mut comments = vec![
                     format!("Cirrus {}", env!("CARGO_PKG_VERSION")),
                     format!("Section: {}", section.name),
                     format!("Frame: {}", section.frame_text()),
                     "units: metres".to_owned(),
                 ];
+                if let Some(code) = export.crs {
+                    comments.insert(3, format!("CRS: EPSG:{code}"));
+                }
                 let file = std::fs::File::create_new(dxf)?;
                 created.push(dxf.clone());
                 let mut out = std::io::BufWriter::new(file);
@@ -278,9 +285,14 @@ pub fn run(
                 let written = start.elapsed();
                 std::fs::create_dir(report)?;
                 created.push(report.clone());
-                section_report(&section, &work.names, [extracted, fitted, written])
-                    .write(report)
-                    .map_err(Error::Invalid)?;
+                section_report(
+                    &section,
+                    &work.names,
+                    [extracted, fitted, written],
+                    export.crs,
+                )
+                .write(report)
+                .map_err(Error::Invalid)?;
             }
             Ok(outcome)
         })
@@ -347,6 +359,7 @@ mod tests {
             spacing: 0.01,
             points: true,
             lines: true,
+            crs: None,
         }
     }
 
@@ -376,6 +389,23 @@ mod tests {
         let csv = std::fs::read_to_string(report.join("lines.csv")).unwrap();
         assert_eq!(csv.lines().count(), 6);
         assert!(report.join("chart-1-line-fit-residuals.svg").exists());
+        assert!(!dxf.contains("CRS"));
+        let md = std::fs::read_to_string(report.join("report.md")).unwrap();
+        assert!(!md.contains("CRS"));
+
+        let out = tempfile::tempdir().unwrap();
+        let export = SectionExport {
+            crs: Some(25829),
+            ..export_to(out.path())
+        };
+        run_at(1.0, Some(&export), false).1.unwrap();
+        let dxf = std::fs::read_to_string(out.path().join("Section 1.dxf")).unwrap();
+        assert!(dxf.contains("999\nCRS: EPSG:25829\n"), "{dxf}");
+        let md = std::fs::read_to_string(out.path().join("Section 1-report/report.md")).unwrap();
+        assert!(
+            md.contains("- Frame: ") && md.contains("- CRS: EPSG:25829"),
+            "{md}"
+        );
     }
 
     #[test]

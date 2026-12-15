@@ -119,6 +119,7 @@ impl CirrusApp {
                     gaps: 3,
                     png: dxf.with_extension("png"),
                     report: None,
+                    crs: self.scene.crs,
                 })
             })
             .collect()
@@ -278,6 +279,7 @@ impl CirrusApp {
             spacing: dialog.spacing,
             points: dialog.points,
             lines: dialog.lines,
+            crs: self.scene.crs,
         };
         let name = match sections.as_slice() {
             [section] => format!("{} · extracting", section.name),

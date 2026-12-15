@@ -1,4 +1,5 @@
-//! The Results tab: one row per registration or section, oldest first.
+//! The Results tab: one row per registration, section or the georeference,
+//! oldest first.
 
 use eframe::egui;
 
@@ -13,6 +14,7 @@ use crate::theme;
 pub(crate) enum ResultRow {
     Registration(u64),
     Section(u64),
+    Georeference,
 }
 
 /// Every row, oldest `created` first.
@@ -26,6 +28,12 @@ pub(crate) fn result_rows(scene: &Scene) -> Vec<ResultRow> {
                 .sections
                 .iter()
                 .map(|section| (section.created, ResultRow::Section(section.id))),
+        )
+        .chain(
+            scene
+                .georeference
+                .iter()
+                .map(|record| (record.created, ResultRow::Georeference)),
         )
         .collect();
     rows.sort_by_key(|row| row.0);
@@ -60,6 +68,15 @@ pub(crate) fn row_text(scene: &Scene, row: ResultRow) -> Option<(String, String)
                 .map_or("—".to_owned(), |n| format!("{} pts", format_count(n)));
             Some((title, metric))
         }
+        ResultRow::Georeference => {
+            let record = scene.georeference.as_ref()?;
+            let points = record.residuals.iter().flatten().count();
+            let crs = scene.crs.map_or(String::new(), |c| format!(" · EPSG:{c}"));
+            Some((
+                format!("Georeference · {points} points{crs}"),
+                format!("RMS {} mm", crate::registration::mm(record.rms)),
+            ))
+        }
     }
 }
 
@@ -77,7 +94,8 @@ impl CirrusApp {
         self.results_selected.retain(|row| rows.contains(row));
         if rows.is_empty() {
             ui.label(
-                egui::RichText::new("Registrations and sections appear here.").color(theme::INK_3),
+                egui::RichText::new("Registrations, sections and the georeference appear here.")
+                    .color(theme::INK_3),
             );
             return;
         }
@@ -89,6 +107,7 @@ impl CirrusApp {
         let mut look = None;
         let mut fit_id = None;
         let mut export_section = None;
+        let mut export_georef = false;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
@@ -106,7 +125,7 @@ impl CirrusApp {
                             .find(|cloud| cloud.persistent_cloud_id == record.moving.id)
                             .map(|cloud| cloud.key)
                     }),
-                ResultRow::Section(_) => None,
+                ResultRow::Section(_) | ResultRow::Georeference => None,
             };
             let selected = match row {
                 ResultRow::Section(id) => {
@@ -215,6 +234,16 @@ impl CirrusApp {
                                     ui.close();
                                 }
                             }
+                            ResultRow::Georeference => {
+                                if ui.button("Show chart").clicked() {
+                                    show_chart = Some(row);
+                                    ui.close();
+                                }
+                                if ui.button("Export report…").clicked() {
+                                    export_georef = true;
+                                    ui.close();
+                                }
+                            }
                         });
                     });
                 });
@@ -273,6 +302,9 @@ impl CirrusApp {
         }
         if let Some(id) = export {
             self.start_picker(ui.ctx(), super::DialogKind::RegistrationReport { id });
+        }
+        if export_georef {
+            self.start_picker(ui.ctx(), super::DialogKind::GeorefReport);
         }
     }
 }
@@ -539,6 +571,39 @@ mod tests {
             "results_panel",
             &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
         );
+    }
+
+    #[test]
+    fn georeference_row_and_menu() {
+        let mut harness = harness_with_records();
+        let app = harness.state_mut();
+        let mut record = crate::georef::tests::applied_record();
+        record.created = 15;
+        app.scene.georeference = Some(record);
+        app.scene.crs = Some(25829);
+        harness.run();
+        show_results(&mut harness);
+        harness.get_by_label("#2");
+        let title = "Georeference · 4 points · EPSG:25829";
+        harness.get_by_label(title);
+        harness.get_by_label("RMS 0.0 mm");
+        assert_eq!(
+            result_rows(&harness.state().scene)[1],
+            ResultRow::Georeference
+        );
+        harness.get_by_label(title).click_secondary();
+        harness.run();
+        harness.get_by_label("Export report…");
+        assert!(harness.query_by_label("Remove").is_none());
+        harness.get_by_label("Show chart").click();
+        harness.run();
+        assert!(harness.state().dock.find_tab(&Panel::Charts).is_some());
+        let charts = harness.state().shown_charts().unwrap();
+        assert_eq!(charts[0].title, "Residual per point");
+
+        harness.get_by_label(title).click();
+        harness.run();
+        assert_eq!(harness.state().georef_marks().len(), 4);
     }
 
     #[test]

@@ -228,14 +228,14 @@ fn precision(pair: &Pair) -> f64 {
 }
 
 /// `values` against 1, 2, 3, ….
-fn numbered(values: impl Iterator<Item = f64>) -> Vec<[f64; 2]> {
+pub(crate) fn numbered(values: impl Iterator<Item = f64>) -> Vec<[f64; 2]> {
     values
         .enumerate()
         .map(|(i, v)| [i as f64 + 1.0, v])
         .collect()
 }
 
-fn series(name: &str, kind: Kind, points: Vec<[f64; 2]>) -> Series {
+pub(crate) fn series(name: &str, kind: Kind, points: Vec<[f64; 2]>) -> Series {
     Series {
         name: name.to_owned(),
         kind,
@@ -243,7 +243,7 @@ fn series(name: &str, kind: Kind, points: Vec<[f64; 2]>) -> Series {
     }
 }
 
-fn chart(title: &str, x: &str, y: &str, series: Vec<Series>) -> Chart {
+pub(crate) fn chart(title: &str, x: &str, y: &str, series: Vec<Series>) -> Chart {
     Chart {
         title: title.to_owned(),
         x_label: x.to_owned(),

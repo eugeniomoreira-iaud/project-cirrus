@@ -84,6 +84,11 @@ pub struct OperationReport {
     pub blocks: Vec<Block>,
 }
 
+/// `("CRS", "EPSG:25829")`, or None without a code.
+pub fn crs_row(crs: Option<u32>) -> Option<(String, String)> {
+    crs.map(|code| ("CRS".to_owned(), format!("EPSG:{code}")))
+}
+
 /// Markdown number: 7 significant digits, but never fewer than 3 decimals
 /// (millimetres on georeferenced metres), trailing zeros trimmed.
 fn short(v: f64) -> String {
@@ -441,6 +446,15 @@ impl OperationReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crs_row_names_the_code() {
+        assert_eq!(
+            crs_row(Some(25829)),
+            Some(("CRS".to_owned(), "EPSG:25829".to_owned()))
+        );
+        assert_eq!(crs_row(None), None);
+    }
 
     fn s(name: &str, kind: Kind, points: &[[f64; 2]]) -> Series {
         Series {
