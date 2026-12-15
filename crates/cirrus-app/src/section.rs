@@ -138,7 +138,6 @@ impl Section {
     }
 }
 
-/// `Section N` with the lowest unused N.
 /// `count` copies of `first`, each `step` further along its normal.
 pub fn series(first: &Section, step: f64, count: u32) -> Vec<Section> {
     (0..count)
@@ -146,6 +145,7 @@ pub fn series(first: &Section, step: f64, count: u32) -> Vec<Section> {
         .collect()
 }
 
+/// `Section N` with the lowest unused N.
 pub fn next_section_name(sections: &[Section]) -> String {
     let number = (1..)
         .find(|n| !sections.iter().any(|s| s.name == format!("Section {n}")))

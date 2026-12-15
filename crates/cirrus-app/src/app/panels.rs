@@ -1501,6 +1501,33 @@ impl CirrusApp {
             );
             ui.separator();
         }
+        let section = self
+            .scene
+            .applied_section()
+            .or_else(|| {
+                (self.tool == Tool::Section)
+                    .then(|| self.scene.sections.last())
+                    .flatten()
+            })
+            .map(|s| (s.id, s.kind, s.thickness, s.name.clone(), s.points));
+        if let Some((id, kind, thickness, name, points)) = section {
+            let kind = match kind {
+                crate::section::SectionKind::Horizontal => "horizontal",
+                crate::section::SectionKind::Vertical => "vertical",
+            };
+            let points = points.map_or("—".to_owned(), |n| {
+                format!("{} pts", super::format_count(n))
+            });
+            ui.label(theme::label_caps("Section"));
+            ui.label(theme::mono(
+                format!("{name} · {kind} · {thickness:.2} m · {points}"),
+                theme::CHROME_TEXT,
+            ));
+            if ui.button("Look along section").clicked() {
+                self.scene.look_along(id, self.viewport);
+            }
+            ui.separator();
+        }
         let tool = self.tool;
         let open_with = |section| (self.tool_changed && tool == section).then_some(true);
         let (open_transform, open_clip) = (open_with(Tool::Transform), open_with(Tool::Clip));
@@ -2558,6 +2585,20 @@ mod tests {
         harness.state_mut().scene.clear_cloud_selection();
         harness.run();
         harness.get_by_label("Select a cloud to view its properties");
+    }
+
+    #[test]
+    fn inspector_shows_the_applied_section() {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = crate::scene::tests::two_cloud_scene();
+        let section =
+            crate::section::Section::vertical(glam::DVec3::ZERO, glam::DVec3::X, 0.05).unwrap();
+        app.scene.add_sections(vec![section], true);
+        harness.run();
+        harness.get_by_label_contains("Section 1 · vertical · 0.05 m · —");
+        harness.get_by_label("Look along section");
     }
 
     #[test]

@@ -84,6 +84,7 @@ impl CirrusApp {
         let mut export = None;
         let mut rename = None;
         let mut remove_id = None;
+        let mut look = None;
         for (index, row) in rows.iter().copied().enumerate() {
             let Some((title, metric)) = row_text(&self.scene, row) else {
                 continue;
@@ -150,6 +151,10 @@ impl CirrusApp {
                         }
                     }
                     ResultRow::Section(id) => {
+                        if ui.button("Look along section").clicked() {
+                            look = Some(id);
+                            ui.close();
+                        }
                         if ui.button("Rename").clicked() {
                             let name = self.scene.sections.iter().find(|s| s.id == id);
                             self.results_renaming =
@@ -196,6 +201,9 @@ impl CirrusApp {
                 };
                 self.scene.update_section(section);
             }
+        }
+        if let Some(id) = look {
+            self.scene.look_along(id, self.viewport);
         }
         if let Some(id) = remove_id {
             self.scene.remove_section(id);
@@ -345,13 +353,28 @@ mod tests {
         assert!(harness.state().scene.sections[0].applied);
         harness.get_by_label("Section 1 applied");
         harness
-            .get_by_label_contains("Section 1 ·")
+            .get_all_by_label_contains("Section 1 ·")
+            .next()
+            .unwrap()
             .click_secondary();
         harness.run();
         harness.get_by_label("Remove").click();
         harness.run();
         assert!(harness.state().scene.sections.is_empty());
         assert!(harness.query_by_label("Section 1 applied").is_none());
+    }
+
+    #[test]
+    fn results_menu_looks_along() {
+        let mut harness = section_scene();
+        harness
+            .get_by_label_contains("Section 1 ·")
+            .click_secondary();
+        harness.run();
+        harness.get_by_label("Look along section").click();
+        harness.run();
+        let camera = &harness.state().scene.camera;
+        assert_eq!(camera.projection, cirrus_render::Projection::Orthographic);
     }
 
     #[test]
