@@ -79,6 +79,9 @@ This machine has no GPU, so the real-app check is owed: open two registered scan
 
 ### Plan 02 rulings
 
+- Ruling: plan 03 (GPU C2C) goes ahead — measured CPU C2C is 2.8 M pts/s, far under the 50 M pts/s gate of decision 7, and even a 10x faster laptop CPU would stay under it — cost if wrong: a compute pipeline built where a parallel-tile CPU pass might have sufficed; note the CPU pass runs tiles serially (reads and grid build single-threaded), so parallel tiles are the cheaper first lever to measure on the laptop before writing plan 03.
+- Ruling: final review fix — moved field paths are rewritten in the undo history too (35769c2), and Visible part previews no longer mark the scene dirty — a redo after save could otherwise prune a saved field file — none.
+
 - Ruling: the shared grid is `cirrus_core::grid` (crate-private) holding `Grid`, `key`, `build_grid`, `around` and `nearest`; the filters keep `k_nearest` and `grid_by` — spec 3 places `build_grid`, `around`, `nearest` in `register/align.rs`, but `Grid` and `key` already live in `edits/filter.rs` and registration imports them from there — none; one module, no behaviour change.
 - Ruling: the test generator (`offset_pair`, `wall`, `octree_normals`) goes in `crates/cirrus-core/tests/common/synth.rs`, and the `c2c` bench includes `tests/common` by `#[path]` — spec 16 names `convert/test_support.rs`, which is `#[cfg(test)] pub(crate)` and unreachable from integration tests and benches; `synth.rs` already holds the synthetic building and an octree builder — plan 05's walls and floors land there too; moving them is a file move.
 - Ruling: the CPU path rounds positions to `f32` relative to the tile's world-box centre, then runs the `f64` grid on those values — spec 6 and decision 8 ask for tile-relative `f32` on both paths so the GPU can match — distances differ from pure `f64` world arithmetic by up to about 1 µm on 100 m tiles; tiled and one-pass results are compared within 1e-6.
