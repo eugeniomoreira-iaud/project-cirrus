@@ -154,7 +154,8 @@ pub(crate) struct CloudMetadata {
 }
 
 impl CloudMetadata {
-    pub(crate) fn from_metadata(metadata: &Metadata) -> Self {
+    /// `root` is the root node's positions, a sample of the whole cloud.
+    pub(crate) fn from_metadata(metadata: &Metadata, root: &[[f32; 3]]) -> Self {
         let intensity = metadata
             .attributes
             .iter()
@@ -163,14 +164,29 @@ impl CloudMetadata {
             .and_then(|attribute| Some([*attribute.min.first()?, *attribute.max.first()?]))
             .map(|range| [range[0] as f32, range[1] as f32])
             .unwrap_or([0.0, 65_535.0]);
+        // `bounding_box` is the octree cube; the position attribute has the tight extent.
+        let position = metadata.attributes.iter().find(|a| a.name == "position");
+        let local = |values: Option<&Vec<f64>>, cube: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|axis| {
+                values.and_then(|v| v.get(axis)).unwrap_or(&cube[axis]) - metadata.offset[axis]
+            })
+        };
+        let mut bounds_min = local(position.map(|a| &a.min), metadata.bounding_box.min);
+        let mut bounds_max = local(position.map(|a| &a.max), metadata.bounding_box.max);
+        // Z only colours elevation: drop 2 % at each end so strays do not flatten the ramp.
+        let mut z: Vec<f32> = root.iter().map(|p| p[2]).collect();
+        z.sort_unstable_by(f32::total_cmp);
+        let cut = z.len() / 50;
+        if let (Some(&low), Some(&high)) = (z.get(cut), z.iter().rev().nth(cut)) {
+            if low < high {
+                bounds_min[2] = f64::from(low);
+                bounds_max[2] = f64::from(high);
+            }
+        }
         Self {
             offset: metadata.offset,
-            bounds_min: std::array::from_fn(|axis| {
-                metadata.bounding_box.min[axis] - metadata.offset[axis]
-            }),
-            bounds_max: std::array::from_fn(|axis| {
-                metadata.bounding_box.max[axis] - metadata.offset[axis]
-            }),
+            bounds_min,
+            bounds_max,
             intensity_range,
             has_rgb: metadata
                 .attributes
@@ -2441,6 +2457,38 @@ mod tests {
         assert_eq!(top(true, false), 1);
         assert_eq!(top(true, true), 2);
         assert_eq!(top(false, true), 0);
+    }
+
+    #[test]
+    fn elevation_bounds_ignore_the_octree_cube_and_outliers() {
+        let metadata: cirrus_core::format::metadata::Metadata =
+            serde_json::from_value(serde_json::json!({
+                "version": "2.0",
+                "points": 100,
+                "hierarchy": {"firstChunkSize": 22, "stepSize": 5, "depth": 1},
+                "offset": [10.0, 20.0, 30.0],
+                "scale": [0.001, 0.001, 0.001],
+                "spacing": 1.0,
+                "boundingBox": {"min": [10.0, 20.0, 30.0], "max": [110.0, 120.0, 130.0]},
+                "encoding": "DEFAULT",
+                "attributes": [{
+                    "name": "position", "size": 12, "numElements": 3, "elementSize": 4,
+                    "type": "int32", "min": [11.0, 22.0, 33.0], "max": [50.0, 60.0, 90.0]
+                }]
+            }))
+            .unwrap();
+        // 98 building points 5..=102 dm high and one stray at each end.
+        let mut root: Vec<[f32; 3]> = (5..103).map(|i| [1.0, 2.0, i as f32 / 10.0]).collect();
+        root.push([1.0, 2.0, -50.0]);
+        root.push([1.0, 2.0, 55.0]);
+        let z = |root: &[[f32; 3]]| {
+            let bounds = CloudMetadata::from_metadata(&metadata, root);
+            [bounds.bounds_min[2], bounds.bounds_max[2]].map(|v| (v * 10.0).round() / 10.0)
+        };
+        assert_eq!(z(&root), [0.6, 10.1]);
+        // No root sample, or a flat one: the tight extent, never the cube.
+        assert_eq!(z(&[]), [3.0, 60.0]);
+        assert_eq!(z(&[[1.0, 2.0, 4.0]; 3]), [3.0, 60.0]);
     }
 
     #[test]

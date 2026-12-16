@@ -697,7 +697,9 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                             old,
                         );
                     }
-                    let cloud_metadata = CloudMetadata::from_metadata(octree.metadata());
+                    let root = octree.read_node(octree.root()).unwrap_or_default();
+                    let cloud_metadata =
+                        CloudMetadata::from_metadata(octree.metadata(), &root.positions);
                     clouds.insert(key, CloudState::new(key, octree));
                     {
                         pending_metadata
