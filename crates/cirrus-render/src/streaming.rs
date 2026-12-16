@@ -730,6 +730,17 @@ fn hierarchy_worker(inputs: HierarchyWorkerInputs) {
                 Ok(Control::Evicted(key)) => {
                     if let Some(cloud) = clouds.get_mut(&key.cloud) {
                         cloud.requested.remove(&key);
+                        // This view may have walked past it while it was still
+                        // requested: walk it again.
+                        if incremental_selection
+                            .as_ref()
+                            .is_some_and(|selection| selection.draws.contains_key(&key))
+                        {
+                            scan.push(ScanCandidate {
+                                key,
+                                priority: f64::INFINITY,
+                            });
+                        }
                     }
                 }
                 Ok(Control::Pick {
@@ -1515,6 +1526,49 @@ mod tests {
     }
 
     #[test]
+    fn an_evicted_node_the_view_still_draws_is_read_again() {
+        let (_directory, octree) = tiny_octree(2);
+        let key = CloudKey {
+            id: 9,
+            generation: 1,
+        };
+        let cloud = CloudView {
+            scene_clip: None,
+            section_clip: None,
+            section_dim: false,
+            key,
+            visible: true,
+            transform: crate::Transform::identity(DVec3::ZERO),
+            clip: None,
+            color: crate::ColorMode::Elevation,
+            point_size: 2.0,
+            fade: 1.0,
+            color_from: None,
+            pane: None,
+        };
+        let workers = WorkerSystem::start(1 << 20);
+        workers
+            .control
+            .send(Control::Attach { key, octree })
+            .unwrap();
+        *workers.latest_view.lock().unwrap() = Some(ViewUpdate {
+            revision: 1,
+            camera: Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0),
+            viewport: [640, 480],
+            clouds: vec![cloud],
+            point_budget: 100,
+            refine_floor: 0.0,
+        });
+        let read = || match workers.messages.recv_timeout(Duration::from_secs(1)) {
+            Ok(WorkerMessage::Decoded(node, _)) => node.key,
+            _ => panic!("no decoded node"),
+        };
+        let node = read();
+        workers.control.send(Control::Evicted(node)).unwrap();
+        assert_eq!(read(), node, "reread without a new view");
+    }
+
+    #[test]
     fn completed_zero_load_selection_wakes_once_after_publication() {
         let (_directory, octree) = tiny_octree(0);
         let key = CloudKey {
@@ -1533,6 +1587,7 @@ mod tests {
             point_size: 2.0,
             fade: 1.0,
             color_from: None,
+            pane: None,
         };
         let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0);
         let workers = WorkerSystem::start(1 << 20);

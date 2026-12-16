@@ -598,6 +598,7 @@ fn method_text(record: &RegistrationRecord) -> String {
 fn parameters_table(p: &Params) -> Table {
     let yes = |b: bool| text(if b { "yes" } else { "no" });
     let rows = [
+        ("auto", "", yes(p.auto)),
         ("sample", "points", num(p.sample as f64)),
         ("levels", "levels", num(p.levels)),
         ("iterations", "per level", num(p.iterations)),
@@ -632,6 +633,51 @@ fn parameters_table(p: &Params) -> Table {
         rows: rows
             .into_iter()
             .map(|(name, unit, value)| vec![text(name), text(unit), value])
+            .collect(),
+    }
+}
+
+fn passes_table(r: &Refinement) -> Table {
+    let yes = |b: bool| text(if b { "yes" } else { "no" });
+    Table {
+        title: "Automatic passes".to_owned(),
+        name: "passes".to_owned(),
+        columns: columns(&[
+            "pass",
+            "max_start_m",
+            "sample",
+            "estimate_scale",
+            "moving_points",
+            "target_points",
+            "shared_rms_before_m",
+            "shared_rms_after_m",
+            "rmse_m",
+            "overlap",
+            "kept",
+            "reason",
+            "seconds",
+        ]),
+        rows: r
+            .passes
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                vec![
+                    num((i + 1) as f64),
+                    num(p.max_start),
+                    num(p.sample as f64),
+                    yes(p.estimate_scale),
+                    num(p.moving_points as f64),
+                    num(p.target_points as f64),
+                    num(p.score_before),
+                    num(p.score_after),
+                    num(p.rmse),
+                    num(p.overlap),
+                    yes(p.kept),
+                    text(p.refusal.clone().unwrap_or_default()),
+                    num(p.seconds),
+                ]
+            })
             .collect(),
     }
 }
@@ -985,6 +1031,11 @@ pub fn report(record: &RegistrationRecord) -> OperationReport {
         Block::Text(method_text(record)),
         Block::Table(parameters_table(&setup.params)),
     ];
+    blocks.extend(
+        refinement
+            .filter(|r| !r.passes.is_empty())
+            .map(|r| Block::Table(passes_table(r))),
+    );
     blocks.extend(refinement.map(|r| Block::Table(sampling_table(r))));
     blocks.extend([
         Block::Text(citations_text(refinement.is_some())),
@@ -1176,6 +1227,29 @@ mod tests {
             assert_eq!(file(&files, name).lines().next(), Some(header), "{name}");
         }
         assert_eq!(file(&files, "histogram.csv").lines().count(), 64);
+    }
+
+    #[test]
+    fn report_lists_automatic_passes() {
+        let mut record = registration_record(true);
+        let pass = |max_start| cirrus_core::register::PassRecord {
+            max_start,
+            sample: 200_000,
+            estimate_scale: false,
+            moving_points: 10,
+            target_points: 20,
+            score_before: 0.3,
+            score_after: 0.01,
+            rmse: 0.01,
+            overlap: 0.3,
+            kept: true,
+            refusal: None,
+            seconds: 1.5,
+        };
+        record.refinement.as_mut().unwrap().passes = vec![pass(2.0), pass(0.2)];
+        let files = report(&record).files();
+        assert!(file(&files, "report.md").contains("Automatic passes"));
+        assert_eq!(file(&files, "passes.csv").trim().lines().count(), 3);
     }
 
     #[test]

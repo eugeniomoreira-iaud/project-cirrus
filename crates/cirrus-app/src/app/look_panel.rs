@@ -551,11 +551,16 @@ impl CirrusApp {
                 .clouds
                 .iter()
                 .any(|cloud| self.scene.shown(cloud));
-        let state = size_check.and_then(|()| {
-            ready
-                .then_some(())
-                .ok_or("Show a cloud to render".to_owned())
-        });
+        let state = size_check
+            .and_then(|()| {
+                ready
+                    .then_some(())
+                    .ok_or("Show a cloud to render".to_owned())
+            })
+            .and_then(|()| match self.ortho_run {
+                Some(_) => Err("An orthophoto export is running".to_owned()),
+                None => Ok(()),
+            });
         let response = ui.add_enabled(state.is_ok(), theme::primary_button("Render still…"));
         let response = match &state {
             Err(reason) => response.on_disabled_hover_text(reason),

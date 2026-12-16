@@ -20,14 +20,16 @@ Press **R**. The **Pairs** window opens over the viewport.
 
 ![Align by pairs with two complete pairs and a third awaiting its match](../images/register_pairs.png)
 
-1. Check the lists at the top: **Reference** station 1, **Align** station 2,
-   **To** station 1.
-2. Use the **Show** control at the top of the viewport to see **Both** clouds,
-   only the **Target**, or only the **Moving** cloud. **Tab** cycles them, and
-   each keeps its own camera. With **Tint** on, the target is grey and the
-   moving cloud violet. Press **F** to frame what is shown.
-3. Click a clear feature on the target, then the same feature on the moving
-   cloud (either order). A numbered marker appears on each. While a match is
+1. Check the lists at the top: **Reference** station 1, **Align** station 2.
+2. The viewport is split in two: the reference alone on the left, the moving
+   cloud alone on the right, each with its own camera. Orbit, pan and zoom act
+   on the half under the pointer, and **F** frames that half. **Copy view** in
+   a half gives the other half the same view direction and zoom. **Show** at
+   the top switches between **Split** and **Overlay** (both clouds in one
+   view, to check the result); **Tab** toggles. With **Tint** on, the
+   reference is grey and the moving cloud violet.
+3. Click a clear feature on the left, then the same feature on the right
+   (either order). A numbered marker appears on each. While a match is
    awaited, the status line says "Click the match for pair *n*".
 4. Repeat for at least three pairs, four or more for a check. Choose features
    far apart and at different heights: building corners, window reveals,

@@ -248,6 +248,8 @@ pub struct CirrusApp {
     snap_guides: Option<(Instant, Vec<[glam::DVec3; 2]>)>,
     /// Physical pixel of the last right click without drag, for the viewport menu.
     context_pixel: Option<[u32; 2]>,
+    /// The half of the split viewport under the pointer; true is the right one.
+    split_hover: Option<bool>,
     /// Measurement highlighted in the viewport; UI state, not scene state.
     selected_measurement: Option<u64>,
     open_manager: OpenManager,
@@ -618,6 +620,7 @@ impl CirrusApp {
             measure_missed: false,
             snap_guides: None,
             context_pixel: None,
+            split_hover: None,
             selected_measurement: None,
             open_manager: OpenManager::new(),
             picker: None,
@@ -2167,6 +2170,7 @@ impl CirrusApp {
             }
             Command::FitSelected if self.session().is_some() => self.register_fit(),
             Command::FitSelected => self.scene.fit_selected(self.viewport),
+            Command::FitAll if self.splitting() => self.register_fit_halves(None),
             Command::FitAll => self.scene.fit_all(self.viewport),
             Command::ViewFront => self.scene.front(),
             Command::ViewSide => self.scene.side(),
@@ -2809,7 +2813,7 @@ impl CirrusApp {
     pub(crate) fn tool_hint(&self) -> String {
         match self.tool {
             Tool::Navigate => {
-                "Click selects (Shift adds) · drag orbits · middle pans · wheel zooms".to_owned()
+                "Click selects · drag orbits · Shift or middle drag pans · wheel zooms".to_owned()
             }
             Tool::Lasso => {
                 let verb = match self.edit_tool.select_mode {
@@ -3069,23 +3073,32 @@ impl eframe::App for CirrusApp {
             .resizable(false)
             .exact_width(crate::theme::RAIL_WIDTH)
             .show(ctx, |ui| self.tool_rail(ctx, ui));
-        let mut dock_side = egui::SidePanel::right("dock")
-            .default_width(self.dock_width)
-            .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX);
-        if self.dock_icons {
-            dock_side = dock_side
-                .resizable(false)
-                .exact_width(crate::theme::DOCK_STRIP_WIDTH);
-        }
-        let exact = !self.dock_icons && std::mem::take(&mut self.reset_width);
-        if exact {
-            dock_side = dock_side.exact_width(self.dock_width);
-        }
-        let side = dock_side.show(ctx, |ui| self.dock_panel(ui, bounds));
-        // A strip click that left icon mode set `reset_width` mid-show; the
-        // column still has the strip's width this frame.
-        if !self.dock_icons && !exact && !self.reset_width {
-            self.dock_width = side.response.rect.width();
+        // Picking pairs gets the right side to itself, so the split keeps the
+        // full height with nothing over either cloud.
+        if self.tool == Tool::AlignPairs && self.align.is_some() {
+            egui::SidePanel::right("pairs")
+                .default_width(crate::theme::PAIRS_WIDTH)
+                .width_range(crate::theme::PAIRS_WIDTH..=crate::theme::PANEL_MAX)
+                .show(ctx, |ui| self.pairs_dialog_ui(ui));
+        } else {
+            let mut dock_side = egui::SidePanel::right("dock")
+                .default_width(self.dock_width)
+                .width_range(crate::theme::INSPECTOR_WIDTH..=crate::theme::PANEL_MAX);
+            if self.dock_icons {
+                dock_side = dock_side
+                    .resizable(false)
+                    .exact_width(crate::theme::DOCK_STRIP_WIDTH);
+            }
+            let exact = !self.dock_icons && std::mem::take(&mut self.reset_width);
+            if exact {
+                dock_side = dock_side.exact_width(self.dock_width);
+            }
+            let side = dock_side.show(ctx, |ui| self.dock_panel(ui, bounds));
+            // A strip click that left icon mode set `reset_width` mid-show; the
+            // column still has the strip's width this frame.
+            if !self.dock_icons && !exact && !self.reset_width {
+                self.dock_width = side.response.rect.width();
+            }
         }
         self.timeline_strip(ctx);
         if std::mem::take(&mut self.clamp_windows) {
@@ -3193,7 +3206,12 @@ impl eframe::App for CirrusApp {
         let (register_step, pair_marks) = match self.session() {
             Some(session) => {
                 session.display(&self.scene, &mut cloud_views);
-                (Some(session.step), session.marks(&self.scene))
+                // A split paints the moving cloud's marks over its own half.
+                let left = match session.show {
+                    crate::register_tool::Show::Split => crate::register_tool::Show::Target,
+                    show => show,
+                };
+                (Some(session.step), session.marks_of(&self.scene, left))
             }
             None => (None, self.georef_marks()),
         };
@@ -3360,6 +3378,22 @@ impl eframe::App for CirrusApp {
                 .flat_map(|(.., lines)| lines),
         );
         let draw_contours = self.prepare_contours();
+        self.fit_split();
+        let splitting = self.splitting() && render_view.is_none();
+        let split = self
+            .align
+            .as_mut()
+            .filter(|_| splitting)
+            .and_then(|session| {
+                let cloud = crate::register_tool::cloud(&self.scene, session.moving)?.key;
+                let marks = session.marks_of(&self.scene, crate::register_tool::Show::Moving);
+                let camera = session.right.as_mut()?;
+                Some(crate::viewport::Split {
+                    cloud,
+                    camera,
+                    marks,
+                })
+            });
         let viewport_frame = crate::viewport::show(
             ctx,
             self.startup_error.as_deref(),
@@ -3391,12 +3425,14 @@ impl eframe::App for CirrusApp {
             } else {
                 &[]
             },
+            split,
         );
         self.advance_ortho(ctx);
         if let Some(error) = viewport_frame.preview_error.clone() {
             self.transient_error = Some(error);
         }
         self.viewport_rect = viewport_frame.rect;
+        self.split_hover = viewport_frame.half;
         self.state_cards(ctx, viewport_frame.area);
         if viewport_frame.lasso_released {
             self.apply_lasso(viewport_frame.lasso_modifiers);
@@ -3414,14 +3450,15 @@ impl eframe::App for CirrusApp {
         let cube_face = viewport_frame
             .rect
             .is_positive()
-            .then(|| {
+            .then_some(())
+            .filter(|_| !splitting)
+            .and_then(|()| {
                 let click = viewport_frame
                     .clicked
                     .then(|| ctx.input(|input| input.pointer.interact_pos()))
                     .flatten();
                 crate::view_cube::show(ctx, viewport_frame.rect, &self.scene.camera, click)
-            })
-            .flatten();
+            });
         if let Some(view) = cube_face {
             view.apply(&mut self.scene);
         }
@@ -3489,6 +3526,7 @@ impl eframe::App for CirrusApp {
             }
         }
         // By the area, which is the viewport's but also exists headless.
+        self.split_bar(ctx, viewport_frame.area);
         self.residual_legend(ctx, viewport_frame.area);
         self.field_legend(ctx, viewport_frame.area);
         self.viewport = viewport_frame.viewport;
@@ -3993,7 +4031,7 @@ mod tests {
         app.set_tool(Tool::Navigate);
         assert_eq!(
             app.tool_hint(),
-            "Click selects (Shift adds) · drag orbits · middle pans · wheel zooms"
+            "Click selects · drag orbits · Shift or middle drag pans · wheel zooms"
         );
         use crate::handles::TransformMode;
         app.set_tool(Tool::Transform);

@@ -367,6 +367,7 @@ fn mix_cloud(a: CloudView, b: CloudView, u: f32) -> CloudView {
         fade: lerp(shown(a.visible), shown(b.visible), u),
         point_size: lerp(a.point_size, b.point_size, u),
         color_from: (a.color != b.color).then_some((a.color, u)),
+        pane: None,
         clip: mix_clip(a.clip, b.clip, u),
         scene_clip: mix_clip(a.scene_clip, b.scene_clip, u),
         ..b

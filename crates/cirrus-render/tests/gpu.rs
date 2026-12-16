@@ -906,3 +906,63 @@ fn export_tile_settles_at_the_floor() -> Result<(), String> {
     assert_eq!(engine.detail_settled(), None);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn a_node_released_before_upload_is_read_again_when_wanted() -> Result<(), String> {
+    let (_, device, queue) = real_device()?;
+    let fixture = test_octree(8, &[8, 8]);
+    let mut engine = ViewerEngine::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        RenderLimits::default(),
+    );
+    let cloud = view(1);
+    engine.attach(cloud.key, Arc::clone(&fixture.octree));
+    let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0);
+    engine.set_view(camera, [64, 64], vec![cloud]);
+    let wait = |engine: &mut ViewerEngine, ready: &dyn Fn(&ViewerEngine) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            engine.selected_nodes(); // takes in what the readers sent
+            if ready(engine) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(format!("timed out: {:?}", engine.stats()));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let frame = |engine: &mut ViewerEngine| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        engine.prepare_frame(&device, &queue, &mut encoder);
+        queue.submit([encoder.finish()]);
+        engine.after_submit(&queue);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    };
+    // All three nodes are decoded and none is uploaded.
+    wait(&mut engine, &|engine| {
+        let stats = engine.stats();
+        engine.selection_done().is_some()
+            && stats.pending_loads == 0
+            && stats.pending_uploads == 0
+            && stats.cpu_bytes > 0
+    })?;
+    // The view wants only the root when the uploads start.
+    engine.set_point_budget(8);
+    wait(&mut engine, &|engine| engine.selection_done().is_some())?;
+    frame(&mut engine);
+    engine.set_point_budget(1 << 20);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while engine.selection_status() != cirrus_render::SelectionStatus::Complete {
+        if Instant::now() >= deadline {
+            return Err(format!("never completed: {:?}", engine.stats()));
+        }
+        frame(&mut engine);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(engine.stats().visible_points, 24);
+    Ok(())
+}

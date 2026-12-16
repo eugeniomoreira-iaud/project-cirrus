@@ -17,8 +17,8 @@ and delete what it finds. Noise near surfaces pulls ICP off.
 
 ## 2. Align by pairs with scale
 
-1. Select the drone cloud and press **R**. Check **Align**: drone cloud,
-   **To**: the TLS cloud.
+1. Select the drone cloud and press **R**. Check **Reference**: the TLS
+   cloud, **Align**: drone cloud.
 2. Pick at least four pairs, better six or more, spread over the whole
    overlap: the scale is only as reliable as the distance between your pairs.
    Pick features that are sharp in the drone cloud too: roof ridges, building
@@ -39,12 +39,12 @@ and delete what it finds. Noise near surfaces pulls ICP off.
    and trees.
 3. In **Refine**, keep **Hold point pairs as anchors** on, tick **Estimate
    scale**, and keep the **bound** at ±2 % unless the pair scale was further
-   off.
+   off. Turn **Keep vertical axis** off when the drone cloud is tilted.
 4. Click **Run**.
 
 Fine align estimates scale only at its finest level. It keeps the new scale
 only when it differs from the pair scale by more than twice its uncertainty
-and does not worsen the score; otherwise it keeps the pair scale and says
+and fits the points both clouds share no worse; otherwise it keeps the pair scale and says
 "Scale not significant: kept the pair scale…". A scale that reaches the bound
 is never offered; Cirrus warns that the estimate is not trustworthy.
 

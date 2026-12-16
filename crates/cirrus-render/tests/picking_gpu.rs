@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use cirrus_core::Aabb;
 use cirrus_render::{
-    Camera, ClipBox, CloudView, PickHit, Projection, RenderEvent, RenderLimits, RenderStats,
+    Camera, ClipBox, CloudView, Pane, PickHit, Projection, RenderEvent, RenderLimits, RenderStats,
     ViewerEngine,
 };
 use glam::DVec3;
@@ -416,5 +416,58 @@ fn real_adapter_resolves_original_records_after_decoded_eviction() -> Result<(),
         0,
         [0.0; 3],
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a real graphics adapter"]
+fn real_adapter_picks_each_pane_through_its_own_camera() -> Result<(), String> {
+    let fixture = point_octree(&[NEAR, FAR, SIDE]);
+    let mut harness = Harness::new(Arc::clone(&fixture.octree), RenderLimits::default())?;
+    let second = CloudView {
+        point_size: 6.0,
+        ..view(2)
+    };
+    harness
+        .engine
+        .attach(second.key, Arc::clone(&fixture.octree));
+
+    // The right camera centres SIDE, so only its own matrix finds it there.
+    let right = Camera {
+        target: DVec3::from_array(SIDE),
+        ..harness.camera.clone()
+    };
+    let half = VIEWPORT[0] / 2;
+    let pane = |camera: &Camera, x| {
+        Some(Pane {
+            camera: camera.clone(),
+            x,
+            width: half,
+        })
+    };
+    let clouds = vec![
+        CloudView {
+            pane: pane(&harness.camera, 0),
+            ..harness.cloud.clone()
+        },
+        CloudView {
+            pane: pane(&right, half),
+            ..second.clone()
+        },
+    ];
+    harness
+        .engine
+        .set_view(harness.camera.clone(), VIEWPORT, clouds);
+    harness.settle(6)?;
+
+    let middle = [half / 2, VIEWPORT[1] / 2];
+    let left = harness.pick(1, middle)?.expect("left splat");
+    assert_eq!(left.point.cloud, harness.cloud.key);
+    assert_record(Some(left), "r", 0, NEAR);
+    let hit = harness
+        .pick(2, [half + middle[0], middle[1]])?
+        .expect("right splat");
+    assert_eq!(hit.point.cloud, second.key);
+    assert_record(Some(hit), "r", 2, SIDE);
     Ok(())
 }

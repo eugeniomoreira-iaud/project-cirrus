@@ -116,6 +116,18 @@ pub fn color_supported(mode: ColorMode, has_rgb: bool, has_intensity: bool) -> b
     }
 }
 
+/// `Camera::fit` for a `viewport`, keeping the view direction and projection
+/// of `camera`.
+pub fn fitted(camera: &Camera, bounds: Aabb, viewport: [u32; 2]) -> Camera {
+    let aspect = f64::from(viewport[0].max(1)) / f64::from(viewport[1].max(1));
+    Camera {
+        yaw: camera.yaw,
+        pitch: camera.pitch,
+        projection: camera.projection,
+        ..Camera::fit(bounds, aspect)
+    }
+}
+
 /// World-space box around the cloud's eight global bounding-box corners after
 /// its whole-cloud transform.
 pub fn transformed_bounds(cloud: &CloudState) -> Aabb {
@@ -1564,13 +1576,7 @@ impl Scene {
     /// Refits target and distance while keeping the current view direction
     /// and projection, so fitting after a preset stays in that preset.
     pub fn fit(&mut self, bounds: Aabb, viewport: [u32; 2]) {
-        let aspect = f64::from(viewport[0].max(1)) / f64::from(viewport[1].max(1));
-        self.camera = Camera {
-            yaw: self.camera.yaw,
-            pitch: self.camera.pitch,
-            projection: self.camera.projection,
-            ..Camera::fit(bounds, aspect)
-        };
+        self.camera = fitted(&self.camera, bounds, viewport);
     }
 
     /// Orthographic, facing the plane from its view side, framed on the slab.
@@ -1842,6 +1848,7 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
         point_size: 2.0,
         fade: 1.0,
         color_from: None,
+        pane: None,
     };
     let octree = result.octree;
     (
@@ -1975,6 +1982,7 @@ pub(crate) mod tests {
                 point_size: 2.0,
                 fade: 1.0,
                 color_from: None,
+                pane: None,
             },
         }
     }

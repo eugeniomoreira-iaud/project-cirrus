@@ -255,6 +255,10 @@ fn merge(into: &mut JobReport, from: &JobReport) {
 
 impl CirrusApp {
     pub(super) fn start_path_render(&mut self, folder: PathBuf, name: String, resume: bool) {
+        if self.ortho_run.is_some() {
+            self.transient_error = Some("An orthophoto export is running".to_owned());
+            return;
+        }
         let Some(state) = &self.render_state else {
             self.transient_error = Some("No GPU renderer".to_owned());
             return;

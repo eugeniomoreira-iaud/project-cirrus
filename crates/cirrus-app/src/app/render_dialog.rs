@@ -50,6 +50,11 @@ impl CirrusApp {
 
     /// The path the save picker returned: renders with the panel's look and settings.
     pub(super) fn render_picked(&mut self, path: std::path::PathBuf) {
+        // Both draw through the one engine; a still would take the export's tile target.
+        if self.ortho_run.is_some() {
+            self.transient_error = Some("An orthophoto export is running".to_owned());
+            return;
+        }
         let budget = self.performance.tier().max_budget(self.performance.memory);
         let look = self.look.resolve(&self.auto_inputs());
         let settings = self

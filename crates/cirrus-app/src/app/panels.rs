@@ -341,7 +341,7 @@ impl CirrusApp {
         {
             // Tab also asked egui to move the keyboard focus; it cycles Show instead.
             ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-            if let Some(show) = self.session().map(|s| s.show.next()) {
+            if let Some(show) = self.session().map(|s| s.next_show()) {
                 self.register_show(show);
             }
         }

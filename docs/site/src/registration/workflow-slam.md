@@ -8,6 +8,10 @@ reference.
 
 ## Order matters
 
+**Align by pairs** always aligns to the reference. To align a cloud to another
+one, use **Fine align**, which has a **To** list; it starts from where the
+cloud is now, so the two must already be roughly in place.
+
 Cirrus registers the moving cloud onto the target **as the target is now**.
 If the target has not been registered yet, the moving cloud lands relative to
 its unregistered position, and Cirrus warns: "B is not aligned yet. C will
@@ -23,20 +27,19 @@ So always register a cloud before using it as a target:
 
 ## Steps for each link
 
-1. Select the next cloud in the chain and press **R**.
-2. Set **Align** to that cloud and **To** to its registered neighbour. Leave
-   **Reference** alone.
+1. If the cloud is far from its neighbour, bring it close: for B, press **R**
+   and pick pairs against A. A cloud that shares nothing with the reference has
+   to be moved by hand with **Move** and **Rotate**.
+2. Press **Shift R** until Fine align is the tool. Set **Align** to the cloud
+   and **To** to its registered neighbour. Leave **Reference** alone.
 3. Untick **Keep vertical axis** if the SLAM clouds are not levelled.
-4. Pick four or more pairs in the shared part. In a narrow overlap, such as a
-   doorway or stair, pick on both sides of the opening and at different
-   heights so the pairs do not lie on one line.
-5. Apply, press **Shift R**, and in **Region** select the shared part on the
-   target (the lasso works on the target while Fine align is open). A tight
-   region keeps the refinement on the true overlap.
-6. Run, review, apply.
+4. In **Region** select the shared part on the target (the lasso works on the
+   target while Fine align is open). A tight region keeps the refinement on the
+   true overlap.
+5. Run, review, apply.
 
 Leave **Estimate scale** off unless the SLAM system is known to drift in
-scale; check the implied scale in the pairs window to decide.
+scale.
 
 ## Limiting drift
 

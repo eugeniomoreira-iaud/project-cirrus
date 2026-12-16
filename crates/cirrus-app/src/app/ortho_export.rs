@@ -753,6 +753,21 @@ mod tests {
     }
 
     #[test]
+    fn renders_wait_for_the_orthophoto() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = room_harness(dir.path());
+        let out = tempfile::tempdir().unwrap();
+        let app = harness.state_mut();
+        let request = top_request(app, out.path(), OrthoView::Top);
+        app.start_ortho(vec![request], String::new());
+        let busy = Some("An orthophoto export is running");
+        app.render_picked(out.path().join("still.png"));
+        assert_eq!(app.transient_error.take().as_deref(), busy);
+        app.start_path_render(out.path().to_owned(), "flight".to_owned(), false);
+        assert_eq!(app.transient_error.as_deref(), busy);
+    }
+
+    #[test]
     fn cancel_leaves_no_files() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = room_harness(dir.path());

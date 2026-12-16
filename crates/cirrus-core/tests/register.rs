@@ -459,6 +459,24 @@ fn no_overlap_stops_with_pair_result() {
     );
 }
 
+/// Coarse voxels far above the threshold leave too few samples to match,
+/// while the finer levels match; large clouds at the default sample do this.
+#[test]
+fn a_starved_coarse_level_goes_on_to_the_finer_ones() {
+    let scene = scene();
+    let (mut moving, mut target) = scene.clouds();
+    (moving.spacing, target.spacing) = (0.35, 0.35);
+    let (refinement, _) =
+        refine_points(&moving, &target, &scene.setup(params()), &cancel(), &|_| {}).unwrap();
+    assert_eq!(refinement.levels[0].stop, Stop::TooLittleOverlap);
+    assert_eq!(refinement.levels.len(), 3, "{:#?}", refinement.levels);
+    assert_ne!(refinement.levels[2].stop, Stop::TooLittleOverlap);
+    assert_eq!(
+        refinement.warnings,
+        ["Too little overlap at level 1 of 3: went on to the next level."]
+    );
+}
+
 #[test]
 fn zero_precision_picks_stay_finite() {
     let scene = scene();
@@ -1022,6 +1040,18 @@ fn run_drone(truth_scale: f64, pair_scale: f64, seed: u64) -> Refinement {
 }
 
 fn run_drone_with(truth_scale: f64, pair_scale: f64, seed: u64, params: Params) -> Refinement {
+    run_drone_over(truth_scale, pair_scale, seed, params, &[], &[])
+}
+
+/// [`run_drone_with`] with more points of each cloud, all in the target frame.
+fn run_drone_over(
+    truth_scale: f64,
+    pair_scale: f64,
+    seed: u64,
+    params: Params,
+    extra_moving: &[Vec3],
+    extra_target: &[Vec3],
+) -> Refinement {
     let truth = Similarity {
         rotation: quat([0.0, 0.0, 1.0], 0.05),
         translation: [0.4, -0.3, 0.1],
@@ -1030,6 +1060,7 @@ fn run_drone_with(truth_scale: f64, pair_scale: f64, seed: u64, params: Params) 
     let back = inverse(&truth);
     let moving: Vec<Vec3> = synth::building_drone(4_000, 0.02, seed)
         .into_iter()
+        .chain(extra_moving.iter().copied())
         .map(|p| back.apply(p))
         .collect();
     let pairs: Vec<Pair> = [
@@ -1061,7 +1092,7 @@ fn run_drone_with(truth_scale: f64, pair_scale: f64, seed: u64, params: Params) 
     };
     let (moving, target) = (
         synth::cloud(moving, 0.5),
-        synth::cloud(drone_target().to_vec(), 0.1),
+        synth::cloud([drone_target(), extra_target].concat(), 0.1),
     );
     refine_points(&moving, &target, &setup, &cancel(), &|_| {})
         .unwrap()
@@ -1091,6 +1122,52 @@ fn drone_scale_is_recovered() {
     assert_eq!(refinement.sigma[6], Some(scale.sigma));
 }
 
+/// A drone sees more than the scans. Points that match only at the wrong scale
+/// decide the truncated score, but not the fit of what both clouds share.
+#[test]
+fn partial_overlap_keeps_a_significant_scale() {
+    // A far wall, and drone points 1 m apart (no normals, so the solve does
+    // not see them) that lie on it at the pair scale and 0.6 m off at the truth.
+    let wall: Vec<Vec3> = (0..=340)
+        .flat_map(|y| {
+            (0..=110).map(move |z| [70.0, -11.0 + f64::from(y) * 0.1, f64::from(z) * 0.1])
+        })
+        .collect();
+    let stray: Vec<Vec3> = (0..20)
+        .flat_map(|y| {
+            (0..11).map(move |z| {
+                let on_wall = [70.0, -9.75 + f64::from(y), 0.25 + f64::from(z)];
+                let centre = [10.0, 6.0, 3.0];
+                std::array::from_fn(|k| centre[k] + 1.01 * (on_wall[k] - centre[k]))
+            })
+        })
+        .collect();
+    let refinement = run_drone_over(1.01, 1.0, 3, drone_params(), &stray, &wall);
+    let scale = refinement.scale.as_ref().expect("scale is estimated");
+    assert!(scale.significant, "{scale:?}");
+    assert!(
+        scale.score_scaled > scale.score_fixed,
+        "the case must put the truncated score against the scale: {scale:?}"
+    );
+    assert!(
+        (refinement.refined.scale - 1.01).abs() < 1e-3,
+        "{} {:?}",
+        refinement.refined.scale,
+        refinement.warnings
+    );
+    assert_eq!(
+        refinement.offered,
+        Which::Refined,
+        "{:?}",
+        refinement.warnings
+    );
+    assert!(
+        !refinement.warnings.iter().any(|w| w.contains("cale")),
+        "{:?}",
+        refinement.warnings
+    );
+}
+
 #[test]
 fn scale_bound_clamps_and_warns() {
     let refinement = run_drone(1.05, 1.0, 3);
@@ -1111,7 +1188,7 @@ fn insignificant_scale_keeps_the_pair_scale() {
     let scale = refinement.scale.as_ref().expect("scale is estimated");
     assert_eq!(refinement.refined.scale, 1.0);
     assert!(!scale.significant, "{scale:?}");
-    let start = "Scale not significant: kept the pair scale 1.0000000 (with scale";
+    let start = "Scale not significant: kept the pair scale (factor 1.0000000; with scale";
     assert!(
         refinement.warnings.iter().any(|w| w.starts_with(start)),
         "{:?}",
@@ -1379,4 +1456,263 @@ fn register_performance() {
             "cancel at {offset_ms} ms took {latency:?} s"
         );
     }
+}
+
+/// A hand placement: no pairs, `scene.start` pushed half a metre further off.
+fn placed_setup(scene: &Scene, params: Params) -> Setup {
+    let mut start = scene.start;
+    start.translation[0] += 0.6;
+    start.translation[1] -= 0.4;
+    Setup {
+        region: Default::default(),
+        pairs: Vec::new(),
+        start: solve_of(start, &[]),
+        params: Params {
+            auto: true,
+            ..params
+        },
+    }
+}
+
+#[test]
+fn automatic_refine_recovers_a_hand_placement() {
+    let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
+    let (_a, moving) = synth::octree(&small.moving, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    let setup = placed_setup(&small, params());
+    let (refinement, _) = refine(
+        &octree_input(&moving),
+        &octree_input(&target),
+        &setup,
+        &cancel(),
+        &|_| {},
+    )
+    .unwrap();
+    let passes = &refinement.passes;
+    assert!(passes.len() >= 3, "{passes:#?}");
+    assert!(passes
+        .iter()
+        .all(|p| p.seconds > 0.0 && p.moving_points > 0));
+    assert_eq!(passes[0].max_start, 2.0);
+    assert_eq!(passes.last().unwrap().max_start, 0.2);
+    assert_eq!(refinement.offered, Which::Refined, "{passes:#?}");
+    assert!(
+        !refinement
+            .warnings
+            .iter()
+            .any(|w| w.contains("Keeping the current alignment")),
+        "{:?}",
+        refinement.warnings
+    );
+    assert_eq!(refinement.pair_result, setup.start.transform);
+    assert!(refinement.quality_refined.score < refinement.quality_pairs.score);
+    assert_eq!(refinement.timings.last().unwrap().0, "total");
+    let (corners, angle) = small.error(&refinement.refined, [0.0; 3]);
+    assert!(
+        corners < 25e-3 && angle < 0.1,
+        "{corners} m {angle} deg {passes:#?}"
+    );
+}
+
+#[test]
+fn automatic_refine_with_pairs_fits_to_millimetres() {
+    let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
+    let (_a, moving) = synth::octree(&small.moving, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    let setup = small.setup(Params {
+        auto: true,
+        ..params()
+    });
+    let (refinement, _) = refine(
+        &octree_input(&moving),
+        &octree_input(&target),
+        &setup,
+        &cancel(),
+        &|_| {},
+    )
+    .unwrap();
+    let (corners, angle) = small.error(&refinement.refined, [0.0; 3]);
+    // Manual Fine align reaches about 1 mm here; cropping to the shared part
+    // costs about 1 mm on this sparse scene.
+    assert!(
+        corners < 3e-3 && angle < 0.02,
+        "{corners} m {angle} deg {:#?}",
+        refinement.passes
+    );
+}
+
+#[test]
+fn automatic_refine_estimates_the_scale_in_the_last_pass() {
+    let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
+    // A drone cloud 1 % too small.
+    let shrunk: Vec<Vec3> = small.moving.iter().map(|p| p.map(|c| c / 1.01)).collect();
+    let (_a, moving) = synth::octree(&shrunk, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    let mut setup = placed_setup(
+        &small,
+        Params {
+            estimate_scale: true,
+            ..params()
+        },
+    );
+    setup.start = solve_of(small.start, &[]);
+    let (refinement, _) = refine(
+        &octree_input(&moving),
+        &octree_input(&target),
+        &setup,
+        &cancel(),
+        &|_| {},
+    )
+    .unwrap();
+    let passes = &refinement.passes;
+    let scaled: Vec<bool> = passes.iter().map(|p| p.estimate_scale).collect();
+    assert_eq!(scaled.iter().filter(|s| **s).count(), 1, "{passes:#?}");
+    assert!(scaled.last().unwrap());
+    assert!(
+        (refinement.refined.scale - 1.01).abs() < 1e-3,
+        "{} {passes:#?} {:?}",
+        refinement.refined.scale,
+        refinement.warnings
+    );
+}
+
+/// Pairs solved rigid for a drone cloud 2.6 % too small: every rigid pass moves
+/// them, so the scale has to be free before the last pass.
+#[test]
+fn automatic_refine_frees_the_scale_when_a_rigid_pass_is_refused() {
+    let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
+    let shrunk: Vec<Vec3> = small.moving.iter().map(|p| p.map(|c| c / 1.026)).collect();
+    let (_a, moving) = synth::octree(&shrunk, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    // Picked away from the shared part, so the rigid solve leaves it most of a
+    // metre off: out of reach of the last pass.
+    let back = inverse(&small.truth);
+    let pairs: Vec<Pair> = [
+        [40.0, 0.0, 0.0],
+        [60.0, 0.0, 0.0],
+        [40.0, 12.0, 0.0],
+        [40.0, 0.0, 6.0],
+    ]
+    .map(|corner| Pair {
+        moving: back.apply(corner).map(|c| c / 1.026),
+        target: corner,
+        sigma_moving: 0.002,
+        sigma_target: 0.002,
+    })
+    .to_vec();
+    let start = solve_pairs(
+        &pairs,
+        PairOptions {
+            keep_vertical: false,
+            estimate_scale: false,
+        },
+    )
+    .unwrap();
+    let setup = Setup {
+        region: Default::default(),
+        pairs,
+        start,
+        params: Params {
+            auto: true,
+            estimate_scale: true,
+            scale_bound: 0.05,
+            ..params()
+        },
+    };
+    let (refinement, _) = refine(
+        &octree_input(&moving),
+        &octree_input(&target),
+        &setup,
+        &cancel(),
+        &|_| {},
+    )
+    .unwrap();
+    let passes = &refinement.passes;
+    assert!(!passes[0].kept && !passes[0].estimate_scale, "{passes:#?}");
+    assert!(
+        (refinement.refined.scale - 1.026).abs() < 2e-3,
+        "{} {passes:#?} {:?}",
+        refinement.refined.scale,
+        refinement.warnings
+    );
+    assert_eq!(refinement.offered, Which::Refined, "{passes:#?}");
+    let report = refinement.scale.as_ref().expect("scale is estimated");
+    assert_eq!(report.pair_scale, setup.start.transform.scale);
+}
+
+/// Pairs that agree with a start 1.5 m off: the widest pass finds the truth and
+/// is refused for moving them, and the narrow ones cannot reach it.
+#[test]
+fn automatic_refine_warns_when_the_first_pass_is_refused() {
+    let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
+    let (_a, moving) = synth::octree(&small.moving, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    let mut off = small.start;
+    off.translation[0] += 1.5;
+    let pairs: Vec<Pair> = small
+        .pairs
+        .iter()
+        .map(|p| Pair {
+            target: off.apply(p.moving),
+            sigma_moving: 0.45,
+            sigma_target: 0.45,
+            ..*p
+        })
+        .collect();
+    for estimate_scale in [true, false] {
+        let setup = Setup {
+            region: Default::default(),
+            start: solve_of(off, &pairs),
+            pairs: pairs.clone(),
+            params: Params {
+                auto: true,
+                estimate_scale,
+                anchor_weight: 0.0,
+                ..params()
+            },
+        };
+        let (refinement, _) = refine(
+            &octree_input(&moving),
+            &octree_input(&target),
+            &setup,
+            &cancel(),
+            &|_| {},
+        )
+        .unwrap();
+        let passes = &refinement.passes;
+        assert!(!passes[0].kept, "{passes:#?}");
+        assert_eq!(refinement.offered, Which::Refined, "{passes:#?}");
+        assert_eq!(
+            refinement
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("The first pass was refused: ")),
+            estimate_scale,
+            "{:?} {passes:#?}",
+            refinement.warnings
+        );
+    }
+}
+
+#[test]
+fn automatic_refine_without_shared_points_keeps_the_start() {
+    let small = tls_scene(20_000, [0.0; 3], [0.0; 3]);
+    let (_a, moving) = synth::octree(&small.moving, 0.5);
+    let (_b, target) = synth::octree(&small.target, 0.5);
+    let mut setup = placed_setup(&small, params());
+    let mut far = small.start;
+    far.translation[0] += 500.0;
+    setup.start = solve_of(far, &[]);
+    let (refinement, _) = refine(
+        &octree_input(&moving),
+        &octree_input(&target),
+        &setup,
+        &cancel(),
+        &|_| {},
+    )
+    .unwrap();
+    assert_eq!(refinement.offered, Which::Pairs);
+    assert!(refinement.refusal.is_some());
+    assert_eq!(refinement.refined, far);
+    assert!(refinement.passes.iter().all(|p| !p.kept));
 }

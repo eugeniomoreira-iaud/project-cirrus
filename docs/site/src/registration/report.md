@@ -22,6 +22,7 @@ refuses a folder that already holds files.
 | `pairs.csv` | Each pair: target and moving coordinates, pick precision, error after pairs and after refinement |
 | `parameters.csv` | Every setting used |
 | `sampling.csv` | Points read and kept per level and cloud (refinement only) |
+| `passes.csv` | Automatic mode only: each pass with its start distance, samples, points, fit before and after, whether it was kept and why, and its time |
 | `iterations.csv` | Every iteration: level, threshold, correspondences, RMSE, overlap, step sizes, scale (refinement only) |
 | `summary.csv` | The result metrics, with units and definitions |
 | `histogram.csv` | The residual histogram, before and after |

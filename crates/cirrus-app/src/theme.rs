@@ -153,6 +153,8 @@ pub const FOCUS_RING: f32 = 2.0;
 /// Space before the first item on the options bar.
 pub const OPTIONS_BAR_LEAD: f32 = 4.0;
 pub const DOCK_WIDTH: f32 = 320.0;
+/// The Align by pairs column, which stands in for the dock while picking.
+pub const PAIRS_WIDTH: f32 = 360.0;
 pub const DOCK_STRIP_WIDTH: f32 = 40.0;
 pub const DOCK_TAB_HEIGHT: f32 = 28.0;
 pub const INSPECTOR_WIDTH: f32 = 280.0;

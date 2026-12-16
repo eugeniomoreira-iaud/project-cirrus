@@ -316,3 +316,13 @@ Ignored tests ran (`cargo test --workspace --no-fail-fast -- --ignored`) and the
 - Ruling: parked minors — the registration report's CRS row has no test; on an Apply error the session rebuilds from the old record and drops unsaved rows (Apply is disabled until a solve succeeds); the EPSG field writes Scene.crs outside undo; strict TDD red runs were skipped in tasks 2–5 — judged not merge-blocking — small follow-ups.
 - Ruling: Results moved to the Inspector | History leaf — its title was cut to "Res" in the middle leaf — cost if wrong: one dock default.
 
+
+## Plan 13 — Align by pairs side by side
+
+File: [13-pairs-side-by-side.md](13-pairs-side-by-side.md)
+
+| # | Task | Status | Commit |
+|---|---|---|---|
+| 1 | Two clouds only | done, uncommitted | |
+| 2 | Renderer panes | done, uncommitted | |
+| 3 | Split view, full height, pairs column | done, uncommitted; layout checked in the real app; picking there is the owner's check | |

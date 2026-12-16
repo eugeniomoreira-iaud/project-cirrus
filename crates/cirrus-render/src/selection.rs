@@ -336,6 +336,7 @@ fn projected_metrics(
     camera: &Camera,
     viewport: [u32; 2],
 ) -> Option<Metrics> {
+    let (camera, viewport) = view.lens(camera, viewport);
     let corners = transformed_corners(node, view, camera.origin());
     let matrix = camera.view_projection(viewport);
     let clips = corners.map(|corner| matrix * corner.extend(1.0));
@@ -492,6 +493,7 @@ mod tests {
                 point_size: 1.0,
                 fade: 1.0,
                 color_from: None,
+                pane: None,
             };
             view.transform.scale = scale;
             projected_metrics(&node, &view, &camera, [1920, 1080]).unwrap()

@@ -5,7 +5,7 @@
 | Action | Mouse or key |
 |---|---|
 | Orbit | Left drag or right drag |
-| Pan | Middle drag |
+| Pan | Middle drag, or Shift with an orbit drag |
 | Zoom | Wheel |
 | Fit the selected clouds | F |
 | Fit all clouds | Shift F |

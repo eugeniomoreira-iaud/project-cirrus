@@ -460,7 +460,7 @@ impl ViewerEngine {
             return;
         }
         for key in &keys {
-            self.drop_decoded(*key, false);
+            self.release_decoded(*key);
         }
         if let Some(gpu) = &mut self.gpu {
             gpu.remove_nodes(&keys);
@@ -672,6 +672,14 @@ impl ViewerEngine {
         self.drop_decoded(key, true)
     }
 
+    /// Drops a decoded node without a new view. Unless it is on the GPU, the
+    /// reader has to hear of it, or it never reads the node again.
+    fn release_decoded(&mut self, key: NodeKey) {
+        if self.drop_decoded(key, false) && !self.resident_nodes.contains(&key) {
+            let _ = self.workers.control.send(Control::Evicted(key));
+        }
+    }
+
     fn drop_decoded(&mut self, key: NodeKey, notify_worker: bool) -> bool {
         self.completed.retain(|queued| *queued != key);
         let removed = self.decoded.remove(&key).is_some();
@@ -757,7 +765,7 @@ impl ViewerEngine {
             self.set_resident_nodes(resident_keys);
         }
         for key in upload.release_decoded {
-            self.drop_decoded(key, false);
+            self.release_decoded(key);
         }
         for key in upload.retry_decoded {
             self.drop_decoded(key, true);
@@ -1273,6 +1281,13 @@ fn same_clouds(left: &[CloudView], right: &[CloudView]) -> bool {
                 && left.point_size == right.point_size
                 && left.fade == right.fade
                 && left.color_from == right.color_from
+                && match (&left.pane, &right.pane) {
+                    (Some(a), Some(b)) => {
+                        a.x == b.x && a.width == b.width && same_camera(&a.camera, &b.camera)
+                    }
+                    (None, None) => true,
+                    _ => false,
+                }
         })
 }
 

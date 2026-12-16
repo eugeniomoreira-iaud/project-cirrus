@@ -1,4 +1,4 @@
-use cirrus_render::{Camera, CloudView, PickHit, ViewerEngine};
+use cirrus_render::{Camera, CloudKey, CloudView, Pane, PickHit, ViewerEngine};
 use eframe::egui;
 use glam::DVec3;
 
@@ -47,6 +47,8 @@ pub struct ViewportFrame {
     pub lasso_modifiers: egui::Modifiers,
     /// The viewport's response; `None` without an engine.
     pub response: Option<egui::Response>,
+    /// The half of a split viewport under the pointer; true is the right one.
+    pub half: Option<bool>,
 }
 
 /// Appends a lasso vertex in physical pixels, skipping a repeat of the last.
@@ -223,6 +225,15 @@ fn inspect_card(
     footer(ui, disclaimer.to_owned());
 }
 
+/// The second view of a split viewport: `cloud` alone in the right half with
+/// its own camera. Everything else draws in the left half with the scene's.
+/// Only the pair marks are painted over either half.
+pub struct Split<'a> {
+    pub cloud: CloudKey,
+    pub camera: &'a mut Camera,
+    pub marks: Vec<PickMark>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ctx: &egui::Context,
@@ -253,8 +264,10 @@ pub fn show(
     // The camera and viewport the engine renders instead of the user's.
     render_view: Option<(Camera, [u32; 2])>,
     contours: &[cirrus_core::contour::Contour],
+    mut split: Option<Split<'_>>,
 ) -> ViewportFrame {
     let mut frame = ViewportFrame {
+        half: None,
         viewport: [1, 1],
         pointer_pixel: None,
         clicked: false,
@@ -307,8 +320,23 @@ pub fn show(
                     input.pointer.button_down(egui::PointerButton::Secondary),
                 )
             });
+            // A split viewport's left width, and the screen x where it ends.
+            let left = (viewport[0] / 2).max(1);
+            let middle = rect.min.x + left as f32 / pixels_per_point;
+            let mut navigated = (&mut *camera, viewport);
+            if let Some(split) = split.as_mut() {
+                frame.half = response.hover_pos().map(|at| at.x >= middle);
+                // A drag stays with the half it started in.
+                let at = ctx
+                    .input(|input| input.pointer.press_origin())
+                    .or_else(|| response.hover_pos());
+                navigated.1 = [left, viewport[1]];
+                if at.is_some_and(|at| at.x >= middle) {
+                    navigated.0 = &mut *split.camera;
+                }
+            }
             apply_navigation(
-                camera,
+                navigated.0,
                 ViewportInput {
                     hovered: response.hovered(),
                     dragging: response.dragged(),
@@ -322,8 +350,9 @@ pub fn show(
                     // The lasso tool draws with the left button instead of orbiting.
                     left_down: left_down && lasso.is_none() && !captured,
                     right_down: right_down && !captured,
+                    shift_down: ctx.input(|input| input.modifiers.shift),
                 },
-                viewport,
+                navigated.1,
             );
             if let Some(polygon) = lasso.as_deref_mut() {
                 let modifiers_id = egui::Id::new("lasso_modifiers");
@@ -367,7 +396,22 @@ pub fn show(
             }
             let render_begin = std::time::Instant::now();
             let (view_camera, view_size) = render_view.unwrap_or((camera.clone(), viewport));
-            engine.set_view(view_camera, view_size, clouds.to_vec());
+            let mut clouds = clouds.to_vec();
+            if let Some(split) = &split {
+                for view in &mut clouds {
+                    let moving = view.key == split.cloud;
+                    view.pane = Some(Pane {
+                        camera: if moving {
+                            split.camera.clone()
+                        } else {
+                            camera.clone()
+                        },
+                        x: if moving { left } else { 0 },
+                        width: if moving { viewport[0] - left } else { left },
+                    });
+                }
+            }
+            engine.set_view(view_camera, view_size, clouds);
             let mut encoder =
                 render_state
                     .device
@@ -433,6 +477,25 @@ pub fn show(
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
+            }
+            if let Some(split) = split {
+                let halves = [
+                    (&*camera, left, rect.min.x..=middle, pair_marks),
+                    (
+                        &*split.camera,
+                        viewport[0] - left,
+                        middle..=rect.max.x,
+                        &split.marks[..],
+                    ),
+                ];
+                for (camera, width, x, marks) in halves {
+                    let half = egui::Rect::from_x_y_ranges(x, rect.y_range());
+                    let size = [width.max(1), viewport[1]];
+                    paint_pair_marks(&ui.painter_at(half), camera, size, marks);
+                }
+                let divider = egui::Stroke::new(2.0_f32, crate::theme::SURFACE);
+                ui.painter().vline(middle, rect.y_range(), divider);
+                return;
             }
             if let Some((_, _, output, _)) = preview {
                 let guide = crate::app::preview::frame_guide(rect, output);

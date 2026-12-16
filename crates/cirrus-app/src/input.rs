@@ -13,6 +13,8 @@ pub struct ViewportInput {
     pub left_down: bool,
     /// Right-drag orbits in every tool.
     pub right_down: bool,
+    /// Shift turns an orbit drag into a pan.
+    pub shift_down: bool,
 }
 
 pub fn apply_navigation(camera: &mut Camera, input: ViewportInput, viewport: [u32; 2]) {
@@ -21,9 +23,10 @@ pub fn apply_navigation(camera: &mut Camera, input: ViewportInput, viewport: [u3
     }
 
     if input.dragging {
-        if input.middle_down {
+        let orbiting = input.left_down || input.right_down;
+        if input.middle_down || (input.shift_down && orbiting) {
             camera.pan(input.pointer_delta, viewport);
-        } else if input.left_down || input.right_down {
+        } else if orbiting {
             // Dragging right turns the scene right (the camera goes left).
             camera.orbit([
                 -input.pointer_delta[0] * ORBIT_RADIANS_PER_PIXEL,

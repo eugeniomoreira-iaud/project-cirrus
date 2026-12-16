@@ -10,7 +10,6 @@ use egui_phosphor::regular as icons;
 use serde::{Deserialize, Serialize};
 
 use super::panels::icon_button;
-use super::register_panel::PAIRS_DIALOG_WIDTH;
 use super::{charts_window, CirrusApp, Tool};
 use crate::commands::Command;
 use crate::theme;
@@ -103,8 +102,8 @@ pub(super) enum Place {
 /// What a floating window's frame adds to its inner size.
 const WINDOW_FRAME: f32 = 26.0;
 
-/// The Pairs window's default height.
-const PAIRS_HEIGHT: f32 = 480.0;
+/// The Control points window's default height.
+const CONTROL_POINTS_HEIGHT: f32 = 480.0;
 
 /// The Control points window's default width.
 const GEOREF_WIDTH: f32 = 780.0;
@@ -282,7 +281,8 @@ impl CirrusApp {
                 }
             },
             Panel::Charts => self.charts_panel(ui),
-            Panel::Pairs => self.pairs_dialog_ui(ui),
+            // Never inserted: the variant stays so saved layouts still parse.
+            Panel::Pairs => {}
             Panel::FineAlign => self.register_panel(ui),
             Panel::ControlPoints => self.control_points_ui(ui),
             Panel::Look => self.look_panel(ui),
@@ -387,17 +387,13 @@ impl CirrusApp {
     }
 
     /// Applies panel changes requested while the dock was drawn, and keeps the
-    /// contextual panels in step with the app: Pairs while Align by pairs has a
-    /// session, Fine align while it is the tool, Charts while `charts` is set.
+    /// contextual panels in step with the app: Fine align while it is the tool,
+    /// Charts while `charts` is set.
     pub(super) fn sync_panels(&mut self, ctx: &egui::Context) {
         if self.charts.is_some() && self.shown_charts().is_none() {
             self.charts = None;
         }
         let wanted = [
-            (
-                Panel::Pairs,
-                self.tool == Tool::AlignPairs && self.align.is_some(),
-            ),
             (Panel::FineAlign, self.tool == Tool::Register),
             (
                 Panel::ControlPoints,
@@ -469,18 +465,11 @@ impl CirrusApp {
         }
         let inset = theme::VIEWPORT_INSET;
         match panel {
-            Panel::Pairs => self.float_panel(
-                panel,
-                egui::Rect::from_min_size(
-                    viewport.left_top() + egui::vec2(inset, inset + theme::SELECTION_BAR_LIFT),
-                    egui::vec2(PAIRS_DIALOG_WIDTH, PAIRS_HEIGHT),
-                ),
-            ),
             Panel::ControlPoints => self.float_panel(
                 panel,
                 egui::Rect::from_min_size(
                     viewport.left_top() + egui::vec2(inset, inset + theme::SELECTION_BAR_LIFT),
-                    egui::vec2(GEOREF_WIDTH, PAIRS_HEIGHT),
+                    egui::vec2(GEOREF_WIDTH, CONTROL_POINTS_HEIGHT),
                 ),
             ),
             Panel::Charts => self.float_panel(
@@ -660,40 +649,21 @@ mod tests {
     }
 
     #[test]
-    fn align_pairs_adds_and_removes_pairs() {
+    fn align_pairs_has_the_right_side_to_itself() {
         let mut harness = clouds_harness();
+        harness.get_by_label("Inspector");
         harness.key_press(egui::Key::R);
         harness.run();
-        let (surface, _, _) = found(&harness, Panel::Pairs).expect("a Pairs tab");
-        assert!(!surface.is_main());
-        let rect = super::window_rect(&harness.ctx, surface).expect("a window");
-        // The viewport starts right of the rail and below the two top bars.
-        let viewport = egui::pos2(
-            theme::RAIL_WIDTH,
-            theme::MENU_BAR_HEIGHT + theme::OPTIONS_BAR_HEIGHT,
-        );
-        let inset = theme::VIEWPORT_INSET;
-        let want = viewport + egui::vec2(inset, inset + theme::SELECTION_BAR_LIFT);
-        assert!((rect.min - want).length() < 3.0, "{rect:?} not at {want:?}");
         harness.get_by_label("POINT PAIRS");
+        assert!(harness.query_by_label("Inspector").is_none());
+        assert!(found(&harness, Panel::Pairs).is_none());
+        assert_eq!(harness.state().dock.surfaces_count(), 1);
 
         harness.key_press(egui::Key::Escape);
         harness.run();
         assert_eq!(harness.state().tool, Tool::Navigate);
-        assert!(found(&harness, Panel::Pairs).is_none());
-    }
-
-    #[test]
-    fn leaving_align_removes_a_floating_pairs_window() {
-        let mut harness = clouds_harness();
-        harness.key_press(egui::Key::R);
-        harness.run();
-        let (surface, _, _) = found(&harness, Panel::Pairs).expect("a Pairs tab");
-        assert_eq!(harness.state().dock[surface].num_tabs(), 1);
-        assert_eq!(harness.state().dock.surfaces_count(), 2);
-
-        command(&mut harness, Command::Tool(Tool::Navigate));
-        assert_eq!(harness.state().dock.surfaces_count(), 1);
+        assert!(harness.query_by_label("POINT PAIRS").is_none());
+        harness.get_by_label("Inspector");
     }
 
     #[test]
@@ -823,7 +793,7 @@ mod tests {
             app: harness.state_mut(),
             active: Vec::new(),
         };
-        for panel in [Panel::Pairs, Panel::FineAlign, Panel::Look, Panel::Views] {
+        for panel in [Panel::FineAlign, Panel::Look, Panel::Views] {
             assert!(!viewer.is_closeable(&panel));
             assert!(!Panel::MENU.contains(&panel));
         }

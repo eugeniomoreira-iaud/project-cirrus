@@ -1,5 +1,7 @@
 use cirrus_core::edits::{ClipFrame, CloudClip};
 use cirrus_core::{Aabb, NodeId};
+
+use crate::Camera;
 use glam::{DMat4, DQuat, DVec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -178,6 +180,34 @@ pub struct CloudView {
     pub fade: f32,
     /// Previous colour mode and the weight of `color` against it, 0..=1.
     pub color_from: Option<(ColorMode, f32)>,
+    /// Draws and picks the cloud in one column of the target instead of over
+    /// all of it, so one frame can show several views.
+    pub pane: Option<Pane>,
+}
+
+/// A full-height column of the target with its own camera. Every cloud of a
+/// frame needs a pane once one cloud has it.
+#[derive(Clone, Debug)]
+pub struct Pane {
+    pub camera: Camera,
+    /// Left edge in target pixels.
+    pub x: u32,
+    pub width: u32,
+}
+
+impl CloudView {
+    /// The camera and pixel size the cloud is seen with on a `viewport`
+    /// target drawn with `camera`.
+    pub(crate) fn lens<'a>(
+        &'a self,
+        camera: &'a Camera,
+        viewport: [u32; 2],
+    ) -> (&'a Camera, [u32; 2]) {
+        match &self.pane {
+            Some(pane) => (&pane.camera, [pane.width.max(1), viewport[1]]),
+            None => (camera, viewport),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

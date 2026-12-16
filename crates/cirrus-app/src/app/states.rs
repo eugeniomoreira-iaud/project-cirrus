@@ -268,6 +268,7 @@ mod tests {
                 point_size: 2.0,
                 fade: 1.0,
                 color_from: None,
+                pane: None,
             },
         });
         harness.run();

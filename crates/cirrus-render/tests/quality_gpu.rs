@@ -1019,6 +1019,7 @@ fn real_adapter_neutral_fades_match_plan_03() -> Result<(), String> {
         color: ColorMode::Uniform(COLOUR),
         fade: 1.0,
         color_from: None,
+        pane: None,
         ..view(1)
     })?;
     let after = job.still(&daylight, 2, false)?;
@@ -1104,6 +1105,7 @@ fn real_adapter_class_fade_and_colour_blend() -> Result<(), String> {
     job.set(CloudView {
         color: ColorMode::Uniform([0.0, 0.0, 1.0]),
         color_from: Some((ColorMode::Uniform([1.0, 0.0, 0.0]), 0.5)),
+        pane: None,
         ..view(1)
     })?;
     let image = job.still(&flat(Look::default()), 1, false)?;

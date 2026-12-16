@@ -47,6 +47,7 @@ pub fn view(cloud: u64) -> CloudView {
         point_size: 2.0,
         fade: 1.0,
         color_from: None,
+        pane: None,
     }
 }
 
@@ -281,7 +282,10 @@ pub fn classified_octree(points: &[([f64; 3], u8)]) -> TestOctree {
 }
 
 pub fn real_device() -> Result<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue), String> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY,
+        ..Default::default()
+    });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,

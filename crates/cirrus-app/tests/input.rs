@@ -18,6 +18,7 @@ fn input() -> ViewportInput {
         middle_down: false,
         left_down: false,
         right_down: false,
+        shift_down: false,
     }
 }
 
@@ -199,4 +200,26 @@ fn right_drag_orbits() {
     );
 
     assert_ne!(camera.yaw, original);
+}
+
+#[test]
+fn shift_turns_an_orbit_drag_into_a_pan() {
+    for (left_down, right_down) in [(true, false), (false, true)] {
+        let mut camera = camera();
+        let original = camera.clone();
+        apply_navigation(
+            &mut camera,
+            ViewportInput {
+                dragging: true,
+                pointer_delta: [20.0, 10.0],
+                left_down,
+                right_down,
+                shift_down: true,
+                ..input()
+            },
+            [1920, 1080],
+        );
+        assert_eq!((camera.yaw, camera.pitch), (original.yaw, original.pitch));
+        assert_ne!(camera.target, original.target);
+    }
 }

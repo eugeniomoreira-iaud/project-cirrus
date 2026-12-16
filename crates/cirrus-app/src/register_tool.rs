@@ -67,22 +67,27 @@ pub enum Kind {
     Fine,
 }
 
-/// Which clouds of the pair the viewport draws.
+/// Which clouds of the pair the viewport draws. Align by pairs has `Split`
+/// (target left, moving right) and `Both` (its Overlay); Fine align the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Show {
     Both,
     Target,
     Moving,
+    Split,
 }
 
-impl Show {
-    pub fn next(self) -> Show {
-        match self {
-            Show::Both => Show::Target,
-            Show::Target => Show::Moving,
-            Show::Moving => Show::Both,
-        }
-    }
+/// Frames `to` on `centre` with the view direction and zoom of `from`.
+pub fn copy_view(from: &Camera, to: &mut Camera, centre: DVec3) {
+    *to = Camera {
+        target: centre,
+        ..from.clone()
+    };
+}
+
+/// The pixel size of one half of a split `viewport`.
+pub fn half(viewport: [u32; 2]) -> [u32; 2] {
+    [(viewport[0] / 2).max(1), viewport[1]]
 }
 
 /// A picked point and its precision: half the node's drawn spacing, metres.
@@ -154,7 +159,9 @@ pub struct Session {
     pub show: Show,
     pub tint: bool,
     /// The camera last used in each `Show` mode.
-    cameras: [Option<Camera>; 3],
+    cameras: [Option<Camera>; 4],
+    /// The moving cloud's camera in `Split`; `None` until both halves fit.
+    pub right: Option<Camera>,
     /// Names of the pair clouds seen, for the message when one closes.
     names: HashMap<u64, String>,
 }
@@ -393,9 +400,13 @@ impl Session {
             last_row: None,
             log: Vec::new(),
             read: None,
-            show: Show::Both,
+            show: match kind {
+                Kind::Pairs => Show::Split,
+                Kind::Fine => Show::Both,
+            },
             tint: true,
             cameras: Default::default(),
+            right: None,
             names,
         })
     }
@@ -426,6 +437,19 @@ impl Session {
             self.run_setup = None;
             self.run_eligibility = None;
             self.log.clear();
+            // The halves frame the new pair.
+            self.right = None;
+        }
+    }
+
+    /// The mode Tab switches to.
+    pub fn next_show(&self) -> Show {
+        match (self.kind, self.show) {
+            (Kind::Pairs, Show::Split) => Show::Both,
+            (Kind::Pairs, _) => Show::Split,
+            (Kind::Fine, Show::Both) => Show::Target,
+            (Kind::Fine, Show::Target) => Show::Moving,
+            (Kind::Fine, _) => Show::Both,
         }
     }
 
@@ -825,6 +849,10 @@ impl Session {
 
     /// The world similarity to draw on the moving cloud, if any.
     pub fn shown(&self, scene: &Scene) -> Option<Similarity> {
+        // A moved cloud would leave its half's camera.
+        if self.show == Show::Split {
+            return None;
+        }
         if self.running() {
             return self
                 .live
@@ -906,6 +934,11 @@ impl Session {
     /// for a disabled pair, `SKY` for the selected one, the awaited pair's
     /// pick labelled.
     pub fn marks(&self, scene: &Scene) -> Vec<PickMark> {
+        self.marks_of(scene, self.show)
+    }
+
+    /// `marks` for the clouds `show` draws.
+    pub fn marks_of(&self, scene: &Scene, show: Show) -> Vec<PickMark> {
         let shown = self.shown(scene);
         let mut marks = Vec::new();
         for (index, pair) in self.pairs.iter().enumerate() {
@@ -926,7 +959,7 @@ impl Session {
                 let (Some(pick), Some(c)) = (pick, cloud(scene, id)) else {
                     continue;
                 };
-                if !scene.shown(c) || self.show == hidden_by {
+                if !scene.shown(c) || show == hidden_by {
                     continue;
                 }
                 let mut world = world(c, pick);
@@ -961,11 +994,16 @@ impl Session {
     /// The world box of the clouds `show` draws, the moving one where
     /// `shown` puts it.
     pub fn shown_bounds(&self, scene: &Scene) -> Option<Aabb> {
+        self.bounds_of(scene, self.show)
+    }
+
+    /// `shown_bounds` for the clouds `show` draws.
+    pub fn bounds_of(&self, scene: &Scene, show: Show) -> Option<Aabb> {
         let shown = self.shown(scene);
         let mut min = DVec3::INFINITY;
         let mut max = DVec3::NEG_INFINITY;
         for (id, hidden_by) in [(self.target, Show::Moving), (self.moving, Show::Target)] {
-            let Some(c) = cloud(scene, id).filter(|_| self.show != hidden_by) else {
+            let Some(c) = cloud(scene, id).filter(|_| show != hidden_by) else {
                 continue;
             };
             let bounds = transformed_bounds(c);

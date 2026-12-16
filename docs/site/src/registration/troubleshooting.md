@@ -43,6 +43,10 @@ already applied.
   is close, that the region covers the real overlap, and that the clouds'
   visible classes and clip boxes do not hide it. Raise **Max start distance**
   if the start is far off.
+- **"Too little overlap at level k of L: went on to the next level."** A coarse
+  level had too few points to match, and a finer one took over. No action is
+  needed if the final fit is good; raise **Sample (points per cloud)** to give
+  the coarse levels more points.
 - For a sparse drone cloud, raise **Sample (points per cloud)** and keep the
   region on large, smooth surfaces (walls, ground). A large Max start distance
   can bias the scale low on sparse clouds; lower it once the start is good.
@@ -61,6 +65,12 @@ already applied.
   widen the bound.
 - **"Scale not significant: kept the pair scale."** The surfaces did not
   improve on the pair scale. This is normal for clouds already at true scale.
+- **"Scale x fits the shared points worse."** The estimated scale was
+  dropped because the parts both clouds see fit worse with it. Check the pairs.
+- **"The scale was not changed."** Every pass with the scale free was refused.
+  Check the pairs, or untick anchors and run again.
+- **"The first pass was refused."** Automatic mode could not use its widest
+  pass. Check the scale and position against your pairs before applying.
 
 ## Out-of-date results
 

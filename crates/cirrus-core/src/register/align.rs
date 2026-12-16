@@ -8,11 +8,14 @@ use std::time::Instant;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::auto::{refine_auto, PassRecord, KEEP_OVERLAP, WORSE};
 use super::linalg::{
     cholesky_solve, invert_similarity, mat_vec, quat_matrix, sym_eigen, transform_point, SplitMix64,
 };
 use super::pairs::{check_scale, precision, Pair, PairSolve};
-use super::quality::{degeneracy, quality, Direction, Quality, ScaleReport, Uncertainty};
+use super::quality::{
+    degeneracy, matched_rms, quality, Direction, Quality, ScaleReport, Uncertainty,
+};
 use super::sample::{
     box_through, check_region, load, local_box, sample_level, CloudInput, CloudPoints, Event,
     Region,
@@ -31,6 +34,9 @@ const MIN_CORRESPONDENCES: u64 = 100;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Params {
+    /// Passes from wide to tight that pick their own start distance and samples.
+    #[serde(default)]
+    pub auto: bool,
     /// Points per cloud at the finest level.
     pub sample: u64,
     pub levels: u32,
@@ -63,6 +69,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Params {
+            auto: false,
             sample: 200_000,
             levels: 3,
             iterations: 30,
@@ -235,6 +242,9 @@ pub struct Refinement {
     pub warnings: Vec<String>,
     /// Seconds per named phase.
     pub timings: Vec<(String, f64)>,
+    /// Each pass of the automatic mode; empty for a manual run.
+    #[serde(default)]
+    pub passes: Vec<PassRecord>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -901,16 +911,31 @@ impl Level<'_> {
 ///
 /// Per level, both clouds are voxel-sampled (the moving one under the current
 /// estimate), the moving samples get normals, and robust point-to-plane
-/// Gauss-Newton steps run until converged or at the iteration limit. Too
-/// little overlap ends the run with the last estimate. With
+/// Gauss-Newton steps run until converged or at the iteration limit. A
+/// level short of overlap hands its estimate to the next one; the run ends
+/// there only if the finest level matches nothing either. With
 /// `estimate_scale` the finest level runs twice from the same start, scaled
 /// and at the pair scale, and keeps the scaled run only if its scale is
-/// significant and fits no worse. The bootstrap and the degeneracy test run
+/// significant and fits the shared points no worse. The bootstrap and the degeneracy test run
 /// at the end of the last run's level.
 pub fn refine_points(
     moving: &CloudPoints,
     target: &CloudPoints,
     setup: &Setup,
+    cancel: &CancelToken,
+    on_event: &(dyn Fn(Event) + Sync),
+) -> Result<(Refinement, ResidualField)> {
+    let pair_scale = setup.start.transform.scale;
+    refine_about(moving, target, setup, pair_scale, cancel, on_event)
+}
+
+/// [`refine_points`] with the scale bound and report about `pair_scale`, which
+/// is not the start's scale once an earlier automatic pass has moved it.
+pub(super) fn refine_about(
+    moving: &CloudPoints,
+    target: &CloudPoints,
+    setup: &Setup,
+    pair_scale: f64,
     cancel: &CancelToken,
     on_event: &(dyn Fn(Event) + Sync),
 ) -> Result<(Refinement, ResidualField)> {
@@ -941,7 +966,7 @@ pub fn refine_points(
     let env = Env {
         params,
         cos: params.normal_angle_deg.to_radians().cos(),
-        pair_scale: start.transform.scale,
+        pair_scale,
         cancel,
         on_event,
     };
@@ -988,6 +1013,21 @@ pub fn refine_points(
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut uncertainty = Uncertainty::default();
     let mut scale = None;
+    let mut took_scale = false;
+    // The truncated score is dominated by points only one cloud has, so a
+    // scale is judged on the matched ones, with the overlap as a guard
+    // against a fit that collapsed onto a few. Why `after` fits worse, if so.
+    let worse_shared = |before: &Similarity, after: &Similarity, d: f64| {
+        let (was, now) = matched_rms(&field, &e, before, after);
+        let overlap = |t| quality(&field, &e, t, d, pairs).overlap;
+        if now > WORSE * was {
+            Some(format!("matched RMS {} mm to {} mm", mm(was), mm(now)))
+        } else if overlap(after) < KEEP_OVERLAP * overlap(before) {
+            Some("the overlap fell".to_string())
+        } else {
+            None
+        }
+    };
     for k in 0..levels {
         check(cancel)?;
         let h = spacing(k);
@@ -1088,24 +1128,45 @@ pub fn refine_points(
                     (params.scale_bound * 1e4).round() / 100.0
                 ));
             }
-            if report.significant && report.score_scaled <= report.score_fixed {
-                chosen = scaled;
-                found = Some(bootstrap);
+            let worse = worse_shared(&chosen.estimate, &scaled.estimate, chosen.d_used);
+            let held = chosen.estimate.scale;
+            let which = if held == env.pair_scale {
+                "the pair scale"
             } else {
+                "the scale"
+            };
+            if !report.significant {
                 warnings.push(format!(
-                    "Scale not significant: kept the pair scale {:.7} (with scale {} mm, without {} mm).",
-                    env.pair_scale,
+                    "Scale not significant: kept {which} (factor {held:.7}; with scale {} mm, without {} mm).",
                     mm(report.score_scaled),
                     mm(report.score_fixed)
                 ));
+            } else if let Some(worse) = worse {
+                warnings.push(format!(
+                    "Scale factor {:.7} fits the shared points worse ({worse}): kept {which} (factor {held:.7}).",
+                    report.estimate
+                ));
+            } else {
+                chosen = scaled;
+                found = Some(bootstrap);
+                took_scale = true;
             }
             scale = Some(report);
         }
         (estimate, d, d_used) = (chosen.estimate, chosen.d, chosen.d_used);
-        let overlap_lost = chosen.stop == Stop::TooLittleOverlap;
-        if overlap_lost {
+        let starved = chosen.stop == Stop::TooLittleOverlap;
+        // A coarse voxel far above the threshold can starve clouds that do
+        // overlap, so the finest level decides whether to give up.
+        let overlap_lost =
+            starved && (k + 1 == levels || quality(&field, &e, &estimate, d, pairs).overlap == 0.0);
+        if starved {
+            let then = if overlap_lost {
+                "stopped with the last good estimate"
+            } else {
+                "went on to the next level"
+            };
             warnings.push(format!(
-                "Too little overlap at level {} of {levels}: stopped with the last good estimate.",
+                "Too little overlap at level {} of {levels}: {then}.",
                 k + 1
             ));
         }
@@ -1125,11 +1186,21 @@ pub fn refine_points(
     let quality_refined = quality(&field, &e, &estimate, d_used, pairs);
     let mean_square = pairs.iter().map(|p| precision(p).powi(2)).sum::<f64>();
     let pair_slack = 2.0 * (mean_square / pairs.len().max(1) as f64).sqrt();
-    let refused = if quality_refined.score > quality_pairs.score {
+    // A scaled result is judged as the scale was.
+    let worse = if took_scale {
+        worse_shared(&start.transform, &estimate, d_used)
+    } else {
+        (quality_refined.score > quality_pairs.score).then(|| {
+            format!(
+                "score {} mm to {} mm",
+                mm(quality_pairs.score),
+                mm(quality_refined.score)
+            )
+        })
+    };
+    let refused = if let Some(worse) = worse {
         Some(format!(
-            "Refine made the fit worse (score {} mm to {} mm). Keeping the current alignment.",
-            mm(quality_pairs.score),
-            mm(quality_refined.score)
+            "Refine made the fit worse ({worse}). Keeping the current alignment."
         ))
     } else if quality_refined.pair_rmse > quality_pairs.pair_rmse.max(pair_slack) {
         Some(format!(
@@ -1166,6 +1237,7 @@ pub fn refine_points(
         scale,
         warnings,
         timings,
+        passes: Vec::new(),
     };
     Ok((refinement, field))
 }
@@ -1176,7 +1248,7 @@ pub fn refine_points(
 /// the target's frame.
 // ponytail: lasso and plane shapes do not shrink it, so a small lasso over a
 // large cloud samples coarser than `sample`.
-fn overlap_box(moving: &CloudInput, target: &CloudInput, setup: &Setup) -> Aabb {
+pub(super) fn overlap_box(moving: &CloudInput, target: &CloudInput, setup: &Setup) -> Aabb {
     let world = |cloud: &CloudInput| {
         let root = cloud.octree.root();
         box_through(&cloud.local_to_world, &local_box(cloud.octree, root))
@@ -1214,6 +1286,10 @@ pub fn refine(
 ) -> Result<(Refinement, ResidualField)> {
     setup.params.validate()?;
     check_region(&setup.region)?;
+    if setup.params.auto {
+        return refine_auto(moving, target, setup, cancel, on_event);
+    }
+    let started = Instant::now();
     let overlap = overlap_box(moving, target, setup);
     // The moving cloud is read in its own frame, before the pair result.
     let back = invert_similarity(&setup.start.transform.matrix());
@@ -1239,6 +1315,9 @@ pub fn refine(
     }
     let (mut refinement, field) = refine_points(&points[0], &points[1], setup, cancel, on_event)?;
     refinement.timings.splice(0..0, loads);
+    refinement
+        .timings
+        .push(("total".to_string(), started.elapsed().as_secs_f64()));
     Ok((refinement, field))
 }
 
@@ -1259,6 +1338,7 @@ mod tests {
     #[test]
     fn params_default_matches_the_spec() {
         let want = Params {
+            auto: false,
             sample: 200_000,
             levels: 3,
             iterations: 30,

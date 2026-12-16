@@ -447,6 +447,8 @@ pub(crate) struct GpuState {
     uniform_capacity: usize,
     /// Uniform slots: cloud and adaptive spacing bits.
     uniform_clouds: Vec<(CloudKey, u32)>,
+    /// Column (left, width) of each cloud of the frame that has a pane.
+    panes: HashMap<CloudKey, (u32, u32)>,
     uniform_view_revision: u64,
     uniform_metadata_revision: u64,
     uniform_dirty: bool,
@@ -676,6 +678,7 @@ impl GpuState {
             uniform_stride,
             uniform_capacity: 1,
             uniform_clouds: Vec::new(),
+            panes: HashMap::new(),
             uniform_view_revision: 0,
             uniform_metadata_revision: 0,
             uniform_dirty: false,
@@ -1311,6 +1314,12 @@ impl GpuState {
             .iter()
             .map(|view| (view.key, view))
             .collect::<HashMap<_, _>>();
+        self.panes = frame
+            .clouds
+            .iter()
+            .filter_map(|view| Some((view.key, view.pane.as_ref()?)))
+            .map(|(key, pane)| (key, (pane.x, pane.width)))
+            .collect();
         let mut commands = Vec::new();
         let mut frame_clouds = Vec::new();
         let mut cloud_slots = HashMap::new();
@@ -1456,12 +1465,27 @@ impl GpuState {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.pipeline);
-        self.encode_points(
-            &mut pass,
-            &self.uniform_bind_group,
-            self.uniform_stride as u32,
-            commands,
-        );
+        // A column that no longer fits the target (mid-resize) draws nothing.
+        let [full, height] = targets.size;
+        for command in commands {
+            let (x, width) = self
+                .panes
+                .get(&command.0.cloud)
+                .copied()
+                .unwrap_or((0, full));
+            let width = width.min(full.saturating_sub(x));
+            if width == 0 {
+                continue;
+            }
+            pass.set_viewport(x as f32, 0.0, width as f32, height as f32, 0.0, 1.0);
+            pass.set_scissor_rect(x, 0, width, height);
+            self.encode_points(
+                &mut pass,
+                &self.uniform_bind_group,
+                self.uniform_stride as u32,
+                std::slice::from_ref(command),
+            );
+        }
     }
 
     /// Draws resident nodes; `slot` picks the uniform at `slot * stride`.
@@ -1591,9 +1615,22 @@ impl GpuState {
     /// Freezes the draw packet a click saw. Replacing an unrendered click
     /// completes it as a miss; at most one click waits for a readback slot.
     pub(crate) fn queue_pick(&mut self, request: u64, pixel: [u32; 2], frame: FrameView<'_>) {
-        let matrix = (crop_to_window(pixel, frame.viewport)
-            * frame.camera.view_projection(frame.viewport))
-        .to_cols_array();
+        // A click inside a column sees only that column's clouds, through its
+        // camera.
+        let column = frame
+            .clouds
+            .iter()
+            .filter_map(|view| view.pane.as_ref())
+            .find(|pane| (pane.x..pane.x + pane.width).contains(&pixel[0]));
+        let (camera, size, local) = match column {
+            Some(pane) => (
+                &pane.camera,
+                [pane.width, frame.viewport[1]],
+                [pixel[0] - pane.x, pixel[1]],
+            ),
+            None => (frame.camera, frame.viewport, pixel),
+        };
+        let matrix = (crop_to_window(local, size) * camera.view_projection(size)).to_cols_array();
         let view_projection = std::array::from_fn(|column| {
             std::array::from_fn(|row| matrix[column * 4 + row] as f32)
         });
@@ -1608,6 +1645,9 @@ impl GpuState {
             ) else {
                 continue;
             };
+            if view.pane.as_ref().map(|pane| pane.x) != column.map(|pane| pane.x) {
+                continue;
+            }
             let mut uniform = Uniforms::new(
                 frame.camera,
                 frame.viewport,
@@ -1931,6 +1971,7 @@ impl Uniforms {
         metadata: &CloudMetadata,
         spacing: f32,
     ) -> Self {
+        let (camera, viewport) = view.lens(camera, viewport);
         let matrix = camera.view_projection(viewport).to_cols_array();
         let (_, view_matrix) = camera.projection_view(viewport);
         let orthographic = f32::from(u8::from(camera.projection == Projection::Orthographic));
@@ -2768,6 +2809,7 @@ mod tests {
             point_size,
             fade: 1.0,
             color_from: None,
+            pane: None,
         }
     }
 

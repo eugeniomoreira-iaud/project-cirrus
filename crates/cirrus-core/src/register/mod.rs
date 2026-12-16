@@ -2,6 +2,7 @@
 //! Everything here works on world points as plain `f64` arrays.
 
 mod align;
+mod auto;
 pub(crate) mod linalg;
 mod pairs;
 mod quality;
@@ -15,6 +16,7 @@ pub use align::{
     refine, refine_points, IterationRow, LevelRun, Params, Refinement, ResidualField, Role,
     SamplingRow, Setup, Stop, Which,
 };
+pub use auto::PassRecord;
 pub use pairs::{solve_pairs, Pair, PairOptions, PairSolve};
 pub use quality::{Direction, Histogram, Quality, ScaleReport};
 pub use sample::{load, CloudInput, CloudPoints, Event, Region};

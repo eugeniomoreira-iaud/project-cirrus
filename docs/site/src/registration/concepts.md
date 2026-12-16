@@ -9,9 +9,9 @@
   reference**.
 - The **moving** cloud (the **Align** list) is the one being registered. It is
   the only cloud that moves.
-- The **target** (the **To** list) is the cloud it is registered onto. By
-  default this is the reference. It can be any cloud, which lets you chain
-  clouds that do not overlap the reference (see
+- The **target** is the cloud it is registered onto. In Align by pairs it is
+  always the reference. Fine align has a **To** list that can pick any cloud,
+  which lets you chain clouds that do not overlap the reference (see
   [Workflow C](workflow-slam.md)).
 
 A tick next to a cloud in the lists means it already has a current
@@ -86,8 +86,9 @@ features you identified. Anchors are on by default when available.
 Fine align never offers a result that is worse than where it started. After a
 refinement Cirrus compares the result with the starting alignment:
 
-- the **score** (a robust point-to-plane RMS on a fixed sample) must not get
-  worse; and
+- the **score** (a point-to-plane RMS on a fixed sample, where a point with no partner counts as the cut distance, so it also measures how much overlaps) must not get
+  worse (when the scale was estimated, the points both clouds share must fit
+  no more than 1 % worse and keep 90 % of the overlap); and
 - with anchors, the pair RMSE must not grow beyond the larger of its previous
   value and twice the combined pick precision.
 
@@ -101,3 +102,18 @@ date, the score or pair RMSE, and the scale. The Inspector's
 **Registration** section shows it, for example "Aligned to station 1 ·
 date · score 2.1 mm · scale 1.0000". It warns if the target has moved or
 been removed since. A new registration of the same cloud replaces the record.
+
+## Automatic Fine align
+
+Tick **Automatic** to refine without choosing a start distance. Fine align
+starts from your pairs, or from where the cloud sits, and works only on the
+part both clouds share. It runs passes from wide to tight (2 m, 0.5 m, 0.2 m,
+with more samples each time), repeats a pass with twice the samples when it
+runs short of overlap, and estimates scale in the last pass, or earlier if a pass is refused. A pass is
+kept when the shared points fit no more than 1 % worse, the overlap holds and
+the pairs stay within their pick precision.
+
+**Max start distance** and **Sample** under Advanced become lower limits. Pairs
+still help: without them a fit can be off by more in a direction the shared
+part holds weakly. The [registration report](report.md) lists every pass and
+its time.

@@ -9,13 +9,14 @@ use cirrus_core::NodeData;
 use cirrus_render::{PickHit, ScalarOverlay};
 use eframe::egui;
 use egui_phosphor::regular as icons;
+use glam::DVec3;
 
 use super::charts_window::plot_chart;
 use super::panels::{icon_button, view_bar_style};
 use super::{CirrusApp, DialogKind, JobStatus, Tool, REGISTER_JOB};
-use crate::register_tool::{self, pick_sigma, world, Kind, Session, Show, Step};
+use crate::register_tool::{self, copy_view, pick_sigma, world, Kind, Session, Show, Step};
 use crate::registration::{convergence, mm, utc_date, DRAFT};
-use crate::scene::ppm_text;
+use crate::scene::{fitted, ppm_text};
 use crate::theme;
 
 /// Diameter of a step bar number.
@@ -35,10 +36,9 @@ pub(super) fn ramp_bar(ui: &mut egui::Ui) {
         ui.painter().rect_filled(rect, 0.0, theme::ramp_colour(t));
     }
 }
-/// Width of the Pairs window: survey coordinates fit both columns.
-pub(super) const PAIRS_DIALOG_WIDTH: f32 = 640.0;
-/// The rows list scrolls past this height.
-const PAIRS_LIST_HEIGHT: f32 = 260.0;
+/// Room kept below the rows for the options, RMSE and action buttons, so Apply
+/// stays in view in a short panel.
+const PAIRS_FOOTER: f32 = 150.0;
 
 impl CirrusApp {
     /// Starts a Fine align session unless one is kept.
@@ -84,7 +84,7 @@ impl CirrusApp {
     }
 
     /// Selects the cloud the tool acts on: Align by pairs' moving cloud, so
-    /// the Inspector shows its History; Fine align's target, so the
+    /// the Inspector shows its History on leaving; Fine align's target, so the
     /// selection tools act on it.
     fn select_session_cloud(&mut self) {
         let Some(id) = self.session().map(|s| match s.kind {
@@ -444,55 +444,50 @@ impl CirrusApp {
         let complete = session.pairs(scene);
         let mono = |text: String| theme::mono(text, theme::CHROME_TEXT);
         let (mut toggled, mut clicked, mut repick, mut remove) = (None, None, None, None);
-        // Twice the item gap, so the coordinate columns read apart.
-        let spacing = ui.spacing().item_spacing * egui::vec2(2.0, 1.0);
         egui::ScrollArea::vertical()
-            .max_height(PAIRS_LIST_HEIGHT)
+            .max_height(ui.available_height() - PAIRS_FOOTER)
             .show(ui, |ui| {
-                egui::Grid::new("pairs_rows")
-                    .num_columns(7)
-                    .spacing(spacing)
-                    .show(ui, |ui| {
-                        ui.label("");
-                        for head in ["#", "Reference x y z", "Moving x y z", "Residual"] {
-                            ui.label(egui::RichText::new(head).color(theme::INK_3));
+                egui::Grid::new("pairs_rows").num_columns(5).show(ui, |ui| {
+                    ui.label("");
+                    for head in ["#", "Reference", "Moving", "Residual"] {
+                        ui.label(egui::RichText::new(head).color(theme::INK_3));
+                    }
+                    ui.end_row();
+                    // The enabled, complete pairs are the solve's, in order.
+                    let mut solved = 0;
+                    for (index, pair) in session.pairs.iter().enumerate() {
+                        let mut enabled = !pair.disabled;
+                        let check = ui.add(egui::Checkbox::without_text(&mut enabled));
+                        check.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Checkbox,
+                                true,
+                                enabled,
+                                format!("Use pair {}", index + 1),
+                            )
+                        });
+                        if check.changed() {
+                            toggled = Some(index);
                         }
-                        ui.end_row();
-                        // The enabled, complete pairs are the solve's, in order.
-                        let mut solved = 0;
-                        for (index, pair) in session.pairs.iter().enumerate() {
-                            let mut enabled = !pair.disabled;
-                            let check = ui.add(egui::Checkbox::without_text(&mut enabled));
-                            check.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::WidgetType::Checkbox,
-                                    true,
-                                    enabled,
-                                    format!("Use pair {}", index + 1),
-                                )
+                        let number = mono((index + 1).to_string());
+                        if ui
+                            .selectable_label(session.selected == Some(index), number)
+                            .clicked()
+                        {
+                            clicked = Some(index);
+                        }
+                        for (pick, c) in [(&pair.target, target), (&pair.moving, moving)] {
+                            let text = pick.as_ref().map_or("pick…".to_owned(), |pick| {
+                                let [x, y, z] = world(c, pick);
+                                format!("{x:.3}\n{y:.3}\n{z:.3}")
                             });
-                            if check.changed() {
-                                toggled = Some(index);
-                            }
-                            let number = mono((index + 1).to_string());
-                            if ui
-                                .selectable_label(session.selected == Some(index), number)
-                                .clicked()
-                            {
-                                clicked = Some(index);
-                            }
-                            for (pick, c) in [(&pair.target, target), (&pair.moving, moving)] {
-                                let text = pick.as_ref().map_or("pick…".to_owned(), |pick| {
-                                    let [x, y, z] = world(c, pick);
-                                    format!("{x:.3} {y:.3} {z:.3}")
-                                });
-                                ui.label(mono(text));
-                            }
+                            ui.label(mono(text));
+                        }
+                        // One cell, stacked: the table has to fit the side panel.
+                        ui.vertical(|ui| {
                             if pair.disabled {
                                 ui.label(mono("off".to_owned()));
-                            } else if pair.target.is_none() || pair.moving.is_none() {
-                                ui.label("");
-                            } else {
+                            } else if pair.target.is_some() && pair.moving.is_some() {
                                 let j = solved;
                                 solved += 1;
                                 match &solve {
@@ -504,21 +499,23 @@ impl CirrusApp {
                                     Ok(s) => {
                                         ui.label(mono(format!("{} mm", mm(s.errors[j]))));
                                     }
-                                    Err(_) => {
-                                        ui.label("");
-                                    }
+                                    Err(_) => {}
                                 }
                             }
-                            let hint = "Re-pick: click the new point on either cloud";
-                            if icon_button(ui, true, icons::CROSSHAIR_SIMPLE, hint).clicked() {
-                                repick = Some(index);
-                            }
-                            if icon_button(ui, true, icons::TRASH, "Remove pair (Del)").clicked() {
-                                remove = Some(index);
-                            }
-                            ui.end_row();
-                        }
-                    });
+                            ui.horizontal(|ui| {
+                                let hint = "Re-pick: click the new point on either cloud";
+                                if icon_button(ui, true, icons::CROSSHAIR_SIMPLE, hint).clicked() {
+                                    repick = Some(index);
+                                }
+                                let hint = "Remove pair (Del)";
+                                if icon_button(ui, true, icons::TRASH, hint).clicked() {
+                                    remove = Some(index);
+                                }
+                            });
+                        });
+                        ui.end_row();
+                    }
+                });
             });
 
         let (mut keep_vertical, mut estimate_scale) =
@@ -526,7 +523,7 @@ impl CirrusApp {
         let implied = |ui: &mut egui::Ui, text: String| {
             ui.label(egui::RichText::new(text).color(theme::INK_3));
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut keep_vertical, "Keep vertical axis (no tilt)");
             if let Ok(s) = &solve {
                 implied(ui, format!("tilt {:.2}°", s.implied_tilt_deg));
@@ -595,6 +592,8 @@ impl CirrusApp {
         session.params.keep_vertical = keep_vertical;
         session.params.estimate_scale = estimate_scale;
         session.preview ^= preview;
+        // The preview draws in the overlay; the halves keep the clouds apart.
+        let overlay = preview && session.preview && session.show == Show::Split;
         if clear {
             session.clear_pairs();
         }
@@ -614,6 +613,8 @@ impl CirrusApp {
         if apply || discard {
             self.align = Session::new(&self.scene, Kind::Pairs);
             self.select_session_cloud();
+        } else if overlay {
+            self.register_show(Show::Both);
         }
     }
 
@@ -698,14 +699,15 @@ impl CirrusApp {
         }
     }
 
-    /// The Reference, Align and To choice and its notes, for the active
-    /// tool's session.
+    /// The Reference, Align and (Fine align only) To choice and its notes,
+    /// for the active tool's session. Align by pairs targets the reference.
     pub(super) fn cloud_choice(&mut self, ui: &mut egui::Ui) {
         let (Some(session), Some(reference)) = (self.session(), self.scene.reference_id()) else {
             return;
         };
         let scene = &self.scene;
         let (moving, target) = (session.moving, session.target);
+        let two_clouds = session.kind == Kind::Pairs;
         let cloud = |id| scene.clouds.iter().find(|c| c.persistent_cloud_id == id);
         let name = |id| cloud(id).map_or("", |c| c.name.as_str());
         let aligned = |id| {
@@ -734,7 +736,9 @@ impl CirrusApp {
                 .show(ui, |ui| {
                     cloud_combo(ui, "Reference", &mut new_reference, &ids, &entry);
                     cloud_combo(ui, "Align", &mut new_moving, &align, &entry);
-                    cloud_combo(ui, "To", &mut new_target, &to, &entry);
+                    if !two_clouds {
+                        cloud_combo(ui, "To", &mut new_target, &to, &entry);
+                    }
                 });
         });
         if let Some(record) = scene.registrations.iter().find(|r| r.moving.id == moving) {
@@ -849,7 +853,7 @@ impl CirrusApp {
         }
     }
 
-    /// Both, Target or Moving and the Tint switch, at the viewport's top centre.
+    /// The Show modes and the Tint switch, at the viewport's top centre.
     pub(super) fn show_control(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
         let Some(session) = self.session_mut() else {
             return;
@@ -864,11 +868,15 @@ impl CirrusApp {
                 theme::view_bar_frame().show(ui, |ui| {
                     view_bar_style(ui);
                     ui.horizontal(|ui| {
-                        for (mode, name) in [
-                            (Show::Both, "Both"),
-                            (Show::Target, "Target"),
-                            (Show::Moving, "Moving"),
-                        ] {
+                        let modes: &[_] = match session.kind {
+                            Kind::Pairs => &[(Show::Split, "Split"), (Show::Both, "Overlay")],
+                            Kind::Fine => &[
+                                (Show::Both, "Both"),
+                                (Show::Target, "Target"),
+                                (Show::Moving, "Moving"),
+                            ],
+                        };
+                        for &(mode, name) in modes {
                             let button = egui::Button::selectable(show == mode, name)
                                 .min_size(egui::vec2(0.0, theme::TOOL_BUTTON));
                             if ui.add(button).on_hover_text("Tab cycles").clicked() {
@@ -976,10 +984,137 @@ impl CirrusApp {
         }
     }
 
-    /// Fits the clouds the Show mode draws.
+    /// Fits the clouds the Show mode draws; in a split, the half under the
+    /// pointer, or both when it is over neither.
     pub(super) fn register_fit(&mut self) {
-        if let Some(bounds) = self.session().and_then(|s| s.shown_bounds(&self.scene)) {
+        if self.splitting() {
+            self.register_fit_halves(self.split_hover);
+        } else if let Some(bounds) = self.session().and_then(|s| s.shown_bounds(&self.scene)) {
             self.scene.fit(bounds, self.viewport);
+        }
+    }
+
+    /// Whether the viewport is split into the pair's two clouds.
+    pub(super) fn splitting(&self) -> bool {
+        self.tool == Tool::AlignPairs && self.align.as_ref().is_some_and(|s| s.show == Show::Split)
+    }
+
+    /// Frames each half on its own cloud; `half` limits it to one of them,
+    /// true being the right one.
+    pub(super) fn register_fit_halves(&mut self, half: Option<bool>) {
+        let Some(session) = &mut self.align else {
+            return;
+        };
+        let size = register_tool::half(self.viewport);
+        if half != Some(true) {
+            if let Some(bounds) = session.bounds_of(&self.scene, Show::Target) {
+                self.scene.fit(bounds, size);
+            }
+        }
+        if half != Some(false) {
+            if let Some(bounds) = session.bounds_of(&self.scene, Show::Moving) {
+                let from = session.right.as_ref().unwrap_or(&self.scene.camera);
+                session.right = Some(fitted(from, bounds, size));
+            }
+        }
+    }
+
+    /// Frames both halves the first time a pair is shown split.
+    pub(super) fn fit_split(&mut self) {
+        if self.splitting() && self.align.as_ref().is_some_and(|s| s.right.is_none()) {
+            self.register_fit_halves(None);
+        }
+    }
+
+    /// Copies one half's view direction and zoom to the other, centred on
+    /// that half's cloud; `from_right` says which half is the source.
+    pub(super) fn register_copy_view(&mut self, from_right: bool) {
+        let Some(session) = &mut self.align else {
+            return;
+        };
+        let to = if from_right {
+            Show::Target
+        } else {
+            Show::Moving
+        };
+        let (Some(bounds), Some(right)) =
+            (session.bounds_of(&self.scene, to), session.right.as_mut())
+        else {
+            return;
+        };
+        let centre = (DVec3::from_array(bounds.min) + DVec3::from_array(bounds.max)) * 0.5;
+        if from_right {
+            copy_view(right, &mut self.scene.camera, centre);
+        } else {
+            copy_view(&self.scene.camera, right, centre);
+        }
+    }
+
+    /// Each half's cloud name at its top and its Copy view button at its
+    /// bottom, next to the divider's side of the viewport.
+    pub(super) fn split_bar(&mut self, ctx: &egui::Context, viewport: egui::Rect) {
+        let Some(session) = self.align.as_ref().filter(|_| self.splitting()) else {
+            return;
+        };
+        let name = |id| register_tool::cloud(&self.scene, id).map_or("", |c| c.name.as_str());
+        let titles = [
+            format!("Reference: {}", name(session.target)),
+            format!("Align: {}", name(session.moving)),
+        ];
+        let inset = theme::VIEWPORT_INSET;
+        let mut copy = None;
+        for (right, title) in titles.into_iter().enumerate() {
+            // Titles and buttons sit at the outer corners, clear of the centre bars.
+            let (top, bottom, x) = if right == 0 {
+                (
+                    egui::Align2::LEFT_TOP,
+                    egui::Align2::LEFT_BOTTOM,
+                    viewport.left() + inset,
+                )
+            } else {
+                (
+                    egui::Align2::RIGHT_TOP,
+                    egui::Align2::RIGHT_BOTTOM,
+                    viewport.right() - inset,
+                )
+            };
+            egui::Area::new(egui::Id::new(("split_title", right)))
+                .pivot(top)
+                .fixed_pos(egui::pos2(x, viewport.top() + inset))
+                .movable(false)
+                .show(ctx, |ui| {
+                    theme::view_bar_frame().show(ui, |ui| {
+                        view_bar_style(ui);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(title).color(theme::viewport_text()),
+                            )
+                            .extend(),
+                        );
+                    });
+                });
+            let label = if right == 0 {
+                format!("Copy view {}", icons::ARROW_RIGHT)
+            } else {
+                format!("{} Copy view", icons::ARROW_LEFT)
+            };
+            egui::Area::new(egui::Id::new(("split_copy", right)))
+                .order(egui::Order::Foreground)
+                .pivot(bottom)
+                .fixed_pos(egui::pos2(x, viewport.bottom() - inset))
+                .movable(false)
+                .show(ctx, |ui| {
+                    theme::view_bar_frame().show(ui, |ui| {
+                        view_bar_style(ui);
+                        if ui.button(label).clicked() {
+                            copy = Some(right == 1);
+                        }
+                    });
+                });
+        }
+        if let Some(from_right) = copy {
+            self.register_copy_view(from_right);
+            ctx.request_repaint();
         }
     }
 
@@ -1008,6 +1143,12 @@ impl CirrusApp {
                 // old target takes its place, as in the Reference combo.
                 session.set_clouds(session.target, session.moving);
                 swapped = true;
+            } else if let Some(reference) = self
+                .scene
+                .reference_id()
+                .filter(|&r| session.kind == Kind::Pairs && r != session.target)
+            {
+                session.set_clouds(session.moving, reference);
             } else if let Some(status) = session.poll(Instant::now()) {
                 self.edit_tool.message = Some(status);
             }
@@ -1059,6 +1200,9 @@ const PAIR_RMSE_HOVER: &str =
 /// Estimate scale and its bound, Keep vertical axis, and the Advanced
 /// parameters within the ranges `Params::validate` accepts.
 fn refine_inputs(ui: &mut egui::Ui, params: &mut Params) {
+    ui.checkbox(&mut params.auto, "Automatic").on_hover_text(
+        "Refines wide to tight on the part both clouds share. Max start distance and Sample under Advanced are its lower limits.",
+    );
     ui.horizontal(|ui| {
         ui.checkbox(&mut params.estimate_scale, "Estimate scale");
         ui.label("bound ±");
@@ -1208,8 +1352,7 @@ mod tests {
         press(&mut harness, Key::R);
         assert_eq!(harness.state().tool, Tool::AlignPairs);
         harness.get_by_label("POINT PAIRS");
-        harness.get_by_label("Info");
-        // The moving cloud is selected, so the Inspector shows its History.
+        // The moving cloud is selected, so the Inspector shows its History on leaving.
         let moving = harness.state().scene.clouds[1].key;
         assert_eq!(harness.state().scene.selected_clouds, [moving]);
 
@@ -1257,7 +1400,7 @@ mod tests {
 
         press(&mut harness, Key::R);
         assert_eq!(pairs(&harness), 3);
-        harness.get_by_label("2.500 0.000 0.000");
+        harness.get_by_label("2.500\n0.000\n0.000");
         let app = harness.state();
         assert_eq!(app.session().unwrap().marks(&app.scene).len(), 6);
     }
@@ -1273,6 +1416,27 @@ mod tests {
                     .starts_with("Use pair")
             })
             .collect()
+    }
+
+    #[test]
+    fn many_pairs_keep_apply_in_reach_and_the_split_full_height() {
+        let points: Vec<_> = (0..16)
+            .map(|i| [f64::from(i % 4) * 4.0, f64::from(i / 4) * 4.0, 0.0])
+            .collect();
+        let mut harness = pairs_harness(&points);
+        let split = harness.state().viewport[1];
+        press(&mut harness, Key::Tab);
+        assert_eq!(
+            harness.state().viewport[1],
+            split,
+            "Split keeps the full height"
+        );
+        press(&mut harness, Key::Tab);
+        harness
+            .get_by_role_and_label(Role::Button, "Apply to cloud 2")
+            .click();
+        harness.run();
+        assert_eq!(harness.state().scene.registrations.len(), 1);
     }
 
     #[test]
@@ -1380,13 +1544,63 @@ mod tests {
     }
 
     #[test]
-    fn tab_cycles_show() {
+    fn pairs_take_two_clouds_and_target_the_reference() {
+        let mut scene = two_cloud_scene();
+        scene.clouds.push(cloud(3, 1.0, 3.0, Vec::new()));
+        let mut harness = harness(scene);
+        press(&mut harness, Key::R);
+        assert_eq!(harness.get_all_by_role(Role::ComboBox).count(), 2);
+        harness.state_mut().scene.set_reference(3);
+        harness.run();
+        assert_eq!(harness.state().align.as_ref().unwrap().target, 3);
+        fine(&mut harness);
+        assert_eq!(harness.get_all_by_role(Role::ComboBox).count(), 3);
+    }
+
+    #[test]
+    fn tab_toggles_split_and_overlay_and_cycles_fine_show() {
         let mut harness = harness(two_cloud_scene());
         press(&mut harness, Key::R);
+        assert_eq!(harness.state().session().unwrap().show, Show::Split);
+        for want in [Show::Both, Show::Split] {
+            press(&mut harness, Key::Tab);
+            assert_eq!(harness.state().session().unwrap().show, want);
+        }
+        fine(&mut harness);
         for want in [Show::Target, Show::Moving, Show::Both] {
             press(&mut harness, Key::Tab);
             assert_eq!(harness.state().session().unwrap().show, want);
         }
+    }
+
+    #[test]
+    fn split_halves_keep_their_cameras_and_copy_view_centres_the_other() {
+        let mut harness = harness(two_cloud_scene());
+        press(&mut harness, Key::R);
+        harness.get_by_label("Reference: cloud 1");
+        harness.get_by_label("Align: cloud 2");
+        let right = |harness: &Harness<'static, CirrusApp>| {
+            let session = harness.state().align.as_ref().unwrap();
+            session.right.clone().expect("the right half is framed")
+        };
+        let left_target = harness.state().scene.camera.target;
+        assert_ne!(right(&harness).target, left_target);
+
+        harness.state_mut().scene.camera.yaw = 1.25;
+        let copy = format!("Copy view {}", egui_phosphor::regular::ARROW_RIGHT);
+        harness.get_by_label(&copy).click();
+        harness.run();
+        assert_eq!(right(&harness).yaw, 1.25);
+        assert_ne!(right(&harness).target, left_target);
+
+        // Overlay has its own camera; Split comes back as it was left.
+        let split = harness.state().scene.camera.clone();
+        press(&mut harness, Key::Tab);
+        assert!(harness.query_by_label(&copy).is_none());
+        harness.state_mut().scene.camera.yaw = 2.5;
+        press(&mut harness, Key::Tab);
+        assert_eq!(harness.state().scene.camera.yaw, split.yaw);
+        assert_eq!(right(&harness).yaw, 1.25);
     }
 
     #[test]
@@ -1538,8 +1752,8 @@ mod tests {
             "{message}"
         );
         harness.get_by_label("3 needed, 4+ better");
-        harness.get_by_label("0.000 0.000 0.000");
-        harness.get_by_label("2.500 0.000 0.000");
+        harness.get_by_label("0.000\n0.000\n0.000");
+        harness.get_by_label("2.500\n0.000\n0.000");
         assert!(harness.query_by_label("0.0 mm").is_none());
         assert!(harness.query_by_label_contains("Pair RMSE").is_none());
         let apply = harness.get_by_role_and_label(Role::Button, "Apply to cloud 2");

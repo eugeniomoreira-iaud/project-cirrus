@@ -174,6 +174,30 @@ fn histogram(residuals: &[f64], half_width: f64) -> Histogram {
     }
 }
 
+/// RMS residual at `before` and at `after` over the points of `e` that have a
+/// surface within the cutoff at both, so unmatched points do not decide it.
+pub(super) fn matched_rms(
+    field: &ResidualField,
+    e: &[Vec3],
+    before: &Similarity,
+    after: &Similarity,
+) -> (f64, f64) {
+    let both: Vec<(f64, f64)> = e
+        .par_iter()
+        .with_min_len(64)
+        .filter_map(|&p| {
+            let a = field.probe(before.apply(p))?.0;
+            Some((a, field.probe(after.apply(p))?.0))
+        })
+        .collect();
+    let n = both.len().max(1) as f64;
+    let rms = |sum: f64| (sum / n).sqrt();
+    (
+        rms(both.iter().map(|r| r.0 * r.0).sum()),
+        rms(both.iter().map(|r| r.1 * r.1).sum()),
+    )
+}
+
 /// Scores `transform` (applied to the points of `e` and of the pairs'
 /// moving picks) against the target planes of `field`; `d_final` is the
 /// threshold of `rmse`, `overlap` and `correspondences`.
