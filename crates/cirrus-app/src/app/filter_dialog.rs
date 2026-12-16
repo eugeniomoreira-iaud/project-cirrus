@@ -115,10 +115,19 @@ impl CirrusApp {
                         _ => "Find outliers",
                     };
                     let report = (kind == 3 && has_ground) || (kind == 5 && has_vegetation);
+                    let note = "Result becomes a pending selection";
+                    // The footer row has no room for the note beside a report button.
+                    if report {
+                        ui.label(
+                            egui::RichText::new(note)
+                                .size(theme::COUNT_TEXT)
+                                .color(theme::INK_3),
+                        );
+                    }
                     match footer(
                         ui,
                         &Footer {
-                            note: Some("Result becomes a pending selection"),
+                            note: (!report).then_some(note),
                             secondary: if report { &["Export report…"] } else { &[] },
                             cancel: true,
                             primary,
@@ -500,6 +509,17 @@ mod tests {
         harness.state_mut().scene.ground = Some(crate::ground::tests::model());
         harness.run();
         harness.get_by_label("Export report…");
+    }
+
+    #[test]
+    fn footer_note_clears_the_report_button() {
+        let mut harness = app_harness();
+        harness.state_mut().filter_dialog.open(3);
+        harness.state_mut().scene.ground = Some(crate::ground::tests::model());
+        harness.run();
+        let note = harness.get_by_label("Result becomes a pending selection");
+        let report = harness.get_by_label("Export report…");
+        assert!(!note.rect().intersects(report.rect()));
     }
 
     /// A ground model on the harness's cloud with a flat raster at z 0.

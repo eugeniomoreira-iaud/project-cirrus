@@ -2,6 +2,7 @@
 //! a row with eye and export toggles, grouped under Classes and Deleted.
 
 use eframe::egui;
+use egui::containers::menu::{MenuConfig, SubMenuButton};
 use egui_phosphor::regular as icons;
 
 use super::dialogs::{modal, DialogChoice, Footer};
@@ -31,6 +32,12 @@ fn item(ui: &mut egui::Ui, enabled: bool, label: &str, hint: Option<&str>) -> bo
         button = button.shortcut_text(egui::RichText::new(hint).color(crate::theme::INK_3));
     }
     ui.add_enabled(enabled, button).clicked()
+}
+
+/// A submenu holding an editor: a click inside it must not close the menu.
+fn editor_menu(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
+    let config = MenuConfig::find(ui).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    SubMenuButton::new(label).config(config).ui(ui, body);
 }
 
 enum Action {
@@ -436,12 +443,12 @@ impl CirrusApp {
                         if item(ui, true, "Show only this", Some("Alt click")) {
                             solo(&mut classes, *index);
                         }
-                        ui.menu_button("Rename\u{2026}", |ui| {
+                        editor_menu(ui, "Rename\u{2026}", |ui| {
                             if let Some(entry) = classes.entry_mut(*index) {
                                 ui.text_edit_singleline(&mut entry.name);
                             }
                         });
-                        ui.menu_button("Recolour\u{2026}", |ui| {
+                        editor_menu(ui, "Recolour\u{2026}", |ui| {
                             if let Some(entry) = classes.entry_mut(*index) {
                                 let [r, g, b] = entry.color;
                                 let mut color = egui::Color32::from_rgb(r, g, b);
@@ -691,6 +698,32 @@ mod dialog_tests {
             .classes
             .entries()
             .any(|entry| entry.name == "Pylon"));
+    }
+
+    #[test]
+    fn rename_field_takes_a_mouse_click() {
+        use egui_kittest::kittest::by;
+        let mut harness = app_harness();
+        let classes = &mut harness.state_mut().scene.classes;
+        classes.add_class("Pylon", 64, [1, 2, 3]).unwrap();
+        harness.run();
+        harness.get_by_label("Pylon").click_secondary();
+        harness.run();
+        harness.get_by_label_contains("Rename").hover();
+        harness.run();
+        let field = by()
+            .role(eframe::egui::accesskit::Role::TextInput)
+            .value("Pylon");
+        harness.get(field).click();
+        harness.run();
+        harness.event(eframe::egui::Event::Text("s".to_owned()));
+        harness.run();
+        assert!(harness
+            .state()
+            .scene
+            .classes
+            .entries()
+            .any(|entry| entry.code == Some(64) && entry.name.contains('s')));
     }
 
     #[test]

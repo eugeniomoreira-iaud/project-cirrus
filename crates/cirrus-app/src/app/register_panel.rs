@@ -860,7 +860,8 @@ impl CirrusApp {
         };
         let mut show = session.show;
         egui::Area::new(egui::Id::new("register_show"))
-            .order(egui::Order::Foreground)
+            // Over the viewport, under floating windows such as Charts.
+            .order(egui::Order::Background)
             .pivot(egui::Align2::CENTER_TOP)
             .fixed_pos(viewport.center_top() + egui::vec2(0.0, theme::VIEWPORT_INSET))
             .movable(false)
@@ -2296,6 +2297,42 @@ mod tests {
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();
         assert_eq!(residual_shown(&harness), None);
+    }
+
+    #[test]
+    fn show_bar_stays_under_floating_windows() {
+        let mut harness = review_harness(|_| {});
+        let app = harness.state_mut();
+        let ctx = egui::Context::default();
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let at = viewport.center_top() + egui::vec2(0.0, crate::theme::VIEWPORT_INSET + 10.0);
+        let bar = egui::Id::new("register_show");
+        let frame = |app: &mut CirrusApp, window: bool| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |_| {});
+                app.show_control(ctx, viewport);
+                if window {
+                    egui::Window::new("probe")
+                        .fixed_pos(egui::Pos2::ZERO)
+                        .show(ctx, |ui| ui.allocate_space(egui::vec2(700.0, 200.0)));
+                }
+            });
+        };
+        let top = || ctx.layer_id_at(at).unwrap().id;
+        frame(app, false);
+        frame(app, false);
+        assert_eq!(top(), bar, "the bar is over the viewport");
+        frame(app, true);
+        frame(app, true);
+        // What a click on the bar does.
+        let layer = ctx
+            .memory(|m| m.areas().visible_layer_ids())
+            .into_iter()
+            .find(|layer| layer.id == bar)
+            .unwrap();
+        ctx.move_to_top(layer);
+        frame(app, true);
+        assert_eq!(top(), egui::Id::new("probe"));
     }
 
     /// The chart tabs of the open Charts panel, left to right.
