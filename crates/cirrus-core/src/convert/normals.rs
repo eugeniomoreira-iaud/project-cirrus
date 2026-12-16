@@ -68,11 +68,39 @@ pub(crate) fn pca_normal(near: &[Vec3]) -> [f32; 3] {
     [vectors[0] as f32, vectors[1] as f32, vectors[2] as f32]
 }
 
-/// Normals of `owned` (in order), searching `owned` and `halo` together.
+/// At most this many queries scan every point: cheaper than building a grid.
+const SCAN_QUERIES: usize = 128;
+
+/// `k_nearest` without a grid: the same hits in the same order.
+fn scan_nearest(position: impl Fn(usize) -> Vec3, len: usize, i: usize) -> Vec<(f64, usize)> {
+    let (p, k) = (position(i), NORMAL_K - 1);
+    let mut best: Vec<(f64, usize)> = Vec::with_capacity(k + 1);
+    for j in (0..len).filter(|&j| j != i) {
+        let q = position(j);
+        let d = (0..3)
+            .map(|a| (p[a] - q[a]) * (p[a] - q[a]))
+            .sum::<f64>()
+            .sqrt();
+        // Indices ascend, so an equal distance goes behind the ones held.
+        if best.len() < k || d < best[k - 1].0 {
+            best.insert(best.partition_point(|b| b.0 <= d), (d, j));
+            best.truncate(k);
+        }
+    }
+    best
+}
+
+/// Normals of the `todo` points of `owned` (in order), searching all of
+/// `owned` and `halo`.
 /// Also returns the indices of owned points whose 16th neighbour is farther
 /// than their distance to a face of `cell` plus the halo's extent beyond it
 /// (the halo is too thin).
-pub(crate) fn estimate(owned: &[Vec3], halo: &[Vec3], cell: &Aabb) -> (Vec<[f32; 3]>, Vec<usize>) {
+pub(crate) fn estimate(
+    owned: &[Vec3],
+    halo: &[Vec3],
+    cell: &Aabb,
+    todo: &[usize],
+) -> (Vec<[f32; 3]>, Vec<usize>) {
     let split = owned.len();
     let len = split + halo.len();
     let position = |j: usize| if j < split { owned[j] } else { halo[j - split] };
@@ -94,16 +122,28 @@ pub(crate) fn estimate(owned: &[Vec3], halo: &[Vec3], cell: &Aabb) -> (Vec<[f32;
         }
     }
     let edge = (0..3).map(|a| high[a] - low[a]).fold(0.0, f64::max);
-    let width = edge / (len as f64 / 4.0).cbrt();
-    // A point alone, or all points equal, has no extent to cut into cells.
-    let width = if width > 0.0 { width } else { 1.0 };
-    let grid = grid_by(position, len, width);
-    let found: Vec<([f32; 3], bool)> = (0..split)
-        .into_par_iter()
-        .with_min_len(64)
-        .map(|i| {
+    let grid = (todo.len() > SCAN_QUERIES).then(|| {
+        let width = edge / (len as f64 / 4.0).cbrt();
+        // A point alone, or all points equal, has no extent to cut into cells.
+        let mut width = if width > 0.0 { width } else { 1.0 };
+        let mut grid = grid_by(position, len, width);
+        // A surface or a scanner's path fills little of its box: halve while
+        // cells average over 2k points, to a floor coincident points cannot pass.
+        while len > 2 * NORMAL_K * grid.len() && width > edge * 1e-6 && edge > 0.0 {
+            width /= 2.0;
+            grid = grid_by(position, len, width);
+        }
+        (grid, width)
+    });
+    let found: Vec<([f32; 3], bool)> = todo
+        .par_iter()
+        .with_min_len(if grid.is_some() { 64 } else { 1 })
+        .map(|&i| {
             let p = owned[i];
-            let others = k_nearest(position, len, &grid, width, i, NORMAL_K - 1);
+            let others = match &grid {
+                Some((grid, width)) => k_nearest(position, len, grid, *width, i, NORMAL_K - 1),
+                None => scan_nearest(position, len, i),
+            };
             let near: Vec<Vec3> = std::iter::once(p)
                 .chain(others.iter().map(|&(_, j)| position(j)))
                 .collect();
@@ -118,11 +158,11 @@ pub(crate) fn estimate(owned: &[Vec3], halo: &[Vec3], cell: &Aabb) -> (Vec<[f32;
             (pca_normal(&near), far > face + reach)
         })
         .collect();
-    let short = found
+    let short = todo
         .iter()
-        .enumerate()
+        .zip(&found)
         .filter(|(_, (_, s))| *s)
-        .map(|(i, _)| i)
+        .map(|(&i, _)| i)
         .collect();
     (found.into_iter().map(|(n, _)| n).collect(), short)
 }
@@ -144,10 +184,11 @@ pub(crate) fn normals_pass(
         .iter()
         .map(|(index, _, path, _)| (*index, path.as_path()))
         .collect();
-    let mut cells: Vec<_> = chunks.cells.iter().collect();
-    cells.sort_unstable_by_key(|cell| std::cmp::Reverse(cell.3));
-    cells.par_iter().try_for_each(|cell| -> Result<()> {
-        let (index, _, path, points) = *cell;
+    // One chunk at a time, parallel inside `estimate`. A parallel loop here
+    // deadlocks: a worker waiting on the inner loop steals another chunk and
+    // blocks on the gate while still holding its own reservation.
+    chunks.cells.iter().try_for_each(|cell| -> Result<()> {
+        let (index, _, path, points) = cell;
         check_cancel(cancel)?;
         let file_bytes = super::validate_chunk_file(path, *points, layout.record_size)?;
         let need = (file_bytes as u64).saturating_add(points.saturating_mul(3 * 64));
@@ -227,8 +268,9 @@ fn chunk_normals(
         .collect();
     let cap = 2 * owned.len();
     let mut margin = edge / 64.0;
-    let mut previous = None;
-    let normals = loop {
+    let mut normals = vec![[0.0; 3]; owned.len()];
+    let mut todo: Vec<usize> = (0..owned.len()).collect();
+    loop {
         let halo = read_halo(
             &neighbours,
             &cell,
@@ -238,17 +280,21 @@ fn chunk_normals(
             position,
         )?;
         let full = halo.len() >= cap;
-        if let (true, Some(normals)) = (full, previous.take()) {
+        if full && margin > edge / 64.0 {
             // ponytail: a halo over the cap keeps the last complete one.
-            break normals;
+            break;
         }
-        let (normals, short) = estimate(&owned, &halo, &search);
+        // Only the short points can change with a wider halo.
+        let (found, short) = estimate(&owned, &halo, &search, &todo);
+        for (&i, normal) in todo.iter().zip(found) {
+            normals[i] = normal;
+        }
         if short.is_empty() || full || margin >= edge / 4.0 {
-            break normals;
+            break;
         }
-        previous = Some(normals);
+        todo = short;
         margin *= 2.0;
-    };
+    }
 
     for (record, normal) in records.chunks_exact_mut(layout.record_size).zip(&normals) {
         for (a, value) in normal.iter().enumerate() {
@@ -345,6 +391,10 @@ mod tests {
         }
     }
 
+    fn all(len: usize) -> Vec<usize> {
+        (0..len).collect()
+    }
+
     fn dot(n: [f32; 3], v: [f64; 3]) -> f64 {
         (0..3).map(|a| n[a] as f64 * v[a]).sum()
     }
@@ -383,7 +433,7 @@ mod tests {
             }
         }
         let cell = Aabb::new([-1.0; 3], [1.0; 3]);
-        let (normals, _) = estimate(&pts, &[], &cell);
+        let (normals, _) = estimate(&pts, &[], &cell, &all(pts.len()));
         for (p, n) in pts.iter().zip(&normals) {
             let len = dot(*n, [n[0] as f64, n[1] as f64, n[2] as f64]).sqrt();
             assert!(len == 0.0 || (len - 1.0).abs() < 1e-5, "{n:?}");
@@ -400,7 +450,7 @@ mod tests {
     fn normals_are_not_oriented() {
         let pts = plane_points();
         let cell = Aabb::new([-1.0; 3], [2.0; 3]);
-        let (normals, _) = estimate(&pts, &[], &cell);
+        let (normals, _) = estimate(&pts, &[], &cell, &all(pts.len()));
         let width = 0.1;
         let grid = grid_by(|j| pts[j], pts.len(), width);
         for (i, n) in normals.iter().enumerate() {
@@ -424,7 +474,7 @@ mod tests {
         let (left, right): (Vec<Vec3>, Vec<Vec3>) = all.iter().partition(|p| p[0] < 0.0);
         let cell = Aabb::new([-10.0; 3], [0.0, 10.0, 10.0]);
         let whole = Aabb::new([-10.0; 3], [10.0; 3]);
-        let (want, _) = estimate(&all, &[], &whole);
+        let (want, _) = estimate(&all, &[], &whole, &self::all(all.len()));
         let want: Vec<[f32; 3]> = all
             .iter()
             .zip(&want)
@@ -433,7 +483,7 @@ mod tests {
             .collect();
 
         let halo: Vec<Vec3> = right.iter().copied().filter(|p| p[0] < 0.1).collect();
-        let (got, short) = estimate(&left, &halo, &cell);
+        let (got, short) = estimate(&left, &halo, &cell, &self::all(left.len()));
         assert!(short.is_empty(), "{}", short.len());
         for (g, w) in got.iter().zip(&want) {
             for a in 0..3 {
@@ -442,7 +492,7 @@ mod tests {
         }
 
         // No halo: exactly the points nearer the face than their 16th neighbour.
-        let (_, short) = estimate(&left, &[], &cell);
+        let (_, short) = estimate(&left, &[], &cell, &self::all(left.len()));
         let grid = grid_by(|j| left[j], left.len(), 0.05);
         let expect: Vec<usize> = (0..left.len())
             .filter(|&i| {
@@ -452,5 +502,118 @@ mod tests {
             .collect();
         assert!(!expect.is_empty());
         assert_eq!(short, expect);
+    }
+
+    /// Fails instead of hanging when `work` stalls.
+    fn within_a_minute<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(work()));
+        rx.recv_timeout(std::time::Duration::from_secs(60))
+            .expect("stalled or panicked")
+    }
+
+    #[test]
+    fn dense_clump_with_far_outliers_is_fast_and_exact() {
+        // A SLAM chunk in small: almost every point in one patch of a wide box,
+        // some of them exact duplicates.
+        let mut r = lcg(3);
+        let mut pts: Vec<Vec3> = (0..200_000)
+            .map(|_| [r(), r(), (r() * 8.0).floor() / 1000.0])
+            .collect();
+        pts.extend_from_within(..100);
+        pts.extend([[1e3, 0.0, 0.0], [0.0, 1e3, 0.0], [0.0, 0.0, 1e3]]);
+        pts.extend([[0.5; 3]; 40]);
+        let shared = pts.clone();
+        let normals = within_a_minute(move || {
+            let cell = Aabb::new([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+            estimate(&shared, &[], &cell, &all(shared.len())).0
+        });
+        // A retry's few points take the scan, not the grid: same normals.
+        let few: Vec<usize> = (200_000..pts.len()).collect();
+        let cell = Aabb::new([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+        assert!(few.len() > SCAN_QUERIES);
+        for few in few.chunks(SCAN_QUERIES) {
+            for (&i, n) in few.iter().zip(estimate(&pts, &[], &cell, few).0) {
+                assert_eq!(n, normals[i], "point {i}");
+            }
+        }
+        for i in (0..pts.len()).step_by(9973).chain(200_098..200_106) {
+            let mut others: Vec<(f64, usize)> = (0..pts.len())
+                .filter(|&j| j != i)
+                .map(|j| {
+                    let d2: f64 = (0..3).map(|a| (pts[i][a] - pts[j][a]).powi(2)).sum();
+                    (d2.sqrt(), j)
+                })
+                .collect();
+            others.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let near: Vec<Vec3> = std::iter::once(pts[i])
+                .chain(others[..NORMAL_K - 1].iter().map(|&(_, j)| pts[j]))
+                .collect();
+            assert_eq!(normals[i], pca_normal(&near), "point {i}");
+        }
+    }
+
+    #[test]
+    fn normals_pass_with_room_for_one_chunk_finishes() {
+        use crate::convert::chunker::AttrStats;
+        let dir = tempfile::tempdir().unwrap();
+        let layout = RecordLayout {
+            record_size: 24,
+            position: 0,
+            rgb: None,
+            intensity: None,
+            normal: Some(12),
+            classification: None,
+            extras: Vec::new(),
+        };
+        let per_cell = 3000usize;
+        let mut r = lcg(5);
+        let cells: Vec<_> = (0..8)
+            .map(|index| {
+                let (x, y, z) = cell_coords(index, 1);
+                let mut bytes = Vec::new();
+                for _ in 0..per_cell {
+                    for c in [x, y, z] {
+                        bytes.extend((((c as f64 + r()) * 1000.0) as i32).to_le_bytes());
+                    }
+                    bytes.extend([0; 12]);
+                }
+                let path = dir.path().join(format!("r{index}.bin"));
+                std::fs::write(&path, bytes).unwrap();
+                (index, format!("r{index}"), path, per_cell as u64)
+            })
+            .collect();
+        let chunks = ChunkResult {
+            level: 1,
+            cells,
+            stats: AttrStats::new(0),
+            observed_points: 8 * per_cell as u64,
+        };
+        let quantizer = Quantizer {
+            offset: [0.0; 3],
+            scale: [0.001; 3],
+        };
+        let budget = (per_cell * (24 + 3 * 64) * 3 / 2) as u64;
+        within_a_minute(move || {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+            for _ in 0..20 {
+                pool.install(|| {
+                    normals_pass(
+                        &chunks,
+                        &Aabb::new([0.0; 3], [2.0; 3]),
+                        &layout,
+                        &quantizer,
+                        &MemoryGate::new(budget),
+                        &CancelToken::default(),
+                        &|_| {},
+                    )
+                })
+                .unwrap();
+            }
+            drop(dir);
+        });
     }
 }
