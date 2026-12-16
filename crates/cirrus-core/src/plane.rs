@@ -130,6 +130,8 @@ pub fn orient_plane(normal: Vec3, centre: Vec3, eye: Vec3) -> (Vec3, bool) {
 /// window of `window` cells sliding one cell at a time with at least 2
 /// valued cells counts; its line is the edge of the valued cells' upper
 /// hull spanning the window centre; gap = max(line − value) over valued cells.
+/// A gap is read only with a valued cell in both outer quarters of the window,
+/// and never exceeds the valued cells' range.
 pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
     let (mut worst, mut windows) = (0.0_f64, 0);
     // Valued cells once; each window is a slice of them.
@@ -151,6 +153,12 @@ pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
             continue;
         }
         windows += 1;
+        // No surface under an end: the line would run off into empty space.
+        let reach = (window - 1) as f64 / 4.0;
+        let end = (s + window - 1) as f64;
+        if pts[0].0 - s as f64 > reach || end - pts[pts.len() - 1].0 > reach {
+            continue;
+        }
         hull.clear();
         for &p in pts {
             while hull.len() >= 2 {
@@ -163,7 +171,7 @@ pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
             }
             hull.push(p);
         }
-        // Edge spanning the centre; the nearest edge when the valued cells do not.
+        // Edge spanning the centre.
         let xc = s as f64 + (window as f64 - 1.0) / 2.0;
         let e = hull
             .windows(2)
@@ -171,8 +179,10 @@ pub fn straightedge(profile: &[f64], window: usize) -> (f64, u64) {
             .unwrap_or(hull.len() - 2);
         let (a, b) = (hull[e], hull[e + 1]);
         let slope = (b.1 - a.1) / (b.0 - a.0);
+        // Capped at the highest cell: noise on two neighbours tilts the line.
+        let top = pts.iter().map(|p| p.1).fold(f64::MIN, f64::max);
         for &(x, v) in pts {
-            worst = worst.max(a.1 + slope * (x - a.0) - v);
+            worst = worst.max((a.1 + slope * (x - a.0)).min(top) - v);
         }
     }
     (worst, windows)
@@ -529,5 +539,27 @@ mod tests {
         v[40..=49].fill(f64::NAN);
         assert_eq!(straightedge(&v, 20), (0.0, 81));
         assert_eq!(straightedge(&[f64::NAN; 100], 20), (0.0, 0));
+    }
+
+    #[test]
+    fn straightedge_gap_stays_within_the_surface_relief() {
+        // Two neighbouring high cells at the centre tilt the line.
+        let mut v = vec![0.0; 20];
+        (v[9], v[10]) = (0.010, 0.011);
+        let gap = straightedge(&v, 20).0;
+        assert!(gap <= 0.011, "{gap}");
+    }
+
+    #[test]
+    fn straightedge_needs_surface_under_both_ends() {
+        // Surface ends in a 15 mm step, with nothing past it.
+        let mut v = vec![f64::NAN; 200];
+        v[..10].fill(0.0);
+        v[10] = -0.015;
+        let gap = straightedge(&v, 20).0;
+        assert!(gap <= 0.015, "{gap}");
+        v.reverse();
+        let gap = straightedge(&v, 20).0;
+        assert!(gap <= 0.015, "{gap}");
     }
 }

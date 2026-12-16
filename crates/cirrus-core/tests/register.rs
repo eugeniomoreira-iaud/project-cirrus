@@ -1716,3 +1716,25 @@ fn automatic_refine_without_shared_points_keeps_the_start() {
     assert_eq!(refinement.refined, far);
     assert!(refinement.passes.iter().all(|p| !p.kept));
 }
+
+#[test]
+fn biased_anchors_that_hold_the_cloud_off_the_surfaces_are_reported() {
+    let scene = scene();
+    let bias = [0.1, 0.0, 0.0];
+    let run = |anchor_weight| {
+        let mut setup = scene.setup(Params {
+            anchor_weight,
+            ..params()
+        });
+        for pair in &mut setup.pairs {
+            pair.target = std::array::from_fn(|k| pair.target[k] + bias[k]);
+        }
+        setup.start = solve_of(scene.start.then(&shift(bias)), &setup.pairs);
+        run_scene(scene, &setup).0
+    };
+    let warned = |r: &Refinement| r.warnings.iter().any(|w| w.contains("untick anchors"));
+    let held = run(0.2);
+    assert!(warned(&held), "{:?}", held.warnings);
+    let free = run(0.0);
+    assert!(!warned(&free), "{:?}", free.warnings);
+}

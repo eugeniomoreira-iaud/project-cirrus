@@ -31,6 +31,9 @@ const CHUNK: usize = 4096;
 const MIN_NEIGHBOURS: usize = 6;
 /// Fewer accepted correspondences than this (or 1 % of the moving samples) end the run.
 const MIN_CORRESPONDENCES: u64 = 100;
+/// Held anchors are reported when the surfaces alone fit this much better, as a
+/// ratio and in metres. Real data, free tilt: good picks 1.01, biased ones 1.31 and up.
+const ANCHOR_MISFIT: (f64, f64) = (1.15, 0.005);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Params {
@@ -1153,6 +1156,7 @@ pub(super) fn refine_about(
             }
             scale = Some(report);
         }
+        let from = d;
         (estimate, d, d_used) = (chosen.estimate, chosen.d, chosen.d_used);
         let starved = chosen.stop == Stop::TooLittleOverlap;
         // A coarse voxel far above the threshold can starve clouds that do
@@ -1177,6 +1181,34 @@ pub(super) fn refine_about(
             };
             warnings.extend(uncertainty.weak.map(Direction::warning));
             timings.push(("bootstrap".to_string(), started.elapsed().as_secs_f64()));
+        }
+        // One more run of this level without the anchors: what the surfaces allow.
+        if k + 1 == levels && params.anchor_weight > 0.0 && !pairs.is_empty() {
+            let started = Instant::now();
+            let surfaces = Params {
+                anchor_weight: 0.0,
+                ..params.clone()
+            };
+            let quiet = Env {
+                params: &surfaces,
+                on_event: &|_| {},
+                ..env
+            };
+            let free = level.run(&quiet, chosen.scaled, from, &mut Vec::new())?;
+            let fit = |t| quality(&field, &e, t, free.d_used, pairs);
+            let (held, free) = (fit(&chosen.estimate), fit(&free.estimate));
+            let (ratio, least) = ANCHOR_MISFIT;
+            if held.rmse > ratio * free.rmse
+                && held.rmse - free.rmse > least
+                && free.overlap >= KEEP_OVERLAP * held.overlap
+            {
+                warnings.push(format!(
+                    "The point pairs held as anchors keep the cloud off the surfaces: RMSE {} mm, {} mm without them. Check the pairs, or untick anchors and run again.",
+                    mm(held.rmse),
+                    mm(free.rmse)
+                ));
+            }
+            timings.push(("anchor check".to_string(), started.elapsed().as_secs_f64()));
         }
         if overlap_lost {
             break;

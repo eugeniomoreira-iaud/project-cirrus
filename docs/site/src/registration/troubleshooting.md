@@ -72,6 +72,13 @@ already applied.
 - **"The first pass was refused."** Automatic mode could not use its widest
   pass. Check the scale and position against your pairs before applying.
 
+## Anchors against the surfaces
+
+**"The point pairs held as anchors keep the cloud off the surfaces: RMSE a mm,
+b mm without them."** The surfaces alone would fit clearly better than the
+anchored result. Check the pairs for a wrong or offset pick, or untick anchors
+and run again.
+
 ## Out-of-date results
 
 **"Refine is out of date"** appears when the clouds, the region, the options,

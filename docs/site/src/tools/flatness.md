@@ -34,7 +34,9 @@ signs flip.
 - **Statistics:** RMS, 95th percentile and maximum of the distances, and the
   lowest and highest signed deviation.
 - **Straightedge:** the worst gap under a straightedge of the given length
-  laid across the surface, and the number of windows tested. Edit
+  laid across the surface, and the number of windows tested. A gap is read only
+  where there is surface under both ends of the straightedge, and is never
+  deeper than the surface's own relief under it. Edit
   **Straightedge** in the Inspector (default 2.00 m); a change reruns the fit
   on the selection that is still pending, and is disabled with the reason when
   it is gone.
