@@ -140,13 +140,13 @@ impl RegistrationRecord {
     }
 }
 
-/// Translation, pivot and scale exactly, the rotation within 1e-12: reopening
-/// a scene normalises its quaternion.
+/// Both put every point in the same place: a pivot moved with the points held
+/// is no change. The slack covers the quaternion a reopened scene normalises.
 pub(crate) fn same_transform(a: &Transform, b: &Transform) -> bool {
-    a.translation == b.translation
-        && a.pivot == b.pivot
-        && a.scale == b.scale
+    let origin = |t: &Transform| t.local_to_world(DVec3::ZERO, DVec3::ZERO);
+    a.scale == b.scale
         && a.rotation.abs_diff_eq(b.rotation, 1e-12)
+        && origin(a).abs_diff_eq(origin(b), 1e-6)
 }
 
 /// `12 Dec 2026`, from Unix seconds (days to civil date, after Howard Hinnant).
@@ -1203,6 +1203,8 @@ mod tests {
         let mut moved = reloaded;
         moved.translation.z += 0.001;
         assert!(!record.is_current(&moved));
+        let pivot_only = crate::scene::move_pivot(reloaded, DVec3::new(-700.0, 80.0, 0.5));
+        assert!(record.is_current(&pivot_only));
     }
 
     fn file<'a>(files: &'a [(String, String)], name: &str) -> &'a str {

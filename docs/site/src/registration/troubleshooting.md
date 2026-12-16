@@ -79,6 +79,10 @@ b mm without them."** The surfaces alone would fit clearly better than the
 anchored result. Check the pairs for a wrong or offset pick, or untick anchors
 and run again.
 
+**"The surfaces fit much better tilted: RMSE a mm level, b mm tilted."** Keep
+vertical is on, but the surfaces fit clearly better with a tilt. Check that both
+clouds are levelled, or untick Keep vertical and run again.
+
 ## Out-of-date results
 
 **"Refine is out of date"** appears when the clouds, the region, the options,

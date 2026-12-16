@@ -1738,3 +1738,26 @@ fn biased_anchors_that_hold_the_cloud_off_the_surfaces_are_reported() {
     let free = run(0.0);
     assert!(!warned(&free), "{:?}", free.warnings);
 }
+
+#[test]
+fn keep_vertical_that_holds_a_tilted_cloud_is_reported() {
+    let scene = scene();
+    let centre: Vec3 = std::array::from_fn(|k| OFFSET[k] + [10.0, 6.0, 3.0][k]);
+    let tilt = shift(centre.map(|c| -c))
+        .then(&rigid([1.0, 0.0, 0.0], 0.5_f64.to_radians(), [0.0; 3]))
+        .then(&shift(centre));
+    let run = |start| {
+        let mut setup = scene.setup(Params::default());
+        setup.start = solve_of(start, &setup.pairs);
+        run_scene(scene, &setup).0
+    };
+    let warned = |r: &Refinement| {
+        r.warnings
+            .iter()
+            .any(|w| w.contains("untick Keep vertical"))
+    };
+    let tilted = run(scene.truth.then(&tilt));
+    assert!(warned(&tilted), "{:?}", tilted.warnings);
+    let level = run(scene.truth.then(&shift([0.03, -0.02, 0.01])));
+    assert!(!warned(&level), "{:?}", level.warnings);
+}

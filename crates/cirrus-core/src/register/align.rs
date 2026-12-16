@@ -31,7 +31,7 @@ const CHUNK: usize = 4096;
 const MIN_NEIGHBOURS: usize = 6;
 /// Fewer accepted correspondences than this (or 1 % of the moving samples) end the run.
 const MIN_CORRESPONDENCES: u64 = 100;
-/// Held anchors are reported when the surfaces alone fit this much better, as a
+/// Anchors and Keep vertical are reported when the surfaces alone fit this much better, as a
 /// ratio and in metres. Real data, free tilt: good picks 1.01, biased ones 1.31 and up.
 const ANCHOR_MISFIT: (f64, f64) = (1.15, 0.005);
 
@@ -1182,31 +1182,52 @@ pub(super) fn refine_about(
             warnings.extend(uncertainty.weak.map(Direction::warning));
             timings.push(("bootstrap".to_string(), started.elapsed().as_secs_f64()));
         }
-        // One more run of this level without the anchors: what the surfaces allow.
-        if k + 1 == levels && params.anchor_weight > 0.0 && !pairs.is_empty() {
+        // One more run of this level without what holds the cloud: the anchors,
+        // then the level constraint. It shows what the surfaces allow.
+        let anchored = params.anchor_weight > 0.0 && !pairs.is_empty();
+        if k + 1 == levels && (anchored || params.keep_vertical) {
             let started = Instant::now();
-            let surfaces = Params {
-                anchor_weight: 0.0,
-                ..params.clone()
+            // The RMSE with `base` and with the run let loose, if that is much lower.
+            let gain = |base: &Similarity, keep_vertical: bool| -> Result<_> {
+                let loose = Params {
+                    anchor_weight: 0.0,
+                    keep_vertical,
+                    ..params.clone()
+                };
+                let quiet = Env {
+                    params: &loose,
+                    on_event: &|_| {},
+                    ..env
+                };
+                let free = level.run(&quiet, chosen.scaled, from, &mut Vec::new())?;
+                let fit = |t| quality(&field, &e, t, free.d_used, pairs);
+                let (held, loose) = (fit(base), fit(&free.estimate));
+                let (ratio, least) = ANCHOR_MISFIT;
+                let better = held.rmse > ratio * loose.rmse
+                    && held.rmse - loose.rmse > least
+                    && loose.overlap >= KEEP_OVERLAP * held.overlap;
+                Ok((free.estimate, better.then_some((held.rmse, loose.rmse))))
             };
-            let quiet = Env {
-                params: &surfaces,
-                on_event: &|_| {},
-                ..env
-            };
-            let free = level.run(&quiet, chosen.scaled, from, &mut Vec::new())?;
-            let fit = |t| quality(&field, &e, t, free.d_used, pairs);
-            let (held, free) = (fit(&chosen.estimate), fit(&free.estimate));
-            let (ratio, least) = ANCHOR_MISFIT;
-            if held.rmse > ratio * free.rmse
-                && held.rmse - free.rmse > least
-                && free.overlap >= KEEP_OVERLAP * held.overlap
-            {
-                warnings.push(format!(
-                    "The point pairs held as anchors keep the cloud off the surfaces: RMSE {} mm, {} mm without them. Check the pairs, or untick anchors and run again.",
-                    mm(held.rmse),
-                    mm(free.rmse)
-                ));
+            let mut base = chosen.estimate;
+            if anchored {
+                let (free, better) = gain(&base, params.keep_vertical)?;
+                if let Some((held, free)) = better {
+                    warnings.push(format!(
+                        "The point pairs held as anchors keep the cloud off the surfaces: RMSE {} mm, {} mm without them. Check the pairs, or untick anchors and run again.",
+                        mm(held),
+                        mm(free)
+                    ));
+                }
+                base = free;
+            }
+            if params.keep_vertical {
+                if let Some((held, free)) = gain(&base, false)?.1 {
+                    warnings.push(format!(
+                        "The surfaces fit much better tilted: RMSE {} mm level, {} mm tilted. Check that both clouds are levelled, or untick Keep vertical and run again.",
+                        mm(held),
+                        mm(free)
+                    ));
+                }
             }
             timings.push(("anchor check".to_string(), started.elapsed().as_secs_f64()));
         }
