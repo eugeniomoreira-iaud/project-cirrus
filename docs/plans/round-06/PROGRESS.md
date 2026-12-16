@@ -323,6 +323,6 @@ File: [13-pairs-side-by-side.md](13-pairs-side-by-side.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Two clouds only | done, uncommitted | |
-| 2 | Renderer panes | done, uncommitted | |
-| 3 | Split view, full height, pairs column | done, uncommitted; layout checked in the real app; picking there is the owner's check | |
+| 1 | Two clouds only | done | 3148acd |
+| 2 | Renderer panes | done | 3148acd |
+| 3 | Split view, full height, pairs column | done; layout checked in the real app; picking there is the owner's check | 3148acd |
