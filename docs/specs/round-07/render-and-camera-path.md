@@ -221,7 +221,7 @@ stills and one for the path, and they never interpolate.
 | Shadows | Strength | 0 to 1 | |
 | Shadows | Softness | 0 to 10° | sun's angular size |
 | Shadows | Area | metres | **Auto**: visible bounds (§6.2) |
-| Occlusion | Strength, radius | 0 to 3, metres | **Auto** radius from camera distance |
+| Occlusion | Strength, radius | 0 to 8, metres | **Auto** radius from camera distance |
 | EDL | Strength, radius | as live view | for the classic look |
 | Edges | Strength, thickness, colour, sensitivity | 0 to 1, 0.5 to 4 px, colour, 0 to 1 | |
 | Depth of field | Aperture | 0 to a scene-scaled maximum | 0 is off |

@@ -1876,6 +1876,9 @@ mod tests {
         );
     }
 
+    /// A debug-build refine takes over a minute on a CI runner of 3 or 4 cores.
+    const REFINE_TIMEOUT: Duration = Duration::from_secs(300);
+
     /// Runs frames until the job row is gone.
     fn wait_for_the_job(harness: &mut Harness<'static, CirrusApp>, timeout: Duration) {
         let started = Instant::now();
@@ -1891,7 +1894,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = refine_harness(dir.path());
         run_refine(&mut harness);
-        wait_for_the_job(&mut harness, Duration::from_secs(60));
+        wait_for_the_job(&mut harness, REFINE_TIMEOUT);
         assert_eq!(step(&harness), Step::Review);
         harness.run();
 
@@ -2066,7 +2069,7 @@ mod tests {
             harness.state().jobs[&REGISTER_JOB].message,
             "Cancelling refine"
         );
-        wait_for_the_job(&mut harness, Duration::from_secs(60));
+        wait_for_the_job(&mut harness, REFINE_TIMEOUT);
         assert_eq!(
             harness.state().edit_tool.message.as_deref(),
             Some("Refine cancelled.")
@@ -2189,7 +2192,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = refine_harness(dir.path());
         run_refine(&mut harness);
-        wait_for_the_job(&mut harness, Duration::from_secs(60));
+        wait_for_the_job(&mut harness, REFINE_TIMEOUT);
         harness.run();
 
         let moving = harness.state().scene.clouds[1].key;

@@ -63,9 +63,9 @@ profile. Not the reference laptop or the 2B+ project.
 | Flatness and verticality, 10 M | 2.82 s | MISSED (under 2 s) |
 | Plane snapping | 29.5 ms per pick | met |
 | Overlap thinning | 1 M: 7.8 M pts/s; 10 M: 25.8 M pts/s | met at 10 M |
-| LAS export with fields, 10 M | 4.45 M pts/s | MISSED (20 M pts/s) |
+| LAS export with fields, 10 M | 4.45 M pts/s; 21.5 M pts/s with parallel encoding (2026-12-17) | met |
 
-C2C against CloudCompare 2.13.2: Almofala drone mesh registered on the SLAM
+C2C against CloudCompare 2.14.0: Almofala drone mesh registered on the SLAM
 cloud, 1,763,149 compared and 1,866,890 reference points (sampled), 0.5 m
 cutoff, `c2c` of `cirrus-core` (not the app dialog). Unsigned distances.
 

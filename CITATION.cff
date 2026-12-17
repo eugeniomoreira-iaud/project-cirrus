@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use Cirrus or any part of its code, please cite it."
+title: Cirrus
+type: software
+authors:
+  - given-names: Eugênio
+    family-names: Moreira
+repository-code: "https://github.com/eugeniomoreira-iaud/project-cirrus"
+license: Apache-2.0
+version: 0.3.0

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
 use crate::edits::{merge_classes, ClassIndex, Layer};
 use crate::field::FieldFile;
 use crate::{CancelToken, Error, Octree, Result};
@@ -257,15 +259,23 @@ fn write_cloud(
             FieldFile::open(path).ok()
         })
         .collect();
+    let format = *writer.header().point_format();
+    let transforms = *writer.header().transforms();
+    // Extra bytes are appended by hand, to not allocate a `Vec` per point.
+    let mut base_format = format;
+    base_format.extra_bytes = 0;
+    let mut nodes = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
+        stack.extend(octree.try_children(id)?.into_iter().rev());
+        if octree.node(id).num_points > 0 {
+            nodes.push(id);
+        }
+    }
+    // One node's points as LAS records, with how many were kept.
+    let encode = |id| -> Result<(Vec<u8>, u64)> {
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
-        }
-        stack.extend(octree.try_children(id)?.into_iter().rev());
-        let count = u64::from(octree.node(id).num_points);
-        if count == 0 {
-            continue;
         }
         let data = octree.read_node(id)?;
         let positions = octree.read_positions(id)?;
@@ -287,6 +297,7 @@ fn write_cloud(
                 (read.len() == positions.len()).then_some(read)
             })
             .collect();
+        let mut bytes = Vec::with_capacity(positions.len() * usize::from(format.len()));
         let mut written = 0;
         for (i, q) in positions.iter().enumerate() {
             let Some(code) = export_code(classes[i], wanted, || {
@@ -307,30 +318,47 @@ fn write_cloud(
                 let [r, g, b] = data.rgb.as_ref().map_or([0; 3], |rgb| rgb[i]);
                 las::Color::new(r, g, b)
             });
-            let extra_bytes = values
-                .iter()
-                .flat_map(|v| v.as_ref().map_or(f32::NAN, |v| v[i]).to_le_bytes())
-                .collect();
-            writer
-                .write_point(las::Point {
-                    x: world(0),
-                    y: world(1),
-                    z: world(2),
-                    intensity: data.intensity.as_ref().map_or(0, |v| v[i]),
-                    return_number: 1,
-                    number_of_returns: 1,
-                    classification: code.classification,
-                    is_overlap: code.overlap,
-                    is_withheld: code.withheld,
-                    gps_time: Some(0.0),
-                    color,
-                    extra_bytes,
-                    ..Default::default()
-                })
-                .map_err(las_error)?;
+            las::Point {
+                x: world(0),
+                y: world(1),
+                z: world(2),
+                intensity: data.intensity.as_ref().map_or(0, |v| v[i]),
+                return_number: 1,
+                number_of_returns: 1,
+                classification: code.classification,
+                is_overlap: code.overlap,
+                is_withheld: code.withheld,
+                gps_time: Some(0.0),
+                color,
+                ..Default::default()
+            }
+            .into_raw(&transforms)
+            .and_then(|raw| raw.write_to(&mut bytes, &base_format))
+            .map_err(las_error)?;
+            for v in &values {
+                let v = v.as_ref().map_or(f32::NAN, |v| v[i]);
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
             written += 1;
         }
-        done(count, written);
+        Ok((bytes, written))
+    };
+    // Encoded in parallel, written in order; a batch bounds the memory held.
+    for batch in nodes.chunks(4 * rayon::current_num_threads()) {
+        let encoded: Vec<_> = batch.par_iter().map(|&id| encode(id)).collect();
+        for (&id, node) in batch.iter().zip(encoded) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            let (bytes, written) = node?;
+            let points = las::PointDataBuilder::new()
+                .with_format(format)
+                .with_transforms(transforms)
+                .build_from_bytes(bytes)
+                .map_err(las_error)?;
+            writer.write_points(&points).map_err(las_error)?;
+            done(u64::from(octree.node(id).num_points), written);
+        }
     }
     Ok(())
 }

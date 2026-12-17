@@ -396,7 +396,7 @@ impl CirrusApp {
                     ui,
                     "Strength",
                     &mut look.occlusion_strength,
-                    0.0..=3.0,
+                    0.0..=8.0,
                     0.01,
                 );
                 auto_drag(

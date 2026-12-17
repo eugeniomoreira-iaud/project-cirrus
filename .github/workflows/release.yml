@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           cd target/release
-          7z a "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip" cirrus-app.exe
+          7z a "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip" cirrus-app.exe ../../LICENSE ../../NOTICE
       - name: Installer
         shell: pwsh
         run: |
@@ -73,6 +73,7 @@ jobs:
           sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           # Ad-hoc signature only (no Developer ID): Apple Silicon refuses unsigned code.
           codesign --force --deep --sign - "$app"
+          cp LICENSE NOTICE staging/
           ln -s /Applications staging/Applications
           hdiutil create -volname Cirrus -srcfolder staging -format UDZO \
             "dist/cirrus-$VERSION-universal-apple-darwin.dmg"

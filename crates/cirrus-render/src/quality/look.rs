@@ -118,7 +118,7 @@ impl Look {
             ("shadow strength", self.shadow_strength, 0.0, 1.0),
             ("shadow softness", self.shadow_softness, 0.0, 10.0),
             ("shadow area", self.shadow_area, f32::MIN_POSITIVE, f32::MAX),
-            ("occlusion strength", self.occlusion_strength, 0.0, 3.0),
+            ("occlusion strength", self.occlusion_strength, 0.0, 8.0),
             (
                 "occlusion radius",
                 self.occlusion_radius,
@@ -221,7 +221,7 @@ mod tests {
     fn occlusion_ranges_validate() {
         for look in [
             Look {
-                occlusion_strength: 3.1,
+                occlusion_strength: 8.1,
                 ..Look::default()
             },
             Look {

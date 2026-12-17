@@ -39,8 +39,7 @@ pairs, and Fine align (ICP) refines the result with a multi-level ICP on the sha
 and lets you review the result (with charts and a residual colour map) before
 you apply it as one undo step. A registration report records the pairs, the
 refinement and the charts. Registration is tested on synthetic scenes;
-acceptance on a 2B+ point project and on real GPU hardware is still pending, and
-the `v0.2.0` tag follows it. Progress: [`docs/plans/round-05/PROGRESS.md`](docs/plans/round-05/PROGRESS.md).
+acceptance on a 2B+ point project and on real GPU hardware is still pending. Progress: [`docs/plans/round-05/PROGRESS.md`](docs/plans/round-05/PROGRESS.md).
 
 Rounds 06 to 09 are complete: grouped tools and dockable panels, orthophoto
 export and georeferencing (06); render looks, saved views and camera paths (07);
@@ -49,9 +48,14 @@ classification, with ground, height above ground, vegetation, contours and plane
 segmentation (09). Owner checks on real hardware and 2B+ point projects are
 still pending.
 
-Round 10 (in progress) makes Fine align automatic: by default it picks its own
+Round 10 makes Fine align automatic: by default it picks its own
 start distance and sample size, in passes. Progress:
 [`docs/plans/round-10/PROGRESS.md`](docs/plans/round-10/PROGRESS.md).
+
+Known limits in v0.3.0: the macOS checks
+([checklist](docs/release/v0.3.0-mac-checklist.md), sections 2 to 5) are not
+done; ground classification, vegetation classification and flatness run below
+their speed targets; installers are not code-signed.
 
 ## Architecture
 
@@ -149,7 +153,10 @@ publishes them to a GitHub Release named after the tag.
 
 ## License
 
-To be decided before first release.
+[Apache License 2.0](LICENSE). You may use, change and sell the code. If you
+redistribute it, or a modified version, keep the attribution in [NOTICE](NOTICE).
+If you use it in research or published work, please cite it (see
+[CITATION.cff](CITATION.cff)); the citation is a request, not a licence term.
 
 ## Third-party fonts
 
