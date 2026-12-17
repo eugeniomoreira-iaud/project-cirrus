@@ -49,6 +49,7 @@ enum RowAction {
     Clone,
     SplitByClass,
     SplitByRange,
+    Merge,
     Export,
 }
 
@@ -59,6 +60,7 @@ enum FolderAction {
     Name(String),
     Remove,
     RemoveClouds,
+    Merge,
     Fit,
 }
 
@@ -860,11 +862,7 @@ impl CirrusApp {
     pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let mut cancel = None;
         // The export and the refine have their own status line and popover row.
-        for (job, status) in self
-            .jobs
-            .iter()
-            .filter(|(job, _)| **job < super::FEATURES_JOB)
-        {
+        for (job, status) in self.jobs.iter().filter(|(job, _)| **job < super::MERGE_JOB) {
             ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);
             ui.horizontal(|ui| {
@@ -939,6 +937,10 @@ impl CirrusApp {
                 })
             }
             RowAction::Toggle => return self.scene.toggle_selected(key),
+            RowAction::Merge => {
+                let ctx = ui.ctx().clone();
+                return self.run_command(&ctx, Command::MergeClouds);
+            }
             _ => self.scene.select_only(key),
         }
         match action {
@@ -968,7 +970,7 @@ impl CirrusApp {
                     self.scene.set_reference(id);
                 }
             }
-            RowAction::Select | RowAction::Toggle | RowAction::Close => {}
+            RowAction::Select | RowAction::Toggle | RowAction::Close | RowAction::Merge => {}
         }
     }
 
@@ -1227,6 +1229,25 @@ impl CirrusApp {
                                             out.action = Some((key, RowAction::SplitByRange));
                                         }
                                     }
+                                    if selected && self.scene.selected_clouds.len() > 1 {
+                                        let merge = self.command_state(Command::MergeClouds);
+                                        if ui
+                                            .add_enabled(
+                                                merge.is_ok(),
+                                                egui::Button::new(theme::icon_label(
+                                                    icons::ARROWS_MERGE,
+                                                    &format!(
+                                                        "Merge {} clouds…",
+                                                        self.scene.selected_clouds.len()
+                                                    ),
+                                                )),
+                                            )
+                                            .on_disabled_hover_text(merge.err().unwrap_or_default())
+                                            .clicked()
+                                        {
+                                            out.action = Some((key, RowAction::Merge));
+                                        }
+                                    }
                                     if ui
                                         .button(theme::icon_label(icons::EXPORT, "Export…"))
                                         .clicked()
@@ -1450,6 +1471,20 @@ impl CirrusApp {
                             {
                                 out.folder = Some((id, FolderAction::Remove));
                             }
+                            let merge = self.merge_folder_reason(id);
+                            if ui
+                                .add_enabled(
+                                    merge.is_ok(),
+                                    egui::Button::new(theme::icon_label(
+                                        icons::ARROWS_MERGE,
+                                        "Merge clouds in folder…",
+                                    )),
+                                )
+                                .on_disabled_hover_text(merge.err().unwrap_or_default())
+                                .clicked()
+                            {
+                                out.folder = Some((id, FolderAction::Merge));
+                            }
                             ui.separator();
                             if ui
                                 .button(
@@ -1516,6 +1551,7 @@ impl CirrusApp {
                     unresolved,
                 });
             }
+            FolderAction::Merge => return self.merge_folder(id),
             FolderAction::Remove => self.scene.tree.remove_folder(id),
             FolderAction::Eye | FolderAction::Open | FolderAction::Name(_) => {
                 let Some(folder) = self.scene.tree.folder_mut(id) else {
@@ -2090,7 +2126,7 @@ impl CirrusApp {
                             if icon_button(ui, true, icons::X, "Cancel").clicked() {
                                 cancel = Some(*id);
                             }
-                            let waiting = if *id == super::EXPORT_JOB {
+                            let waiting = if *id == super::EXPORT_JOB || *id == super::MERGE_JOB {
                                 "Waiting"
                             } else if *id == super::SECTION_JOB {
                                 "Working"
@@ -3799,6 +3835,31 @@ mod tests {
             [TreeNode::Cloud(1), TreeNode::Cloud(2)]
         );
         assert!(app.scene.is_dirty());
+    }
+
+    #[test]
+    fn the_scene_menus_offer_merge() {
+        use egui_kittest::kittest::NodeT;
+        let mut harness = rail_harness(true);
+        let app = harness.state_mut();
+        let keys: Vec<_> = app.scene.clouds.iter().map(|c| c.key).collect();
+        app.scene.tree.new_folder("Outer", &[1, 2]);
+        app.scene.selected_clouds = keys;
+        harness.run();
+        harness.get_by_label("Outer").click_secondary();
+        harness.run();
+        // The test clouds have no octree, so Merge waits for two that have.
+        let merge = harness.get_by_label_contains("Merge clouds in folder…");
+        assert!(merge.accesskit_node().is_disabled());
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        harness
+            .get_all_by_label("cloud 1")
+            .next()
+            .unwrap()
+            .click_secondary();
+        harness.run();
+        harness.get_by_label_contains("Merge 2 clouds…");
     }
 
     #[test]

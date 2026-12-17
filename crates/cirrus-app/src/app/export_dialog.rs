@@ -315,7 +315,11 @@ impl CirrusApp {
 
     /// (usable fields, skipped lines) of cloud `id`; a field is
     /// (name, run title, path), oldest first.
-    fn cloud_fields(&self, id: u64, cloud: &str) -> (Vec<(String, String, PathBuf)>, Vec<String>) {
+    pub(super) fn cloud_fields(
+        &self,
+        id: u64,
+        cloud: &str,
+    ) -> (Vec<(String, String, PathBuf)>, Vec<String>) {
         let (mut usable, mut skipped) = (Vec::new(), Vec::new());
         for record in self.scene.analysis.fields.iter().filter(|r| r.on(id)) {
             let reason = field_skip(&self.scene, record, id).or_else(|| {

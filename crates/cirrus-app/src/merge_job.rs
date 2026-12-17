@@ -78,6 +78,13 @@ pub fn merge_inputs(request: &MergeRequest, layers: &[EditLayer]) -> Vec<MergeIn
         .collect()
 }
 
+/// Whether export's file-name sanitising leaves `name` unchanged.
+pub fn valid_name(folder: &Path, name: &str) -> bool {
+    file_paths(folder, &[name.to_owned()], false)[0]
+        .file_name()
+        .is_some_and(|file| file.to_string_lossy() == format!("{name}.las"))
+}
+
 /// The existing `{name}.octree` or `{name}.octree.partial` in `folder`.
 pub fn merge_conflict(folder: &Path, name: &str) -> Option<PathBuf> {
     [
@@ -166,10 +173,7 @@ impl MergeJob {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<MergeJob, String> {
         // `merge_clouds` checks neither the name nor the thread count.
-        let valid = file_paths(&request.folder, std::slice::from_ref(&request.name), false)[0]
-            .file_name()
-            .is_some_and(|file| file.to_string_lossy() == format!("{}.las", request.name));
-        if !valid {
+        if !valid_name(&request.folder, &request.name) {
             return Err(format!("\"{}\" is not a valid name", request.name));
         }
         if request.threads == 0 {

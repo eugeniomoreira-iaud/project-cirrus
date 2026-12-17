@@ -31,6 +31,7 @@ pub enum Command {
     Redo,
     DeleteSelection,
     CloneCloud,
+    MergeClouds,
     AssignLastClass,
     AssignClass(u32),
     NewClassFromSelection,
@@ -99,6 +100,7 @@ impl Command {
             Self::Redo => "Redo".into(),
             Self::DeleteSelection => "Delete selection".into(),
             Self::CloneCloud => "Clone".into(),
+            Self::MergeClouds => "Merge clouds…".into(),
             Self::AssignLastClass => "Assign last class".into(),
             // The menu names each entry after its class.
             Self::AssignClass(_) => String::new(),
@@ -292,6 +294,7 @@ impl Command {
             Self::Filter(4) => icons::HEIGHT_ABOVE_GROUND,
             Self::Filter(5) => icons::TREE,
             Self::CloneCloud => icons::COPY,
+            Self::MergeClouds => icons::ARROWS_MERGE,
             Self::AssignLastClass => icons::TAG,
             Self::RestoreAllDeleted => icons::ARROW_COUNTER_CLOCKWISE,
             Self::FitSelected => icons::FRAME_CORNERS,
@@ -396,6 +399,7 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::DeleteSelection),
             I(C::CloneCloud),
+            I(C::MergeClouds),
             S,
             I(C::AssignLastClass),
             MenuItem::Classes,
@@ -814,6 +818,7 @@ mod tests {
             C::GeometricFeatures => 53,
             C::CloneCloud => 54,
             C::SplitByClass => 55,
+            C::MergeClouds => 56,
         }
     }
 
@@ -830,6 +835,7 @@ mod tests {
             C::Redo,
             C::DeleteSelection,
             C::CloneCloud,
+            C::MergeClouds,
             C::AssignLastClass,
             C::AssignClass(0),
             C::NewClassFromSelection,
@@ -897,7 +903,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 55);
+        assert_eq!(seen.len(), 56);
     }
 
     #[test]
@@ -915,6 +921,7 @@ mod tests {
             C::Redo,
             C::DeleteSelection,
             C::CloneCloud,
+            C::MergeClouds,
             C::AssignLastClass,
             C::NewClassFromSelection,
             C::ResetTransform,

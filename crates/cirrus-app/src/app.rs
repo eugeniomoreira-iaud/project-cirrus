@@ -46,6 +46,7 @@ mod ground_job;
 mod history_panel;
 mod look_panel;
 pub(crate) mod menu_model;
+mod merge_dialog;
 mod ortho_export;
 mod palette;
 mod panels;
@@ -94,8 +95,10 @@ const PLANES_JOB: u64 = u64::MAX - 7;
 const THIN_JOB: u64 = u64::MAX - 8;
 /// The running vegetation report's key in `jobs`.
 const VEGETATION_JOB: u64 = u64::MAX - 9;
-/// The running geometric features job's key in `jobs`; the lowest reserved key.
+/// The running geometric features job's key in `jobs`.
 const FEATURES_JOB: u64 = u64::MAX - 10;
+/// The running merge's key in `jobs`; the lowest reserved key.
+const MERGE_JOB: u64 = u64::MAX - 11;
 /// The running ground job's key in `jobs`.
 const GROUND_JOB: u64 = u64::MAX - 5;
 
@@ -385,6 +388,9 @@ pub struct CirrusApp {
     export_dialog: export_dialog::ExportDialog,
     /// The running LAS/LAZ export, with its row in `jobs` under `EXPORT_JOB`.
     export: Option<crate::export::ExportJob>,
+    merge_dialog: merge_dialog::MergeDialog,
+    /// The running merge, with its row in `jobs` under `MERGE_JOB`.
+    merge: Option<crate::merge_job::MergeJob>,
     /// The running section job, with its row in `jobs` under `SECTION_JOB`.
     /// The job, its cancel token and the message shown when it succeeds.
     section_job: Option<(SectionJob, cirrus_core::CancelToken, Option<String>)>,
@@ -509,6 +515,8 @@ enum DialogKind {
     },
     /// The folder the export dialog writes to.
     ExportFolder,
+    /// The folder the merge dialog writes to.
+    MergeFolder,
     /// The folder Export section writes to.
     SectionFolder,
     /// The PNG Export orthophoto writes.
@@ -726,6 +734,8 @@ impl CirrusApp {
             contours_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
+            merge_dialog: Default::default(),
+            merge: None,
             section_job: None,
             section_export: Default::default(),
             ortho_dialog: Default::default(),
@@ -1077,6 +1087,9 @@ impl CirrusApp {
                     DialogKind::ExportFolder => rfd::FileDialog::new()
                         .set_title("Export folder")
                         .pick_folder(),
+                    DialogKind::MergeFolder => rfd::FileDialog::new()
+                        .set_title("Merge folder")
+                        .pick_folder(),
                     DialogKind::SectionFolder => rfd::FileDialog::new()
                         .set_title("Section folder")
                         .pick_folder(),
@@ -1189,6 +1202,7 @@ impl CirrusApp {
                 DialogKind::SaveScene => self.start_scene_save(ctx, path),
                 DialogKind::Relink { id } => self.relink(id, &path),
                 DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
+                DialogKind::MergeFolder => self.merge_dialog.folder = Some(path),
                 DialogKind::SectionFolder => self.section_export.folder = Some(path),
                 DialogKind::OrthoFile => self.ortho_dialog.file = Some(path),
                 DialogKind::SaveReport => self.save_report(&path),
@@ -1264,6 +1278,11 @@ impl CirrusApp {
                 export.cancel();
             }
             "Cancelling export"
+        } else if job == MERGE_JOB {
+            if let Some(merge) = &self.merge {
+                merge.cancel();
+            }
+            "Cancelling merge"
         } else if job == REGISTER_JOB {
             if let Some(session) = &self.register {
                 session.cancel();
@@ -2081,6 +2100,7 @@ impl CirrusApp {
                 Some(cloud) => self.clone_reason(cloud.persistent_cloud_id),
                 None => Err(NO_CLOUD),
             },
+            Command::MergeClouds => self.merge_reason(&self.merge_selection()),
             Command::SplitByClass => match cloud {
                 Some(cloud) => self.split_reason(cloud.persistent_cloud_id),
                 None => Err(NO_CLOUD),
@@ -2238,6 +2258,7 @@ impl CirrusApp {
                 self.commit_pending(Some(class));
             }
             Command::CloneCloud => self.clone_selected(),
+            Command::MergeClouds => self.open_merge(self.merge_selection()),
             Command::SplitByClass => self.open_class_split(ctx),
             Command::NewClassFromSelection => self.open_class_form(true),
             Command::NewClass => self.open_class_form(false),
@@ -2421,6 +2442,7 @@ impl CirrusApp {
             || self.palette.is_some()
             || self.shortcut_sheet
             || self.export_dialog.open
+            || self.merge_dialog.open
             || self.render_busy()
     }
 
@@ -3159,6 +3181,7 @@ impl eframe::App for CirrusApp {
         self.poll_open_jobs();
         self.poll_edit_jobs();
         self.poll_export();
+        self.poll_merge();
         self.poll_section_job();
         self.poll_c2c_job();
         self.poll_flat_job();
@@ -3283,6 +3306,7 @@ impl eframe::App for CirrusApp {
         self.select_dialog(ctx);
         self.clip_dialog(ctx);
         self.export_dialog_ui(ctx);
+        self.merge_dialog_ui(ctx);
         self.render_dialog_ui(ctx);
         self.export_section_dialog_ui(ctx);
         self.export_ortho_dialog_ui(ctx);

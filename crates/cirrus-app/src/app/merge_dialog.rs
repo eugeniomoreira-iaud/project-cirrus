@@ -1,0 +1,724 @@
+//! The Merge command and dialog: two or more clouds become one new cache,
+//! written by a job (`merge_job`).
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use eframe::egui;
+use egui_phosphor::regular as icons;
+
+use super::dialogs::{modal, DialogChoice, Footer};
+use super::export_dialog::bytes_text;
+use super::{format_count, CirrusApp, DialogKind, JobStatus, MERGE_JOB};
+use crate::classes::FIRST_DELETION_INDEX;
+use crate::cloud_tree::FolderId;
+use crate::edits::remaining_bounds;
+use crate::export::ExportSource;
+use crate::merge_job::{estimate, merge_conflict, valid_name, MergeEvent, MergeJob, MergeRequest};
+use crate::scene::color_availability;
+use crate::theme;
+
+/// What the dialog merges. The lines below are read from the clouds when it
+/// opens, so the dialog never reads a field file while it draws.
+#[derive(Default)]
+pub(super) struct MergeDialog {
+    pub open: bool,
+    /// Persistent IDs of the clouds, in the Scene panel's order.
+    pub clouds: Vec<u64>,
+    pub name: String,
+    pub folder: Option<PathBuf>,
+    /// Add the **Source** field.
+    pub source: bool,
+    /// The clouds' names, in `clouds` order.
+    pub names: Vec<String>,
+    pub fields: Option<String>,
+    /// The fields export would also leave out, one line each.
+    pub left_out: Vec<String>,
+    pub colour: Option<String>,
+    /// Clouds with every point deleted.
+    pub emptied: Vec<String>,
+    pub estimate: String,
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn list(names: &[String]) -> String {
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((last, _)) => last.clone(),
+        None => String::new(),
+    }
+}
+
+/// `12 in all, 4 not in every cloud (no value there)`; `per_cloud` holds each
+/// cloud's field names.
+fn fields_line(per_cloud: &[Vec<String>]) -> Option<String> {
+    let mut all: Vec<&String> = per_cloud.iter().flatten().collect();
+    all.sort();
+    all.dedup();
+    if all.is_empty() {
+        return None;
+    }
+    let partial = all
+        .iter()
+        .filter(|field| !per_cloud.iter().all(|cloud| cloud.contains(field)))
+        .count();
+    let mut line = format!("{} in all", all.len());
+    if partial > 0 {
+        let _ = write!(line, ", {partial} not in every cloud (no value there)");
+    }
+    Some(line)
+}
+
+/// `station 3 has none: its points are grey`.
+fn colour_line(names: &[String]) -> Option<String> {
+    match names {
+        [] => None,
+        [name] => Some(format!("{name} has none: its points are grey")),
+        _ => Some(format!("{} have none: their points are grey", list(names))),
+    }
+}
+
+/// `About 42 M points, about 1.3 GB`.
+fn estimate_line(points: u64, bytes: u64) -> String {
+    let points = if points >= 1_000_000 {
+        format!("{:.0} M", points as f64 / 1e6)
+    } else {
+        format_count(points)
+    };
+    format!("About {points} points, about {}", bytes_text(bytes as f64))
+}
+
+impl CirrusApp {
+    /// The clouds of `ids` that are open, in the Scene panel's order.
+    fn merge_targets(&self, ids: &[u64]) -> Vec<u64> {
+        let open = |id: u64| {
+            self.scene.clouds.iter().any(|cloud| {
+                cloud.persistent_cloud_id == id && self.octrees.contains_key(&cloud.key)
+            })
+        };
+        (self.scene.tree.order().into_iter())
+            .filter(|id| ids.contains(id) && open(*id))
+            .collect()
+    }
+
+    /// The selected clouds Merge would take.
+    pub(super) fn merge_selection(&self) -> Vec<u64> {
+        let selected: Vec<u64> = (self.scene.selected_states().into_iter())
+            .map(|cloud| cloud.persistent_cloud_id)
+            .collect();
+        self.merge_targets(&selected)
+    }
+
+    /// Why `targets` cannot merge now.
+    pub(super) fn merge_reason(&self, targets: &[u64]) -> Result<(), &'static str> {
+        if targets.len() < 2 {
+            Err("Select two or more clouds")
+        } else if self.merge.is_some() {
+            Err("A merge is running")
+        } else if targets
+            .iter()
+            .any(|id| !self.scene.edits.incomplete(*id).is_empty())
+        {
+            Err("Wait for running edits")
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Why Merge clouds in folder `id` cannot run now.
+    pub(super) fn merge_folder_reason(&self, id: FolderId) -> Result<(), &'static str> {
+        self.merge_reason(&self.merge_targets(&self.scene.tree.clouds_in(id)))
+    }
+
+    /// Opens the dialog for the clouds in folder `id`, in tree order.
+    pub(super) fn merge_folder(&mut self, id: FolderId) {
+        match self.merge_folder_reason(id) {
+            Ok(()) => self.open_merge(self.merge_targets(&self.scene.tree.clouds_in(id))),
+            Err(reason) => self.transient_error = Some(reason.to_owned()),
+        }
+    }
+
+    /// The sources of `ids`, in that order.
+    fn merge_sources(&self, ids: &[u64]) -> Vec<ExportSource> {
+        let mut sources = self.export_sources(Some(ids));
+        sources.sort_by_key(|source| ids.iter().position(|id| *id == source.id));
+        sources
+    }
+
+    /// Opens the dialog for `ids`, which `merge_targets` ordered.
+    pub(super) fn open_merge(&mut self, ids: Vec<u64>) {
+        let sources = self.merge_sources(&ids);
+        let Some(first) = sources.first() else {
+            return;
+        };
+        let folder = (self.scene.clouds.iter())
+            .find(|cloud| cloud.persistent_cloud_id == first.id)
+            .and_then(|cloud| cloud.output_path.parent())
+            .map(Path::to_path_buf);
+        let (name, mut left_out) = (first.name.clone(), Vec::new());
+        let mut colourless = Vec::new();
+        let mut emptied = Vec::new();
+        for source in &sources {
+            left_out.extend(self.cloud_fields(source.id, &source.name).1);
+            let cloud = self
+                .scene
+                .clouds
+                .iter()
+                .find(|cloud| cloud.persistent_cloud_id == source.id);
+            if cloud.is_some_and(|cloud| !color_availability(&cloud.metadata.attributes).rgb) {
+                colourless.push(source.name.clone());
+            }
+            // Only a cloud whose deletions could cover it is scanned.
+            let deleted: u64 = (self.active_layers(source.id).iter())
+                .filter(|(spec, _)| spec.target >= FIRST_DELETION_INDEX)
+                .map(|(_, members)| members.point_count())
+                .sum();
+            let cancel = AtomicBool::new(false);
+            if deleted >= source.octree.metadata().points
+                && remaining_bounds(&self.scene.edits, source.id, &source.octree, &cancel).is_none()
+            {
+                emptied.push(source.name.clone());
+            }
+        }
+        let (points, bytes) = estimate(&sources);
+        let per_cloud: Vec<Vec<String>> = sources
+            .iter()
+            .map(|source| source.fields.iter().map(|field| field.0.clone()).collect())
+            .collect();
+        self.merge_dialog = MergeDialog {
+            open: true,
+            clouds: ids,
+            name,
+            folder,
+            source: true,
+            names: sources.iter().map(|source| source.name.clone()).collect(),
+            fields: fields_line(&per_cloud),
+            left_out,
+            colour: colour_line(&colourless),
+            emptied,
+            estimate: estimate_line(points, bytes),
+        };
+    }
+
+    pub(super) fn merge_dialog_ui(&mut self, ctx: &egui::Context) {
+        if !self.merge_dialog.open {
+            return;
+        }
+        if self.merge_targets(&self.merge_dialog.clouds).len() < 2 {
+            self.merge_dialog.open = false;
+            return;
+        }
+        let dialog = &self.merge_dialog;
+        let folder = dialog.folder.as_deref();
+        let problem = if dialog.name.is_empty() {
+            None
+        } else if !valid_name(folder.unwrap_or(Path::new("")), &dialog.name) {
+            Some(format!("\"{}\" is not a valid name", dialog.name))
+        } else {
+            // ponytail: stats the targets every frame the dialog is open, as export does.
+            folder
+                .and_then(|folder| merge_conflict(folder, &dialog.name))
+                .map(|path| {
+                    let file = path.file_name().unwrap_or_default().to_string_lossy();
+                    format!("{file} already exists there. Choose another name or folder.")
+                })
+        };
+        let primary_state = if dialog.folder.is_none() {
+            Err("Choose a folder")
+        } else if dialog.name.is_empty() {
+            Err("Enter a name")
+        } else if problem.is_some() {
+            Err("Fix the name")
+        } else if dialog.emptied.len() == dialog.names.len() {
+            Err("Nothing to merge")
+        } else {
+            Ok(())
+        };
+        let title = format!("Merge {} clouds", dialog.names.len());
+        let can_choose = self.engine.is_some() && self.picker.is_none();
+        let mut choose_folder = false;
+        let dialog = &mut self.merge_dialog;
+        let note = dialog.estimate.clone();
+        let choice = modal(
+            ctx,
+            "merge_clouds",
+            theme::DIALOG_WIDE,
+            icons::ARROWS_MERGE,
+            &title,
+            Footer {
+                note: Some(&note),
+                secondary: &[],
+                cancel: true,
+                primary: "Merge",
+                primary_state,
+                primary_hint: None,
+                destructive: false,
+            },
+            |ui| {
+                ui.label(theme::label_caps("Name"));
+                ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(f32::INFINITY));
+                if let Some(problem) = &problem {
+                    ui.colored_label(ui.visuals().error_fg_color, problem);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(theme::label_caps("Save to"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        choose_folder = ui
+                            .add_enabled(can_choose, egui::Button::new("Choose…"))
+                            .clicked();
+                        match &dialog.folder {
+                            Some(folder) => {
+                                ui.add(egui::Label::new(folder.display().to_string()).truncate());
+                            }
+                            None => {
+                                ui.label(
+                                    egui::RichText::new("No folder chosen").color(theme::INK_3),
+                                );
+                            }
+                        }
+                    });
+                });
+                ui.checkbox(&mut dialog.source, "Add a \"Source\" scalar field");
+                let numbered: Vec<String> = (dialog.names.iter().enumerate())
+                    .map(|(index, name)| format!("{index} {name}"))
+                    .collect();
+                ui.label(
+                    egui::RichText::new(numbered.join(" · "))
+                        .size(theme::COUNT_TEXT)
+                        .color(theme::INK_3),
+                );
+                if dialog.fields.is_some() || !dialog.left_out.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label(theme::label_caps("Fields"));
+                        let line = dialog.fields.as_deref().unwrap_or("none to carry over");
+                        let response = ui.label(line);
+                        if !dialog.left_out.is_empty() {
+                            response.on_hover_text(format!(
+                                "Left out, as export leaves them out:\n{}",
+                                dialog.left_out.join("\n")
+                            ));
+                        }
+                    });
+                }
+                if let Some(colour) = &dialog.colour {
+                    ui.horizontal(|ui| {
+                        ui.label(theme::label_caps("Colour"));
+                        ui.label(colour);
+                    });
+                }
+                if !dialog.emptied.is_empty() {
+                    ui.label(format!(
+                        "{}: every point is deleted, nothing is taken from there.",
+                        list(&dialog.emptied)
+                    ));
+                }
+            },
+        );
+        if choose_folder {
+            self.start_picker(ctx, DialogKind::MergeFolder);
+        }
+        match choice {
+            Some(DialogChoice::Primary) => self.start_merge(ctx),
+            Some(_) => self.merge_dialog.open = false,
+            None => {}
+        }
+    }
+
+    /// Starts the merge the dialog describes and closes the dialog.
+    fn start_merge(&mut self, ctx: &egui::Context) {
+        let Some(folder) = self.merge_dialog.folder.clone() else {
+            return;
+        };
+        let ids = self.merge_targets(&self.merge_dialog.clouds);
+        if let Err(reason) = self.merge_reason(&ids) {
+            self.transient_error = Some(format!("Merge failed: {reason}"));
+            return;
+        }
+        let request = MergeRequest {
+            sources: self.merge_sources(&ids),
+            name: self.merge_dialog.name.clone(),
+            folder,
+            source_field: self.merge_dialog.source,
+            memory_budget: self.open_manager.conversion_memory_budget,
+            threads: self.open_manager.conversion_threads,
+        };
+        let repaint = ctx.clone();
+        match MergeJob::start(request, self.scene.edits.clone(), move || {
+            repaint.request_repaint()
+        }) {
+            Ok(job) => {
+                self.merge = Some(job);
+                self.jobs.insert(
+                    MERGE_JOB,
+                    JobStatus {
+                        name: "Merge clouds".to_owned(),
+                        fraction: None,
+                        message: "Merging".to_owned(),
+                    },
+                );
+                self.merge_dialog.open = false;
+                self.transient_error = None;
+            }
+            Err(error) => self.transient_error = Some(format!("Merge failed: {error}")),
+        }
+    }
+
+    /// Applies the running merge's events to its job row and messages.
+    pub(super) fn poll_merge(&mut self) {
+        let Some(job) = self.merge.as_mut() else {
+            return;
+        };
+        let mut ended = false;
+        for event in job.poll() {
+            let status = self.jobs.get_mut(&MERGE_JOB);
+            match event {
+                MergeEvent::Waiting => {
+                    if let Some(status) = status {
+                        status.fraction = None;
+                        status.message = "Merge waiting for edits".to_owned();
+                    }
+                }
+                MergeEvent::Progress { done, total } => {
+                    if let Some(status) = status {
+                        status.fraction = Some((done as f64 / total.max(1) as f64) as f32);
+                        status.message = "Merging".to_owned();
+                    }
+                }
+                // The result is not opened yet: that comes with the originals' hiding.
+                MergeEvent::Finished { .. } => ended = true,
+                MergeEvent::Failed(reason) => {
+                    self.transient_error = Some(format!("Merge failed: {reason}"));
+                    ended = true;
+                }
+                MergeEvent::Cancelled => {
+                    self.edit_tool.message = Some("Merge cancelled.".to_owned());
+                    ended = true;
+                }
+            }
+        }
+        if ended {
+            self.jobs.remove(&MERGE_JOB);
+            // The thread has sent its last event; dropping the job joins it.
+            self.merge = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use cirrus_core::edits::{LayerSpec, Members, SelectOp};
+    use cirrus_core::format::layout::RecordLayout;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    use super::*;
+    use crate::app::parts::tests::Harness;
+    use crate::app::tests::app_harness;
+    use crate::commands::Command;
+    use crate::edits::LayerState;
+    use crate::test_support::{analysis_run, field_record, lattice_cloud, write_field};
+
+    /// `count` clouds of four points each, all selected, caches in `dir`.
+    fn merge_app(dir: &Path, count: u64) -> Harness {
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        for id in 0..count {
+            let points: Vec<[f64; 3]> = (0..4)
+                .map(|i| [f64::from(i) + 10.0 * id as f64, 0.0, 0.0])
+                .collect();
+            let (mut cloud, octree) = lattice_cloud(dir, 100 + id, &points);
+            cloud.output_path = dir.join(format!("cloud{}.octree", 100 + id));
+            app.octrees.insert(cloud.key, octree);
+            app.scene.add_cloud(cloud).unwrap();
+        }
+        app.scene.selected_clouds = app.scene.clouds.iter().map(|cloud| cloud.key).collect();
+        harness.run();
+        harness
+    }
+
+    fn open_dialog(harness: &mut Harness) {
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        assert_eq!(app.command_state(Command::MergeClouds), Ok(()));
+        app.run_command(&ctx, Command::MergeClouds);
+        harness.run();
+    }
+
+    fn merge_disabled(harness: &Harness) -> bool {
+        harness.get_by_label("Merge").accesskit_node().is_disabled()
+    }
+
+    #[test]
+    fn merge_needs_two_clouds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        let app = harness.state_mut();
+        assert_eq!(app.command_state(Command::MergeClouds), Ok(()));
+        app.scene.selected_clouds.truncate(1);
+        assert_eq!(
+            app.command_state(Command::MergeClouds),
+            Err("Select two or more clouds")
+        );
+        app.scene.selected_clouds.clear();
+        assert_eq!(
+            app.command_state(Command::MergeClouds),
+            Err("Select two or more clouds")
+        );
+    }
+
+    #[test]
+    fn merge_waits_for_running_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        let app = harness.state_mut();
+        let id = app.scene.clouds[1].persistent_cloud_id;
+        let target = app.scene.classes.add_deletion("Deleted".to_owned());
+        let spec = LayerSpec {
+            id: 1,
+            ops: vec![SelectOp::Invert],
+            target,
+            visible: vec![0],
+            clip: None,
+            scene_clip: None,
+        };
+        app.scene.edits.push(id, spec);
+        app.scene.edits.set_state(1, LayerState::Active);
+        assert_eq!(
+            app.command_state(Command::MergeClouds),
+            Err("Wait for running edits")
+        );
+    }
+
+    #[test]
+    fn the_dialog_fills_name_and_folder_from_the_first_cloud() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 3);
+        open_dialog(&mut harness);
+        let app = harness.state();
+        let dialog = &app.merge_dialog;
+        assert!(dialog.open && dialog.source);
+        assert_eq!(dialog.name, "cloud 100");
+        assert_eq!(dialog.folder.as_deref(), Some(dir.path()));
+        assert_eq!(dialog.names, ["cloud 100", "cloud 101", "cloud 102"]);
+        harness.get_by_label("Merge 3 clouds");
+        harness.get_by_label("Add a \"Source\" scalar field");
+        harness.get_by_label("0 cloud 100 · 1 cloud 101 · 2 cloud 102");
+        harness.get_by_label_contains("About 12 points, about");
+        assert!(!merge_disabled(&harness));
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(!harness.state().merge_dialog.open);
+    }
+
+    #[test]
+    fn fields_line_counts_fields_missing_from_some_clouds() {
+        let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let clouds = [names(&["a", "b"]), names(&["a"]), names(&["a", "c"])];
+        assert_eq!(
+            fields_line(&clouds).as_deref(),
+            Some("3 in all, 2 not in every cloud (no value there)")
+        );
+        assert_eq!(
+            fields_line(&[names(&["a"]), names(&["a"])]).as_deref(),
+            Some("1 in all")
+        );
+        assert_eq!(fields_line(&[names(&[]), names(&[])]), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        let app = harness.state_mut();
+        let record = field_record(dir.path(), 0, &app.scene.clouds[0], 0);
+        write_field(&record, &app.octrees[&app.scene.clouds[0].key], |_, _| 0.5);
+        app.scene.add_run(analysis_run(0, 0), vec![record]);
+        open_dialog(&mut harness);
+        let line = "1 in all, 1 not in every cloud (no value there)";
+        assert_eq!(harness.state().merge_dialog.fields.as_deref(), Some(line));
+        harness.get_by_label(line);
+    }
+
+    #[test]
+    fn colour_line_names_clouds_without_colour() {
+        let name = |n: &str| vec![n.to_owned()];
+        assert_eq!(
+            colour_line(&name("station 3")).as_deref(),
+            Some("station 3 has none: its points are grey")
+        );
+        let two = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(
+            colour_line(&two).as_deref(),
+            Some("a and b have none: their points are grey")
+        );
+        assert_eq!(colour_line(&[]), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        let app = harness.state_mut();
+        let rgb = RecordLayout::standard_attributes(true, false, false, &[])
+            .into_iter()
+            .find(|attribute| attribute.name == "rgb")
+            .unwrap();
+        app.scene.clouds[0].metadata.attributes.push(rgb);
+        open_dialog(&mut harness);
+        let line = "cloud 101 has none: its points are grey";
+        assert_eq!(harness.state().merge_dialog.colour.as_deref(), Some(line));
+        harness.get_by_label(line);
+    }
+
+    #[test]
+    fn the_estimate_reads_in_millions() {
+        assert_eq!(
+            estimate_line(42_000_000, 1_395_864_371),
+            "About 42 M points, about 1.3 GB"
+        );
+        assert_eq!(estimate_line(12_345, 0), "About 12,345 points, about 0 MB");
+    }
+
+    #[test]
+    fn an_existing_octree_disables_merge_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        open_dialog(&mut harness);
+        std::fs::create_dir(dir.path().join("taken.octree")).unwrap();
+        std::fs::create_dir(dir.path().join("half.octree.partial")).unwrap();
+        for (name, file) in [("taken", "taken.octree"), ("half", "half.octree.partial")] {
+            harness.state_mut().merge_dialog.name = name.to_owned();
+            harness.run();
+            harness.get_by_label(&format!(
+                "{file} already exists there. Choose another name or folder."
+            ));
+            assert!(merge_disabled(&harness));
+        }
+        harness.state_mut().merge_dialog.name = "fresh".to_owned();
+        harness.run();
+        assert!(!merge_disabled(&harness));
+    }
+
+    #[test]
+    fn an_invalid_file_name_disables_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        open_dialog(&mut harness);
+        harness.state_mut().merge_dialog.name = "a/b".to_owned();
+        harness.run();
+        harness.get_by_label("\"a/b\" is not a valid name");
+        assert!(merge_disabled(&harness));
+        harness.state_mut().merge_dialog.name = String::new();
+        harness.run();
+        assert!(merge_disabled(&harness));
+    }
+
+    #[test]
+    fn a_folder_merges_its_clouds_in_tree_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 3);
+        let app = harness.state_mut();
+        let ids: Vec<u64> = app
+            .scene
+            .clouds
+            .iter()
+            .map(|c| c.persistent_cloud_id)
+            .collect();
+        let folder = app.scene.tree.new_folder("Station", &[ids[2], ids[0]]);
+        let lonely = app.scene.tree.new_folder("Alone", &[ids[1]]);
+        assert_eq!(
+            app.merge_folder_reason(lonely),
+            Err("Select two or more clouds")
+        );
+        assert_eq!(app.merge_folder_reason(folder), Ok(()));
+        app.merge_folder(folder);
+        let dialog = &app.merge_dialog;
+        assert!(dialog.open);
+        assert_eq!(dialog.clouds, [ids[2], ids[0]]);
+        assert_eq!(dialog.names, ["cloud 102", "cloud 100"]);
+        assert_eq!(dialog.name, "cloud 102");
+    }
+
+    #[test]
+    fn a_running_merge_blocks_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        open_dialog(&mut harness);
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_merge(&ctx);
+        let app = harness.state();
+        assert!(app.merge.is_some() && !app.merge_dialog.open);
+        assert_eq!(
+            app.command_state(Command::MergeClouds),
+            Err("A merge is running")
+        );
+    }
+
+    #[test]
+    fn the_job_row_cancels_the_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        open_dialog(&mut harness);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.start_merge(&ctx);
+        assert_eq!(app.jobs[&MERGE_JOB].name, "Merge clouds");
+        app.cancel_job(MERGE_JOB);
+        assert_eq!(app.jobs[&MERGE_JOB].message, "Cancelling merge");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while harness.state().merge.is_some() {
+            assert!(std::time::Instant::now() < deadline, "merge did not end");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            harness.state_mut().poll_merge();
+        }
+        assert!(!harness.state().jobs.contains_key(&MERGE_JOB));
+        assert_eq!(harness.state().current_error(), None);
+    }
+
+    #[test]
+    fn the_merge_button_writes_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        open_dialog(&mut harness);
+        harness.get_by_label("Merge").click();
+        harness.run();
+        assert!(!harness.state().merge_dialog.open);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while harness.state().merge.is_some() {
+            assert!(std::time::Instant::now() < deadline, "merge did not end");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            harness.step();
+        }
+        assert!(dir
+            .path()
+            .join("cloud 100.octree")
+            .join("metadata.json")
+            .exists());
+    }
+
+    #[test]
+    fn a_cloud_with_every_point_deleted_is_noted_in_the_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 3);
+        let app = harness.state_mut();
+        let id = app.scene.clouds[1].persistent_cloud_id;
+        let target = app.scene.classes.add_deletion("Deleted".to_owned());
+        let spec = LayerSpec {
+            id: 1,
+            ops: vec![SelectOp::Invert],
+            target,
+            visible: vec![0],
+            clip: None,
+            scene_clip: None,
+        };
+        app.scene.edits.push(id, spec);
+        app.scene.edits.update(1, |layer| {
+            let mut members = Members::default();
+            assert!(members.insert("r", 4, vec![0, 1, 2, 3]));
+            layer.members = members;
+            layer.complete = true;
+        });
+        app.scene.edits.set_state(1, LayerState::Active);
+        open_dialog(&mut harness);
+        assert_eq!(harness.state().merge_dialog.emptied, ["cloud 101"]);
+        harness.get_by_label("cloud 101: every point is deleted, nothing is taken from there.");
+        assert!(!merge_disabled(&harness));
+    }
+}

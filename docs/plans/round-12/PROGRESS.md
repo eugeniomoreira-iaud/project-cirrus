@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  23/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  24/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  5/9
+Plan 4    🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  6/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -328,17 +328,17 @@ Steps:
 - ⬜ Review
 - ✅ Commit `3c36495`
 
-### ⬜ Task 6: Dialog and commands
+### ✅ Task 6: Dialog and commands
 
-- **You get:** Merge N clouds… in the menus.
-- **Checks:** none yet.
-- **Left:** all.
+- **You get:** Merge clouds… in the Edit menu, Merge N clouds… on a multi-selected row, Merge clouds in folder… on a folder row; the dialog starts the job and adds its row with Cancel. The result is not opened yet.
+- **Checks:** 12 tests in merge_dialog, 1 in panels and the two command registry tests passed, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit
 
 ### ⬜ Task 7: Open the result, hide the originals
 
