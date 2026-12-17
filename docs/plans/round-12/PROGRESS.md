@@ -184,7 +184,7 @@ Steps:
 
 ## Plan 3: Split by class and range
 
-[The plan](plan-3-split-by.md). Being implemented. Nothing is committed.
+[The plan](plan-3-split-by.md). Done.
 
 ### ✅ Task 1: Select points of a class
 
@@ -196,7 +196,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ⬜ Commit
+- ✅ Commit `c55335d`
 
 ### ✅ Task 2: Several parts as one step
 
@@ -208,7 +208,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ⬜ Commit
+- ✅ Commit `c55335d`
 
 ### ✅ Task 3: Group points in the background
 
@@ -220,7 +220,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ⬜ Commit
+- ✅ Commit `c55335d`
 
 ### ✅ Task 4: Split by class
 
@@ -232,7 +232,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ⬜ Commit
+- ✅ Commit `c55335d`
 
 ### ✅ Task 5: Split by range
 
@@ -244,19 +244,19 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ⬜ Commit
+- ✅ Commit `c55335d`
 
 ### ✅ Task 6: Docs, gate and real app
 
 - **You get:** manual pages and a real-app check.
 - **Checks:** full gate passed (1535 tests), ignored app tests passed (67). Real-app check passed: Select points, Delete, undo; split by class, undo, redo; split by range; save, reopen.
-- **Left:** commit.
+- **Left:** nothing.
 
 Steps:
 - ✅ Manual pages
 - ✅ Full gate and ignored tests
 - ✅ Check in the real app
-- ⬜ Commit
+- ✅ Commit `c55335d`
 
 ### Minor points for the final review
 

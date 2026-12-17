@@ -169,7 +169,7 @@ Split and clone without files, merge, split by class and range, clip box checkbo
 
 | Status | Open | Recorded in |
 |---|---|---|
-| partly | Plan 3 done, not committed; plan 4 not written | [PROGRESS](round-12/PROGRESS.md) |
+| partly | Plan 4 not written | [PROGRESS](round-12/PROGRESS.md) |
 
 - Spec: [split, clone and clip switch](../specs/round-12/split-clone-and-clip-switch.md)
 - Plan: [1 clip box checkboxes](round-12/plan-1-clip-boxes.md)
