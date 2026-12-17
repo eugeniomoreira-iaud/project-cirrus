@@ -295,6 +295,11 @@ impl Octree {
         &self.metadata
     }
 
+    /// The octree folder this was opened from.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn layout(&self) -> &RecordLayout {
         &self.layout
     }

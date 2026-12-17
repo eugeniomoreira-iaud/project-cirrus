@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟨⬜⬜⬜  18/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜  19/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/9
+Plan 4    🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜  1/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -266,19 +266,19 @@ Steps:
 
 ## Plan 4: Merge
 
-[The plan](plan-4-merge.md). Written, not started.
+[The plan](plan-4-merge.md). Under way.
 
-### ⬜ Task 1: Read an octree as shown
+### ✅ Task 1: Read an octree as shown
 
 - **You get:** a point source with transform, layers, mask, fields and a union of attributes.
-- **Checks:** none yet.
-- **Left:** all.
+- **Checks:** 8 tests in merge_source.rs passed, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit
 
 ### ⬜ Task 2: Convert any sources, merge_clouds
 

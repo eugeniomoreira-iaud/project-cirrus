@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 
 pub mod e57;
 pub mod las;
+pub mod octree;
 pub mod ply;
 
 pub use self::e57::E57Source;
 pub use self::las::LasSource;
+pub use self::octree::{octree_info, MergeInput, OctreeSource};
 pub use self::ply::PlySource;
 
 use crate::format::layout::RecordLayout;
@@ -120,6 +122,23 @@ impl AttributeSet {
             intensity,
             normals,
             classification,
+            extras,
+        }
+    }
+
+    /// Every attribute any source has, extras in first-appearance order.
+    pub fn union(infos: &[SourceInfo]) -> AttributeSet {
+        let mut extras: Vec<String> = Vec::new();
+        for name in infos.iter().flat_map(|i| &i.extras) {
+            if !extras.contains(name) {
+                extras.push(name.clone());
+            }
+        }
+        AttributeSet {
+            rgb: infos.iter().any(|i| i.has_rgb),
+            intensity: infos.iter().any(|i| i.has_intensity),
+            normals: infos.iter().any(|i| i.has_normals),
+            classification: infos.iter().any(|i| i.has_classification),
             extras,
         }
     }
