@@ -672,7 +672,7 @@ mod tests {
     fn finish(harness: &mut Harness) {
         let start = Instant::now();
         loop {
-            harness.run();
+            harness.run_ok();
             let split = harness.state().class_split.as_ref().expect("dialog open");
             if split.groups.is_some() {
                 return;
@@ -698,7 +698,7 @@ mod tests {
     fn split(harness: &mut Harness, classes: &[u32]) {
         tick(harness, classes);
         harness.key_press(egui::Key::Enter);
-        harness.run();
+        harness.run_ok();
         wait(harness);
     }
 
@@ -747,7 +747,7 @@ mod tests {
         tick(&mut harness, &[0, 2, 5]);
         assert_eq!(state(&harness), Err("Leave one class unticked"));
         harness.key_press(egui::Key::Enter);
-        harness.run();
+        harness.run_ok();
         let app = harness.state();
         assert!(app.class_split.is_some());
         assert_eq!(app.scene.clouds.len(), 1);
@@ -828,7 +828,7 @@ mod tests {
             let app = harness.state_mut();
             app.scene.camera.yaw += 0.1;
             app.scene.mark_dirty();
-            harness.run();
+            harness.run_ok();
         }
         assert!(!first.load(Ordering::Relaxed));
         harness
@@ -838,7 +838,7 @@ mod tests {
             .entry_mut(5)
             .unwrap()
             .visible = false;
-        harness.run();
+        harness.run_ok();
         assert!(first.load(Ordering::Relaxed), "the old run is cancelled");
         finish(&mut harness);
         assert_eq!(listed(harness.state()), [(0, 3), (2, 2)]);
@@ -858,14 +858,14 @@ mod tests {
         app.undo();
         app.redo();
         assert_ne!(app.split_input(key), Some(input));
-        harness.run();
+        harness.run_ok();
         assert!(second.load(Ordering::Relaxed));
 
         // Closing the dialog cancels its run.
         finish(&mut harness);
         let third = cancel(&harness);
         harness.key_press(egui::Key::Escape);
-        harness.run();
+        harness.run_ok();
         assert!(harness.state().class_split.is_none());
         assert!(third.load(Ordering::Relaxed));
     }
@@ -959,7 +959,7 @@ mod tests {
         assert_eq!(app.range_reason(id).map(|(_, state)| state), Some(Ok(())));
         app.open_range_split();
         // A modal takes Enter once it has been shown.
-        harness.run();
+        harness.run_ok();
         assert!(harness.state().range_split.is_some());
     }
 
@@ -970,7 +970,7 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         let start = Instant::now();
         loop {
-            harness.run();
+            harness.run_ok();
             let running = (harness.state().range_split.as_ref()).is_some_and(|s| s.run.is_some());
             if !running {
                 break;
@@ -1109,7 +1109,7 @@ mod tests {
                 "range split did not finish"
             );
             std::thread::sleep(Duration::from_millis(10));
-            harness.run();
+            harness.run_ok();
         }
         let app = harness.state();
         let split = app.range_split.as_ref().unwrap();
