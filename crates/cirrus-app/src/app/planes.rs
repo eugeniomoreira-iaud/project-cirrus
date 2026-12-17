@@ -350,7 +350,7 @@ impl CirrusApp {
         // Esc closes the window unless it only ends a text edit or a popup.
         let mut close = !self.modal_open()
             && !ctx.wants_keyboard_input()
-            && !egui::Popup::is_any_open(ctx)
+            && !self.popup_open(ctx)
             && ctx.input(|input| input.key_pressed(egui::Key::Escape));
         let mut detect = false;
         let dialog = &mut self.planes_dialog;

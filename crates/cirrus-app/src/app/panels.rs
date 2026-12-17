@@ -32,6 +32,8 @@ use crate::theme;
 
 /// The centred scene title never grows past this many points.
 const MAX_TITLE_WIDTH: f32 = 360.0;
+/// Narrowest truncated scene name worth showing in the menu bar.
+const MIN_TITLE_NAME_WIDTH: f32 = 40.0;
 /// A rail flyout's outer width.
 const FLYOUT_WIDTH: f32 = 220.0;
 /// Each folder level indents the Clouds panel's rows by this much.
@@ -352,6 +354,7 @@ impl CirrusApp {
         let menus: &[_] = if self.native_menus { &[] } else { MENUS };
         let bar = ui.max_rect();
         let mut menus_end = bar.left();
+        let mut search_start = bar.right();
         ui.horizontal_centered(|ui| {
             ui.add_space(theme::MENU_BAR_PADDING);
             let widgets = &mut ui.style_mut().visuals.widgets;
@@ -368,21 +371,54 @@ impl CirrusApp {
                 });
             }
             menus_end = ui.cursor().left();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(theme::MENU_BAR_PADDING);
-                theme::kbd(
-                    ui,
-                    Command::CommandPalette.shortcut_text().unwrap_or_default(),
-                );
-                let search = Command::CommandPalette;
-                let button = egui::Button::new(theme::icon_label(
-                    icons::MAGNIFYING_GLASS,
-                    "Search commands",
-                ));
-                if ui.add(button).clicked() {
-                    self.run_command(&ctx, search);
-                }
-            });
+            let search = Command::CommandPalette;
+            let key = search.shortcut_text().unwrap_or_default();
+            let label = theme::icon_label(icons::MAGNIFYING_GLASS, "Search commands");
+            let icon = icon_text(icons::MAGNIFYING_GLASS, theme::ICON_CHROME);
+            let spacing = ui.spacing();
+            let button_width = |text: egui::WidgetText| {
+                let wrap = Some(egui::TextWrapMode::Extend);
+                let galley = text.into_galley(ui, wrap, f32::INFINITY, egui::TextStyle::Button);
+                galley.size().x + 2.0 * spacing.button_padding.x + spacing.item_spacing.x
+            };
+            let key_font = egui::FontId::monospace(theme::KBD_TEXT);
+            let key_galley = ui
+                .painter()
+                .layout_no_wrap(key.to_owned(), key_font, theme::INK);
+            let key_width = key_galley.size().x + theme::KBD_PADDING.sum().x;
+            let room = ui.available_width() - theme::MENU_BAR_PADDING;
+            // Narrow windows: the icon alone, then nothing (Ctrl K still
+            // works), so search never runs over the menus.
+            let compact = room < button_width(label.clone()) + key_width + spacing.item_spacing.x;
+            let hidden = room < button_width(icon.clone().into());
+            search_start = ui
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(theme::MENU_BAR_PADDING);
+                    if hidden {
+                        return ui.min_rect().left();
+                    }
+                    let response = if compact {
+                        let response = ui
+                            .add(egui::Button::new(icon))
+                            .on_hover_text(format!("Search commands  {key}"));
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                true,
+                                "Search commands",
+                            )
+                        });
+                        response
+                    } else {
+                        theme::kbd(ui, key);
+                        ui.add(egui::Button::new(label))
+                    };
+                    if response.clicked() {
+                        self.run_command(&ctx, search);
+                    }
+                    ui.min_rect().left()
+                })
+                .inner;
         });
         let name = self.scene_name();
         let clouds = self.scene.clouds.len();
@@ -401,11 +437,19 @@ impl CirrusApp {
         };
         let gap = ui.spacing().item_spacing.x;
         let suffix_width = width(&suffix) + gap + if dirty { width("●") + gap } else { 0.0 };
-        let name_width = width(&name).min(MAX_TITLE_WIDTH - suffix_width - gap);
+        let (left, right) = (menus_end + gap, search_start - gap);
+        let name_width = width(&name)
+            .min(MAX_TITLE_WIDTH - suffix_width - gap)
+            .min(right - left - suffix_width - gap);
+        // No room between the menus and search: no title.
+        if name_width < width(&name).min(MIN_TITLE_NAME_WIDTH) {
+            return;
+        }
         let total = name_width + gap + suffix_width;
         let rect = egui::Rect::from_center_size(bar.center(), egui::vec2(total, bar.height()));
-        // Centred, unless that would run into the menus.
-        let rect = rect.translate(egui::vec2((menus_end + gap - rect.left()).max(0.0), 0.0));
+        // Centred, unless that would run into the menus or search.
+        let rect = rect.translate(egui::vec2((left - rect.left()).max(0.0), 0.0));
+        let rect = rect.translate(egui::vec2((right - rect.right()).min(0.0), 0.0));
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(rect)
@@ -2786,11 +2830,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Scalar").click();
         harness.run();
-        harness.get_by_label("Field").click();
-        harness.run();
         harness.get_by_label("Older");
-        harness.key_press(egui::Key::Escape);
-        harness.run();
         let high = harness
             .get_all_by_role(egui::accesskit::Role::SpinButton)
             .nth(1)
@@ -2803,8 +2843,6 @@ mod tests {
             .unwrap()
             .type_text("0.05");
         harness.key_press(egui::Key::Enter);
-        harness.run();
-        harness.get_by_label("Ramp").click();
         harness.run();
         harness.get_by_label("Viridis").click();
         harness.run();
@@ -2835,8 +2873,6 @@ mod tests {
         });
         harness.run();
         harness.get_by_label("Scalar").click();
-        harness.run();
-        harness.get_by_label("Field").click();
         harness.run();
         for name in &names {
             harness.get_by_label(name);
@@ -2880,6 +2916,74 @@ mod tests {
             "display_scalar",
             &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
         );
+    }
+
+    #[test]
+    fn display_popover_changes_field_and_ramp() {
+        // The view bar needs an engine, so its popover is rebuilt here the same way.
+        let mut mode = ColorMode::Scalar {
+            low: -0.1,
+            high: 0.1,
+            ramp: ScalarRamp::BlueRed,
+            hide_outside: false,
+        };
+        let (mut size, mut edl, mut adaptive) = (2.0, EdlSettings::default(), true);
+        let mut controls = scalar_controls_for(&[(7, "First field"), (3, "Second field")]);
+        controls.shown = Some(7);
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            let button = ui.button("Display");
+            Popup::from_toggle_button_response(&button)
+                .width(theme::POPOVER_WIDTH)
+                .frame(theme::popover_frame())
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.label("Popover");
+                    let cloud = Some((&mut mode, &mut size, ColorAvailability::default(), false));
+                    display_controls(ui, cloud, Some(&mut controls), &mut edl, &mut adaptive);
+                });
+        });
+        harness.run();
+        harness.get_by_label("Display").click();
+        harness.run();
+        harness.get_by_label("Second field").click();
+        harness.run();
+        harness.get_by_label("Viridis").click();
+        harness.run();
+        // The popover stays open through both changes.
+        harness.get_by_label("Popover");
+        drop(harness);
+        assert_eq!(controls.shown, Some(3));
+        assert_eq!(controls.ramp, ScalarRamp::Viridis);
+    }
+
+    #[test]
+    fn menu_bar_never_overlaps_at_small_widths() {
+        // 800 is the default launch width; 640 leaves no room for the search icon.
+        for (width, needs_search) in [(800.0, true), (640.0, false)] {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 630.0))
+                .with_theme(egui::Theme::Light)
+                .build_eframe(|cc| crate::app::CirrusApp::new(cc));
+            harness.state_mut().startup_error = None;
+            harness.run();
+            let in_bar = |label: &str| {
+                harness
+                    .query_all_by_label_contains(label)
+                    .map(|node| node.rect())
+                    .find(|rect| rect.center().y < theme::MENU_BAR_HEIGHT)
+            };
+            let help = in_bar("Help").unwrap();
+            let search = in_bar("Search commands");
+            assert!(search.is_some() || !needs_search, "{width}");
+            let search = search.map_or(width, |search| search.left());
+            assert!(help.right() <= search, "{width}: {help:?} {search}");
+            for title in ["Untitled scene", "· 0 clouds"] {
+                if let Some(title) = in_bar(title) {
+                    assert!(help.right() <= title.left(), "{width}: {help:?} {title:?}");
+                    assert!(title.right() <= search, "{width}: {title:?} {search}");
+                }
+            }
+        }
     }
 
     #[test]

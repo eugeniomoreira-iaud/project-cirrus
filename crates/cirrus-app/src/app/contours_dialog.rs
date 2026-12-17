@@ -124,7 +124,7 @@ impl CirrusApp {
         };
         let mut close = !self.modal_open()
             && !ctx.wants_keyboard_input()
-            && !egui::Popup::is_any_open(ctx)
+            && !self.popup_open(ctx)
             && ctx.input(|input| input.key_pressed(egui::Key::Escape));
         let mut export = false;
         egui::Window::new("Export contours")

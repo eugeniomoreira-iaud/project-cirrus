@@ -189,17 +189,15 @@ impl TabViewer for PanelViewer<'_> {
 }
 
 /// A square icon button named `name` for accessibility and its tooltip.
-/// With `popup`, it is drawn selected while its popup is open.
+/// `open`: drawn selected, for a button whose popover is open.
 fn strip_button(
     ui: &mut egui::Ui,
     size: f32,
     icon: &str,
     name: &str,
-    popup: bool,
+    open: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
-    let open =
-        popup && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     let fill = if open {
         theme::SELECTED
     } else if response.hovered() {
@@ -298,8 +296,9 @@ impl CirrusApp {
         let main = self
             .dock_icons
             .then(|| std::mem::replace(dock.main_surface_mut(), Tree::new(Vec::new())));
-        if let Some(main) = &main {
-            self.icon_strip(ui, main);
+        match &main {
+            Some(main) => self.icon_strip(ui, main),
+            None => self.strip_open = None,
         }
         let active = dock
             .iter_leaves()
@@ -345,6 +344,7 @@ impl CirrusApp {
     fn icon_strip(&mut self, ui: &mut egui::Ui, main: &Tree<Panel>) {
         let ctx = ui.ctx().clone();
         let max_height = 0.7 * ctx.content_rect().height();
+        let mut open_now = None;
         ui.vertical_centered(|ui| {
             let expand = strip_button(
                 ui,
@@ -367,13 +367,20 @@ impl CirrusApp {
                     ui.add_space(2.0 * theme::RAIL_DIVIDER_GAP + 1.0);
                 }
                 for &panel in leaf.tabs() {
+                    let mut open = self.strip_open == Some(panel);
                     let response =
-                        strip_button(ui, theme::TOOL_BUTTON, panel.icon(), panel.name(), true);
-                    egui::Popup::from_toggle_button_response(&response)
+                        strip_button(ui, theme::TOOL_BUTTON, panel.icon(), panel.name(), open);
+                    if response.clicked() {
+                        open = !open;
+                    }
+                    // A click that closes a nested popup leaves the popover open.
+                    let nested = egui::Popup::is_any_open(&ctx);
+                    let shown = egui::Popup::from_response(&response)
+                        .open_bool(&mut open)
                         .align(egui::RectAlign::LEFT_START)
                         .width(300.0)
                         .frame(theme::popover_frame())
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
                         .show(|ui| {
                             ui.label(theme::label_caps(panel.name()));
                             egui::ScrollArea::vertical()
@@ -381,9 +388,19 @@ impl CirrusApp {
                                 .max_height(max_height)
                                 .show(ui, |ui| self.panel_ui(ui, panel));
                         });
+                    if shown.is_some_and(|shown| shown.response.clicked_elsewhere())
+                        && !nested
+                        && !response.clicked()
+                    {
+                        open = false;
+                    }
+                    if open {
+                        open_now = Some(panel);
+                    }
                 }
             }
         });
+        self.strip_open = open_now;
     }
 
     /// Applies panel changes requested while the dock was drawn, and keeps the
@@ -885,5 +902,43 @@ mod tests {
         harness.run();
         assert!(harness.query_by_label(content).is_none());
         assert!(floating(&harness));
+    }
+
+    #[test]
+    fn strip_popover_keeps_its_context_menus() {
+        let mut harness = super::super::tests::app_harness();
+        let app = harness.state_mut();
+        app.startup_error = None;
+        app.scene = two_cloud_scene();
+        command(&mut harness, Command::TogglePanelIcons);
+        let strip = harness.state().dock_rect;
+        harness
+            .get_all_by_label("Scene")
+            .find(|node| strip.contains(node.rect().center()))
+            .unwrap()
+            .click();
+        harness.run();
+        harness.get_by_label("cloud 1").click_secondary();
+        harness.run();
+        harness.get_by_label_contains("Rename").click();
+        harness.run();
+        harness.event(egui::Event::Text(" north".into()));
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(harness.state().scene.clouds[0].name, "cloud 1 north");
+        harness.get_by_label("cloud 1 north");
+        // Clicking outside still closes it.
+        let pos = strip.center() - egui::vec2(400.0, 0.0);
+        harness.event(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.run();
+        assert!(harness.query_by_label("cloud 1 north").is_none());
     }
 }

@@ -54,19 +54,22 @@ pub(super) struct ScalarControls {
 
 const HISTOGRAM_HEIGHT: f32 = 48.0;
 const HANDLE_GRAB: f32 = 8.0;
+/// Three rows; a taller list pushes the popover off the default window.
+const FIELD_LIST_HEIGHT: f32 = 90.0;
 
 /// `Field` chooser, `Low` / `High`, `Ramp`, `Hide outside range` and the
 /// histogram, in the ramp's colours, with draggable clamp handles. Dragging
-/// writes `clamp` every frame; the caller applies it.
+/// writes `clamp` every frame; the caller applies it. Inline lists, never
+/// combo boxes: a combo's popup would replace the Display popover's popup.
 pub(super) fn scalar_controls(ui: &mut egui::Ui, controls: &mut ScalarControls) {
-    let name = controls
-        .fields
-        .iter()
-        .find(|(id, _)| Some(*id) == controls.shown)
-        .map_or("", |(_, name)| name.as_str());
-    egui::ComboBox::from_label("Field")
-        .selected_text(name)
-        .show_ui(ui, |ui| {
+    ui.label("Field");
+    egui::ScrollArea::vertical()
+        .id_salt("scalar_fields")
+        .max_height(FIELD_LIST_HEIGHT)
+        // A popover gives no height of its own, so the default 64 px would win.
+        .min_scrolled_height(FIELD_LIST_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
             for (id, name) in &controls.fields {
                 ui.selectable_value(&mut controls.shown, Some(*id), name);
             }
@@ -83,13 +86,12 @@ pub(super) fn scalar_controls(ui: &mut egui::Ui, controls: &mut ScalarControls) 
             });
         }
     });
-    egui::ComboBox::from_label("Ramp")
-        .selected_text(controls.ramp.name())
-        .show_ui(ui, |ui| {
-            for ramp in ScalarRamp::ALL {
-                ui.selectable_value(&mut controls.ramp, ramp, ramp.name());
-            }
-        });
+    ui.label("Ramp");
+    ui.horizontal_wrapped(|ui| {
+        for ramp in ScalarRamp::ALL {
+            ui.selectable_value(&mut controls.ramp, ramp, ramp.name());
+        }
+    });
     ui.checkbox(&mut controls.hide_outside, "Hide outside range");
     let size = egui::vec2(theme::POPOVER_WIDTH - 24.0, HISTOGRAM_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());

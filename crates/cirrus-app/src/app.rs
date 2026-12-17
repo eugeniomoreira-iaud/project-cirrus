@@ -294,6 +294,9 @@ pub struct CirrusApp {
     pending_keys: Vec<egui::Event>,
     /// The dock column is an icon strip.
     dock_icons: bool,
+    /// The icon strip's open popover. Kept here, not in egui's one open
+    /// popup, which the popover's own combo boxes and context menus take.
+    strip_open: Option<Panel>,
     /// The dock column takes `dock_width` exactly for one frame: after Reset
     /// layout, and on leaving icon mode, where egui remembers the strip's.
     reset_width: bool,
@@ -656,6 +659,7 @@ impl CirrusApp {
             native_bar: None,
             pending_keys: Vec::new(),
             dock_icons: false,
+            strip_open: None,
             reset_width: false,
             dock_width: crate::theme::DOCK_WIDTH,
             layout_path: None,
@@ -2329,6 +2333,11 @@ impl CirrusApp {
         self.native_bar = Some(bar);
     }
 
+    /// A popup or the icon strip's popover is open; Escape closes it first.
+    fn popup_open(&self, ctx: &egui::Context) -> bool {
+        egui::Popup::is_any_open(ctx) || self.strip_open.is_some()
+    }
+
     /// A modal dialog is up; shortcuts and the idle Escape stay out of its way.
     fn modal_open(&self) -> bool {
         self.unsaved_prompt.is_some()
@@ -3065,7 +3074,7 @@ impl eframe::App for CirrusApp {
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         // Escape first closes a popup, cancels an edit or drops a pending
         // measure endpoint; only an otherwise idle Escape leaves the tool.
-        let escape_idle = !egui::Popup::is_any_open(ctx)
+        let escape_idle = !self.popup_open(ctx)
             && self.scene.preview.is_none()
             && self.filter_dialog.kind.is_none()
             && self.matrix.is_none()
