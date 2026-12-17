@@ -20,6 +20,7 @@
   - [Plane detection](tools/planes.md)
   - [Segment planes](tools/segment.md)
   - [Geometric features](tools/features.md)
+  - [Merge](tools/merge.md)
   - [Export](tools/export.md)
   - [Render](tools/render.md)
 - [Results](results.md)

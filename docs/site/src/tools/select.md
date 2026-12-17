@@ -145,16 +145,34 @@ changed while it ran ("The cloud changed; split again."). Low above High
 disables **Split**.
 
 The menu entry appears only when the cloud shows a field. It needs a field saved
-to a file: it is disabled for Height above ground and for a preview of a run.
+to a file: it is disabled for Height above ground and for a preview of a run,
+and for a field stored in the cache (such as a merged cloud's **Source**) with
+"Only a field saved to a file can split a cloud".
+
+### By source
+
+**Split by source** takes a [merged cloud](merge.md) apart again: one part for
+each cloud it was merged from.
+
+1. Right-click the merged cloud in the Scene panel and choose **Split by
+   source**. The entry appears only for a cloud with a Source field.
+2. Each part is named after its input, for example `station 1`, with a number
+   added when the name is taken, and holds the points with that Source value.
+
+There is no dialog. Like the other splits, it is disabled with "Clear the
+selection first" or "Wait for running edits", leaves points of hidden classes,
+clipped points and deleted points in the merged cloud, and is one Ctrl Z step.
+The merged cloud keeps the points whose Source value has no name in its list.
 
 ### What stays in the source
 
-Splitting by class or by range leaves these points where they are:
+Splitting by class, range or source leaves these points where they are:
 
 - points of hidden classes and points outside a clip box;
 - deleted points, even while their deleted class is shown;
 - by class, the points of unticked classes;
-- by range, the points outside Low to High and the points with no value.
+- by range, the points outside Low to High and the points with no value;
+- by source, the points with no Source value.
 
 The points that move are deleted from the source, those of each part in its own
 "Split off — *part name*" class, and each part starts as a part from **Split**

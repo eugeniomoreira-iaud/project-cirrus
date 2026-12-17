@@ -10,6 +10,7 @@ Each tool group on the rail has a page here:
 - [Measure and inspect](measure.md) measures distances and reads point values.
 - [Classify](classify.md) manages point classes and deleted points.
 - [Filters](filters.md) finds noise and outliers.
+- [Merge](merge.md) joins clouds into one new cache with a field for the source.
 - [Export](export.md) writes LAS or LAZ files and a processing report.
 - [Render](render.md) sets the look and saves still images.
 - [Flatness and verticality](flatness.md) checks a wall or floor against its best-fit plane.

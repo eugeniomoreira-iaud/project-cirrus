@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  26/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  26/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  8/9
+Plan 4    🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜  8/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -271,110 +271,111 @@ Steps:
 ### ✅ Task 1: Read an octree as shown
 
 - **You get:** a point source with transform, layers, mask, fields and a union of attributes.
-- **Checks:** 8 tests in merge_source.rs passed, clippy and format passed. Review by the controller still to do.
+- **Checks:** 8 tests in merge_source.rs passed, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `e4c0d08`
 
 ### ✅ Task 2: Convert any sources, merge_clouds
 
 - **You get:** the new cache, with no source file.
-- **Checks:** 10 tests in merge.rs passed, library tests, clippy and format passed. Review by the controller still to do.
+- **Checks:** 10 tests in merge.rs passed, library tests, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `af686c8`
 
 ### ✅ Task 3: Stored fields in Display
 
 - **You get:** extra attributes of a cache listed as fields, with Source labels in the legend.
-- **Checks:** 7 tests in fields.rs passed, clippy and format passed. Review by the controller still to do.
+- **Checks:** 7 tests in fields.rs passed, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `cf1fec5`
 
 ### ✅ Task 4: A merged cache is never rewritten
 
 - **You get:** every write path refused, with its own wording for a merged cache and for parts. The export and registration reports say "no source file".
-- **Checks:** 6 new tests in open_jobs, 1 in export, 1 in parts passed, clippy and format passed. Review by the controller still to do.
+- **Checks:** 6 new tests in open_jobs, 1 in export, 1 in parts passed, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `e55b6c0`
 
 ### ✅ Task 5: The merge job
 
 - **You get:** a job thread with progress and Cancel; refuses a taken or invalid name up front, fails clearly when clouds are too far apart.
-- **Checks:** 8 tests in merge_job passed, clippy and format passed. Review by the controller still to do.
+- **Checks:** 8 tests in merge_job passed, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `3c36495`
 
 ### ✅ Task 6: Dialog and commands
 
 - **You get:** Merge clouds… in the Edit menu, Merge N clouds… on a multi-selected row, Merge clouds in folder… on a folder row; the dialog starts the job and adds its row with Cancel. The result is not opened yet.
-- **Checks:** 12 tests in merge_dialog, 1 in panels and the two command registry tests passed, clippy and format passed. Review by the controller still to do.
+- **Checks:** 12 tests in merge_dialog, 1 in panels and the two command registry tests passed, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `d6cedd4`
 
 ### ✅ Task 7: Open the result, hide the originals
 
 - **You get:** the merged cloud opens next to the first original, selected, with Source shown if ticked; the originals are hidden; one undo step (Ctrl Z removes the cloud and shows them again). A failed or cancelled merge changes nothing.
-- **Checks:** 8 new tests in merge_dialog, 1 in undo, 1 in scene_roundtrip passed, clippy and format passed. Review by the controller still to do.
+- **Checks:** 8 new tests in merge_dialog, 1 in undo, 1 in scene_roundtrip passed, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `b3c7f0a`
 
 ### ✅ Task 8: Split by source
 
 - **You get:** the Scene row menu shows Split by source on a cloud whose cache has a Source field; it makes one part per input, named after it, in one undo step. The source may end with no points.
-- **Checks:** 6 new tests in split_by passed, clippy and format passed. Review by the controller still to do.
+- **Checks:** 6 new tests in split_by passed, clippy and format passed.
 - **Left:** nothing.
 
 Steps:
 - ✅ Tests
 - ✅ Implement
-- ⬜ Review
+- ✅ Review
 - ✅ Commit `398f70b`
 
-### ⬜ Task 9: Docs, gate and real app
+### 🔶 Task 9: Docs, gate and real app
 
-- **You get:** manual page and a real-app check.
-- **Checks:** none yet.
-- **Left:** all.
+- **You get:** manual page `merge.md`, with Files and Select updated.
+- **Checks:** fmt and clippy passed. Ignored tests passed (app 45 and 21 snapshots, core, render). `test --workspace` had 3 flaky split_by timing failures (Plan 3 tests); two reruns of the app library gave 963 passed and 1 flaky failure. To fix before release.
+- **Left:** the real-app check (merge, Source, legend note, Split by source, save, reopen), then the review.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Docs
+- ✅ Gate and ignored tests
+- ⬜ Check in the real app
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit `docs: merge` (docs and progress; the real-app check follows)
 
 ---
 

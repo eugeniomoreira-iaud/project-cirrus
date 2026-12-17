@@ -19,6 +19,12 @@ Deleting or rebuilding a cache loses the saved parts that use it (see
 [Parts](#parts-part)): their points are record numbers in the old cache, so
 they no longer open. Export a part you want to keep for good.
 
+A cache made by [Merge](tools/merge.md) records no source file: it is the only
+copy of its points, so it is never rebuilt or rewritten, and deleting it loses
+the cloud. Cirrus refuses to rebuild it with "*path* is a merged cloud with no
+source file. Export it first." Its extra attributes, such as a **Source** field,
+are stored in the cache and show in Display > Scalar.
+
 ## Scene file (`.cirrus-scene`)
 
 A scene is saved as a `.cirrus-scene` file (JSON text), currently **version
