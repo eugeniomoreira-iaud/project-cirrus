@@ -314,7 +314,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ⬜ Review
-- ✅ Commit
+- ✅ Commit `e55b6c0`
 
 ### ⬜ Task 5: The merge job
 
