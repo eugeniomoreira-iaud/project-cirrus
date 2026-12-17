@@ -301,6 +301,10 @@ pub enum ProjectionDto {
     Orthographic,
 }
 
+fn dolly_below() -> f64 {
+    cirrus_render::DOLLY_BELOW
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct CameraDto {
     pub target: [f64; 3],
@@ -310,6 +314,9 @@ pub struct CameraDto {
     pub vertical_fov: f64,
     pub ortho_height: f64,
     pub projection: ProjectionDto,
+    /// `Camera::dolly_below`; older files have none.
+    #[serde(default = "dolly_below")]
+    pub dolly_below: f64,
 }
 
 impl From<&Camera> for CameraDto {
@@ -321,6 +328,7 @@ impl From<&Camera> for CameraDto {
             distance: camera.distance,
             vertical_fov: camera.vertical_fov,
             ortho_height: camera.ortho_height,
+            dolly_below: camera.dolly_below,
             projection: match camera.projection {
                 Projection::Perspective => ProjectionDto::Perspective,
                 Projection::Orthographic => ProjectionDto::Orthographic,
@@ -338,6 +346,7 @@ impl From<&CameraDto> for Camera {
             distance: camera.distance,
             vertical_fov: camera.vertical_fov,
             ortho_height: camera.ortho_height,
+            dolly_below: camera.dolly_below,
             projection: match camera.projection {
                 ProjectionDto::Perspective => Projection::Perspective,
                 ProjectionDto::Orthographic => Projection::Orthographic,
@@ -1333,6 +1342,7 @@ pub(crate) mod tests {
                 vertical_fov: PI / 3.0,
                 ortho_height: 1.0,
                 projection: ProjectionDto::Perspective,
+                dolly_below: 2.0,
             },
             limits: LimitsDto {
                 point_budget: limits.point_budget,

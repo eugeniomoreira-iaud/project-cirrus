@@ -6,7 +6,7 @@
 |---|---|
 | Orbit | Left drag or right drag |
 | Pan | Middle drag, or Shift with an orbit drag |
-| Zoom | Wheel |
+| Zoom | Wheel. Close to the centre of the view it flies forward, through walls |
 | Fit the selected clouds | F |
 | Fit all clouds | Shift F |
 | Front, side, top view | 1, 3, 7 |

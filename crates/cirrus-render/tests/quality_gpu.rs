@@ -174,6 +174,7 @@ impl Job {
             vertical_fov: FRAC_PI_4,
             ortho_height: 4.0,
             projection: Projection::Perspective,
+            dolly_below: 0.0,
         };
         engine.set_view(camera.clone(), size, vec![cloud]);
         assert_eq!(

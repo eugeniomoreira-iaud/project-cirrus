@@ -74,13 +74,6 @@ drawn on the target, and the target's clip box. A region speeds up the
 refinement and keeps it away from parts that genuinely differ between the
 clouds, such as vegetation, people or construction changes.
 
-## Anchors
-
-When the moving cloud was aligned by pairs onto the same target, Fine align
-can **hold the point pairs as anchors**: the pairs act as weighted constraints
-during refinement, so the surfaces cannot slide the cloud away from the
-features you identified. Anchors are on by default when available.
-
 ## The never-worse guard
 
 Fine align never offers a result that is worse than where it started. After a
@@ -88,11 +81,9 @@ refinement Cirrus compares the result with the starting alignment:
 
 - the **score** (a point-to-plane RMS on a fixed sample, where a point with no partner counts as the cut distance, so it also measures how much overlaps) must not get
   worse (when the scale was estimated, the points both clouds share must fit
-  no more than 1 % worse and keep 90 % of the overlap); and
-- with anchors, the pair RMSE must not grow beyond the larger of its previous
-  value and twice the combined pick precision.
+  no more than 1 % worse and keep 90 % of the overlap).
 
-If either check fails, the result is rejected, **Apply** stays disabled, and
+If the check fails, the result is rejected, **Apply** stays disabled, and
 the cloud stays where it was. The review explains which check failed.
 
 ## Registration records

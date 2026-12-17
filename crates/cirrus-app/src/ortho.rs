@@ -367,6 +367,7 @@ impl OrthoFrame {
             vertical_fov: std::f64::consts::FRAC_PI_4,
             ortho_height: height,
             projection: Projection::Orthographic,
+            dolly_below: 0.0,
         }
     }
 

@@ -68,16 +68,11 @@ already applied.
 - **"Scale x fits the shared points worse."** The estimated scale was
   dropped because the parts both clouds see fit worse with it. Check the pairs.
 - **"The scale was not changed."** Every pass with the scale free was refused.
-  Check the pairs, or untick anchors and run again.
+  Check the pairs and run again.
 - **"The first pass was refused."** Automatic mode could not use its widest
   pass. Check the scale and position against your pairs before applying.
 
-## Anchors against the surfaces
-
-**"The point pairs held as anchors keep the cloud off the surfaces: RMSE a mm,
-b mm without them."** The surfaces alone would fit clearly better than the
-anchored result. Check the pairs for a wrong or offset pick, or untick anchors
-and run again.
+## Tilt
 
 **"The surfaces fit much better tilted: RMSE a mm level, b mm tilted."** Keep
 vertical is on, but the surfaces fit clearly better with a tilt. Check that both

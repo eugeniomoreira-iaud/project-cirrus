@@ -2530,6 +2530,7 @@ mod tests {
             vertical_fov: FRAC_PI_4,
             ortho_height: 2.0,
             projection: Projection::Orthographic,
+            dolly_below: 0.0,
         };
         let mut view = test_view(ColorMode::Elevation, 4.0);
         view.transform = Transform::identity(DVec3::ZERO);
@@ -2827,6 +2828,7 @@ mod tests {
             vertical_fov: FRAC_PI_4,
             ortho_height: 2.0,
             projection,
+            dolly_below: 0.0,
         }
     }
 

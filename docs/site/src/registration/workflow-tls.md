@@ -58,7 +58,7 @@ scale shown next to it should be within a few hundred ppm of 1 for TLS data.
 
 Click **Preview** to move station 2 to the result without committing it. When
 the RMSE is acceptable, click **Apply to station 2**. The status line says
-"Applied to station 2. Ctrl Z undoes it · Shift R refines it."
+"Applied to station 2. Ctrl Z undoes it · Shift R refines it." The split view then turns into the single **Overlay** view; press **Tab** to split again.
 
 ## 3. Fine align (ICP)
 
@@ -91,12 +91,12 @@ Click **Next**.
 
 ![Fine align, step 3: Refine, with Advanced open](../images/register_refine.png)
 
-- **Hold *n* point pairs as anchors**: on by default when the cloud was
-  aligned by pairs to this target. Keep it on.
+- **Automatic**: on by default. Cirrus picks the start distance and the sample
+  in several passes, and **Advanced** is greyed out.
 - **Estimate scale**: leave off for TLS.
 - **Keep vertical axis**: keep on for levelled scanners.
 
-The **Advanced** section rarely needs changing:
+With **Automatic** off, the **Advanced** section applies:
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -104,7 +104,6 @@ The **Advanced** section rarely needs changing:
 | Levels | 3 | Coarse-to-fine passes |
 | Iterations / level | 30 | Iteration limit per pass |
 | Sample (points per cloud) | 200,000 | Points used from each cloud |
-| Anchor weight (%) | 20 | How strongly the pairs hold the result |
 
 Click **Run**. The progress line shows the level, iteration, threshold, RMSE
 and overlap, and the **Convergence** plot grows as it runs. The moving cloud
@@ -122,7 +121,6 @@ The **Result** table compares **Before** and **Refined**:
   shown;
 - **RMSE**: point-to-plane RMS of the matched points;
 - **Overlap**: the share of moving points within the threshold of the target;
-- **Pair RMSE**: when anchors were held;
 - **Scale**, with its uncertainty when estimated.
 
 Hover any row for its definition. Switch **Show** between **Before** and

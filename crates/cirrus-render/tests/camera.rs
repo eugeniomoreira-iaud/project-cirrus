@@ -157,3 +157,15 @@ fn large_offset_zoomed_pole_pan_stays_finite() {
     assert!(camera.target.is_finite());
     assert!(camera.view_projection([1920, 1080]).is_finite());
 }
+
+#[test]
+fn zooming_in_flies_past_the_orbit_centre() {
+    let mut camera = Camera::fit(Aabb::new([-20.0; 3], [20.0; 3]), 1.0);
+    let centre = camera.target;
+    let ahead = (centre - camera.origin()).normalize();
+    for _ in 0..200 {
+        camera.zoom(1.0);
+    }
+    assert!((camera.origin() - centre).dot(ahead) > 5.0);
+    assert!(camera.distance > 1.0);
+}

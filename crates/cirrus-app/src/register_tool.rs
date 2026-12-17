@@ -133,8 +133,6 @@ pub struct Session {
     pub params: Params,
     pub use_selection: bool,
     pub use_clip: bool,
-    /// Fine align holds the cloud's point-pair alignment as anchors.
-    pub anchors: bool,
     pub preview: bool,
     /// The last refinement with the setup and eligibility it ran on.
     pub refinement: Option<(Setup, Eligibility, Refinement)>,
@@ -383,10 +381,13 @@ impl Session {
             furthest: first,
             pairs: Vec::new(),
             selected: None,
-            params: Params::default(),
+            // Fine align picks its own sample and start distance unless unticked.
+            params: Params {
+                auto: true,
+                ..Params::default()
+            },
             use_selection: true,
             use_clip: false,
-            anchors: true,
             preview: false,
             refinement: None,
             which: Which::Pairs,
@@ -530,51 +531,14 @@ impl Session {
             .map(|_| self.pairs.len())
     }
 
-    /// The record of the moving cloud's point-pair alignment to the target
-    /// that Fine align can hold as anchors.
-    pub fn anchor_record<'a>(&self, scene: &'a Scene) -> Option<&'a RegistrationRecord> {
-        scene.registrations.iter().find(|r| {
-            r.moving.id == self.moving
-                && r.target.id == self.target
-                && !r.picks.is_empty()
-                && r.picks.len() == r.setup.pairs.len()
-        })
-    }
-
     /// The moving and target picks the solve and the record use: Align by
-    /// pairs' enabled, complete pairs; Fine align's anchors, from the record
-    /// of the cloud's point-pair alignment.
-    fn picks(&self, scene: &Scene) -> Vec<(Pick, Pick)> {
-        match self.kind {
-            Kind::Pairs => self
-                .pairs
-                .iter()
-                .filter(|p| !p.disabled)
-                .filter_map(|p| Some((p.moving.clone()?, p.target.clone()?)))
-                .collect(),
-            Kind::Fine => self
-                .anchor_record(scene)
-                .filter(|_| self.anchors)
-                .map(|r| {
-                    r.picks
-                        .iter()
-                        .zip(&r.setup.pairs)
-                        .map(|([m, t], pair)| {
-                            (
-                                Pick {
-                                    at: m.clone(),
-                                    sigma: pair.sigma_moving,
-                                },
-                                Pick {
-                                    at: t.clone(),
-                                    sigma: pair.sigma_target,
-                                },
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        }
+    /// pairs' enabled, complete pairs. Fine align has none.
+    fn picks(&self) -> Vec<(Pick, Pick)> {
+        self.pairs
+            .iter()
+            .filter(|p| !p.disabled)
+            .filter_map(|p| Some((p.moving.clone()?, p.target.clone()?)))
+            .collect()
     }
 
     /// The picks in world coordinates under the scene's transforms.
@@ -583,7 +547,7 @@ impl Session {
         else {
             return Vec::new();
         };
-        self.picks(scene)
+        self.picks()
             .iter()
             .map(|(m, t)| Pair {
                 moving: world(moving, m),
@@ -603,7 +567,7 @@ impl Session {
     }
 
     /// What the refine starts from: Align by pairs' solve; for Fine align the
-    /// moving cloud as it is, with how far its anchors sit from their targets.
+    /// moving cloud as it is.
     pub fn start(&self, scene: &Scene) -> Result<PairSolve, String> {
         if self.kind == Kind::Pairs {
             return self.solve(scene);
@@ -661,8 +625,25 @@ impl Session {
             region: self.region(scene)?,
             pairs: self.pairs(scene),
             start: self.start(scene)?,
-            params: self.params.clone(),
+            params: self.run_params(),
         })
+    }
+
+    /// The options as a run takes them: Automatic ignores the Advanced ones,
+    /// which are greyed out.
+    fn run_params(&self) -> Params {
+        let params = self.params.clone();
+        if !params.auto {
+            return params;
+        }
+        let built_in = Params::default();
+        Params {
+            max_start: built_in.max_start,
+            levels: built_in.levels,
+            iterations: built_in.iterations,
+            sample: built_in.sample,
+            ..params
+        }
     }
 
     pub fn eligibility(&self, scene: &Scene) -> Eligibility {
@@ -1059,7 +1040,7 @@ impl Session {
             &delta,
         ));
         let picks = self
-            .picks(scene)
+            .picks()
             .into_iter()
             .map(|(m, t)| [m.at, t.at])
             .collect();
@@ -1599,45 +1580,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fine_starts_from_the_current_transform() {
+    fn automatic_runs_with_the_built_in_advanced_options() {
         let scene = aligned_scene();
         let mut session = Session::new(&scene, Kind::Fine).unwrap();
-        let start = session.start(&scene).unwrap();
-        assert_eq!(start.transform, Similarity::IDENTITY);
-        assert_eq!(start.errors.len(), 3);
-        assert!(start.errors.iter().all(|e| *e < 1e-9), "{:?}", start.errors);
-        let record = &scene.registrations[0];
-        for (pair, held) in session.pairs(&scene).iter().zip(&record.setup.pairs) {
-            assert_eq!(pair.sigma_moving, held.sigma_moving);
-            assert_eq!(pair.sigma_target, held.sigma_target);
-        }
-        assert_eq!(session.record(&scene).unwrap().picks, record.picks);
-
-        session.anchors = false;
+        assert!(session.params.auto);
         assert!(session.pairs(&scene).is_empty());
-        assert!(session.start(&scene).unwrap().errors.is_empty());
-        assert!(session.record(&scene).unwrap().picks.is_empty());
-    }
-
-    #[test]
-    fn anchors_follow_the_record_and_target() {
-        let mut scene = aligned_scene();
-        scene
-            .clouds
-            .push(crate::scene::tests::cloud(3, 1.0, 3.0, Vec::new()));
-        let mut session = Session::new(&scene, Kind::Fine).unwrap();
-        session.set_clouds(2, 1);
-        assert!(session.anchor_record(&scene).is_some());
-        session.set_clouds(2, 3);
-        assert!(session.anchor_record(&scene).is_none());
-        session.set_clouds(2, 1);
-        scene.registrations[0].picks.clear();
-        assert!(session.anchor_record(&scene).is_none());
+        session.params.sample = 1_000_000;
+        session.params.levels = 5;
+        let built_in = Params::default();
+        let run = session.setup(&scene).unwrap().params;
+        assert_eq!((run.sample, run.levels), (built_in.sample, built_in.levels));
+        session.params.auto = false;
+        let run = session.setup(&scene).unwrap().params;
+        assert_eq!((run.sample, run.levels), (1_000_000, 5));
     }
 
     #[test]
     fn refinement_goes_stale_when_a_cloud_moves() {
-        for anchors in [true, false] {
+        {
             let mut scene = aligned_scene();
             let (target, moving) = (scene.clouds[0].key, scene.clouds[1].key);
             // A second step on cloud 2, so reverting to step 0 moves it.
@@ -1645,7 +1605,6 @@ pub(crate) mod tests {
             nudged.translation.y += 0.001;
             scene.set_transform(moving, nudged).unwrap();
             let mut session = Session::new(&scene, Kind::Fine).unwrap();
-            session.anchors = anchors;
             let refinement = registration_record(true).refinement.unwrap();
             let setup = session.setup(&scene).unwrap();
             session.finished(setup, session.eligibility(&scene), refinement);
@@ -1655,13 +1614,13 @@ pub(crate) mod tests {
             let mut shifted = scene.clouds[0].view.transform;
             shifted.translation.x += 0.001;
             scene.set_transform(target, shifted).unwrap();
-            assert!(session.refined(&scene).is_none(), "anchors {anchors}");
+            assert!(session.refined(&scene).is_none());
             assert_eq!(session.which(&scene), Which::Pairs);
             assert!(scene.undo());
             assert!(session.refined(&scene).is_some());
 
             assert!(scene.revert_transform(moving, 0).unwrap());
-            assert!(session.refined(&scene).is_none(), "anchors {anchors}");
+            assert!(session.refined(&scene).is_none());
         }
     }
 

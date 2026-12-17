@@ -143,27 +143,7 @@ impl CirrusApp {
         };
         let running = session.running();
         ui.label(theme::label_caps("Refine"));
-        let anchors = session.anchor_record(&self.scene).map(|r| r.picks.len());
-        let names = [session.moving, session.target]
-            .map(|id| register_tool::cloud(&self.scene, id).map_or("", |c| c.name.as_str()));
-        ui.add_enabled_ui(!running, |ui| {
-            match anchors {
-                Some(n) => ui.checkbox(
-                    &mut session.anchors,
-                    format!("Hold {n} point pairs as anchors"),
-                ),
-                None => ui
-                    .add_enabled(
-                        false,
-                        egui::Checkbox::new(&mut false, "Hold point pairs as anchors"),
-                    )
-                    .on_disabled_hover_text(format!(
-                        "No point-pair alignment of {} to {}",
-                        names[0], names[1]
-                    )),
-            };
-            refine_inputs(ui, &mut session.params)
-        });
+        ui.add_enabled_ui(!running, |ui| refine_inputs(ui, &mut session.params));
         let (mut run, mut cancel) = (false, false);
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -347,13 +327,9 @@ impl CirrusApp {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 export = ui.button("Export report…").clicked();
-                let any = refined.is_some()
-                    || session
-                        .setup(scene)
-                        .is_ok_and(|setup| !setup.pairs.is_empty());
                 charts = ui
-                    .add_enabled(any, egui::Button::new("Charts…"))
-                    .on_disabled_hover_text("No chart without anchors or a current refinement")
+                    .add_enabled(refined.is_some(), egui::Button::new("Charts…"))
+                    .on_disabled_hover_text("No chart without a current refinement")
                     .clicked();
             });
         });
@@ -612,6 +588,10 @@ impl CirrusApp {
         }
         if apply || discard {
             self.align = Session::new(&self.scene, Kind::Pairs);
+            // Picking is done: one view of the result, from where the user was.
+            if let (true, Some(next)) = (apply, self.align.as_mut()) {
+                next.show = Show::Both;
+            }
             self.select_session_cloud();
         } else if overlay {
             self.register_show(Show::Both);
@@ -1202,7 +1182,7 @@ const PAIR_RMSE_HOVER: &str =
 /// parameters within the ranges `Params::validate` accepts.
 fn refine_inputs(ui: &mut egui::Ui, params: &mut Params) {
     ui.checkbox(&mut params.auto, "Automatic").on_hover_text(
-        "Refines wide to tight on the part both clouds share. Max start distance and Sample under Advanced are its lower limits.",
+        "Refines wide to tight on the part both clouds share, with its own start distance and sample. Advanced does not apply.",
     );
     ui.horizontal(|ui| {
         ui.checkbox(&mut params.estimate_scale, "Estimate scale");
@@ -1211,7 +1191,11 @@ fn refine_inputs(ui: &mut egui::Ui, params: &mut Params) {
         ui.label("%");
     });
     ui.checkbox(&mut params.keep_vertical, "Keep vertical axis");
+    let manual = !params.auto;
     egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
+        if !manual {
+            ui.disable();
+        }
         egui::Grid::new("register_advanced")
             .num_columns(2)
             .show(ui, |ui| {
@@ -1234,9 +1218,6 @@ fn refine_inputs(ui: &mut egui::Ui, params: &mut Params) {
                         .range(20_000..=2_000_000)
                         .speed(1000.0),
                 );
-                ui.end_row();
-                ui.label("Anchor weight (%)");
-                percent_field(ui, &mut params.anchor_weight, 0.0..=100.0);
                 ui.end_row();
             });
     });
@@ -1495,7 +1476,13 @@ mod tests {
             app.edit_tool.message.as_deref(),
             Some("Applied to cloud 2. Ctrl Z undoes it · Shift R refines it.")
         );
-        assert!(app.align.as_ref().unwrap().pairs.is_empty());
+        // One view again, with a fresh session, and Shift R still reaches Fine align.
+        let next = app.align.as_ref().unwrap();
+        assert!(next.pairs.is_empty());
+        assert_eq!(next.show, Show::Both);
+        assert_eq!(app.tool, Tool::AlignPairs);
+        shift_r(&mut harness);
+        assert_eq!(harness.state().tool, Tool::Register);
     }
 
     #[test]
@@ -2063,7 +2050,6 @@ mod tests {
         harness.step();
         let app = harness.state();
         assert!(app.register.as_ref().unwrap().running());
-        assert_eq!(app.register.as_ref().unwrap().pairs(&app.scene).len(), 4);
         assert_eq!(
             app.edit_tool.message.as_deref(),
             Some("The selection is the registration region")
@@ -2196,36 +2182,6 @@ mod tests {
         );
         assert!(!apply(&harness));
         assert_eq!(harness.state().scene.registrations.len(), 1);
-    }
-
-    #[test]
-    fn refine_step_offers_anchors() {
-        let mut harness = fine_harness(&TRIANGLE);
-        harness
-            .state_mut()
-            .register
-            .as_mut()
-            .unwrap()
-            .go(Step::Refine);
-        harness.run();
-        assert!(harness.query_by_label_contains("Skip refine").is_none());
-        let held = harness.get_by_role_and_label(Role::CheckBox, "Hold 3 point pairs as anchors");
-        assert_eq!(held.accesskit_node().toggled(), Some(Toggled::True));
-        held.click();
-        harness.run();
-        assert!(!harness.state().register.as_ref().unwrap().anchors);
-
-        let mut harness = self::harness(two_cloud_scene());
-        fine(&mut harness);
-        harness
-            .state_mut()
-            .register
-            .as_mut()
-            .unwrap()
-            .go(Step::Refine);
-        harness.run();
-        let off = harness.get_by_role_and_label(Role::CheckBox, "Hold point pairs as anchors");
-        assert!(off.accesskit_node().is_disabled());
     }
 
     #[test]
@@ -2404,15 +2360,13 @@ mod tests {
             .go(Step::Review);
         harness.run();
         assert!(tabs(&harness).is_empty());
+        finish(&mut harness, registration_record(true).refinement.unwrap());
         harness.get_by_label("Charts…").click();
         harness.run();
         assert!(charts_tab(&harness).is_some_and(|surface| !surface.is_main()));
-        assert_eq!(tabs(&harness), ["Pairs"]);
-
-        finish(&mut harness, registration_record(true).refinement.unwrap());
         assert_eq!(
             tabs(&harness),
-            ["Convergence", "Overlap", "Residuals", "Pairs", "Scale"]
+            ["Convergence", "Overlap", "Residuals", "Scale"]
         );
         for title in tabs(&harness) {
             harness.get_by_role_and_label(Role::Button, title).click();
@@ -2424,7 +2378,10 @@ mod tests {
         let session = harness.state_mut().register.as_mut().unwrap();
         session.params.keep_vertical = !session.params.keep_vertical;
         harness.run();
-        assert_eq!(tabs(&harness), ["Pairs"]);
+        assert!(tabs(&harness).is_empty());
+        finish(&mut harness, registration_record(true).refinement.unwrap());
+        harness.get_by_label("Charts…").click();
+        harness.run();
 
         // Closing the tab clears the charts.
         harness.get_by_label("Charts").click_secondary();

@@ -122,6 +122,7 @@ mod tests {
             vertical_fov: 0.8,
             ortho_height: 8.0,
             projection,
+            dolly_below: 0.0,
         }
     }
 

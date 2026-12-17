@@ -526,6 +526,7 @@ impl PathFrames {
             distance,
             vertical_fov: lerp64(a.vertical_fov, b.vertical_fov, u),
             ortho_height: lerp64(a.ortho_height, b.ortho_height, u),
+            dolly_below: a.dolly_below,
             projection: if u < 0.5 { a.projection } else { b.projection },
         }
     }

@@ -10,7 +10,7 @@ pub mod streaming;
 pub mod types;
 
 pub use budget::{decoded_charge, upload_charge, Budget, Reservation};
-pub use camera::{Camera, Projection};
+pub use camera::{Camera, Projection, DOLLY_BELOW};
 pub use engine::{RenderEvent, RenderStats, SelectionStatus, ViewerEngine};
 pub use readback::read_rgba;
 pub use selection::{select_nodes, DrawNode, NodeSnapshot};

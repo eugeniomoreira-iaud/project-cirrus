@@ -683,6 +683,7 @@ fn ortho_floor_engine(point_budget: u64, floor: f64) -> (common::TestOctree, Vie
             vertical_fov: std::f64::consts::FRAC_PI_4,
             ortho_height: 8.0,
             projection: Projection::Orthographic,
+            dolly_below: 0.0,
         },
         [64, 64],
         vec![view(61)],

@@ -13,7 +13,7 @@ to reset. Close it from its tab or the Window menu.
 | **Convergence** | RMSE (mm) against iteration, all levels; dashed threshold line; level-start markers | RMSE drops at each level and flattens before the level ends. A line still falling at the end of a level means more iterations would help |
 | **Overlap** | Share of moving points within the threshold (%) against iteration | Overlap rises and settles. A low final overlap means the clouds share little, or the region includes changed areas |
 | **Residuals** | Histogram of signed point-to-plane residuals (mm), Before against Refined | The refined histogram is narrower and centred on zero. A shifted peak means a remaining offset; a wide base means noise or real differences |
-| **Pairs** | Each pair's error (mm) for the pair result and the refined result, with its pick precision | Refined errors stay close to the pick precision. Only with anchors |
+| **Pairs** | Each pair's error (mm) for the pair result and the refined result, with its pick precision | Refined errors stay close to the pick precision. Only for records made with point pairs |
 | **Scale** | Scale against iteration at the finest level, with a ±2σ band and the bound | The line settles inside the band and well away from the bound. Only when scale was estimated |
 
 ## Residual colour map

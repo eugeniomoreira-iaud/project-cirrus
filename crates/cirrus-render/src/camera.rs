@@ -5,6 +5,8 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 const MIN_RADIUS: f64 = 0.001;
 const MAX_CAMERA_SCALE: f64 = 1e15;
 const POLE_MARGIN: f64 = 1e-6;
+/// Metres. The largest `dolly_below`, about 20 cm a wheel notch.
+pub const DOLLY_BELOW: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Projection {
@@ -21,6 +23,8 @@ pub struct Camera {
     pub vertical_fov: f64,
     pub ortho_height: f64,
     pub projection: Projection,
+    /// Zooming in stops closing on `target` here and flies forward instead.
+    pub dolly_below: f64,
 }
 
 impl Camera {
@@ -54,6 +58,7 @@ impl Camera {
             vertical_fov,
             ortho_height: (2.0 * radius * (1.0 / aspect).max(1.0) * 1.1).min(MAX_CAMERA_SCALE),
             projection: Projection::Perspective,
+            dolly_below: (radius * 0.1).min(DOLLY_BELOW),
         }
     }
 
@@ -83,6 +88,15 @@ impl Camera {
     pub fn zoom(&mut self, wheel: f64) {
         let wheel = if wheel.is_nan() { 0.0 } else { wheel };
         let factor = (-wheel.clamp(-100.0, 100.0) * 0.1).exp();
+        // Closing on the target never passes it: near it, carry it ahead.
+        if factor < 1.0
+            && self.projection == Projection::Perspective
+            && self.distance * factor < self.dolly_below
+        {
+            let (forward, _, _) = self.basis();
+            self.target += forward * (self.dolly_below * (1.0 - factor));
+            return;
+        }
         self.distance = (self.distance * factor).clamp(1e-6, 1e15);
         self.ortho_height = (self.ortho_height * factor).clamp(1e-6, 1e15);
     }

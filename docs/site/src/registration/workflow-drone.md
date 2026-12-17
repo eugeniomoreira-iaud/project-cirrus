@@ -37,8 +37,7 @@ and delete what it finds. Noise near surfaces pulls ICP off.
 2. In **Region**, select the surfaces both clouds see well: façades, the
    ground, the top of walls. Leave out roofs (the scanner does not see them)
    and trees.
-3. In **Refine**, keep **Hold point pairs as anchors** on, tick **Estimate
-   scale**, and keep the **bound** at ±2 % unless the pair scale was further
+3. In **Refine**, tick **Estimate scale**, and keep the **bound** at ±2 % unless the pair scale was further
    off. Turn **Keep vertical axis** off when the drone cloud is tilted.
 4. Click **Run**.
 

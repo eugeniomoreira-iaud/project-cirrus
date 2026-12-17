@@ -357,6 +357,7 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
         vertical_fov: std::f64::consts::FRAC_PI_4,
         ortho_height: 4.0,
         projection: Projection::Perspective,
+        dolly_below: 0.0,
     };
     let mut cloud = cirrus_render::CloudView {
         point_size: 6.0,
@@ -598,6 +599,7 @@ fn background_uses_the_set_clear_colour() -> Result<(), String> {
         vertical_fov: std::f64::consts::FRAC_PI_4,
         ortho_height: 4.0,
         projection: Projection::Perspective,
+        dolly_below: 0.0,
     };
     engine.set_view(camera, CLASS_VIEWPORT, Vec::new());
     // EDL shades only silhouettes, so empty background is the same either way.
@@ -649,6 +651,7 @@ fn section_dim_darkens_outside_points() -> Result<(), String> {
         vertical_fov: std::f64::consts::FRAC_PI_4,
         ortho_height: 4.0,
         projection: Projection::Perspective,
+        dolly_below: 0.0,
     };
     let mut cloud = cirrus_render::CloudView {
         point_size: 6.0,
@@ -748,6 +751,7 @@ fn ortho_tile_places_a_point_within_half_a_pixel() -> Result<(), String> {
         vertical_fov: std::f64::consts::FRAC_PI_4,
         ortho_height: 2.0,
         projection: Projection::Orthographic,
+        dolly_below: 0.0,
     };
     engine.set_view(camera, TILE, vec![cloud]);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -870,6 +874,7 @@ fn export_tile_settles_at_the_floor() -> Result<(), String> {
         vertical_fov: std::f64::consts::FRAC_PI_4,
         ortho_height: 8.0,
         projection: Projection::Orthographic,
+        dolly_below: 0.0,
     };
     engine.set_view(camera.clone(), [64, 64], vec![cloud.clone()]);
     let frame = |engine: &mut ViewerEngine| -> Result<(), String> {
