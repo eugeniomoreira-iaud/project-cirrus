@@ -21,6 +21,8 @@ pub const MAX_CELLS: u64 = 16_000_000;
 const MAX_ITERATIONS: u32 = 500;
 const STOP: f64 = 0.005;
 const BINS: usize = 48;
+/// Fewest points one thread takes from a node.
+const CHUNK: usize = 1 << 16;
 
 type Eligible<'a> = &'a (dyn Fn(&str, &NodeData) -> Vec<bool> + Sync);
 
@@ -151,6 +153,20 @@ pub fn cloth(
     cancel: &CancelToken,
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<(Terrain, ClothStats)> {
+    let params = (rigidness, cell, max_distance);
+    simulate(octree, params, true, eligible, cancel, progress)
+}
+
+/// [`cloth`]; without `measure` the second read of the sample points is
+/// skipped and `sample_ground` and `residuals` stay zero.
+pub(crate) fn simulate(
+    octree: &Octree,
+    (rigidness, cell, max_distance): (u32, f64, f64),
+    measure: bool,
+    eligible: Eligible,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<(Terrain, ClothStats)> {
     if !(1..=3).contains(&rigidness) || cell <= 0.0 || max_distance <= 0.0 {
         return Err(Error::Invalid(format!(
             "ground parameters out of range: rigidness {rigidness}, cell {cell}, max distance {max_distance}"
@@ -209,18 +225,24 @@ pub fn cloth(
         }
         let data = octree.read_node(id)?;
         let keep = eligible(&octree.node_name(id), &data);
-        let mut hits = Vec::new();
-        for (p, _) in data.positions.iter().zip(&keep).filter(|(_, &k)| k) {
-            let c = (((p[0] as f64 + offset[0] - origin[0]) / cell)
-                .round()
-                .max(0.0) as usize)
-                .min(cols - 1);
-            let r = (((p[1] as f64 + offset[1] - origin[1]) / cell)
-                .round()
-                .max(0.0) as usize)
-                .min(rows - 1);
-            hits.push((r * cols + c, p[2]));
-        }
+        // A node can hold millions of points: split inside it too.
+        let hits: Vec<(usize, f32)> = (0..data.len())
+            .into_par_iter()
+            .with_min_len(CHUNK)
+            .filter(|&i| keep[i])
+            .map(|i| {
+                let p = data.positions[i];
+                let c = (((p[0] as f64 + offset[0] - origin[0]) / cell)
+                    .round()
+                    .max(0.0) as usize)
+                    .min(cols - 1);
+                let r = (((p[1] as f64 + offset[1] - origin[1]) / cell)
+                    .round()
+                    .max(0.0) as usize)
+                    .min(rows - 1);
+                (r * cols + c, p[2])
+            })
+            .collect();
         sample_points.fetch_add(hits.len() as u64, Ordering::Relaxed);
         let mut lowest = lowest.lock().unwrap_or_else(|e| e.into_inner());
         for (i, z) in hits {
@@ -315,7 +337,8 @@ pub fn cloth(
     let width = max_distance / 4.0;
     let bins = Mutex::new(vec![0u64; BINS]);
     let ground = AtomicU64::new(0);
-    nodes.par_iter().try_for_each(|&id| -> Result<()> {
+    let measured: &[_] = if measure { &nodes } else { &[] };
+    measured.par_iter().try_for_each(|&id| -> Result<()> {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
@@ -490,6 +513,8 @@ fn member_nodes(
             let data = octree.read_node(id)?;
             let keep = eligible(&octree.node_name(id), &data);
             let found: Vec<u32> = (0..data.len())
+                .into_par_iter()
+                .with_min_len(CHUNK)
                 .filter(|&i| keep[i] && hit(data.positions[i]))
                 .map(|i| i as u32)
                 .collect();

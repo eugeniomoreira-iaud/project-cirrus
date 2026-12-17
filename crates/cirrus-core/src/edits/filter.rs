@@ -12,7 +12,7 @@ use super::members::Members;
 use super::tiles::{region, tiles, RegionPoint, Tile};
 use crate::convert::CancelToken;
 use crate::grid::{key, Grid};
-use crate::ground::{cloth, ground_members, hag_members, terrain};
+use crate::ground::{ground_members, hag_members, simulate, terrain};
 use crate::vegetation::vegetation;
 use crate::{Error, NodeData, Octree, Result};
 
@@ -174,11 +174,10 @@ pub fn run_filter(
     {
         let all = octree.metadata().points;
         let cloth_total = AtomicU64::new(0);
-        let (terrain, _) = cloth(
+        let (terrain, _) = simulate(
             octree,
-            rigidness,
-            cell,
-            max_distance,
+            (rigidness, cell, max_distance),
+            false,
             eligible,
             cancel,
             &|done, total| {
