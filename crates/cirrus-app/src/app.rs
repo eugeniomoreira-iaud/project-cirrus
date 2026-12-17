@@ -391,6 +391,10 @@ pub struct CirrusApp {
     merge_dialog: merge_dialog::MergeDialog,
     /// The running merge, with its row in `jobs` under `MERGE_JOB`.
     merge: Option<crate::merge_job::MergeJob>,
+    /// What the running merge needs to finish.
+    merge_plan: Option<merge_dialog::MergePlan>,
+    /// Open job of a finished merge's cache to the plan it completes.
+    merge_opens: HashMap<u64, merge_dialog::MergePlan>,
     /// The running section job, with its row in `jobs` under `SECTION_JOB`.
     /// The job, its cancel token and the message shown when it succeeds.
     section_job: Option<(SectionJob, cirrus_core::CancelToken, Option<String>)>,
@@ -736,6 +740,8 @@ impl CirrusApp {
             export: None,
             merge_dialog: Default::default(),
             merge: None,
+            merge_plan: None,
+            merge_opens: HashMap::new(),
             section_job: None,
             section_export: Default::default(),
             ortho_dialog: Default::default(),
@@ -1367,6 +1373,11 @@ impl CirrusApp {
                         self.finish_part(part, cloud, octree);
                         continue;
                     }
+                    if let Some(plan) = self.merge_opens.remove(&job) {
+                        let (cloud, octree) = into_cloud_state(result);
+                        self.finish_merge(plan, cloud, octree);
+                        continue;
+                    }
                     let opened = self.scene_opens.remove(&job);
                     let saved = opened.and_then(|id| {
                         let index = self.unresolved_clouds.iter().position(|c| c.id == id)?;
@@ -1436,6 +1447,7 @@ impl CirrusApp {
                 OpenJobEvent::Failed { job, error } => {
                     // A saved cloud that fails to open stays unresolved for relinking.
                     self.scene_opens.remove(&job);
+                    self.merge_opens.remove(&job);
                     if let Some(part) = self.pending_parts.remove(&job) {
                         self.split_failed(&part, &error.message);
                     }
@@ -1455,6 +1467,7 @@ impl CirrusApp {
                 }
                 OpenJobEvent::Cancelled { job } => {
                     self.scene_opens.remove(&job);
+                    self.merge_opens.remove(&job);
                     if let Some(part) = self.pending_parts.remove(&job) {
                         self.split_failed(&part, "it was cancelled");
                     }

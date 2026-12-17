@@ -4,20 +4,37 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
+use cirrus_core::Octree;
+use cirrus_render::CloudKey;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::dialogs::{modal, DialogChoice, Footer};
 use super::export_dialog::bytes_text;
 use super::{format_count, CirrusApp, DialogKind, JobStatus, MERGE_JOB};
+use crate::analysis::{source_note, stored_field_id};
 use crate::classes::FIRST_DELETION_INDEX;
-use crate::cloud_tree::FolderId;
+use crate::cloud_tree::{DropAt, FolderId, NodeRef};
 use crate::edits::remaining_bounds;
 use crate::export::ExportSource;
 use crate::merge_job::{estimate, merge_conflict, valid_name, MergeEvent, MergeJob, MergeRequest};
-use crate::scene::color_availability;
+use crate::open_jobs::OpenRequest;
+use crate::scene::{color_availability, CloudState};
 use crate::theme;
+use crate::undo::EditCommand;
+
+/// What a merge needs to finish, fixed when it starts: the dialog may change
+/// before the result is in.
+pub(super) struct MergePlan {
+    /// The scene it began in; a replaced scene numbers its clouds again.
+    epoch: u64,
+    /// Persistent IDs of the merged clouds, in the Scene panel's order.
+    originals: Vec<u64>,
+    /// Show the **Source** field.
+    source: bool,
+}
 
 /// What the dialog merges. The lines below are read from the clouds when it
 /// opens, so the dialog never reads a field file while it draws.
@@ -343,12 +360,18 @@ impl CirrusApp {
             memory_budget: self.open_manager.conversion_memory_budget,
             threads: self.open_manager.conversion_threads,
         };
+        let plan = MergePlan {
+            epoch: self.scene_epoch,
+            originals: ids,
+            source: self.merge_dialog.source,
+        };
         let repaint = ctx.clone();
         match MergeJob::start(request, self.scene.edits.clone(), move || {
             repaint.request_repaint()
         }) {
             Ok(job) => {
                 self.merge = Some(job);
+                self.merge_plan = Some(plan);
                 self.jobs.insert(
                     MERGE_JOB,
                     JobStatus {
@@ -370,6 +393,7 @@ impl CirrusApp {
             return;
         };
         let mut ended = false;
+        let mut output = None;
         for event in job.poll() {
             let status = self.jobs.get_mut(&MERGE_JOB);
             match event {
@@ -385,8 +409,10 @@ impl CirrusApp {
                         status.message = "Merging".to_owned();
                     }
                 }
-                // The result is not opened yet: that comes with the originals' hiding.
-                MergeEvent::Finished { .. } => ended = true,
+                MergeEvent::Finished { output: path, .. } => {
+                    output = Some(path);
+                    ended = true;
+                }
                 MergeEvent::Failed(reason) => {
                     self.transient_error = Some(format!("Merge failed: {reason}"));
                     ended = true;
@@ -401,23 +427,126 @@ impl CirrusApp {
             self.jobs.remove(&MERGE_JOB);
             // The thread has sent its last event; dropping the job joins it.
             self.merge = None;
+            let plan = self.merge_plan.take();
+            if let (Some(output), Some(plan)) = (output, plan) {
+                self.open_merged(output, plan);
+            }
         }
     }
+
+    /// Opens the merged cache; `finish_merge` adds it when it is ready.
+    fn open_merged(&mut self, output: PathBuf, plan: MergePlan) {
+        if plan.epoch != self.scene_epoch {
+            self.transient_error = Some(not_added(&output));
+            return;
+        }
+        let request = OpenRequest::Existing(output.clone());
+        match self.open_manager.submit(request.clone()) {
+            Ok(job) => {
+                self.track(Ok(job), request);
+                self.merge_opens.insert(job, plan);
+            }
+            Err(error) => {
+                self.transient_error = Some(format!(
+                    "Merged to {}, but it did not open: {}",
+                    output.display(),
+                    error.message
+                ));
+            }
+        }
+    }
+
+    /// Adds the opened merged cloud after its first original that is still
+    /// open, selected, and hides the originals, as one undo step.
+    pub(super) fn finish_merge(&mut self, plan: MergePlan, cloud: CloudState, octree: Arc<Octree>) {
+        let key = cloud.key;
+        if plan.epoch != self.scene_epoch {
+            self.transient_error = Some(not_added(&cloud.output_path));
+            drop(octree);
+            self.open_manager.close_cloud(key);
+            return;
+        }
+        let open = |id: &u64| {
+            self.scene
+                .clouds
+                .iter()
+                .find(|c| c.persistent_cloud_id == *id)
+        };
+        let originals: Vec<&CloudState> = plan.originals.iter().filter_map(open).collect();
+        let first = originals.first().map(|cloud| cloud.persistent_cloud_id);
+        // A cloud the user hid stays as it is when undo shows the others.
+        let hidden: Vec<CloudKey> = (originals.iter())
+            .filter(|cloud| cloud.view.visible)
+            .map(|cloud| cloud.key)
+            .collect();
+        // The attribute is `Source 2` when an input already had a `Source`.
+        let source = (cloud.metadata.attributes.iter())
+            .rfind(|attribute| source_note(attribute).is_some())
+            .filter(|_| plan.source)
+            .map(|attribute| stored_field_id(&attribute.name));
+        if let Err(error) = self.scene.add_cloud(cloud) {
+            self.transient_error = Some(error);
+            self.open_manager.close_cloud(key);
+            return;
+        }
+        let id = self
+            .scene
+            .clouds
+            .last()
+            .expect("just added")
+            .persistent_cloud_id;
+        if let Some(first) = first {
+            // The original is in the tree, so the move cannot fail.
+            let _ = (self.scene.tree)
+                .move_node(NodeRef::Cloud(id), DropAt::After(NodeRef::Cloud(first)));
+        }
+        self.octrees.insert(key, Arc::clone(&octree));
+        if let Some(engine) = &mut self.engine {
+            engine.attach(key, octree);
+            self.awaiting_first_draw.insert(key);
+        }
+        self.start_cloud_edits(key);
+        if let Some(field) = source {
+            let _ = self.scene.show_field(field);
+        }
+        for key in &hidden {
+            let _ = self.scene.set_visible(*key, false);
+        }
+        let added = EditCommand::AddCloud { key };
+        self.scene.history.push(if hidden.is_empty() {
+            added
+        } else {
+            EditCommand::Group(vec![added, EditCommand::HideClouds { keys: hidden }])
+        });
+        self.edit_tool.message = Some("Merged. Originals are hidden · Ctrl Z".to_owned());
+        self.forget_error_after_ready();
+    }
+}
+
+fn not_added(output: &Path) -> String {
+    format!(
+        "Merged to {}, but the scene changed: the cloud was not added.",
+        output.display()
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     use cirrus_core::edits::{LayerSpec, Members, SelectOp};
     use cirrus_core::format::layout::RecordLayout;
+    use cirrus_render::ColorMode;
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
+    use crate::analysis::stored_field_id;
     use crate::app::parts::tests::Harness;
     use crate::app::tests::app_harness;
     use crate::commands::Command;
     use crate::edits::LayerState;
+    use crate::open_jobs::ProtectReason;
     use crate::test_support::{analysis_run, field_record, lattice_cloud, write_field};
 
     /// `count` clouds of four points each, all selected, caches in `dir`.
@@ -678,10 +807,10 @@ mod tests {
         let mut harness = merge_app(dir.path(), 2);
         open_dialog(&mut harness);
         harness.get_by_label("Merge").click();
-        harness.run();
+        harness.step();
         assert!(!harness.state().merge_dialog.open);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while harness.state().merge.is_some() {
+        while harness.state().merge.is_some() || !harness.state().merge_opens.is_empty() {
             assert!(std::time::Instant::now() < deadline, "merge did not end");
             std::thread::sleep(std::time::Duration::from_millis(5));
             harness.step();
@@ -720,5 +849,253 @@ mod tests {
         assert_eq!(harness.state().merge_dialog.emptied, ["cloud 101"]);
         harness.get_by_label("cloud 101: every point is deleted, nothing is taken from there.");
         assert!(!merge_disabled(&harness));
+    }
+
+    /// Starts the merge of the app's clouds from the dialog.
+    fn start(harness: &mut Harness) {
+        open_dialog(harness);
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_merge(&ctx);
+    }
+
+    /// Polls until the merge is over and its result is in or refused.
+    fn wait(harness: &mut Harness) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while harness.state().merge.is_some() || !harness.state().merge_opens.is_empty() {
+            assert!(Instant::now() < deadline, "merge did not end");
+            std::thread::sleep(Duration::from_millis(5));
+            let app = harness.state_mut();
+            app.poll_merge();
+            app.poll_open_jobs();
+        }
+    }
+
+    fn merged_app(dir: &Path) -> Harness {
+        let mut harness = merge_app(dir, 2);
+        start(&mut harness);
+        wait(&mut harness);
+        harness
+    }
+
+    #[test]
+    fn a_finished_merge_adds_the_cloud_and_hides_the_originals() {
+        let dir = tempfile::tempdir().unwrap();
+        let harness = merged_app(dir.path());
+        let app = harness.state();
+        let [first, second, merged] = &app.scene.clouds[..] else {
+            panic!("three clouds");
+        };
+        assert!(!first.view.visible && !second.view.visible && merged.view.visible);
+        assert_eq!(
+            (merged.name.as_str(), merged.metadata.points),
+            ("cloud 100", 8)
+        );
+        assert!(merged.metadata.sources.is_empty());
+        assert_eq!(app.scene.selected_clouds, [merged.key]);
+        // Next to the first original.
+        let ids = [first, merged, second].map(|cloud| cloud.persistent_cloud_id);
+        assert_eq!(app.scene.tree.order(), ids);
+        assert_eq!(
+            app.edit_tool.message.as_deref(),
+            Some("Merged. Originals are hidden · Ctrl Z")
+        );
+        assert_eq!(app.scene.history.undo_len(), 1);
+        assert!(app.merge.is_none() && !app.jobs.contains_key(&MERGE_JOB));
+        assert_eq!(app.current_error(), None);
+    }
+
+    #[test]
+    fn ctrl_z_removes_the_merged_cloud_and_shows_the_originals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merged_app(dir.path());
+        let app = harness.state_mut();
+        let key = app.scene.clouds[2].key;
+        let shown = |app: &CirrusApp, count: usize| {
+            assert_eq!(app.scene.clouds.len(), count);
+            app.scene
+                .clouds
+                .iter()
+                .map(|cloud| cloud.view.visible)
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..2 {
+            app.undo();
+            assert_eq!(shown(app, 2), [true, true]);
+            assert!(app.scene.shelved.contains_key(&key));
+            assert!(dir
+                .path()
+                .join("cloud 100.octree")
+                .join("metadata.json")
+                .exists());
+            app.redo();
+            assert_eq!(shown(app, 3), [false, false, true]);
+            assert_eq!(app.scene.selected_clouds, [key]);
+        }
+    }
+
+    #[test]
+    fn a_closed_original_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        start(&mut harness);
+        let app = harness.state_mut();
+        let first = app.scene.clouds[0].key;
+        app.scene.remove_cloud(first);
+        wait(&mut harness);
+        let app = harness.state_mut();
+        let [second_cloud, merged] = &app.scene.clouds[..] else {
+            panic!("two clouds");
+        };
+        assert!(!second_cloud.view.visible && merged.view.visible);
+        assert_eq!(
+            app.scene.tree.order(),
+            [second_cloud.persistent_cloud_id, merged.persistent_cloud_id]
+        );
+        app.undo();
+        assert_eq!(app.scene.clouds.len(), 1);
+        assert!(app.scene.clouds[0].view.visible);
+    }
+
+    #[test]
+    fn a_merged_cloud_arrives_alone_when_every_original_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        start(&mut harness);
+        let app = harness.state_mut();
+        let keys: Vec<_> = app.scene.clouds.iter().map(|cloud| cloud.key).collect();
+        for key in keys {
+            app.scene.remove_cloud(key);
+        }
+        wait(&mut harness);
+        let app = harness.state_mut();
+        assert_eq!(app.scene.clouds.len(), 1);
+        assert!(app.scene.clouds[0].view.visible);
+        assert_eq!(app.scene.history.undo_len(), 1);
+        app.undo();
+        assert!(app.scene.clouds.is_empty());
+    }
+
+    #[test]
+    fn a_failed_merge_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        let app = harness.state_mut();
+        // Every point deleted: the merge has nothing to write.
+        for (index, layer) in [(0, 1), (1, 2)] {
+            let id = app.scene.clouds[index].persistent_cloud_id;
+            let target = app.scene.classes.add_deletion(format!("Deleted {layer}"));
+            let spec = LayerSpec {
+                id: layer,
+                ops: vec![SelectOp::Invert],
+                target,
+                visible: vec![0],
+                clip: None,
+                scene_clip: None,
+            };
+            app.scene.edits.push(id, spec);
+            app.scene.edits.update(layer, |edit| {
+                let mut members = Members::default();
+                assert!(members.insert("r", 4, vec![0, 1, 2, 3]));
+                edit.members = members;
+                edit.complete = true;
+            });
+            app.scene.edits.set_state(layer, LayerState::Active);
+        }
+        let selected = app.scene.selected_clouds.clone();
+        start(&mut harness);
+        wait(&mut harness);
+        let app = harness.state();
+        let error = app.current_error().unwrap();
+        assert!(error.starts_with("Merge failed: ") && error.contains("Nothing to merge"));
+        assert_eq!(app.scene.clouds.len(), 2);
+        assert!(app.scene.clouds.iter().all(|cloud| cloud.view.visible));
+        assert_eq!(app.scene.selected_clouds, selected);
+        assert_eq!(app.scene.history.undo_len(), 0);
+        assert!(!app.jobs.contains_key(&MERGE_JOB) && app.merge_opens.is_empty());
+        assert!(!dir.path().join("cloud 100.octree").exists());
+    }
+
+    #[test]
+    fn the_merged_cloud_shows_source_when_ticked() {
+        let source = |ticked: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut harness = merge_app(dir.path(), 2);
+            open_dialog(&mut harness);
+            harness.state_mut().merge_dialog.source = ticked;
+            let ctx = harness.ctx.clone();
+            harness.state_mut().start_merge(&ctx);
+            wait(&mut harness);
+            let app = harness.state();
+            let merged = &app.scene.clouds[2];
+            (
+                app.scene
+                    .analysis
+                    .shown
+                    .get(&merged.persistent_cloud_id)
+                    .map(|s| s.field),
+                matches!(merged.view.color, ColorMode::Scalar { .. }),
+                merged
+                    .metadata
+                    .attributes
+                    .iter()
+                    .any(|a| a.name == "Source"),
+            )
+        };
+        assert_eq!(source(true), (Some(stored_field_id("Source")), true, true));
+        assert_eq!(source(false), (None, false, false));
+    }
+
+    #[test]
+    fn merged_cloud_is_a_protected_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        start(&mut harness);
+        let output = dir.path().join("cloud 100.octree");
+        let merged = (output, ProtectReason::Merged);
+        // While it opens, then once it is in the scene.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while harness.state().merge.is_some() {
+            assert!(Instant::now() < deadline, "merge did not end");
+            std::thread::sleep(Duration::from_millis(5));
+            harness.state_mut().poll_merge();
+        }
+        assert!(!harness.state().merge_opens.is_empty());
+        assert_eq!(harness.state().protected_caches(), [merged]);
+        wait(&mut harness);
+        let app = harness.state();
+        let path = app.scene.clouds[2].output_path.clone();
+        assert_eq!(app.protected_caches(), [(path, ProtectReason::Merged)]);
+    }
+
+    #[test]
+    fn a_replaced_scene_never_gets_the_merged_cloud() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        // While the merge runs.
+        start(&mut harness);
+        harness.state_mut().scene_epoch += 1;
+        wait(&mut harness);
+        let app = harness.state_mut();
+        assert_eq!(app.scene.clouds.len(), 2);
+        assert!(app.scene.clouds.iter().all(|cloud| cloud.view.visible));
+        let error = app.current_error().unwrap();
+        assert!(error.contains("the scene changed") && error.contains("cloud 100.octree"));
+
+        // While its result opens.
+        app.transient_error = None;
+        app.merge_dialog.name = "second".to_owned();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().start_merge(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while harness.state().merge.is_some() {
+            assert!(Instant::now() < deadline, "merge did not end");
+            std::thread::sleep(Duration::from_millis(5));
+            harness.state_mut().poll_merge();
+        }
+        harness.state_mut().scene_epoch += 1;
+        wait(&mut harness);
+        let app = harness.state();
+        assert_eq!(app.scene.clouds.len(), 2);
+        assert!(app.current_error().unwrap().contains("the scene changed"));
     }
 }

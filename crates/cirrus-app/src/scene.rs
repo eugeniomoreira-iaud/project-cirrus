@@ -1043,6 +1043,7 @@ impl Scene {
             EditCommand::AddLayer { .. }
             | EditCommand::Restore { .. }
             | EditCommand::AddCloud { .. }
+            | EditCommand::HideClouds { .. }
             | EditCommand::RemoveRun { .. } => true,
             EditCommand::Group(commands) => commands.iter().any(|command| {
                 matches!(command, EditCommand::Transform { before, after, .. } if before != after)
@@ -1212,6 +1213,15 @@ impl Scene {
             }
             return;
         }
+        if let EditCommand::HideClouds { keys } = command {
+            for key in keys {
+                // A cloud closed meanwhile has nothing to show or hide.
+                if let Ok(cloud) = self.cloud_mut(*key) {
+                    cloud.view.visible = undo;
+                }
+            }
+            return;
+        }
         if let Some((key, layer_id, active)) = layer {
             let state = if active {
                 LayerState::Active
@@ -1266,6 +1276,7 @@ impl Scene {
             | EditCommand::Restore { .. }
             | EditCommand::Views { .. }
             | EditCommand::AddCloud { .. }
+            | EditCommand::HideClouds { .. }
             | EditCommand::RemoveRun { .. }
             | EditCommand::Group(_) => {
                 unreachable!("handled above")

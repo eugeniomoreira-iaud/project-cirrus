@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  24/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  25/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  6/9
+Plan 4    🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜  7/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -340,17 +340,17 @@ Steps:
 - ⬜ Review
 - ✅ Commit `d6cedd4`
 
-### ⬜ Task 7: Open the result, hide the originals
+### ✅ Task 7: Open the result, hide the originals
 
-- **You get:** one undo step.
-- **Checks:** none yet.
-- **Left:** all.
+- **You get:** the merged cloud opens next to the first original, selected, with Source shown if ticked; the originals are hidden; one undo step (Ctrl Z removes the cloud and shows them again). A failed or cancelled merge changes nothing.
+- **Checks:** 8 new tests in merge_dialog, 1 in undo, 1 in scene_roundtrip passed, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit `pending`
 
 ### ⬜ Task 8: Split by source
 

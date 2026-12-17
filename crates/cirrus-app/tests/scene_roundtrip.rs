@@ -660,3 +660,102 @@ fn make_contour_scene() {
     );
     save_to(&dir.join("scene.cirrus-scene"), file).unwrap();
 }
+
+#[test]
+fn a_merged_cloud_keeps_its_fields_through_save_and_reopen() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    use cirrus_app::analysis::stored_field_id;
+    use cirrus_core::export::ExportCloud;
+    use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
+    use cirrus_core::merge::{merge_clouds, MergeOptions};
+    use cirrus_core::source::MergeInput;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("clouds")).unwrap();
+    std::fs::create_dir_all(dir.path().join("scenes")).unwrap();
+    let mut manager = OpenManager::new();
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut inputs = Vec::new();
+    for (name, x, value) in [("a", 0.0, 1.5_f32), ("b", 5.0, 2.5)] {
+        let input = dir.path().join(format!("{name}.ply"));
+        write_ply(&input, &[[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0]]);
+        let output = dir.path().join("clouds").join(format!("{name}.octree"));
+        let request = OpenRequest::Source {
+            input,
+            output: Some(output),
+        };
+        let octree = open(&mut manager, request).unwrap().octree;
+        let field = dir.path().join(format!("{name}.field"));
+        let header = FieldHeader {
+            name: "f".into(),
+            unit: String::new(),
+        };
+        let mut writer = FieldWriter::create(&field, &header, &octree).unwrap();
+        for (node, count) in field_nodes(&octree).unwrap() {
+            writer
+                .write(&node, 0, &vec![value; count as usize])
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        inputs.push(MergeInput {
+            name: name.into(),
+            cloud: ExportCloud {
+                octree,
+                layers: Vec::new(),
+                local_to_world: identity,
+                fields: Vec::new(),
+            },
+            fields: vec![("f".into(), field)],
+        });
+    }
+    let output = dir.path().join("clouds").join("ab.octree");
+    let options = MergeOptions {
+        name: "ab".into(),
+        output: output.clone(),
+        source_field: true,
+        memory_budget: None,
+        threads: Some(2),
+    };
+    merge_clouds(inputs, &options, &|_| {}, &Arc::new(AtomicBool::new(false))).unwrap();
+
+    // The merged cache opened alone has its fields and no source file.
+    let merged = open_cloud(&mut manager, existing(&output)).unwrap();
+    assert!(merged.metadata.sources.is_empty());
+    assert_eq!(merged.metadata.points, 4);
+    let mut scene = new_scene();
+    scene.add_cloud(merged).unwrap();
+    let mut names: Vec<String> = (scene.field_choices(&scene.clouds[0]).into_iter())
+        .map(|(_, name)| name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Source", "f"]);
+    scene.show_field(stored_field_id("Source")).unwrap();
+
+    let edl = EdlSettings::default();
+    let path = dir.path().join("scenes").join("merged.cirrus-scene");
+    let before = snapshot(&scene, &[], edl, &Default::default(), &Default::default());
+    save_to(&path, before).unwrap();
+    let file = open_from(&path).unwrap();
+    let mut reopened = scene_from_file(&file);
+    let state = open_cloud(&mut manager, existing(&file.clouds[0].output_path)).unwrap();
+    assert!(restore_cloud(&mut reopened, state, &file.clouds[0]));
+    assert!(!reopened.is_dirty());
+    let id = reopened.clouds[0].persistent_cloud_id;
+    assert_eq!(
+        reopened.analysis.shown[&id].field,
+        stored_field_id("Source")
+    );
+    assert!(matches!(
+        reopened.clouds[0].view.color,
+        ColorMode::Scalar { .. }
+    ));
+    let stored = reopened.field_choices(&reopened.clouds[0]).len();
+    assert_eq!(stored, 2);
+}

@@ -50,6 +50,8 @@ pub enum EditCommand {
     },
     /// A cloud was added; undo shelves it, redo brings it back.
     AddCloud { key: CloudKey },
+    /// Clouds were hidden (a merge's originals); undo shows them, redo hides them.
+    HideClouds { keys: Vec<CloudKey> },
     /// Several clouds' `Transform` commands as one step (a handle drag).
     Group(Vec<EditCommand>),
 }
@@ -86,14 +88,16 @@ impl EditCommand {
             | Self::AddLayer { key: own, .. }
             | Self::Restore { key: own, .. }
             | Self::AddCloud { key: own } => *own == key,
+            Self::HideClouds { keys } => keys.contains(&key),
             Self::Group(commands) => commands.iter().any(|command| command.touches(key)),
         }
     }
 
-    /// Whether the command changes cloud `key` other than by adding it.
+    /// Whether the command changes cloud `key` other than by adding it. A
+    /// closed cloud's hiding is moot, so it never takes the step with it.
     fn changes(&self, key: CloudKey) -> bool {
         match self {
-            Self::AddCloud { .. } => false,
+            Self::AddCloud { .. } | Self::HideClouds { .. } => false,
             Self::Group(commands) => commands.iter().any(|command| command.changes(key)),
             other => other.touches(key),
         }
@@ -509,6 +513,29 @@ mod tests {
             key: part,
         }]));
         history.remove_cloud(part);
+        assert!(!history.can_undo());
+    }
+
+    #[test]
+    fn a_merge_step_survives_a_closed_original() {
+        let key = |id| CloudKey { id, generation: 1 };
+        let (a, b, merged) = (key(1), key(2), key(3));
+        let step = || {
+            EditCommand::Group(vec![
+                EditCommand::AddCloud { key: merged },
+                EditCommand::HideClouds { keys: vec![a, b] },
+            ])
+        };
+        let mut history = UndoStack::default();
+        history.push(step());
+        assert!(step().touches(a) && step().touches(merged));
+        // Closing an original leaves the merged cloud undoable.
+        history.remove_cloud(a);
+        assert!(history.undo().is_some_and(|step| step.touches(merged)));
+        // Closing the merged cloud leaves the originals' hiding undoable.
+        history.push(step());
+        history.remove_cloud(merged);
+        assert!(history.undo().is_some_and(|step| step.touches(b)));
         assert!(!history.can_undo());
     }
 

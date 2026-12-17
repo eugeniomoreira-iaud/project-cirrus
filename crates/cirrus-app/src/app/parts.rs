@@ -41,7 +41,16 @@ impl CirrusApp {
         // First: a merged cache stays unwritable once its parts are gone.
         let merged = (open.clone().chain(shelved.clone()))
             .filter(|cloud| cloud.metadata.sources.is_empty())
-            .map(|cloud| (cloud.output_path.clone(), ProtectReason::Merged));
+            .map(|cloud| cloud.output_path.clone());
+        // A merge's cache still opening has no metadata yet.
+        let merging =
+            (self.merge_opens.keys()).filter_map(|job| match self.submitted_requests.get(job) {
+                Some(OpenRequest::Existing(output)) => Some(output.clone()),
+                _ => None,
+            });
+        let merged = merged
+            .chain(merging)
+            .map(|path| (path, ProtectReason::Merged));
         let is_part = |id: u64| {
             (self.unresolved_clouds.iter()).any(|saved| saved.id == id && saved.part.is_some())
         };
