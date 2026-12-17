@@ -56,22 +56,29 @@ other tools clicks pass through the box.
 - **Active** makes the box clip.
 
 They are independent: a box can clip without being drawn, or be drawn while it
-clips nothing.
+clips nothing. A row's checkbox in the **Boxes** tab is the same setting as
+**Active**.
 
 ## Saved boxes
 
 The **Boxes** tab, next to Classes and Measures, keeps named boxes with the
 scene.
 
-- Click a row to apply that box. Click it again to remove it from the view.
-  Applied rows are highlighted.
+- Tick a row to clip with that box; untick it to stop clipping. The box stays
+  in place, switched off.
 - The eye on a row shows or hides the box outline without changing the
-  clipping. **Save** hides the outline; applying a row shows it.
-- A box that clips but matches no saved row (an Inspector edit, an older
-  scene, an undone Save) appears as an **Unsaved box** row, with **Remove**
-  and **Save** buttons.
-- The row buttons are **Edit** (open the box as a draft in the Clip box tool),
-  **Rename** and **Delete**.
+  clipping. **Save** hides the outline. On a row whose box is not the current
+  one, the eye draws that box's outline in any tool (a cloud's box only while
+  its cloud is the one selected and shown), and is not an undo step.
+- A box that matches no saved row (an Inspector edit, an older scene, an undone
+  Save) appears as an **Unsaved box** row, with a checkbox, the eye and a
+  **Save** button.
+- When ticking a row or using **Edit** would replace an unsaved box, that box
+  is first saved as a row of its own (`Box 1`, `Box 2` and so on), so nothing
+  is lost.
+- The **Edit** button on a row opens the box as a draft in the Clip box tool.
+- Right-click a row for **Rename** and **Delete**, or **Remove** on an unsaved
+  box.
 
 ## Notes
 
