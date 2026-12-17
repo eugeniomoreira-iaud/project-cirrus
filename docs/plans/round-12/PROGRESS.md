@@ -290,7 +290,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ⬜ Review
-- ✅ Commit `SHA`
+- ✅ Commit `af686c8`
 
 ### ⬜ Task 3: Stored fields in Display
 
