@@ -40,7 +40,7 @@ use crate::source::{open_source, AttributeSet, PointSource, SourceInfo};
 use crate::{Error, Result};
 use memory::MemoryGate;
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
@@ -584,7 +584,7 @@ pub struct ConvertReport {
     pub output: PathBuf,
 }
 
-fn partial_dir_of(output: &Path) -> PathBuf {
+pub(crate) fn partial_dir_of(output: &Path) -> PathBuf {
     let mut path = output.as_os_str().to_os_string();
     path.push(".partial");
     PathBuf::from(path)
@@ -741,7 +741,7 @@ fn prepare_output(opts: &ConvertOptions, partial: &Path) -> Result<PathBuf> {
     Ok(chunks_dir)
 }
 
-fn remove_existing(path: &Path) -> Result<()> {
+pub(crate) fn remove_existing(path: &Path) -> Result<()> {
     if path.is_dir() {
         std::fs::remove_dir_all(path)?;
     } else if path.exists() {
@@ -759,33 +759,66 @@ pub fn convert(
     progress: ProgressFn,
     cancel: &CancelToken,
 ) -> Result<ConvertReport> {
-    let (partial, budget) = validate_options(opts)?;
-    let mut builder = rayon::ThreadPoolBuilder::new();
-    if let Some(threads) = opts.threads {
-        builder = builder.num_threads(threads);
-    }
-    let pool = builder
-        .build()
-        .map_err(|error| Error::Io(std::io::Error::other(error)))?;
-    pool.install(|| convert_in_pool(opts, &partial, budget, progress, cancel))
+    let (_, budget) = validate_options(opts)?;
+    let pool = build_pool(opts.threads)?;
+    let opts = ConvertOptions {
+        memory_budget: Some(budget),
+        ..opts.clone()
+    };
+    pool.install(|| {
+        let open = || {
+            opts.inputs
+                .iter()
+                .map(|path| open_source(path))
+                .collect::<Result<Vec<_>>>()
+        };
+        let infos: Vec<SourceInfo> = open()?.iter().map(|source| source.info().clone()).collect();
+        let fingerprints = opts
+            .inputs
+            .iter()
+            .map(|path| SourceFingerprint::of(path))
+            .collect::<Result<Vec<_>>>()?;
+        convert_sources(
+            &opts,
+            &open,
+            AttributeSet::intersect(&infos),
+            fingerprints,
+            &BTreeMap::new(),
+            progress,
+            cancel,
+        )
+    })
 }
 
-fn convert_in_pool(
+pub(crate) fn build_pool(threads: Option<usize>) -> Result<rayon::ThreadPool> {
+    let mut builder = rayon::ThreadPoolBuilder::new();
+    if let Some(threads) = threads {
+        builder = builder.num_threads(threads);
+    }
+    builder
+        .build()
+        .map_err(|error| Error::Io(std::io::Error::other(error)))
+}
+
+/// Converts whatever `open` yields (called again for a deeper chunk level)
+/// with `attrs` as the written attributes. `descriptions` are copied onto the
+/// written attributes by name. Runs on the current rayon pool.
+pub(crate) fn convert_sources(
     opts: &ConvertOptions,
-    partial: &Path,
-    budget: u64,
+    open: &(dyn Fn() -> Result<Vec<Box<dyn PointSource>>> + Sync),
+    mut attrs: AttributeSet,
+    fingerprints: Vec<SourceFingerprint>,
+    descriptions: &BTreeMap<String, String>,
     progress: ProgressFn,
     cancel: &CancelToken,
 ) -> Result<ConvertReport> {
+    let partial = partial_dir_of(&opts.output);
+    let partial = partial.as_path();
+    let budget = opts.memory_budget.unwrap_or_else(default_memory_budget);
     let chunks_dir = prepare_output(opts, partial)?;
     check_cancel(cancel)?;
-    let mut sources: Vec<Box<dyn PointSource>> = opts
-        .inputs
-        .iter()
-        .map(|path| open_source(path))
-        .collect::<Result<Vec<_>>>()?;
+    let mut sources = open()?;
     let infos: Vec<SourceInfo> = sources.iter().map(|source| source.info().clone()).collect();
-    let mut attrs = AttributeSet::intersect(&infos);
     let estimate_normals = match opts.normals {
         NormalsMode::Off => false,
         NormalsMode::Estimate => !attrs.normals,
@@ -831,11 +864,6 @@ fn convert_in_pool(
             budget,
         });
     }
-    let fingerprints = opts
-        .inputs
-        .iter()
-        .map(|path| SourceFingerprint::of(path))
-        .collect::<Result<Vec<_>>>()?;
 
     let cube_local = Aabb::new([0.0; 3], [edge; 3]);
     let mut level = choose_chunk_level(bounds.total_points);
@@ -864,13 +892,8 @@ fn convert_in_pool(
     {
         remove_existing(&chunks_dir)?;
         level += 1;
-        let sources = opts
-            .inputs
-            .iter()
-            .map(|path| open_source(path))
-            .collect::<Result<Vec<_>>>()?;
         chunks = chunk_sources(
-            sources,
+            open()?,
             &attrs,
             &layout,
             &quantizer,
@@ -945,6 +968,11 @@ fn convert_in_pool(
     fill_ranges(&mut tree, &ranges)?;
 
     chunks.stats.apply_to(&mut attributes);
+    for attribute in &mut attributes {
+        if let Some(description) = descriptions.get(&attribute.name) {
+            attribute.description = description.clone();
+        }
+    }
     let points = sum_points(&tree);
     if points != chunks.observed_points {
         return Err(option_error(

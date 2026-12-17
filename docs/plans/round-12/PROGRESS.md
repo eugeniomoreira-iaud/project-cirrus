@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜  19/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜  20/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜  1/9
+Plan 4    🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  2/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -280,17 +280,17 @@ Steps:
 - ⬜ Review
 - ✅ Commit `e4c0d08`
 
-### ⬜ Task 2: Convert any sources, merge_clouds
+### ✅ Task 2: Convert any sources, merge_clouds
 
 - **You get:** the new cache, with no source file.
-- **Checks:** none yet.
-- **Left:** all.
+- **Checks:** 10 tests in merge.rs passed, library tests, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit `SHA`
 
 ### ⬜ Task 3: Stored fields in Display
 
