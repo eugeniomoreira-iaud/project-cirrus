@@ -23,6 +23,7 @@ pub mod looks;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 pub mod measurements;
+pub mod merge_job;
 pub mod open_jobs;
 pub mod ortho;
 pub mod path;

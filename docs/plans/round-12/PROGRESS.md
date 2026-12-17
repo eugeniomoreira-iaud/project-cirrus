@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  22/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  23/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  4/9
+Plan 4    🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  5/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -316,17 +316,17 @@ Steps:
 - ⬜ Review
 - ✅ Commit `e55b6c0`
 
-### ⬜ Task 5: The merge job
+### ✅ Task 5: The merge job
 
-- **You get:** a job thread with progress and Cancel.
-- **Checks:** none yet.
-- **Left:** all.
+- **You get:** a job thread with progress and Cancel; refuses a taken or invalid name up front, fails clearly when clouds are too far apart.
+- **Checks:** 8 tests in merge_job passed, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit `TBD`
 
 ### ⬜ Task 6: Dialog and commands
 
