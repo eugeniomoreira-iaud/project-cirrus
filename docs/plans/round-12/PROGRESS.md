@@ -338,7 +338,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ⬜ Review
-- ✅ Commit
+- ✅ Commit `d6cedd4`
 
 ### ⬜ Task 7: Open the result, hide the originals
 
