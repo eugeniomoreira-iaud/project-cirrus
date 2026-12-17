@@ -376,6 +376,8 @@ pub struct CirrusApp {
     class_split: Option<split_by::ClassSplit>,
     /// The open Split by range dialog.
     range_split: Option<split_by::RangeSplit>,
+    /// The running Split by source.
+    source_split: Option<split_by::SourceSplit>,
     /// Delete and Backspace remove clouds, not points, after a click in the Clouds panel.
     clouds_focus: bool,
     clouds_rect: egui::Rect,
@@ -729,6 +731,7 @@ impl CirrusApp {
             remove_prompt: None,
             class_split: None,
             range_split: None,
+            source_split: None,
             clouds_focus: false,
             clouds_rect: egui::Rect::NOTHING,
             renaming: None,
@@ -3303,6 +3306,7 @@ impl eframe::App for CirrusApp {
         self.remove_dialog(ctx);
         self.class_split_dialog(ctx);
         self.range_split_dialog(ctx);
+        self.poll_source_split();
         self.class_dialog(ctx);
         self.open_dialog_ui(ctx);
         self.palette_ui(ctx);

@@ -18,6 +18,7 @@ use crate::analysis::{is_stored, stored_fields, Coverage, HAG_FIELD};
 use crate::classes::{las_class_name, FIRST_DELETION_INDEX};
 use crate::edits::{base_classes, LayerState};
 use crate::open_jobs::FileJob;
+use crate::scene::CloudState;
 use crate::theme;
 
 /// What a group run read; its result is stale once this no longer matches.
@@ -123,6 +124,40 @@ pub(super) fn by_range(
     }
 }
 
+/// The name of the cache's Source attribute and the input names its
+/// description lists, whatever the attribute is called.
+pub(super) fn source_labels(cloud: &CloudState) -> Option<(String, Vec<String>)> {
+    cloud.metadata.attributes.iter().find_map(|attribute| {
+        let labels: Vec<String> = serde_json::from_str(&attribute.description).ok()?;
+        (!labels.is_empty()).then(|| (attribute.name.clone(), labels))
+    })
+}
+
+/// Group `n` for a point whose `attribute` value rounds to `n`; no group for
+/// a deleted point, NaN or a node whose count does not match.
+fn by_source(
+    attribute: String,
+) -> impl Fn(&str, &NodeData, &[ClassIndex]) -> cirrus_core::Result<Vec<Option<u32>>>
+       + Send
+       + Sync
+       + 'static {
+    move |_, data, classes| {
+        let values = (data.extras.iter())
+            .find(|(name, _)| *name == attribute)
+            .map(|(_, values)| values.as_slice())
+            .filter(|values| values.len() == classes.len())
+            .unwrap_or_default();
+        Ok(values
+            .iter()
+            .zip(classes)
+            .map(|(&value, &class)| {
+                // NaN and a negative value fail the comparison.
+                (value >= 0.0 && class < FIRST_DELETION_INDEX).then(|| value.round() as u32)
+            })
+            .collect())
+    }
+}
+
 /// Groups a point by its effective class; deleted points stay out.
 fn by_class(
     _: &str,
@@ -135,7 +170,55 @@ fn by_class(
         .collect())
 }
 
+/// Split by source: the run, and the input names its groups take.
+pub(super) struct SourceSplit {
+    run: GroupRun,
+    labels: Vec<String>,
+}
+
 impl CirrusApp {
+    /// Starts Split by source on the selected cloud; its parts follow when
+    /// the run ends.
+    pub(super) fn open_source_split(&mut self, ctx: &egui::Context) {
+        let Some(cloud) = self.scene.selected() else {
+            return;
+        };
+        let Some((attribute, labels)) = source_labels(cloud) else {
+            return;
+        };
+        match self.start_group(ctx, cloud.key, by_source(attribute)) {
+            Ok(run) => self.source_split = Some(SourceSplit { run, labels }),
+            Err(error) => self.transient_error = Some(error),
+        }
+    }
+
+    /// Splits the cloud into one part per input once the run has ended.
+    pub(super) fn poll_source_split(&mut self) {
+        let Some(mut split) = self.source_split.take() else {
+            return;
+        };
+        // A closed source drops the run, which cancels it.
+        let Some(input) = self.split_input(split.run.input.key) else {
+            return;
+        };
+        match split.run.job.poll() {
+            None => self.source_split = Some(split),
+            Some(Ok(_)) if split.run.input != input => {
+                self.transient_error = Some("The cloud changed; split again.".to_owned());
+            }
+            Some(Ok(groups)) => {
+                let groups = (groups.into_iter())
+                    .filter_map(|(value, members)| {
+                        Some((split.labels.get(value as usize)?.clone(), members))
+                    })
+                    .collect();
+                self.split_groups(split.run.input.key, groups);
+            }
+            // Only a dropped run is cancelled, and it is never polled.
+            Some(Err(error)) => self.transient_error = Some(error),
+        }
+    }
+
     pub(super) fn split_input(&self, key: CloudKey) -> Option<SplitInput> {
         let cloud = self
             .scene
@@ -499,16 +582,17 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use cirrus_core::edits::LayerSpec;
+    use cirrus_core::edits::{LayerSpec, Members};
     use cirrus_core::field::FieldFile;
-    use cirrus_core::NodeData;
+    use cirrus_core::{NodeData, Octree};
     use eframe::egui;
 
-    use super::by_range;
+    use super::{by_range, source_labels};
     use crate::analysis::{Coverage, Shown, HAG_FIELD};
     use crate::app::parts::scene_tests::{open_saved, save};
     use crate::app::parts::tests::{app_with_source, members, open, wait, Harness};
     use crate::app::split::tests::{kept, total};
+    use crate::app::tests::app_harness;
     use crate::app::CirrusApp;
     use crate::classes::FIRST_DELETION_INDEX;
     use crate::commands::Command;
@@ -1066,6 +1150,216 @@ mod tests {
         assert_eq!(state(app), Some(("Height above ground".to_owned(), false)));
         app.scene.analysis.shown.remove(&id);
         assert_eq!(state(app), None);
+    }
+
+    /// Cloud "merged": the lines "station 1" and "station 2", eight points
+    /// each, with their Source field.
+    fn merged_app(dir: &Path) -> Harness {
+        let line =
+            |x: f64| -> Vec<[f64; 3]> { (0..8).map(|i| [x + f64::from(i), 0.0, 0.0]).collect() };
+        let identity = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let input = |name: &str, octree: Arc<Octree>| cirrus_core::source::MergeInput {
+            name: name.to_owned(),
+            cloud: cirrus_core::export::ExportCloud {
+                octree,
+                layers: Vec::new(),
+                local_to_world: identity,
+                fields: Vec::new(),
+            },
+            fields: Vec::new(),
+        };
+        let (_, a) = lattice_cloud(dir, 1, &line(0.0));
+        let (_, b) = lattice_cloud(dir, 2, &line(20.0));
+        let output = dir.join("merged.octree");
+        let options = cirrus_core::merge::MergeOptions {
+            name: "merged".into(),
+            output: output.clone(),
+            source_field: true,
+            memory_budget: None,
+            threads: Some(1),
+        };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let inputs = vec![input("station 1", a), input("station 2", b)];
+        cirrus_core::merge::merge_clouds(inputs, &options, &|_| {}, &cancel).unwrap();
+        let octree = Arc::new(Octree::open(&output).unwrap());
+        let (mut cloud, _) = lattice_cloud(dir, 100, &line(0.0));
+        cloud.name = "merged".to_owned();
+        cloud.metadata = octree.metadata().clone();
+        // A cache with no source file opens with its own metadata as input.
+        cloud.original_input = output.join("metadata.json");
+        cloud.output_path = output;
+        let mut harness = app_harness();
+        let app = harness.state_mut();
+        app.octrees.insert(cloud.key, octree);
+        app.scene.add_cloud(cloud).unwrap();
+        harness
+    }
+
+    /// The cache points of the merged cloud's node "r" per Source value.
+    fn by_value(app: &CirrusApp) -> [Vec<u32>; 2] {
+        let octree = &app.octrees[&app.scene.clouds[0].key];
+        let data = octree.read_node(octree.root()).unwrap();
+        assert_eq!(octree.node_name(octree.root()), "r");
+        let values = &(data.extras.iter().find(|(name, _)| name == "Source"))
+            .unwrap()
+            .1;
+        assert_eq!(values.len(), 16);
+        [0.0, 1.0].map(|value| (0..16).filter(|&i| values[i as usize] == value).collect())
+    }
+
+    /// Node "r" of the merged cache holds 16 points.
+    fn members16(indices: &[u32]) -> Members {
+        let mut members = Members::default();
+        assert!(members.insert("r", 16, indices.to_vec()));
+        members
+    }
+
+    /// Splits the selected cloud by source and waits for the parts.
+    fn split_source(harness: &mut Harness) {
+        let ctx = harness.ctx.clone();
+        harness.state_mut().open_source_split(&ctx);
+        let start = Instant::now();
+        while harness.state().source_split.is_some() {
+            harness.step();
+            assert!(start.elapsed().as_secs() < 300, "split did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        wait(harness);
+    }
+
+    fn index(app: &CirrusApp, name: &str) -> usize {
+        (app.scene.clouds.iter().position(|c| c.name == name)).unwrap()
+    }
+
+    #[test]
+    fn split_by_source_gives_one_part_per_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merged_app(dir.path());
+        assert_eq!(kept(harness.state(), 0), 16);
+        let [first, second] = by_value(harness.state());
+        split_source(&mut harness);
+        let app = harness.state_mut();
+        assert_eq!(app.current_error(), None);
+        assert_eq!(names(app), ["merged", "station 1", "station 2"]);
+        for (name, indices) in [("station 1", first), ("station 2", second)] {
+            let part = &app.scene.clouds[index(app, name)];
+            assert_eq!(part.metadata.points, 8);
+            let mask = Some(Arc::new(members16(&indices)));
+            assert_eq!(app.octrees[&part.key].mask(), mask.as_ref());
+            assert_eq!(kept(app, index(app, name)), 8);
+        }
+        // The source keeps what it did not move: here nothing.
+        assert_eq!(kept(app, 0), 0);
+        assert_eq!(total(app), 16);
+        assert_eq!(app.scene.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.scene.clouds.len(), 1);
+        assert_eq!(kept(app, 0), 16);
+        assert!(!app.scene.history.can_undo());
+    }
+
+    #[test]
+    fn split_by_source_of_a_part_reads_cache_numbered_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merged_app(dir.path());
+        let [first, second] = by_value(harness.state());
+        // Two points of station 1 and one of station 2.
+        let chosen = [first[1], first[3], second[2]];
+        let mut sorted = chosen.to_vec();
+        sorted.sort_unstable();
+        let app = harness.state_mut();
+        let source = app.scene.clouds[0].key;
+        app.open_part(crate::app::parts::NewPart {
+            source,
+            name: "part".to_owned(),
+            mask: Some(Arc::new(members16(&sorted))),
+            layers: Vec::new(),
+            join: None,
+        });
+        wait(&mut harness);
+        let app = harness.state_mut();
+        let key = app.scene.clouds[1].key;
+        app.scene.select_only(key);
+        assert!(source_labels(&app.scene.clouds[1]).is_some());
+        split_source(&mut harness);
+        let app = harness.state();
+        assert_eq!(app.current_error(), None);
+        let (one, two) = (index(app, "station 1"), index(app, "station 2"));
+        let mask = |at: usize| app.octrees[&app.scene.clouds[at].key].mask().cloned();
+        assert_eq!(mask(one), Some(Arc::new(members16(&[first[1], first[3]]))));
+        assert_eq!(mask(two), Some(Arc::new(members16(&[second[2]]))));
+        assert_eq!((kept(app, one), kept(app, two), kept(app, 1)), (2, 1, 0));
+    }
+
+    #[test]
+    fn the_entry_is_absent_without_a_source_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let harness = app_with_source(dir.path());
+        assert_eq!(source_labels(&harness.state().scene.clouds[0]), None);
+        let dir = tempfile::tempdir().unwrap();
+        let harness = merged_app(dir.path());
+        let labels = source_labels(&harness.state().scene.clouds[0]);
+        let names = ["station 1".to_owned(), "station 2".to_owned()];
+        assert_eq!(labels, Some(("Source".to_owned(), names.to_vec())));
+    }
+
+    #[test]
+    fn a_name_that_is_taken_gets_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merged_app(dir.path());
+        let app = harness.state_mut();
+        let line: Vec<[f64; 3]> = (0..8).map(|i| [f64::from(i), 0.0, 0.0]).collect();
+        let (mut other, octree) = lattice_cloud(dir.path(), 300, &line);
+        other.name = "station 1".to_owned();
+        app.octrees.insert(other.key, octree);
+        app.scene.add_cloud(other).unwrap();
+        let key = app.scene.clouds[0].key;
+        app.scene.select_only(key);
+        split_source(&mut harness);
+        let app = harness.state();
+        assert_eq!(app.current_error(), None);
+        assert_eq!(
+            names(app),
+            ["merged", "station 1", "station 1 2", "station 2"]
+        );
+    }
+
+    #[test]
+    fn split_by_source_refuses_a_pending_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merged_app(dir.path());
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        let select = cirrus_core::edits::SelectOp::Invert;
+        app.scene.select(key, select, true).unwrap();
+        split_source(&mut harness);
+        let app = harness.state();
+        let error = app.transient_error.as_deref();
+        assert_eq!(error, Some("Clear the selection first"));
+        assert_eq!(app.scene.clouds.len(), 1);
+    }
+
+    #[test]
+    fn source_parts_survive_save_and_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merged_app(dir.path());
+        let [_, second] = by_value(harness.state());
+        split_source(&mut harness);
+        let path = dir.path().join("site.cirrus-scene");
+        save(harness.state(), &path, &[]);
+        let file = crate::scene_file::open_from(&path).unwrap();
+        assert!(file.layer_errors.is_empty(), "{:?}", file.layer_errors);
+        let at = (file.clouds.iter())
+            .position(|cloud| cloud.name == "station 2")
+            .unwrap();
+        let (cloud, octree) = open_saved(harness.state_mut(), &file, at);
+        assert_eq!(cloud.metadata.points, 8);
+        assert_eq!(octree.mask(), Some(&Arc::new(members16(&second))));
     }
 
     #[test]

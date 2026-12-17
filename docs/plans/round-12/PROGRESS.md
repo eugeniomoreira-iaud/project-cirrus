@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  25/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  26/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜  7/9
+Plan 4    🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  8/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -352,17 +352,17 @@ Steps:
 - ⬜ Review
 - ✅ Commit `b3c7f0a`
 
-### ⬜ Task 8: Split by source
+### ✅ Task 8: Split by source
 
-- **You get:** one part per input.
-- **Checks:** none yet.
-- **Left:** all.
+- **You get:** the Scene row menu shows Split by source on a cloud whose cache has a Source field; it makes one part per input, named after it, in one undo step. The source may end with no points.
+- **Checks:** 6 new tests in split_by passed, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit `tbd`
 
 ### ⬜ Task 9: Docs, gate and real app
 

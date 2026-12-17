@@ -49,6 +49,7 @@ enum RowAction {
     Clone,
     SplitByClass,
     SplitByRange,
+    SplitBySource,
     Merge,
     Export,
 }
@@ -957,6 +958,10 @@ impl CirrusApp {
                 self.run_command(&ctx, Command::SplitByClass);
             }
             RowAction::SplitByRange => self.open_range_split(),
+            RowAction::SplitBySource => {
+                let ctx = ui.ctx().clone();
+                self.open_source_split(&ctx);
+            }
             RowAction::Export => {
                 let ctx = ui.ctx().clone();
                 self.run_command(&ctx, Command::ExportLas);
@@ -1228,6 +1233,20 @@ impl CirrusApp {
                                         {
                                             out.action = Some((key, RowAction::SplitByRange));
                                         }
+                                    }
+                                    if super::split_by::source_labels(cloud).is_some()
+                                        && ui
+                                            .add_enabled(
+                                                split.is_ok(),
+                                                egui::Button::new(theme::icon_label(
+                                                    icons::ARROWS_SPLIT,
+                                                    "Split by source",
+                                                )),
+                                            )
+                                            .on_disabled_hover_text(split.err().unwrap_or_default())
+                                            .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::SplitBySource));
                                     }
                                     if selected && self.scene.selected_clouds.len() > 1 {
                                         let merge = self.command_state(Command::MergeClouds);
