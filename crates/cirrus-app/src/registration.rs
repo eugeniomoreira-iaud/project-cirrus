@@ -422,9 +422,9 @@ fn matrix_block<const N: usize>(rows: [[f64; N]; N]) -> String {
     format!("```text\n{}\n```", lines.join("\n"))
 }
 
-fn guard_text(r: &Refinement, anchored: bool) -> String {
+fn guard_text(r: &Refinement, paired: bool) -> String {
     let (p, q) = (&r.quality_pairs, &r.quality_refined);
-    let numbers = if anchored {
+    let numbers = if paired {
         format!(
             "score {} mm to {} mm, pair RMSE {} mm to {} mm (allowed {} mm).",
             mm(p.score),
@@ -451,15 +451,15 @@ fn result_text(record: &RegistrationRecord) -> String {
     let t = Transform::from(&record.result);
     let offset = DVec3::from_array(record.moving.offset);
     let world = t.local_to_world_matrix(offset) * DMat4::from_translation(-offset);
-    let anchored = !record.setup.pairs.is_empty();
-    let applied = match (record.applied, anchored) {
+    let paired = !record.setup.pairs.is_empty();
+    let applied = match (record.applied, paired) {
         (Which::Refined, _) => "refined",
         (Which::Pairs, true) => "pair",
         (Which::Pairs, false) => "start",
     };
     let guard = record.refinement.as_ref().map_or_else(
         || "Refine was skipped; the pair result was applied.".to_owned(),
-        |r| guard_text(r, anchored),
+        |r| guard_text(r, paired),
     );
     format!(
         "## Result\n\nApplied: {applied} result.\n\n{guard}\n\nTransform of {name}: {}\n\nRotation matrix, without scale:\n\n{}\n\nWorld matrix, source coordinates of {name} to world:\n\n{}",
@@ -554,14 +554,8 @@ fn method_text(record: &RegistrationRecord) -> String {
     let setup = &record.setup;
     let p = &setup.params;
     let start = if setup.start.transform == Similarity::IDENTITY {
-        let anchors = match setup.pairs.len() {
-            0 => "with no anchors".to_owned(),
-            n => format!(
-                "holding {n} picked pairs from its point-pair alignment as weighted anchors"
-            ),
-        };
         format!(
-            "Start. The fine alignment started from {}'s transform at the time, {anchors}.",
+            "Start. The fine alignment started from {}'s transform at the time.",
             record.moving.name
         )
     } else {
@@ -569,12 +563,11 @@ fn method_text(record: &RegistrationRecord) -> String {
     };
     let mut paragraphs = vec!["## Method".to_owned(), start];
     if record.refinement.is_some() {
-        let anchored = !setup.pairs.is_empty();
+        let paired = !setup.pairs.is_empty();
         paragraphs.extend([
             "Sampling. Both clouds are read down to the finest octree level whose nodes in the overlap hold at most the sample budget, keeping visible points inside the region. Each level thins both clouds to one point per cell of a common spacing h, set by the sparser cloud and doubled per coarser level.".to_owned(),
-            format!("Fine alignment. At each level every moving sample is matched to the nearest planar target sample within a threshold, if their normals agree, and point-to-plane distances are minimised (Chen and Medioni 1991) with Tukey biweights (Beaton and Tukey 1974), dropping matches beyond the threshold as trimmed ICP does (Chetverikov et al. 2002). {}The threshold shrinks with the spread of the residuals, from the coarsest level to the finest.",
-                if anchored { "The picked pairs stay in the solve as weighted anchors. " } else { "" }),
-            if anchored {
+            "Fine alignment. At each level every moving sample is matched to the nearest planar target sample within a threshold, if their normals agree, and point-to-plane distances are minimised (Chen and Medioni 1991) with Tukey biweights (Beaton and Tukey 1974), dropping matches beyond the threshold as trimmed ICP does (Chetverikov et al. 2002). The threshold shrinks with the spread of the residuals, from the coarsest level to the finest.".to_owned(),
+            if paired {
                 "Scores and guard. Both results are scored on the same evaluation set, the moving samples of the finest level. The refined result is offered only if its score is not worse than the pair result's and it keeps the pairs within their pick precision.".to_owned()
             } else {
                 "Scores and guard. Both results are scored on the same evaluation set, the moving samples of the finest level. The refined result is offered only if its score is not worse than the start's.".to_owned()
@@ -588,7 +581,7 @@ fn method_text(record: &RegistrationRecord) -> String {
             paragraphs.push(format!(
                 "Scale. Scale is estimated at the finest level only, bounded to ±{} % of the {word} scale, and kept only if it differs from the {word} scale by more than twice its standard deviation without a worse score.",
                 (p.scale_bound * 1e4).round() / 100.0,
-                word = if anchored { "pair" } else { "start" }
+                word = if paired { "pair" } else { "start" }
             ));
         }
     }
@@ -606,7 +599,6 @@ fn parameters_table(p: &Params) -> Table {
         ("normal_radius", "h", num(p.normal_radius)),
         ("normal_angle_deg", "deg", num(p.normal_angle_deg)),
         ("planarity", "1", num(p.planarity)),
-        ("anchor_weight", "1", num(p.anchor_weight)),
         ("scale_bound", "1", num(p.scale_bound)),
         ("estimate_scale", "", yes(p.estimate_scale)),
         ("keep_vertical", "", yes(p.keep_vertical)),
@@ -1342,7 +1334,7 @@ mod tests {
     }
 
     #[test]
-    fn charts_skip_pairs_without_anchors() {
+    fn charts_skip_pairs_when_there_are_none() {
         let mut record = registration_record(true);
         record.setup.pairs.clear();
         record.setup.start.errors.clear();
@@ -1363,14 +1355,13 @@ mod tests {
         let mut record = registration_record(true);
         record.setup.start.transform = Similarity::IDENTITY;
         let held = method_text(&record);
-        assert!(held.contains(
-            "Start. The fine alignment started from cloud 2's transform at the time, holding 4 picked pairs from its point-pair alignment as weighted anchors."
-        ));
+        assert!(held
+            .contains("Start. The fine alignment started from cloud 2's transform at the time."));
         assert!(!held.contains("Point pairs. The transform"));
 
         record.setup.pairs.clear();
         let none = method_text(&record);
-        assert!(none.contains("at the time, with no anchors."));
+        assert!(none.contains("at the time."));
         assert!(!none.contains("Point pairs. The transform"));
         assert!(!none.contains("pair"), "{none}");
         let files = report(&record).files();

@@ -1,5 +1,5 @@
 //! The fine alignment: normals on voxel samples, then a coarse-to-fine robust
-//! point-to-plane Gauss-Newton loop anchored on the picked pairs.
+//! point-to-plane Gauss-Newton loop.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
@@ -31,9 +31,9 @@ const CHUNK: usize = 4096;
 const MIN_NEIGHBOURS: usize = 6;
 /// Fewer accepted correspondences than this (or 1 % of the moving samples) end the run.
 const MIN_CORRESPONDENCES: u64 = 100;
-/// Anchors and Keep vertical are reported when the surfaces alone fit this much better, as a
-/// ratio and in metres. Real data, free tilt: good picks 1.01, biased ones 1.31 and up.
-const ANCHOR_MISFIT: (f64, f64) = (1.15, 0.005);
+/// Keep vertical is reported when a tilt fits this much better, as a ratio and
+/// in metres. Real data: level clouds 1.01, tilted ones 1.31 and up.
+const TILT_MISFIT: (f64, f64) = (1.15, 0.005);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Params {
@@ -52,8 +52,6 @@ pub struct Params {
     pub normal_angle_deg: f64,
     /// A point is planar when `λ_min ≤ planarity · Σλ`.
     pub planarity: f64,
-    /// Total anchor weight over total surface weight.
-    pub anchor_weight: f64,
     /// Relative bound of the scale around the pair scale.
     pub scale_bound: f64,
     pub estimate_scale: bool,
@@ -80,7 +78,6 @@ impl Default for Params {
             normal_radius: 2.5,
             normal_angle_deg: 30.0,
             planarity: 0.05,
-            anchor_weight: 0.20,
             scale_bound: 0.02,
             estimate_scale: false,
             keep_vertical: true,
@@ -126,7 +123,6 @@ impl Params {
         above_zero("normal_radius", self.normal_radius)?;
         within("normal_angle_deg", self.normal_angle_deg, 5.0, 90.0)?;
         above_zero("planarity", self.planarity)?;
-        within("anchor_weight", self.anchor_weight, 0.0, 1.0)?;
         within("scale_bound", self.scale_bound, 0.001, 0.10)?;
         above_zero("converged_rotation_deg", self.converged_rotation_deg)?;
         above_zero("converged_translation", self.converged_translation)?;
@@ -569,37 +565,6 @@ fn add_row(a: &mut [f64; 49], b: &mut [f64; 7], row: &[f64; 7], r: f64, w: f64) 
     }
 }
 
-/// Adds the pair anchors to `sums`: three point-to-point rows per pair, the
-/// pairs together weighing `alpha` times the surface weight, split by `share`.
-fn add_anchors(
-    sums: &mut Sums,
-    anchors: &[(Vec3, Vec3, f64)],
-    delta: &Similarity,
-    centre: Vec3,
-    alpha: f64,
-) {
-    for &(moving, target, share) in anchors {
-        let x = delta.apply(moving);
-        let y = sub(x, centre);
-        let w = alpha * sums.weight * share;
-        for axis in 0..3 {
-            let mut e = [0.0; 3];
-            e[axis] = 1.0;
-            let rotation = cross(y, e);
-            let row = [
-                rotation[0],
-                rotation[1],
-                rotation[2],
-                e[0],
-                e[1],
-                e[2],
-                y[axis],
-            ];
-            add_row(&mut sums.a, &mut sums.b, &row, x[axis] - target[axis], w);
-        }
-    }
-}
-
 /// The unknowns a step solves for: two rotations less with the vertical
 /// kept, the log scale on top when it is estimated.
 fn free_unknowns(keep_vertical: bool, scale: bool) -> Vec<usize> {
@@ -678,8 +643,8 @@ struct Env<'a> {
     on_event: &'a (dyn Fn(Event) + Sync),
 }
 
-/// One level's moving samples and normals, the planes to align them to and
-/// the anchors, at the estimate the level starts from.
+/// One level's moving samples and normals and the planes to align them to, at
+/// the estimate the level starts from.
 struct Level<'a> {
     k: u32,
     h: f64,
@@ -688,8 +653,6 @@ struct Level<'a> {
     planes: &'a Planes,
     /// The solve centre: the target samples' centroid.
     centre: Vec3,
-    /// Pair picks as `(moving at the level start, target, share)`.
-    anchors: Vec<(Vec3, Vec3, f64)>,
     need: u64,
     start: Similarity,
 }
@@ -760,13 +723,6 @@ impl Level<'_> {
                 break;
             }
             let rmse = (sums.squares / count as f64).sqrt();
-            add_anchors(
-                &mut sums,
-                &self.anchors,
-                &delta,
-                self.centre,
-                params.anchor_weight,
-            );
             let held = if scaled { None } else { Some(0.0) };
             let mut step = solve_step(&sums, params.keep_vertical, held)?;
             if scaled {
@@ -860,31 +816,24 @@ impl Level<'_> {
             params.condition_limit,
         );
 
-        // The anchors weigh what they weighed in the last step, whatever blocks a draw holds.
-        let mut anchors = Sums {
-            weight: sums.weight,
-            ..Sums::default()
-        };
-        add_anchors(
-            &mut anchors,
-            &self.anchors,
-            &run.delta,
-            self.centre,
-            params.anchor_weight,
-        );
         let blocks: Vec<&Equations> = sums.blocks.values().collect();
         let held = if run.scaled { None } else { Some(0.0) };
         let mut rng = SplitMix64(params.seed);
+        // A draw that lost the blocks fixing some direction says nothing about
+        // noise, and one such wild step swamps the spread.
+        let unknowns = free_unknowns(params.keep_vertical, run.scaled);
+        let conditioning =
+            |a: &[f64; 49]| degeneracy(a, &unknowns, diagonal / 2.0, params.condition_limit).0;
+        let worst = 100.0 * conditioning(&sums.a);
         let steps: Vec<[f64; 7]> = (0..params.bootstrap_draws)
             .filter_map(|_| {
-                let mut draw = Sums {
-                    a: anchors.a,
-                    b: anchors.b,
-                    ..Sums::default()
-                };
+                let mut draw = Sums::default();
                 for _ in &blocks {
                     let pick = blocks[(rng.next_u64() % blocks.len() as u64) as usize];
                     add_to(&mut draw.a, &mut draw.b, pick);
+                }
+                if conditioning(&draw.a) > worst {
+                    return None;
                 }
                 solve_step(&draw, params.keep_vertical, held).ok()
             })
@@ -1005,8 +954,6 @@ pub(super) fn refine_about(
         norm(sub(high, low))
     };
 
-    let inverse_square: Vec<f64> = pairs.iter().map(|p| 1.0 / precision(p).powi(2)).collect();
-    let total_inverse: f64 = inverse_square.iter().sum();
     let mm = |x: f64| format!("{:.1}", x * 1000.0);
 
     let mut estimate = start.transform;
@@ -1083,11 +1030,6 @@ pub(super) fn refine_about(
             k,
             h,
             need: MIN_CORRESPONDENCES.max((0.01 * samples.len() as f64).ceil() as u64),
-            anchors: pairs
-                .iter()
-                .zip(&inverse_square)
-                .map(|(p, w)| (estimate.apply(p.moving), p.target, w / total_inverse))
-                .collect(),
             samples,
             normals: moving_normals,
             planes,
@@ -1182,54 +1124,33 @@ pub(super) fn refine_about(
             warnings.extend(uncertainty.weak.map(Direction::warning));
             timings.push(("bootstrap".to_string(), started.elapsed().as_secs_f64()));
         }
-        // One more run of this level without what holds the cloud: the anchors,
-        // then the level constraint. It shows what the surfaces allow.
-        let anchored = params.anchor_weight > 0.0 && !pairs.is_empty();
-        if k + 1 == levels && (anchored || params.keep_vertical) {
+        // One more run of this level with the tilt free: what the surfaces allow.
+        if k + 1 == levels && params.keep_vertical {
             let started = Instant::now();
-            // The RMSE with `base` and with the run let loose, if that is much lower.
-            let gain = |base: &Similarity, keep_vertical: bool| -> Result<_> {
-                let loose = Params {
-                    anchor_weight: 0.0,
-                    keep_vertical,
-                    ..params.clone()
-                };
-                let quiet = Env {
-                    params: &loose,
-                    on_event: &|_| {},
-                    ..env
-                };
-                let free = level.run(&quiet, chosen.scaled, from, &mut Vec::new())?;
-                let fit = |t| quality(&field, &e, t, free.d_used, pairs);
-                let (held, loose) = (fit(base), fit(&free.estimate));
-                let (ratio, least) = ANCHOR_MISFIT;
-                let better = held.rmse > ratio * loose.rmse
-                    && held.rmse - loose.rmse > least
-                    && loose.overlap >= KEEP_OVERLAP * held.overlap;
-                Ok((free.estimate, better.then_some((held.rmse, loose.rmse))))
+            let loose = Params {
+                keep_vertical: false,
+                ..params.clone()
             };
-            let mut base = chosen.estimate;
-            if anchored {
-                let (free, better) = gain(&base, params.keep_vertical)?;
-                if let Some((held, free)) = better {
-                    warnings.push(format!(
-                        "The point pairs held as anchors keep the cloud off the surfaces: RMSE {} mm, {} mm without them. Check the pairs, or untick anchors and run again.",
-                        mm(held),
-                        mm(free)
-                    ));
-                }
-                base = free;
+            let quiet = Env {
+                params: &loose,
+                on_event: &|_| {},
+                ..env
+            };
+            let free = level.run(&quiet, chosen.scaled, from, &mut Vec::new())?;
+            let fit = |t| quality(&field, &e, t, free.d_used, pairs);
+            let (held, free) = (fit(&chosen.estimate), fit(&free.estimate));
+            let (ratio, least) = TILT_MISFIT;
+            if held.rmse > ratio * free.rmse
+                && held.rmse - free.rmse > least
+                && free.overlap >= KEEP_OVERLAP * held.overlap
+            {
+                warnings.push(format!(
+                    "The surfaces fit much better tilted: RMSE {} mm level, {} mm tilted. Check that both clouds are levelled, or untick Keep vertical and run again.",
+                    mm(held.rmse),
+                    mm(free.rmse)
+                ));
             }
-            if params.keep_vertical {
-                if let Some((held, free)) = gain(&base, false)?.1 {
-                    warnings.push(format!(
-                        "The surfaces fit much better tilted: RMSE {} mm level, {} mm tilted. Check that both clouds are levelled, or untick Keep vertical and run again.",
-                        mm(held),
-                        mm(free)
-                    ));
-                }
-            }
-            timings.push(("anchor check".to_string(), started.elapsed().as_secs_f64()));
+            timings.push(("tilt check".to_string(), started.elapsed().as_secs_f64()));
         }
         if overlap_lost {
             break;
@@ -1399,7 +1320,6 @@ mod tests {
             normal_radius: 2.5,
             normal_angle_deg: 30.0,
             planarity: 0.05,
-            anchor_weight: 0.20,
             scale_bound: 0.02,
             estimate_scale: false,
             keep_vertical: true,
@@ -1443,13 +1363,6 @@ mod tests {
                 ..with()
             }),
             "levels must be 1 to 5, not 6."
-        );
-        assert_eq!(
-            refusal(Params {
-                anchor_weight: f64::NAN,
-                ..with()
-            }),
-            "anchor_weight must be 0 to 1, not NaN."
         );
         assert_eq!(
             refusal(Params {

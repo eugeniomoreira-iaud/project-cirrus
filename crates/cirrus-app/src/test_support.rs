@@ -283,7 +283,14 @@ pub fn lattice_cloud(dir: &Path, id: u64, points: &[[f64; 3]]) -> (CloudState, A
 }
 
 fn build_record(refine: bool) -> RegistrationRecord {
-    let lattice = corner_lattice();
+    let mut lattice = corner_lattice();
+    // A far wall: three planes through one point say nothing about scale.
+    let far: Vec<[f64; 3]> = lattice
+        .iter()
+        .filter(|p| p[0] == 0.0)
+        .map(|p| [4.0, p[1], p[2]])
+        .collect();
+    lattice.extend(far);
     let off = lattice_offset();
     let pairs = [
         ([3.5, 0.5, 0.0], [0.003, 0.0, 0.0]),

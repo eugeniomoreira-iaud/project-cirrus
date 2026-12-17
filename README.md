@@ -42,6 +42,17 @@ refinement and the charts. Registration is tested on synthetic scenes;
 acceptance on a 2B+ point project and on real GPU hardware is still pending, and
 the `v0.2.0` tag follows it. Progress: [`docs/plans/round-05/PROGRESS.md`](docs/plans/round-05/PROGRESS.md).
 
+Rounds 06 to 09 are complete: grouped tools and dockable panels, orthophoto
+export and georeferencing (06); render looks, saved views and camera paths (07);
+analysis, with cloud-to-cloud and M3C2 distances and plane fitting (08);
+classification, with ground, height above ground, vegetation, contours and plane
+segmentation (09). Owner checks on real hardware and 2B+ point projects are
+still pending.
+
+Round 10 (in progress) makes Fine align automatic: by default it picks its own
+start distance and sample size, in passes. Progress:
+[`docs/plans/round-10/PROGRESS.md`](docs/plans/round-10/PROGRESS.md).
+
 ## Architecture
 
 Cargo workspace:

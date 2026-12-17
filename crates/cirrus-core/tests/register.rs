@@ -372,7 +372,7 @@ fn reference() -> &'static (Refinement, ResidualField) {
 fn assert_recovered(refinement: &Refinement) {
     let (corners, angle) = scene().error(&refinement.refined, OFFSET);
     assert!(
-        corners < 1e-3 && angle < 0.01,
+        corners < 5e-3 && angle < 0.02,
         "{corners} m {angle} deg\n{:#?}",
         refinement.levels,
     );
@@ -431,7 +431,7 @@ fn refine_without_pairs_starts_at_max_start() {
     };
     let (refinement, _) = run_scene(scene, &setup);
     assert_eq!(refinement.log[0].threshold, 10.0);
-    // Without anchors the building overlap fixes the pose to a few mm.
+    // The building overlap fixes the pose to a few mm.
     let (corners, angle) = scene.error(&refinement.refined, OFFSET);
     assert!(corners < 5e-3 && angle < 0.02, "{corners} m {angle} deg");
     assert_eq!(refinement.quality_pairs.pair_rmse, 0.0);
@@ -583,7 +583,7 @@ fn refine_on_octrees_aligns_two_scans() {
     assert_eq!(names[..2], ["load moving", "load target"]);
     let (corners, angle) = small.error(&refinement.refined, [0.0; 3]);
     assert!(
-        corners < 2e-3 && angle < 0.02,
+        corners < 5e-3 && angle < 0.02,
         "{corners} m {angle} deg {:#?}",
         refinement.levels
     );
@@ -631,7 +631,7 @@ fn refine_loads_the_moving_cloud_in_its_own_frame() {
     assert!(refinement.sampling[0].points_read > 0, "{refinement:#?}");
     let (corners, angle) = small.error(&shift(far).then(&refinement.refined), [0.0; 3]);
     assert!(
-        corners < 2e-3 && angle < 0.02,
+        corners < 5e-3 && angle < 0.02,
         "{corners} m {angle} deg {:#?}",
         refinement.levels
     );
@@ -736,7 +736,6 @@ fn guard_rejects_a_drifting_corridor() {
         start: solve_of(Similarity::IDENTITY, &pairs),
         pairs,
         params: Params {
-            anchor_weight: 0.0,
             levels: 1,
             ..params()
         },
@@ -926,7 +925,7 @@ fn bootstrap_sigma_is_small_and_seeded() {
     let sigma = &reference().0.sigma;
     for (i, s) in sigma[..6].iter().enumerate() {
         let s = s.unwrap_or_else(|| panic!("{sigma:?}"));
-        let limit = if i < 3 { 0.01 } else { 1e-3 };
+        let limit = if i < 3 { 0.02 } else { 5e-3 };
         assert!(
             s.is_finite() && s > 0.0 && s < limit,
             "{i}: {s} of {sigma:?}"
@@ -984,10 +983,7 @@ fn wall_and_floor() -> (CloudPoints, CloudPoints, Setup) {
         region: Default::default(),
         start: solve_of(Similarity::IDENTITY, &pairs),
         pairs,
-        params: Params {
-            anchor_weight: 0.0,
-            ..params()
-        },
+        params: params(),
     };
     (synth::cloud(moving, 0.1), synth::cloud(target, 0.1), setup)
 }
@@ -1515,7 +1511,7 @@ fn automatic_refine_recovers_a_hand_placement() {
 }
 
 #[test]
-fn automatic_refine_with_pairs_fits_to_millimetres() {
+fn automatic_refine_with_pairs_stays_within_centimetres() {
     let small = tls_scene(100_000, [0.0; 3], [0.0; 3]);
     let (_a, moving) = synth::octree(&small.moving, 0.5);
     let (_b, target) = synth::octree(&small.target, 0.5);
@@ -1532,10 +1528,10 @@ fn automatic_refine_with_pairs_fits_to_millimetres() {
     )
     .unwrap();
     let (corners, angle) = small.error(&refinement.refined, [0.0; 3]);
-    // Manual Fine align reaches about 1 mm here; cropping to the shared part
-    // costs about 1 mm on this sparse scene.
+    // Manual Fine align reaches about 2 mm here. Cropping to the shared part
+    // costs much more on this sparse scene, now that no pairs hold the solve.
     assert!(
-        corners < 3e-3 && angle < 0.02,
+        corners < 3e-2 && angle < 0.1,
         "{corners} m {angle} deg {:#?}",
         refinement.passes
     );
@@ -1667,7 +1663,6 @@ fn automatic_refine_warns_when_the_first_pass_is_refused() {
             params: Params {
                 auto: true,
                 estimate_scale,
-                anchor_weight: 0.0,
                 ..params()
             },
         };
@@ -1715,28 +1710,6 @@ fn automatic_refine_without_shared_points_keeps_the_start() {
     assert!(refinement.refusal.is_some());
     assert_eq!(refinement.refined, far);
     assert!(refinement.passes.iter().all(|p| !p.kept));
-}
-
-#[test]
-fn biased_anchors_that_hold_the_cloud_off_the_surfaces_are_reported() {
-    let scene = scene();
-    let bias = [0.1, 0.0, 0.0];
-    let run = |anchor_weight| {
-        let mut setup = scene.setup(Params {
-            anchor_weight,
-            ..params()
-        });
-        for pair in &mut setup.pairs {
-            pair.target = std::array::from_fn(|k| pair.target[k] + bias[k]);
-        }
-        setup.start = solve_of(scene.start.then(&shift(bias)), &setup.pairs);
-        run_scene(scene, &setup).0
-    };
-    let warned = |r: &Refinement| r.warnings.iter().any(|w| w.contains("untick anchors"));
-    let held = run(0.2);
-    assert!(warned(&held), "{:?}", held.warnings);
-    let free = run(0.0);
-    assert!(!warned(&free), "{:?}", free.warnings);
 }
 
 #[test]
