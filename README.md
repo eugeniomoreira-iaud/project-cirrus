@@ -54,8 +54,8 @@ start distance and sample size, in passes. Progress:
 
 Known limits in v0.3.0: the macOS checks
 ([checklist](docs/release/v0.3.0-mac-checklist.md), sections 2 to 5) are not
-done; ground classification, vegetation classification and flatness run below
-their speed targets; installers are not code-signed.
+done; vegetation classification runs below its speed target, and ground
+classification does on clouds near 1 M points; installers are not code-signed.
 
 ## Architecture
 

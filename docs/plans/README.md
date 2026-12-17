@@ -13,8 +13,7 @@ Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance r
 3. **2B+ project acceptance:** [round 05](#round-05), [round 08](#round-08), [round 09](#round-09).
 4. **Owner real-app checks** (rounds 02, 03 and 05 to 09, including picking in the side-by-side view): listed in the [Mac checklist](../release/v0.3.0-mac-checklist.md), sections 2 to 5, the [divergence log](../design/divergences.md) and each round's `PROGRESS.md`.
 5. **Missed speed targets** (desktop run, [round 09 record](../round-09-acceptance/README.md) and [round 08 record](../round-08-acceptance/README.md)):
-   - Vegetation: 1.6 M candidate points/s at 10 M (target 5 M). Being worked on.
-   - Flatness and verticality: 2.82 s on 10 M (target under 2 s). Being worked on.
+   - Vegetation: 1.71 M candidate points/s at 10 M (target 5 M).
    - Ground: met at 10 M (43.7 M points/s), missed at 1 M (19.2 M points/s; target 30 M). Commit `70d2287`.
    - M3C2: met at 10 M, missed at 1 M (176 k core points/s; target 200 k).
 6. **GPU cloud-to-cloud distance** (round 08 plan 03) is deferred; no plan file ([round 08](#round-08)).
@@ -102,7 +101,7 @@ Scalar fields, C2C, M3C2, flatness, plane detection, overlap thinning.
 
 | Status | Open | Recorded in |
 |---|---|---|
-| done (GPU C2C deferred) | GPU C2C; flatness target; M3C2 at 1 M; laptop and 2B+ acceptance; comparisons; real-app checks | [PROGRESS](round-08/PROGRESS.md), [acceptance](../round-08-acceptance/README.md) |
+| done (GPU C2C deferred) | GPU C2C; M3C2 at 1 M; laptop and 2B+ acceptance; comparisons; real-app checks | [PROGRESS](round-08/PROGRESS.md), [acceptance](../round-08-acceptance/README.md) |
 
 LAS export with fields missed its target at round close and is met in the later desktop run (21.5 M points/s).
 

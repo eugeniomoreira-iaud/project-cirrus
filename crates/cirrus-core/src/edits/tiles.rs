@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
 use crate::convert::CancelToken;
 use crate::{Aabb, Error, NodeData, NodeId, Octree, Result};
 
@@ -113,36 +115,63 @@ pub fn region(
     let local = |b: &Aabb| Aabb::new(sub(b.min, offset), sub(b.max, offset));
     let (grown_local, tile_local, root_local) =
         (local(&grown), local(&tile.bbox), local(&root_box));
-    let mut out = Vec::new();
+    let mut ids = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
-        if cancel.load(Ordering::Acquire) {
-            return Err(Error::Cancelled);
-        }
         let node = octree.node(id);
         if !node.bbox.intersects(&grown) {
             continue;
         }
         if node.num_points > 0 {
-            let name: Arc<str> = octree.node_name(id).into();
-            let data = octree.read_node(id)?;
-            let keep = eligible(&name, &data);
-            for (index, position) in data.positions.iter().enumerate() {
-                let position = position.map(f64::from);
-                if keep[index] && inside(&grown_local, &root_local, position) {
-                    out.push(RegionPoint {
-                        node: name.clone(),
-                        index: index as u32,
-                        position,
-                        owned: inside(&tile_local, &root_local, position),
-                    });
-                }
-            }
+            ids.push(id);
         }
         stack.extend(octree.try_children(id)?.into_iter().rev());
     }
+    // Nodes decode in parallel; the collect keeps DFS order.
+    let nodes = ids
+        .into_par_iter()
+        .map(|id| -> Result<Vec<Vec<RegionPoint>>> {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let name = octree.node_name(id);
+            let data = octree.read_node(id)?;
+            let keep = eligible(&name, &data);
+            // Each chunk has its own name, so no reference count is shared
+            // across threads.
+            Ok(data
+                .positions
+                .par_chunks(CHUNK)
+                .enumerate()
+                .map(|(c, chunk)| {
+                    let node: Arc<str> = name.as_str().into();
+                    let mut out = Vec::new();
+                    for (k, position) in chunk.iter().enumerate() {
+                        let index = c * CHUNK + k;
+                        let position = position.map(f64::from);
+                        if keep[index] && inside(&grown_local, &root_local, position) {
+                            out.push(RegionPoint {
+                                node: node.clone(),
+                                index: index as u32,
+                                position,
+                                owned: inside(&tile_local, &root_local, position),
+                            });
+                        }
+                    }
+                    out
+                })
+                .collect::<Vec<_>>())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(nodes.iter().flatten().map(Vec::len).sum());
+    for chunk in nodes.into_iter().flatten() {
+        out.extend(chunk);
+    }
     Ok(out)
 }
+
+/// Points per parallel slice of a node in `region`.
+const CHUNK: usize = 1 << 16;
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]

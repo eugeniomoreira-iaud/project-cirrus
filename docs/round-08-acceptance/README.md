@@ -79,3 +79,6 @@ cutoff, `c2c` of `cirrus-core` (not the app dialog). Unsigned distances.
 
 Still owed: M3C2, plane fit and plane detection comparisons, py4dgeo, the
 real-app checks.
+
+Flatness after running the straightedge lines in parallel (2026-12-17, same
+desktop): 10 M: 1.44 s (target under 2 s, met).

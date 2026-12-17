@@ -63,3 +63,7 @@ Contour timing was not re-measured. The real-app checks are still owed.
 Ground after splitting work inside nodes and dropping the unused statistics
 pass (2026-12-17, same desktop): 1 M: 19.2 M pts/s; 10 M: 43.7 M pts/s.
 Target of 30 M met at 10 M, missed at 1 M. The 18 ground tests pass.
+
+Vegetation after a faster k-d tree build and parallel region decoding
+(2026-12-17): 1 M: 2.50 M candidate pts/s; 10 M: 1.71 M. Target of 5 M missed.
+Next lead: each bounded tile is read and indexed twice.

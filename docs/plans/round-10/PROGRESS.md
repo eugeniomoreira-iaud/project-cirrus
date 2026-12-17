@@ -10,3 +10,4 @@
 | Help > Check for updates; font licences in release packages | done, gate passes | b8017ab |
 | automatic Fine align on by default, anchors option removed; view and zoom fixes | done | fe1505b |
 | pair anchors dropped from the Fine align solve | done | f1b342b |
+| v0.3.0 speed targets: ground, flatness, vegetation (vegetation still misses) | done | this commit |

@@ -69,15 +69,15 @@ enum Found {
     Shape(f64, Option<(f64, f64)>),
 }
 
-/// Splits `order` (and its `axis` slots) at its middle on the widest axis,
-/// then each half, in parallel.
-fn build(points: &[RegionPoint], order: &mut [u32], axis: &mut [u8]) {
-    if order.len() <= LEAF {
+/// Splits `items` (and its `axis` slots) at its middle on the widest axis,
+/// then each half, in parallel. Positions sit next to their indices so the
+/// splits read contiguous memory.
+fn build(items: &mut [([f64; 3], u32)], axis: &mut [u8]) {
+    if items.len() <= LEAF {
         return;
     }
     let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for &j in order.iter() {
-        let p = points[j as usize].position;
+    for (p, _) in items.iter() {
         for a in 0..3 {
             (min[a], max[a]) = (min[a].min(p[a]), max[a].max(p[a]));
         }
@@ -85,16 +85,14 @@ fn build(points: &[RegionPoint], order: &mut [u32], axis: &mut [u8]) {
     let a = (0..3)
         .max_by(|&x, &y| (max[x] - min[x]).total_cmp(&(max[y] - min[y])))
         .unwrap_or(0);
-    let mid = order.len() / 2;
-    order.select_nth_unstable_by(mid, |&x, &y| {
-        points[x as usize].position[a].total_cmp(&points[y as usize].position[a])
-    });
+    let mid = items.len() / 2;
+    items.select_nth_unstable_by(mid, |x, y| x.0[a].total_cmp(&y.0[a]));
     axis[mid] = a as u8;
-    let (order_lo, order_hi) = order.split_at_mut(mid);
+    let (items_lo, items_hi) = items.split_at_mut(mid);
     let (axis_lo, axis_hi) = axis.split_at_mut(mid);
     rayon::join(
-        || build(points, order_lo, axis_lo),
-        || build(points, &mut order_hi[1..], &mut axis_hi[1..]),
+        || build(items_lo, axis_lo),
+        || build(&mut items_hi[1..], &mut axis_hi[1..]),
     );
 }
 
@@ -114,10 +112,14 @@ struct KdTree<'a> {
 
 impl<'a> KdTree<'a> {
     fn new(points: &'a [RegionPoint]) -> KdTree<'a> {
-        let mut order: Vec<u32> = (0..points.len() as u32).collect();
+        let mut items: Vec<([f64; 3], u32)> = points
+            .iter()
+            .enumerate()
+            .map(|(j, p)| (p.position, j as u32))
+            .collect();
         let mut axis = vec![0; points.len()];
-        build(points, &mut order, &mut axis);
-        let at = order.iter().map(|&j| points[j as usize].position).collect();
+        build(&mut items, &mut axis);
+        let (at, order) = items.into_iter().unzip();
         KdTree {
             points,
             order,

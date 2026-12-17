@@ -5,6 +5,7 @@ use crate::convert::CancelToken;
 use crate::edits::Members;
 use crate::register::linalg::{sym_eigen, transform_point};
 use crate::{Error, NodeId, Octree, Result};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -382,19 +383,23 @@ pub fn flatness(
     let window = ((straightedge_length / step).round() as usize).max(2);
     let (mut gap, mut windows) = (0.0_f64, 0);
     for lines in [&mut rows, &mut cols] {
-        for line in lines.values_mut() {
-            line.sort_by_key(|c| c.0);
-            let first = line[0].0;
-            let mut dense = vec![f64::NAN; (line[line.len() - 1].0 - first + 1) as usize];
-            for &(k, v) in line.iter() {
-                dense[(k - first) as usize] = v;
-            }
-            // ponytail: O(cells × window), capped by the step rule at 1 M cells
-            // and 200 cells per window; a monotone-queue hull if it shows in timings.
-            let (g, w) = straightedge(&dense, window);
-            gap = gap.max(g);
-            windows += w;
-        }
+        // Lines run in parallel; a max and a count do not depend on order.
+        let (g, w) = lines
+            .par_iter_mut()
+            .map(|(_, line)| {
+                line.sort_by_key(|c| c.0);
+                let first = line[0].0;
+                let mut dense = vec![f64::NAN; (line[line.len() - 1].0 - first + 1) as usize];
+                for &(k, v) in line.iter() {
+                    dense[(k - first) as usize] = v;
+                }
+                // ponytail: O(cells × window), capped by the step rule at 1 M cells
+                // and 200 cells per window; a monotone-queue hull if it shows in timings.
+                straightedge(&dense, window)
+            })
+            .reduce(|| (0.0_f64, 0), |a, b| (a.0.max(b.0), a.1 + b.1));
+        gap = gap.max(g);
+        windows += w;
     }
     let lines = if wall { &rows } else { &cols };
     let profile = lines
