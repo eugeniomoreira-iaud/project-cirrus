@@ -18,8 +18,8 @@ which gives some 40 to 50 neighbours per point on a typical scan. Under the
 radius the dialog shows the estimated neighbours per point; above 500 it warns
 that the run will be slow, but it does not stop you.
 
-Deleted points and points outside an active clip box are neither computed nor
-counted as neighbours. Progress and **Cancel** are in the jobs list of the
+Deleted points, points of hidden classes and points outside an active clip
+box are neither computed nor counted as neighbours; they get no value. Progress and **Cancel** are in the jobs list of the
 status line; a cancelled run leaves nothing behind.
 
 Each ticked feature adds one scalar field named after the feature and the

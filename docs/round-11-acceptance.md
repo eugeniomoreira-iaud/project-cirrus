@@ -18,8 +18,8 @@ point.
 | Run | Points | Radius | Mean neighbours | Features phase | Rate |
 |---|---|---|---|---|---|
 | Bench `features/all_10m` (synthetic terrain, all 15 features) | 10 M | 0.2 m, fixed | 303.1 | 7.65 s (Criterion median) | 1.31 M pts/s |
-| App job on `slam001` (real SLAM scan, 15 features), cold disk cache | 19.0 M | 0.05 m, the dialog default | 44.3 | 14.6 s (eligible 2.8 s, write 0.1 s, total 17.8 s) | 1.31 M pts/s |
-| Same, run again with a warm cache | 19.0 M | 0.05 m | 44.3 | 9.2 s (total 12.2 s) | 2.06 M pts/s |
+| App job on `slam001` (real SLAM scan, 15 features), first run | 19.0 M | 0.05 m, the dialog default | 44.3 | 14.6 s (eligible 2.8 s, write 0.1 s, total 17.8 s) | 1.31 M pts/s |
+| Same, second run | 19.0 M | 0.05 m | 44.3 | 9.2 s (total 12.2 s) | 2.06 M pts/s |
 
 The bench uses a fixed 0.2 m radius, because the dialog default (12 finest
 level spacings) is about 1 mm on the synthetic scene, far below its 0.04 m
