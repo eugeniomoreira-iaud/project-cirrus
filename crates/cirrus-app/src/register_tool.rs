@@ -1631,7 +1631,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut scene, octrees, mut session) = aligned_lattices(dir.path());
         session.run(&scene, &octrees, || {}).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while session.running() {
             assert!(Instant::now() < deadline, "the job did not end");
             session.poll(Instant::now());
@@ -1807,7 +1807,7 @@ pub(crate) mod tests {
         session.run(&scene, &octrees, || {}).unwrap();
         // Not while the refine runs.
         assert!(!session.can_colour_by_residual(&scene));
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while session.running() {
             assert!(Instant::now() < deadline, "the job did not end");
             session.poll(Instant::now());

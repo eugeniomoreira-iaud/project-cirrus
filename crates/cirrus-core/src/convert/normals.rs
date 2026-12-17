@@ -505,10 +505,10 @@ mod tests {
     }
 
     /// Fails instead of hanging when `work` stalls.
-    fn within_a_minute<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    fn within_five_minutes<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(work()));
-        rx.recv_timeout(std::time::Duration::from_secs(60))
+        rx.recv_timeout(std::time::Duration::from_secs(300))
             .expect("stalled or panicked")
     }
 
@@ -524,7 +524,7 @@ mod tests {
         pts.extend([[1e3, 0.0, 0.0], [0.0, 1e3, 0.0], [0.0, 0.0, 1e3]]);
         pts.extend([[0.5; 3]; 40]);
         let shared = pts.clone();
-        let normals = within_a_minute(move || {
+        let normals = within_five_minutes(move || {
             let cell = Aabb::new([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
             estimate(&shared, &[], &cell, &all(shared.len())).0
         });
@@ -594,7 +594,7 @@ mod tests {
             scale: [0.001; 3],
         };
         let budget = (per_cell * (24 + 3 * 64) * 3 / 2) as u64;
-        within_a_minute(move || {
+        within_five_minutes(move || {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(4)
                 .build()

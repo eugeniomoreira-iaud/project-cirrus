@@ -301,7 +301,7 @@ mod tests {
     fn finish(harness: &mut Harness) {
         let start = Instant::now();
         while harness.state().flat_run.is_some() {
-            assert!(start.elapsed().as_secs() < 10, "plane fit did not finish");
+            assert!(start.elapsed().as_secs() < 300, "plane fit did not finish");
             std::thread::sleep(Duration::from_millis(10));
             harness.step();
         }

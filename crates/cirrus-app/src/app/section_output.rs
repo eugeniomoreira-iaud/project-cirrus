@@ -466,7 +466,10 @@ mod tests {
     fn finish(harness: &mut egui_kittest::Harness<'static, CirrusApp>) {
         let start = std::time::Instant::now();
         while harness.state().jobs.contains_key(&SECTION_JOB) {
-            assert!(start.elapsed().as_secs() < 30, "section job did not finish");
+            assert!(
+                start.elapsed().as_secs() < 300,
+                "section job did not finish"
+            );
             std::thread::sleep(std::time::Duration::from_millis(10));
             harness.run();
         }

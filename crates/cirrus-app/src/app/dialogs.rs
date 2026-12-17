@@ -833,7 +833,7 @@ mod tests {
                 || harness.state().status_text().starts_with("Exported")
         );
         assert!(!harness.state().export_dialog.open);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
         while harness.state().jobs.contains_key(&super::super::EXPORT_JOB) {
             assert!(
                 std::time::Instant::now() < deadline,

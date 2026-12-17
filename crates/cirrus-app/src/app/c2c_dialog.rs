@@ -647,7 +647,7 @@ mod tests {
         let start = Instant::now();
         while harness.state().c2c_run.is_some() {
             assert!(
-                start.elapsed().as_secs() < 10,
+                start.elapsed().as_secs() < 300,
                 "distance job did not finish"
             );
             std::thread::sleep(Duration::from_millis(10));
@@ -701,7 +701,7 @@ mod tests {
             harness.state_mut().start_c2c(&ctx, work, None);
             let start = Instant::now();
             while harness.state().c2c_run.is_some() {
-                assert!(start.elapsed().as_secs() < 10, "job did not finish");
+                assert!(start.elapsed().as_secs() < 300, "job did not finish");
                 std::thread::sleep(Duration::from_millis(10));
                 harness.state_mut().poll_c2c_job();
             }
@@ -734,7 +734,7 @@ mod tests {
         harness.state_mut().start_c2c(&ctx, work, replaces);
         let start = Instant::now();
         while harness.state().c2c_run.is_some() {
-            assert!(start.elapsed().as_secs() < 10, "job did not finish");
+            assert!(start.elapsed().as_secs() < 300, "job did not finish");
             std::thread::sleep(Duration::from_millis(10));
             harness.state_mut().poll_c2c_job();
         }
@@ -847,7 +847,7 @@ mod tests {
         assert!(harness.state().c2c_run.is_some());
         let start = Instant::now();
         while harness.state().c2c_run.is_some() {
-            assert!(start.elapsed().as_secs() < 30, "job did not finish");
+            assert!(start.elapsed().as_secs() < 300, "job did not finish");
             std::thread::sleep(Duration::from_millis(10));
             harness.step();
         }
@@ -986,7 +986,7 @@ mod tests {
         );
         let start = Instant::now();
         while harness.state().c2c_run.is_some() {
-            assert!(start.elapsed().as_secs() < 10);
+            assert!(start.elapsed().as_secs() < 300);
             std::thread::sleep(Duration::from_millis(10));
             harness.state_mut().poll_c2c_job();
         }

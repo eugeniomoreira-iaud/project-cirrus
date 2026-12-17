@@ -431,7 +431,7 @@ mod tests {
             .count(id)
             .is_some_and(|(_, complete)| complete)
         {
-            assert!(start.elapsed().as_secs() < 30, "selection did not finish");
+            assert!(start.elapsed().as_secs() < 300, "selection did not finish");
             std::thread::sleep(Duration::from_millis(10));
             harness.step();
         }

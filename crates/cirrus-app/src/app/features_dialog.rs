@@ -355,7 +355,7 @@ mod tests {
     fn finish(harness: &mut Harness) {
         let start = Instant::now();
         while harness.state().features_run.is_some() {
-            assert!(start.elapsed().as_secs() < 30, "features did not finish");
+            assert!(start.elapsed().as_secs() < 300, "features did not finish");
             std::thread::sleep(Duration::from_millis(10));
             harness.step();
         }

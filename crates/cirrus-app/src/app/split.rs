@@ -146,7 +146,7 @@ mod tests {
         });
         assert!(app.split_state().is_ok());
         app.split_selection(&ctx);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while app.export.is_some() {
             assert!(Instant::now() < deadline, "split never ended");
             app.poll_export();

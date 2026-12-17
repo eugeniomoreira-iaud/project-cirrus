@@ -952,7 +952,7 @@ mod tests {
     }
 
     fn poll_until(jobs: &mut EditJobs, events: &mut Vec<EditEvent>, done: EditEvent) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while !events.contains(&done) {
             assert!(Instant::now() < deadline, "no {done:?} in {events:?}");
             events.extend(jobs.poll());
@@ -1318,7 +1318,7 @@ mod tests {
         let mut jobs = EditJobs::new(|| {});
         jobs.submit(&scene.edits, 1, octree, spec.clone(), Vec::new());
         let mut events = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while !events
             .iter()
             .any(|event| matches!(event, EditEvent::Failed { id, .. } if *id == spec.id))

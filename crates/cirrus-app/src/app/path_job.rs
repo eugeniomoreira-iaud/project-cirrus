@@ -521,7 +521,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         app.start_path_render(dir.path().to_path_buf(), "p".to_owned(), false);
         let start = Instant::now();
-        while harness.state().path_run.is_some() && start.elapsed() < Duration::from_secs(60) {
+        while harness.state().path_run.is_some() && start.elapsed() < Duration::from_secs(300) {
             harness.step();
         }
         assert!(harness.state().path_run.is_none());

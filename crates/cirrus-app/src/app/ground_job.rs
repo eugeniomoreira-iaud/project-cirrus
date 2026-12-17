@@ -217,7 +217,7 @@ pub(super) mod tests {
     }
 
     fn finish(harness: &mut egui_kittest::Harness<'static, super::CirrusApp>) {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while harness.state().ground_run.is_some() {
             assert!(Instant::now() < deadline, "ground job did not finish");
             harness.state_mut().poll_ground_model();

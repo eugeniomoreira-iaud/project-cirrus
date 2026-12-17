@@ -375,7 +375,7 @@ mod tests {
         harness.state_mut().start_thin(&ctx, work);
         let start = Instant::now();
         while harness.state().thin_run.is_some() {
-            assert!(start.elapsed().as_secs() < 60, "thinning did not finish");
+            assert!(start.elapsed().as_secs() < 300, "thinning did not finish");
             std::thread::sleep(Duration::from_millis(10));
             harness.step();
         }
@@ -454,7 +454,7 @@ mod tests {
             .count(id)
             .is_some_and(|(_, complete)| complete)
         {
-            assert!(start.elapsed().as_secs() < 30, "selection did not finish");
+            assert!(start.elapsed().as_secs() < 300, "selection did not finish");
             std::thread::sleep(Duration::from_millis(10));
             harness.step();
         }

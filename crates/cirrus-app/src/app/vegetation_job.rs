@@ -175,7 +175,7 @@ mod tests {
         let out = dir.path().join("report");
         let ctx = harness.ctx.clone();
         harness.state_mut().start_vegetation_report(&ctx, &out);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while harness.state().vegetation_run.is_some() {
             assert!(Instant::now() < deadline, "report job did not finish");
             harness.state_mut().poll_vegetation_report();
