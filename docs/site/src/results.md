@@ -29,7 +29,7 @@ The tab title shows the count ("Results 3").
   line-fit residuals there once lines are fitted.
 - **Analysis:** right-click for **Colour by this** (when the run has a scalar
   field), **Show chart** and **Export report…** (cloud-to-cloud and M3C2 runs; see
-  [Cloud-to-cloud distance](tools/distance.md); Flatness runs show **Show chart** and **Export report…** too, see [Flatness and verticality](tools/flatness.md)); M3C2 rows show the share of
+  [Cloud-to-cloud distance](tools/distance.md); Flatness runs show **Show chart** and **Export report…** too, see [Flatness and verticality](tools/flatness.md); Geometric features runs show **Export report…**, see [Geometric features](tools/features.md)); M3C2 rows show the share of
   significant cores as their metric, **Recompute** (only when Not
   current; disabled with a reason when it cannot run) or **Remove**. Ctrl Z restores a removed run with its
   field. Hovering a Not current row says which cloud moved.

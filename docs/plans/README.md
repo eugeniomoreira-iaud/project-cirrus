@@ -20,7 +20,7 @@ Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance r
 7. **Comparisons with CloudCompare and py4dgeo** for M3C2, plane fit, plane detection and registration. Only C2C has been compared.
 8. **Filter performance follow-ups:** the default spacing still comes from the deepest octree level and filters are still capped at 4 threads ([round 03](#round-03)).
 9. **GPU memory probes** have not been run on Windows (DXGI), Linux (Vulkan) or Intel Mac ([round 03](#round-03) handoff).
-10. **Round 11** (geometric features) is specified and planned, not started ([round 11](#round-11)).
+10. **Release v0.4.0 is not tagged.** Round 11 (geometric features) is implemented, documented and bumped to 0.4.0; push, CI, the `release.yml` dry run and the tag are still owed ([round 11](#round-11)). Laptop and 2B+ runs of the features job are owed too ([acceptance](../round-11-acceptance.md)).
 11. **Deferred UI features and parked minor findings:** `defer` rows in the [divergence log](../design/divergences.md) and the "parked" notes in each `PROGRESS.md`.
 
 ## Round 01
@@ -136,7 +136,7 @@ Geometric features as scalar fields.
 
 | Status | Open | Recorded in |
 |---|---|---|
-| not started | Everything (task 01, engine, onward) | [PROGRESS](round-11/PROGRESS.md) |
+| partly | Task 04: push, CI, `release.yml` dry run, tag `v0.4.0`; laptop and 2B+ runs | [PROGRESS](round-11/PROGRESS.md), [acceptance](../round-11-acceptance.md) |
 
 - Spec: [geometric features](../specs/round-11/geometric-features.md)
 - Plan: [geometric features](round-11/plan.md)

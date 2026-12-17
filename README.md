@@ -52,7 +52,13 @@ Round 10 makes Fine align automatic: by default it picks its own
 start distance and sample size, in passes. Progress:
 [`docs/plans/round-10/PROGRESS.md`](docs/plans/round-10/PROGRESS.md).
 
-Known limits in v0.3.0: the macOS checks
+Round 11 adds geometric features for v0.4.0: Analyse > Geometric features
+computes planarity, linearity, verticality, roughness, dip, dip direction and
+nine more per-point features over a radius and keeps each as a scalar field.
+Scalar fields gain colour ramps and Hide outside range. Progress:
+[`docs/plans/round-11/PROGRESS.md`](docs/plans/round-11/PROGRESS.md).
+
+Known limits in v0.4.0: the macOS checks
 ([checklist](docs/release/v0.3.0-mac-checklist.md), sections 2 to 5) are not
 done; vegetation classification runs below its speed target, and ground
 classification does on clouds near 1 M points; installers are not code-signed.

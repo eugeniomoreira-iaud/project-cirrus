@@ -48,10 +48,15 @@ The dark bar at the bottom centre of the viewport has, from left to right:
 until the cloud has one. Choose the field under **Field**, then set **Low** and
 **High**, or drag the two handles on the histogram, which shows how the values
 spread. Low and High must stay in order; an inverted pair is ignored. Points
-beyond the range, or with no value, draw grey. A legend at the viewport's
+beyond the range, or with no value, draw grey. **Ramp** picks the colours:
+Blue-red (the default), Grey, Viridis or Rainbow. Tick **Hide outside range**
+to stop drawing the points beyond the range and those with no value; hidden
+points cannot be picked either. A legend at the viewport's
 bottom left shows the field name, the colour ramp, the range with its unit and
-"grey: no value or beyond the range", and "Not current: Scan 3 moved since" when
-a cloud has moved since the field was computed.
+"grey: no value or beyond the range" (or "hidden: …" while hiding), and "Not current: Scan 3 moved since" when
+a cloud has moved since the field was computed. The ramp and Hide outside range
+are saved with the scene and with saved views, and rendered stills and videos
+follow them.
 
 A colour mode is unavailable when the cloud lacks that data, for example RGB
 on a cloud without colour.

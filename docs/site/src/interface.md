@@ -27,6 +27,7 @@ use **Open cloud…** or **Open scene…**.
 | Select | Select all, Invert selection, Clear (these act on points) |
 | View | Fit selected, Fit all, Front, Side and Top view, Perspective / orthographic, Color by (RGB, Intensity, Classification, Elevation, Uniform), Eye-dome lighting |
 | Classes | New class…, Restore all deleted |
+| Analyse | Cloud-to-cloud distance…, M3C2 distance…, Flatness and verticality, Detect planes…, Segment planes…, Geometric features… |
 | Filters | Statistical, radius and small-cluster outlier filters |
 | Tools | Navigate, Lasso select, Plane, Clip box, Transform, Move, Rotate, Measure, Inspect, Align by pairs, Fine align (ICP), Georeference |
 | Window | One row per panel, Collapse panels to icons, Reset layout |
