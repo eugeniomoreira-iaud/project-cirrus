@@ -1,5 +1,16 @@
 # Desktop Viewer Implementation Progress
 
+```
+Round 02  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  15/28
+
+Plan 01   🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  5/5
+Plan 02   🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/4
+Plan 03   ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
+Plan 04   ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/3
+Plan 05   🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/4
+Plan 06   🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  8/8
+```
+
 Tracker for the four Round 02 desktop viewer plans. One row per task. Read the
 shared contract in [00-overview.md](00-overview.md) before executing anything.
 
@@ -8,7 +19,7 @@ except Plan 04 Task 2, which needs real-GPU evidence. `codex/round02` was merged
 into `main`. Rows marked `smoke pending` passed tests, clippy and code review but
 still need the manual GUI check their plan describes. The viewer layout was
 redesigned and eye-dome lighting added per
-[ui-redesign-design.md](../../specs/round-02/ui-redesign-design.md).
+[ui-redesign-design.md](../../specs/obsolete/round-02/ui-redesign-design.md).
 
 Specification: [Desktop viewer](../../specs/round-02/desktop-viewer-design.md).
 

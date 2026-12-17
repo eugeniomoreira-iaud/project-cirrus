@@ -44,7 +44,7 @@ and a QEMU CPU model, so the laptop run decides whether the miss is real.
 ## Owner commands
 
 - On the laptop: `cargo bench -p cirrus-core --bench c2c --bench m3c2 --bench ransac_planes --bench plane_fit --bench thin_overlaps --bench export_las`
-- The real-app checks of plans 01 to 06 listed in `docs/plans/round-08/PROGRESS.md`
+- The real-app checks of plans 01 to 06 listed in `docs/plans/done/round-08/PROGRESS.md`
   (`cargo run -p cirrus-app -- --open <octree> ...`).
 - CloudCompare comparisons of C2C, M3C2, plane fit and plane detection, and the
   py4dgeo comparison of M3C2 on a shared fixture.

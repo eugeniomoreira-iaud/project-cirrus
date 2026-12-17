@@ -39,7 +39,7 @@ pairs, and Fine align (ICP) refines the result with a multi-level ICP on the sha
 and lets you review the result (with charts and a residual colour map) before
 you apply it as one undo step. A registration report records the pairs, the
 refinement and the charts. Registration is tested on synthetic scenes;
-acceptance on a 2B+ point project and on real GPU hardware is still pending. Progress: [`docs/plans/round-05/PROGRESS.md`](docs/plans/round-05/PROGRESS.md).
+acceptance on a 2B+ point project and on real GPU hardware is still pending. Progress: [`docs/plans/done/round-05/PROGRESS.md`](docs/plans/done/round-05/PROGRESS.md).
 
 Rounds 06 to 09 are complete: grouped tools and dockable panels, orthophoto
 export and georeferencing (06); render looks, saved views and camera paths (07);
@@ -50,13 +50,13 @@ still pending.
 
 Round 10 makes Fine align automatic: by default it picks its own
 start distance and sample size, in passes. Progress:
-[`docs/plans/round-10/PROGRESS.md`](docs/plans/round-10/PROGRESS.md).
+[`docs/plans/done/round-10/PROGRESS.md`](docs/plans/done/round-10/PROGRESS.md).
 
 Round 11 adds geometric features for v0.4.0: Analyse > Geometric features
 computes planarity, linearity, verticality, roughness, dip, dip direction and
 nine more per-point features over a radius and keeps each as a scalar field.
 Scalar fields gain colour ramps and Hide outside range. Progress:
-[`docs/plans/round-11/PROGRESS.md`](docs/plans/round-11/PROGRESS.md).
+[`docs/plans/done/round-11/PROGRESS.md`](docs/plans/done/round-11/PROGRESS.md).
 
 Known limits in v0.4.0: the macOS checks
 ([checklist](docs/release/v0.3.0-mac-checklist.md), sections 2 to 5) are not
@@ -73,7 +73,7 @@ Cargo workspace:
 | `cirrus-render` | wgpu renderer: LOD traversal, node streaming cache, eye-dome lighting, color modes |
 | `cirrus-app` | egui application: multi-cloud scene, navigation, segment, clip, measure, transform |
 
-Specs live in `docs/specs/round-*/`, implementation plans in `docs/plans/round-*/`.
+Specs live in `docs/specs/`, implementation plans in `docs/plans/`; finished rounds are under `done/`, superseded documents under `obsolete/`.
 Agent rules: [`AGENTS.md`](AGENTS.md).
 
 ## Why not CloudCompare

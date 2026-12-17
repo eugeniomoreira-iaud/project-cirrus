@@ -754,7 +754,7 @@ Registration brings a moving cloud onto a target cloud in two tools: Align by pa
 
 ## 16. Tools and panels
 
-Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/round-06/toolbars.md). Icons: [tool-icons.md](tool-icons.md).
+Board: Toolbars (10), window anatomy on board 00. Spec: [toolbars.md](../specs/done/round-06/toolbars.md). Icons: [tool-icons.md](tool-icons.md).
 
 ### Grouped tool rail
 

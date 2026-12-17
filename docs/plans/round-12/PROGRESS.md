@@ -8,7 +8,7 @@ Plan 2    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
 Plan 3    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
 ```
 
-Updated 2026-12-17. Plan 1 is committed, not pushed.
+Updated 2026-12-17. Plan 1 is committed (`a6dbedc`), not pushed.
 
 Marks: 🟩 ✅ finished, 🟨 🔶 under way, ⬜ not started.
 
@@ -29,7 +29,7 @@ Steps:
 - ✅ Implement
 - ✅ Tests pass
 - ✅ Manual page `clip.md`
-- ✅ Commit
+- ✅ Commit `a6dbedc`
 
 ### ✅ Task 2: Outlines of unticked boxes
 
@@ -44,7 +44,7 @@ Steps:
 - ✅ Review
 - ✅ Full gate and ignored tests
 - ✅ Check in the real app
-- ✅ Commit
+- ✅ Commit `a6dbedc`
 
 ### Minor points for the final review
 

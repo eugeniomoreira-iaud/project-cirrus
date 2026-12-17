@@ -1,7 +1,7 @@
 # Round 04: design system adoption
 
 Status: implemented by round 04 plans 01 to 05; owner acceptance at the GPU laptop pending (updated 2026-12-13). Supersedes the theme and layout
-sections of [round-02 ui-redesign-design.md](../round-02/ui-redesign-design.md)
+sections of [round-02 ui-redesign-design.md](../obsolete/round-02/ui-redesign-design.md)
 (sections 5.1 and 5.4) once each plan of this round lands.
 
 ## 1. Intent

@@ -1,6 +1,6 @@
 # Tool icons, revision 2
 
-Status: design, 2026-12-13. Implemented by round 06 plan 02 (updated 2026-12-13). Board: "04 · Icon system & controls", section "Tool icons rev 2" (https://claude.ai/artifact/YcAAGhkZRjwrCC4nM4YdS2#artboard-Icons, artifact version 1797175091-afc3); boards 09 and 10 already draw the new icons. This file overrides the Icon column of section 3 in [toolbars.md](../specs/round-06/toolbars.md).
+Status: design, 2026-12-13. Implemented by round 06 plan 02 (updated 2026-12-13). Board: "04 · Icon system & controls", section "Tool icons rev 2" (https://claude.ai/artifact/YcAAGhkZRjwrCC4nM4YdS2#artboard-Icons, artifact version 1797175091-afc3); boards 09 and 10 already draw the new icons. This file overrides the Icon column of section 3 in [toolbars.md](../specs/done/round-06/toolbars.md).
 
 ## Rules
 

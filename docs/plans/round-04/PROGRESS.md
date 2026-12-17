@@ -1,5 +1,15 @@
 # Round 04 Progress
 
+```
+Round 04  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  39/40
+
+Plan 01   🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  7/7
+Plan 02   🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  8/8
+Plan 03   🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  9/9
+Plan 04   🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  8/8
+Plan 05   🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  7/8
+```
+
 Spec: [design-system-adoption-design.md](../../specs/round-04/design-system-adoption-design.md).
 Canonical design system: `docs/design/design-system.md` (created by plan 01
 task 2); divergence log: `docs/design/divergences.md`.

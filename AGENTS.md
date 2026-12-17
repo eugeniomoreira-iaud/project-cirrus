@@ -65,7 +65,7 @@ irreversible-action confirmations stay in normal prose.
 
 ## 6. Plan Translation Keys
 
-The files under `docs/plans/round-*/` were authored for Claude Code. Keep those plans unchanged and apply these translations when executing them with Codex:
+The files under `docs/plans/` (all rounds, `done/` included) were authored for Claude Code. Keep those plans unchanged and apply these translations when executing them with Codex:
 
 | Plan wording | Codex interpretation |
 | --- | --- |
@@ -94,3 +94,20 @@ All technical requirements, task ordering, checkboxes, verification commands, ex
 - A spec and plan are required only for 4+ files, a new subsystem or dependency, ambiguous requirements, or multi-session work. Small fixes, dependency bumps, and doc edits go straight to code plus the gate.
 - Write one plan at a time. Write the next plan after the current one is implemented and verified.
 - Update the round's `PROGRESS.md` (status, short SHA) in the same commit as the task. Git history holds everything else.
+- Active rounds stay at `docs/specs/round-NN/` and `docs/plans/round-NN/`. When every task of a round is done, move both folders to `docs/specs/done/` and `docs/plans/done/`. A wholly superseded or historical document goes to `obsolete/round-NN/` under the same parent. Fix the links after any move.
+
+### Progress file format
+
+The user reads these in a narrow pane (about 550 px). Every `PROGRESS.md` and the progress section of `docs/plans/README.md` follow this, and so do progress reports in chat.
+
+- Start with a code block of bars: ten squares per bar, label first, then `done/total`. One bar for the round, one per plan, and one overall in the index.
+- `🟩` finished, `🟨` under way, `⬜` not started. A task is finished once it passes review.
+- Below the bars, list each plan's tasks as `### ✅|🔶|⬜ Task N: name` with short bullets (**You get**, **Checks**, **Left**) and a step checklist. No wide tables, no lines that need horizontal scrolling.
+- A plan not written yet lists its scope from the spec, marked as not a task list.
+
+```
+Round 12  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  2/4
+
+Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
+Plan 2    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
+```
