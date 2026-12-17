@@ -21,9 +21,17 @@ they no longer open. Export a part you want to keep for good.
 
 A cache made by [Merge](tools/merge.md) records no source file: it is the only
 copy of its points, so it is never rebuilt or rewritten, and deleting it loses
-the cloud. Cirrus refuses to rebuild it with "*path* is a merged cloud with no
-source file. Export it first." Its extra attributes, such as a **Source** field,
-are stored in the cache and show in Display > Scalar.
+the cloud. **Rebuild cache** is disabled for it, with the hint "Rebuild
+disabled: this cache records no source file." Opening it with **Recompute
+normals** on just opens it as it is. Cirrus refuses only a conversion that would
+write over it, for example opening a source file whose cache path is the merged
+cache: that fails with "*path* is a merged cloud with no source file. Export it
+first." The cache is protected whether or not it is open in the scene.
+
+Its extra attributes, such as a **Source** field, are stored in the cache and
+show in Display > Scalar. They live only there: exporting the cloud to LAS or
+LAZ keeps position, colour, intensity and class, and does not carry the stored
+fields. Keep the merged `.octree` folder.
 
 ## Scene file (`.cirrus-scene`)
 

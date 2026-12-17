@@ -111,10 +111,17 @@ changed: the cloud was not added."
 ## A merged cloud has no source file
 
 A merged cache records no source file: it is the only copy of its points. Cirrus
-therefore never rebuilds or rewrites it. **Rebuild cache**, **Recompute normals**
-and similar actions are refused with "*path* is a merged cloud with no source
-file. Export it first." To keep the points in another form, [export](export.md)
-them to LAS or LAZ.
+therefore never rebuilds or rewrites it. **Rebuild cache** is disabled for it, with
+the hint "Rebuild disabled: this cache records no source file." Opening it with
+**Recompute normals** on just opens it as it is. Cirrus refuses only a conversion
+that would write over it, for example opening a source file whose cache path is
+the merged cache: that fails with "*path* is a merged cloud with no source file.
+Export it first." The cache is protected whether or not it is open in the scene.
+
+To keep the points in another form, [export](export.md) them to LAS or LAZ. The
+export keeps position, colour, intensity and class. It does **not** carry the
+stored fields (Source and the merged fields): the cache is the only place they
+live, so keep the merged `.octree` folder.
 
 Save the scene to remember the merged cloud, which a scene stores like any other
 cache. See [Files and formats](../files.md#point-cloud-caches-octree).

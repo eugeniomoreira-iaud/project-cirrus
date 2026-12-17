@@ -368,6 +368,7 @@ Steps:
 
 - **You get:** manual page `merge.md`, with Files and Select updated.
 - **Checks:** fmt and clippy passed. Ignored tests passed (app 45 and 21 snapshots, core, render). The 3 flaky split_by timing tests are fixed (`62df706`); `test --workspace` is green.
+- **Checks (final review):** the whole-branch review found 4 points, fixed: a merged cache on disk (or still being written) is never overwritten by a source open; docs match the real Rebuild and Recompute behaviour; export drops stored fields (stated); the dialog's Fields line counts stored fields.
 - **Left:** the real-app check (merge, Source, legend note, Split by source, save, reopen). Not run: the screen-control prompt got no answer while the owner was away, and a headless launch did not load the scene. Run it by hand before calling the round done.
 
 Steps:
