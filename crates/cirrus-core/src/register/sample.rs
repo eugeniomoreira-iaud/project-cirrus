@@ -167,7 +167,8 @@ pub(crate) fn check_region(region: &Region) -> Result<()> {
     let has_filter = region.ops.iter().any(|op| {
         matches!(
             op,
-            SelectOp::Add(LayerKind::Filter(_)) | SelectOp::Subtract(LayerKind::Filter(_))
+            SelectOp::Add(LayerKind::Filter(_) | LayerKind::Class(_))
+                | SelectOp::Subtract(LayerKind::Filter(_) | LayerKind::Class(_))
         )
     });
     if has_filter {
@@ -184,7 +185,7 @@ pub(crate) fn in_region(region: &Region, p: Vec3) -> bool {
     let hit = |kind: &LayerKind| match kind {
         LayerKind::Lasso(lasso) => in_lasso(lasso, p),
         LayerKind::Plane(plane) => in_plane(plane, p),
-        LayerKind::Filter(_) => false, // refused by `check_region`
+        LayerKind::Filter(_) | LayerKind::Class(_) => false, // refused by `check_region`
     };
     let selected = region.ops.is_empty()
         || region.ops.iter().fold(false, |selected, op| match op {
@@ -327,6 +328,20 @@ mod tests {
             "A region takes lasso and plane shapes only."
         );
         check_region(&Region::default()).unwrap();
+    }
+
+    #[test]
+    fn region_refuses_a_class_op() {
+        let region = Region {
+            ops: vec![SelectOp::Add(LayerKind::Class(2))],
+            clip: None,
+        };
+        let error = check_region(&region).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "A region takes lasso and plane shapes only."
+        );
+        assert!(!in_region(&region, [0.0; 3]));
     }
 
     #[test]

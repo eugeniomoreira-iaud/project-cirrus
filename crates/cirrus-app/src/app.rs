@@ -63,6 +63,7 @@ mod segment;
 mod select_dialog;
 mod snapping;
 mod split;
+mod split_by;
 mod states;
 mod thin_dialog;
 mod timeline;
@@ -364,8 +365,14 @@ pub struct CirrusApp {
     scene_opens: HashMap<u64, u64>,
     /// Open job to the part it makes.
     pending_parts: HashMap<u64, parts::NewPart>,
+    /// Parts the full open queue could not take yet, oldest first.
+    waiting_parts: VecDeque<(OpenRequest, parts::NewPart)>,
     unsaved_prompt: Option<Proceed>,
     remove_prompt: Option<dialogs::RemoveTarget>,
+    /// The open Split by class dialog.
+    class_split: Option<split_by::ClassSplit>,
+    /// The open Split by range dialog.
+    range_split: Option<split_by::RangeSplit>,
     /// Delete and Backspace remove clouds, not points, after a click in the Clouds panel.
     clouds_focus: bool,
     clouds_rect: egui::Rect,
@@ -705,8 +712,11 @@ impl CirrusApp {
             scene_queue: VecDeque::new(),
             scene_opens: HashMap::new(),
             pending_parts: HashMap::new(),
+            waiting_parts: VecDeque::new(),
             unsaved_prompt: None,
             remove_prompt: None,
+            class_split: None,
+            range_split: None,
             clouds_focus: false,
             clouds_rect: egui::Rect::NOTHING,
             renaming: None,
@@ -1434,6 +1444,8 @@ impl CirrusApp {
                 }
             }
         }
+        // Jobs just ended, so the queue may have room.
+        self.submit_parts();
     }
 
     /// Gives a newly attached cloud its class overlay and resubmits the
@@ -2069,6 +2081,10 @@ impl CirrusApp {
                 Some(cloud) => self.clone_reason(cloud.persistent_cloud_id),
                 None => Err(NO_CLOUD),
             },
+            Command::SplitByClass => match cloud {
+                Some(cloud) => self.split_reason(cloud.persistent_cloud_id),
+                None => Err(NO_CLOUD),
+            },
             Command::ResetTransform
             | Command::SelectAll
             | Command::InvertSelection
@@ -2222,6 +2238,7 @@ impl CirrusApp {
                 self.commit_pending(Some(class));
             }
             Command::CloneCloud => self.clone_selected(),
+            Command::SplitByClass => self.open_class_split(ctx),
             Command::NewClassFromSelection => self.open_class_form(true),
             Command::NewClass => self.open_class_form(false),
             Command::ResetTransform => edit = self.scene.reset_transform(key.expect("checked")),
@@ -2397,6 +2414,8 @@ impl CirrusApp {
     fn modal_open(&self) -> bool {
         self.unsaved_prompt.is_some()
             || self.remove_prompt.is_some()
+            || self.class_split.is_some()
+            || self.range_split.is_some()
             || self.class_form.is_some()
             || self.open_dialog.is_some()
             || self.palette.is_some()
@@ -2468,6 +2487,12 @@ impl CirrusApp {
     fn start_scene_save(&mut self, ctx: &egui::Context, path: PathBuf) {
         if self.scene_busy() {
             self.transient_error = Some("Wait for the current scene save or open.".to_owned());
+            self.after_save = None;
+            return;
+        }
+        // The source's "Split off" deletions would be saved without their parts.
+        if !self.pending_parts.is_empty() || !self.waiting_parts.is_empty() {
+            self.transient_error = Some("Wait for the split to finish".to_owned());
             self.after_save = None;
             return;
         }
@@ -3240,6 +3265,8 @@ impl eframe::App for CirrusApp {
         self.save_layout(ctx);
         self.unsaved_dialog(ctx);
         self.remove_dialog(ctx);
+        self.class_split_dialog(ctx);
+        self.range_split_dialog(ctx);
         self.class_dialog(ctx);
         self.open_dialog_ui(ctx);
         self.palette_ui(ctx);

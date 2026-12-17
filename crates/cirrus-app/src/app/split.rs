@@ -5,6 +5,9 @@
 
 use std::sync::Arc;
 
+use cirrus_core::edits::Members;
+use cirrus_render::CloudKey;
+
 use super::parts::NewPart;
 use super::CirrusApp;
 use crate::classes::FIRST_DELETION_INDEX;
@@ -44,19 +47,7 @@ impl CirrusApp {
             self.transient_error = Some("That cloud is no longer open.".to_owned());
             return;
         };
-        let taken = |name: &str| {
-            (self
-                .scene
-                .clouds
-                .iter()
-                .chain(self.scene.shelved.values().map(|s| &s.cloud)))
-            .any(|cloud| cloud.name == name)
-                || self.pending_parts.values().any(|part| part.name == name)
-        };
-        let name = (1..)
-            .map(|n| format!("{} split {n}", source.name))
-            .find(|name| !taken(name))
-            .expect("some number is free");
+        let name = self.free_name((1..).map(|n| format!("{} split {n}", source.name)));
         let layers = self.active_layers(edit.cloud);
         // A shown deletion class lets the selection hold deleted points.
         let selected = (layers.iter())
@@ -82,6 +73,8 @@ impl CirrusApp {
         if let Some(entry) = target.and_then(|target| self.scene.classes.entry_mut(target)) {
             entry.name = format!("Split off — {name}");
         }
+        // A new action; submit_parts keeps messages only within it.
+        (self.transient_error, self.last_open_error) = (None, None);
         self.open_part(NewPart {
             source: key,
             name,
@@ -90,16 +83,84 @@ impl CirrusApp {
             join: Some(layer),
         });
     }
+
+    /// Why cloud `id` cannot be split by class or range now.
+    pub(super) fn split_reason(&self, id: u64) -> Result<(), &'static str> {
+        if self.scene.selection.is_some() {
+            return Err("Clear the selection first");
+        }
+        self.clone_reason(id)
+    }
+
+    /// The first of `candidates` no open, shelved or pending cloud is named;
+    /// a batch leaves its earlier names out of `candidates` itself.
+    pub(super) fn free_name(&self, mut candidates: impl Iterator<Item = String>) -> String {
+        let shelved = self.scene.shelved.values().map(|s| &s.cloud);
+        let clouds = self.scene.clouds.iter().chain(shelved).map(|c| &c.name);
+        let pending = self.pending_parts.values();
+        let parts = pending.chain(self.waiting_parts.iter().map(|(_, part)| part));
+        let taken: Vec<&String> = clouds.chain(parts.map(|part| &part.name)).collect();
+        candidates
+            .find(|name| !taken.contains(&name))
+            .expect("some candidate is free")
+    }
+
+    /// Moves each `(name, members)` group of cloud `source`, in its own
+    /// numbering, into a part of its own: one undo step for them all.
+    pub(super) fn split_groups(&mut self, source: CloudKey, groups: Vec<(String, Members)>) {
+        let cloud = self.scene.clouds.iter().find(|c| c.key == source);
+        let Some(id) = cloud.map(|c| c.persistent_cloud_id) else {
+            self.transient_error = Some("That cloud is no longer open.".to_owned());
+            return;
+        };
+        if let Err(reason) = self.split_reason(id) {
+            self.transient_error = Some(reason.to_owned());
+            return;
+        }
+        let Some(octree) = self.octrees.get(&source) else {
+            self.transient_error = Some("That cloud is no longer open.".to_owned());
+            return;
+        };
+        // Taken before the deletion, so the parts' copies do not hide their points.
+        let layers = self.active_layers(id);
+        let mut chosen: Vec<String> = Vec::new();
+        let mut parts = Vec::new();
+        for (base, members) in &groups {
+            let candidates = std::iter::once(base.clone())
+                .chain((2..).map(|n| format!("{base} {n}")))
+                .filter(|name| !chosen.contains(name));
+            let name = self.free_name(candidates);
+            chosen.push(name.clone());
+            parts.push((name, Arc::new(members.lift(octree.mask().map(Arc::as_ref)))));
+        }
+        let deletions = (chosen.into_iter())
+            .zip(groups)
+            .map(|(name, (_, members))| (name, members))
+            .collect();
+        let ids = self.scene.add_split_deletions(source, deletions);
+        self.apply_reloads();
+        // A new action; submit_parts keeps messages only within it.
+        (self.transient_error, self.last_open_error) = (None, None);
+        for ((name, mask), layer) in parts.into_iter().zip(ids) {
+            self.open_part(NewPart {
+                source,
+                name,
+                mask: Some(mask),
+                layers: layers.clone(),
+                join: Some(layer),
+            });
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use cirrus_core::edits::{Members, SelectOp};
 
     use crate::app::parts::tests::{app_with_source, layer_members, members, wait, Harness};
-    use crate::app::CirrusApp;
+    use crate::app::{CirrusApp, Proceed, UnsavedChoice};
     use crate::edits::LayerState;
     use crate::open_jobs::OpenRequest;
 
@@ -126,7 +187,7 @@ mod tests {
     }
 
     /// Points of cloud `index` no layer deletes.
-    fn kept(app: &CirrusApp, index: usize) -> usize {
+    pub(in crate::app) fn kept(app: &CirrusApp, index: usize) -> usize {
         let cloud = &app.scene.clouds[index];
         let codes = vec![0; cloud.metadata.points as usize];
         let classes = app
@@ -318,6 +379,276 @@ mod tests {
         assert_eq!(app.scene.clouds.len(), 2);
         let step = crate::app::unsaved_step(app.scene.is_dirty(), None);
         assert_eq!(step, crate::app::UnsavedStep::Ask);
+    }
+
+    /// Splits cloud 0 into one part per group of node "r" (8 points).
+    fn split_into(harness: &mut Harness, groups: &[(&str, &[u32])]) {
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        let groups = (groups.iter())
+            .map(|(name, indices)| ((*name).to_owned(), members(indices)))
+            .collect();
+        app.split_groups(key, groups);
+    }
+
+    /// Kept points over every open cloud.
+    pub(in crate::app) fn total(app: &CirrusApp) -> usize {
+        (0..app.scene.clouds.len()).map(|i| kept(app, i)).sum()
+    }
+
+    /// Polls until no part waits or opens, errors allowed.
+    fn settle(harness: &mut Harness) {
+        let start = std::time::Instant::now();
+        while !harness.state().pending_parts.is_empty() || !harness.state().waiting_parts.is_empty()
+        {
+            assert!(start.elapsed().as_secs() < 300, "parts did not open");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            harness.state_mut().poll_open_jobs();
+        }
+    }
+
+    #[test]
+    fn two_parts_are_one_undo_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        let before = kept(harness.state(), 0);
+        split_into(&mut harness, &[("A", &[2, 3]), ("B", &[4])]);
+        wait(&mut harness);
+        let app = harness.state_mut();
+        assert_eq!(app.scene.history.undo_len(), 1);
+        let split = |app: &CirrusApp| {
+            assert_eq!(app.scene.clouds.len(), 3);
+            assert_eq!(kept(app, 0), before - 3);
+            assert_eq!(total(app), before);
+        };
+        let whole = |app: &CirrusApp| {
+            assert_eq!(app.scene.clouds.len(), 1);
+            assert_eq!(kept(app, 0), before);
+            assert!(!app.scene.history.can_undo());
+        };
+        split(app);
+        app.undo();
+        whole(app);
+        app.redo();
+        split(app);
+        app.undo();
+        whole(app);
+    }
+
+    #[test]
+    fn two_classes_of_one_name_get_two_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        split_into(
+            &mut harness,
+            &[("A", &[2]), ("A", &[3]), ("cloud 100", &[4])],
+        );
+        wait(&mut harness);
+        let app = harness.state();
+        let mut names: Vec<_> = (app.scene.clouds[1..].iter())
+            .map(|c| c.name.clone())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["A", "A 2", "cloud 100 2"]);
+        for name in names {
+            let class = format!("Split off — {name}");
+            assert!(app.scene.classes.entries().any(|e| e.name == class));
+        }
+    }
+
+    #[test]
+    fn groups_of_a_part_map_to_cache_numbering() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        select(&mut harness, 0, 8, &[2, 3, 4, 5]);
+        split(&mut harness);
+        // Part points 1 and 3 are cache points 3 and 5.
+        let app = harness.state_mut();
+        let part = app.scene.clouds[1].key;
+        let mut group = Members::default();
+        assert!(group.insert("r", 4, vec![1, 3]));
+        app.split_groups(part, vec![("P".to_owned(), group)]);
+        wait(&mut harness);
+        let app = harness.state();
+        let new = &app.scene.clouds[2];
+        assert_eq!(
+            app.octrees[&new.key].mask(),
+            Some(&Arc::new(members(&[3, 5])))
+        );
+        assert_eq!(kept(app, 1), 2);
+        assert_eq!(kept(app, 2), 2);
+    }
+
+    #[test]
+    fn split_groups_refuses_a_pending_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        select(&mut harness, 0, 8, &[2]);
+        split_into(&mut harness, &[("A", &[3])]);
+        let app = harness.state();
+        let error = app.transient_error.as_deref();
+        assert_eq!(error, Some("Clear the selection first"));
+        assert!(app.pending_parts.is_empty() && app.waiting_parts.is_empty());
+        assert_eq!(app.scene.edits.layers().len(), 2);
+        assert_eq!(app.scene.history.undo_len(), 0);
+    }
+
+    #[test]
+    fn split_groups_waits_for_running_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        harness
+            .state_mut()
+            .scene
+            .edits
+            .update(1, |layer| layer.complete = false);
+        split_into(&mut harness, &[("A", &[3])]);
+        let app = harness.state();
+        let error = app.transient_error.as_deref();
+        assert_eq!(error, Some("Wait for running edits"));
+        assert!(app.pending_parts.is_empty() && app.waiting_parts.is_empty());
+        assert_eq!(app.scene.edits.layers().len(), 1);
+        assert_eq!(app.scene.history.undo_len(), 0);
+    }
+
+    #[test]
+    fn one_failed_part_keeps_the_others_and_one_ctrl_z_restores_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        let before = kept(harness.state(), 0);
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        // Node "r" holds 8 points, not 9: this part's mask does not fit.
+        let mut bad = Members::default();
+        assert!(bad.insert("r", 9, vec![5]));
+        let groups = vec![
+            ("A".to_owned(), members(&[2])),
+            ("bad".to_owned(), bad),
+            ("C".to_owned(), members(&[3])),
+        ];
+        app.split_groups(key, groups);
+        settle(&mut harness);
+        let app = harness.state_mut();
+        assert_eq!(app.scene.clouds.len(), 3);
+        let error = app.current_error().unwrap();
+        assert!(error.starts_with("Split failed: "), "{error}");
+        app.undo();
+        app.drain_detach_requests();
+        assert_eq!(app.scene.clouds.len(), 1);
+        assert_eq!(kept(app, 0), before);
+        assert!(!app.scene.history.can_undo());
+    }
+
+    #[test]
+    fn more_parts_than_the_open_queue_all_arrive() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        let before = kept(harness.state(), 0);
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        // Twice the queue's 32, so some must wait however fast the worker is.
+        let groups = (0..64)
+            .map(|n| (format!("P{n}"), members(&[[0, 2, 3, 4, 5, 7][n % 6]])))
+            .collect();
+        app.split_groups(key, groups);
+        assert!(!app.waiting_parts.is_empty());
+        wait(&mut harness);
+        let app = harness.state_mut();
+        assert!(app.waiting_parts.is_empty());
+        assert_eq!(app.scene.clouds.len(), 65);
+        assert_eq!(app.scene.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.scene.clouds.len(), 1);
+        assert_eq!(kept(app, 0), before);
+    }
+
+    #[test]
+    fn saving_waits_for_the_split_to_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        split_into(&mut harness, &[("A", &[2])]);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        assert!(!app.pending_parts.is_empty() || !app.waiting_parts.is_empty());
+        app.scene_path = Some(dir.path().join("scene.cirrus"));
+        // The save the unsaved-changes prompt offers neither saves nor closes.
+        app.proceed(&ctx, Proceed::Close, Some(UnsavedChoice::Save));
+        let error = app.transient_error.as_deref();
+        assert_eq!(error, Some("Wait for the split to finish"));
+        assert!(app.scene_save.is_none() && app.after_save.is_none());
+        assert!(app.shutdown.is_none());
+    }
+
+    #[test]
+    fn a_stopped_open_worker_fails_the_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        harness.state_mut().open_manager.shutdown();
+        split_into(&mut harness, &[("A", &[2])]);
+        let app = harness.state();
+        assert!(app.waiting_parts.is_empty() && app.pending_parts.is_empty());
+        let error = app.current_error().unwrap();
+        assert!(error.starts_with("Split failed: "), "{error}");
+    }
+
+    #[test]
+    fn a_failed_part_keeps_its_message_while_others_are_submitted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        let app = harness.state_mut();
+        let key = app.scene.clouds[0].key;
+        // Node "r" holds 8 points, not 9: the first part fails while the
+        // rest still wait for room in the open queue.
+        let mut bad = Members::default();
+        assert!(bad.insert("r", 9, vec![5]));
+        let groups = std::iter::once(("bad".to_owned(), bad))
+            .chain((0..63).map(|n| (format!("P{n}"), members(&[[0, 2, 3, 4, 5, 7][n % 6]]))))
+            .collect();
+        app.split_groups(key, groups);
+        settle(&mut harness);
+        let error = harness.state().current_error().unwrap_or_default();
+        assert!(error.starts_with("Split failed: "), "{error}");
+    }
+
+    /// Undo before the parts arrive, then redo before or after they do: every
+    /// point ends in the source or in a part, for Split and for groups.
+    #[test]
+    fn undo_then_redo_while_opening_loses_no_point() {
+        for redo_first in [false, true] {
+            for groups in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut harness = app_with_source(dir.path());
+                let before = kept(harness.state(), 0);
+                if groups {
+                    split_into(&mut harness, &[("A", &[2, 3]), ("B", &[4])]);
+                } else {
+                    select(&mut harness, 0, 8, &[2, 3, 4]);
+                    harness.state_mut().split_selection();
+                }
+                let parts = if groups { 2 } else { 1 };
+                let app = harness.state_mut();
+                app.undo();
+                if redo_first {
+                    app.redo();
+                }
+                wait(&mut harness);
+                let app = harness.state_mut();
+                app.drain_detach_requests();
+                if !redo_first {
+                    assert_eq!(app.scene.clouds.len(), 1);
+                    assert_eq!(app.scene.shelved.len(), parts);
+                    assert_eq!(kept(app, 0), before);
+                    app.redo();
+                }
+                let case = (redo_first, groups);
+                assert_eq!(app.scene.clouds.len(), 1 + parts, "{case:?}");
+                assert_eq!(kept(app, 0), before - 3, "{case:?}");
+                assert_eq!(total(app), before, "{case:?}");
+                app.undo();
+                assert_eq!(app.scene.clouds.len(), 1, "{case:?}");
+                assert_eq!(kept(app, 0), before, "{case:?}");
+            }
+        }
     }
 
     /// Times a split of half of one million points; run with `--ignored

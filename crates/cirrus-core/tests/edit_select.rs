@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use cirrus_core::edits::{
-    plane_from_points, select, ClassIndex, ClipFrame, CloudClip, FilterSpec, LassoGeometry,
+    group, plane_from_points, select, ClassIndex, ClipFrame, CloudClip, FilterSpec, LassoGeometry,
     LayerKind, LayerSpec, Members, PlaneGeometry, SelectOp,
 };
 use cirrus_core::format::hierarchy::{encode_hierarchy, TreeNode};
@@ -273,6 +274,41 @@ fn plane_bounds_clip_the_selection() {
 }
 
 #[test]
+fn class_op_selects_only_that_effective_class() {
+    // Every source code is 2; points 1 and 4 are reclassified to 6.
+    let fixture = octree(&grid(), &[]);
+    let effective = |_: &str, data: &NodeData| -> Vec<ClassIndex> {
+        (0..data.positions.len())
+            .map(|i| if i == 1 || i == 4 { 6 } else { 2 })
+            .collect()
+    };
+    let run = |class, visible: &[ClassIndex]| {
+        let spec = LayerSpec {
+            ops: vec![SelectOp::Add(LayerKind::Class(class))],
+            visible: visible.to_vec(),
+            ..lasso(&WHOLE, IDENTITY)
+        };
+        let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+        let members = select(
+            &fixture.octree,
+            &spec,
+            &[],
+            &effective,
+            &|_| true,
+            &cancel,
+            &|_, _| {},
+            &|_, _, _| {},
+        )
+        .unwrap();
+        indices(&members, "r")
+    };
+    assert_eq!(run(6, &[2, 6]), [1, 4]);
+    assert_eq!(run(2, &[2, 6]), [0, 2, 3, 5, 6, 7, 8]);
+    // A hidden class selects nothing.
+    assert!(run(6, &[2]).is_empty());
+}
+
+#[test]
 fn old_plane_layers_parse() {
     let json = r#"{"point":[1.0,2.0,3.0],"normal":[0.0,0.0,1.0],"tolerance":0.005}"#;
     let plane: PlaneGeometry = serde_json::from_str(json).unwrap();
@@ -464,4 +500,84 @@ fn missing_filter_hits_fail() {
         run_with(&fixture.octree, ops, &[]),
         Err(Error::Invalid(_))
     ));
+}
+
+/// Groups by the sign of x: 0 left, 1 right, the middle column left out.
+fn by_side(_: &str, data: &NodeData, _: &[ClassIndex]) -> cirrus_core::Result<Vec<Option<u32>>> {
+    Ok(data
+        .positions
+        .iter()
+        .map(|p| match p[0] {
+            x if x < 0.0 => Some(0),
+            x if x > 0.0 => Some(1),
+            _ => None,
+        })
+        .collect())
+}
+
+fn run_group(
+    octree: &Octree,
+    spec: &LayerSpec,
+    effective: &(dyn Fn(&str, &NodeData) -> Vec<ClassIndex> + Sync),
+) -> (BTreeMap<u32, Members>, BTreeMap<u32, u64>) {
+    let cancel: CancelToken = Arc::new(AtomicBool::new(false));
+    let published = Mutex::new(BTreeMap::new());
+    let groups = group(octree, spec, effective, &by_side, &cancel, &|counts| {
+        let mut published = published.lock().unwrap();
+        for (&group, &count) in counts {
+            *published.entry(group).or_insert(0) += count;
+        }
+    })
+    .unwrap();
+    (groups, published.into_inner().unwrap())
+}
+
+#[test]
+fn group_counts_eligible_points_by_key() {
+    let fixture = octree(&grid(), &[grid()]);
+    let (groups, published) = run_group(&fixture.octree, &lasso(&WHOLE, IDENTITY), &source_classes);
+    for node in ["r", "r0"] {
+        assert_eq!(indices(&groups[&0], node), [0, 3, 6]);
+        assert_eq!(indices(&groups[&1], node), [2, 5, 8]);
+    }
+    assert_eq!(groups.len(), 2);
+    assert_eq!(published, BTreeMap::from([(0, 6), (1, 6)]));
+}
+
+#[test]
+fn group_leaves_hidden_and_clipped_points() {
+    let fixture = octree(&grid(), &[]);
+    // Point 0 is reclassified to a hidden class; the clip box keeps y < 0.25.
+    let effective = |_: &str, data: &NodeData| -> Vec<ClassIndex> {
+        (0..data.len())
+            .map(|i| if i == 0 { 6 } else { 2 })
+            .collect()
+    };
+    let spec = LayerSpec {
+        clip: Some(CloudClip {
+            min: [-1.0; 3],
+            max: [1.0, 0.25, 1.0],
+            keep_inside: true,
+            yaw: 0.0,
+        }),
+        ..lasso(&WHOLE, IDENTITY)
+    };
+    let (groups, published) = run_group(&fixture.octree, &spec, &effective);
+    assert_eq!(indices(&groups[&0], "r"), [3]);
+    assert_eq!(indices(&groups[&1], "r"), [2, 5]);
+    assert_eq!(published, BTreeMap::from([(0, 1), (1, 2)]));
+}
+
+#[test]
+fn group_reads_a_masked_octree_in_its_own_numbering() {
+    let mut fixture = octree(&grid(), &[]);
+    let mut mask = Members::default();
+    mask.insert("r", 9, vec![1, 3, 5, 7]);
+    fixture.octree.apply_mask(Arc::new(mask)).unwrap();
+    let (groups, _) = run_group(&fixture.octree, &lasso(&WHOLE, IDENTITY), &source_classes);
+    // Kept points 1, 3, 5, 7 are x = 0, -0.5, 0.5, 0: part indices 1 and 2.
+    assert_eq!(indices(&groups[&0], "r"), [1]);
+    assert_eq!(indices(&groups[&1], "r"), [2]);
+    let cache = groups[&1].lift(fixture.octree.mask().map(Arc::as_ref));
+    assert_eq!(indices(&cache, "r"), [5]);
 }

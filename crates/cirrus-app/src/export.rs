@@ -63,6 +63,7 @@ fn class_label(classes: &ClassTable, index: ClassIndex) -> String {
 fn kind_text(kind: &LayerKind) -> String {
     match kind {
         LayerKind::Lasso(lasso) => format!("lasso, {} corners", lasso.polygon.len()),
+        LayerKind::Class(class) => format!("class {class}"),
         LayerKind::Plane(plane) => format!(
             "plane, tolerance {:.3} (cloud-local source units)",
             plane.tolerance

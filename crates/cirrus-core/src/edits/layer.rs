@@ -18,6 +18,8 @@ pub enum LayerKind {
     Lasso(LassoGeometry),
     Plane(PlaneGeometry),
     Filter(FilterSpec),
+    /// Points whose effective class is this one.
+    Class(ClassIndex),
 }
 
 /// A screen polygon, fixed to the cloud's local frame when drawn.

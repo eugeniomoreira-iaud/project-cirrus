@@ -16,6 +16,7 @@ fn step_label(op: &SelectOp) -> String {
         LayerKind::Lasso(_) => "lasso",
         LayerKind::Plane(_) => "plane",
         LayerKind::Filter(_) => "filter",
+        LayerKind::Class(_) => "class",
     };
     match op {
         SelectOp::Add(kind) => format!("Add {}", shape(kind)),

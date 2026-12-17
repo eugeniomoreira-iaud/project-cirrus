@@ -1,6 +1,7 @@
 //! The class tree in the Scene panel: every class and every deleting edit as
 //! a row with eye and export toggles, grouped under Classes and Deleted.
 
+use cirrus_core::edits::{LayerKind, SelectOp};
 use eframe::egui;
 use egui::containers::menu::{MenuConfig, SubMenuButton};
 use egui_phosphor::regular as icons;
@@ -45,6 +46,7 @@ enum Action {
     Remove(u32),
     Restore(u64),
     RestoreAll,
+    SelectPoints(u32),
 }
 
 /// What a row's toggles did this frame.
@@ -405,6 +407,7 @@ impl CirrusApp {
         let targets = self.scene.edits.targets();
         let in_data = data_codes(&self.scene.clouds);
         let can_assign = self.command_state(Command::AssignClass(0)).is_ok();
+        let one_cloud = self.scene.selected().is_some();
         let mut action = None;
 
         let state = |classes: &ClassTable, rows: &[u32], flag: fn(&ClassEntry) -> bool| {
@@ -439,6 +442,21 @@ impl CirrusApp {
                     let out = row(ui, &entry, None, None, last_used, |ui| {
                         if item(ui, can_assign, "Assign selection here", None) {
                             action = Some(Action::Assign(*index));
+                        }
+                        // A Class op would replace the drawn region's ops.
+                        let blocked = if self.tool == super::Tool::Register {
+                            Some("The selection is the registration region")
+                        } else if !entry.visible {
+                            Some("Show the class first")
+                        } else {
+                            (!one_cloud).then_some("Select one cloud first")
+                        };
+                        if ui
+                            .add_enabled(blocked.is_none(), egui::Button::new("Select points"))
+                            .on_disabled_hover_text(blocked.unwrap_or_default())
+                            .clicked()
+                        {
+                            action = Some(Action::SelectPoints(*index));
                         }
                         if item(ui, true, "Show only this", Some("Alt click")) {
                             solo(&mut classes, *index);
@@ -565,6 +583,9 @@ impl CirrusApp {
             }
             Some(Action::Restore(layer)) => self.restore(&[layer]),
             Some(Action::RestoreAll) => self.run_command(&ctx, Command::RestoreAllDeleted),
+            Some(Action::SelectPoints(index)) => {
+                self.select(SelectOp::Add(LayerKind::Class(index)), true);
+            }
             None => {}
         }
     }
@@ -659,8 +680,53 @@ mod tests {
 
 #[cfg(test)]
 mod dialog_tests {
+    use super::super::parts::tests::{app_with_source, Harness};
     use super::super::tests::app_harness;
-    use egui_kittest::kittest::Queryable;
+    use super::CirrusApp;
+    use cirrus_core::edits::{LayerKind, SelectOp};
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    /// A one-cloud app with its class row's context menu open.
+    fn class_menu(prepare: impl FnOnce(&mut CirrusApp)) -> (Harness, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        harness.state_mut().startup_error = None;
+        prepare(harness.state_mut());
+        harness.run();
+        harness.get_by_label("Never classified").click_secondary();
+        harness.run();
+        (harness, dir)
+    }
+
+    #[test]
+    fn select_points_starts_a_pending_selection_of_the_class() {
+        let (mut harness, _dir) = class_menu(|_| {});
+        harness.get_by_label("Select points").click();
+        harness.step();
+        let app = harness.state();
+        let id = app.scene.selection.expect("a pending selection");
+        let (cloud, spec) = app.scene.edits.spec(id).unwrap();
+        assert_eq!(cloud, app.scene.clouds[0].persistent_cloud_id);
+        assert_eq!(spec.ops, [SelectOp::Add(LayerKind::Class(0))]);
+        assert!(app.edit_jobs.is_busy());
+    }
+
+    #[test]
+    fn select_points_is_disabled_on_a_hidden_class() {
+        let hide: fn(&mut CirrusApp) =
+            |app| app.scene.classes.entry_mut(0).unwrap().visible = false;
+        // Without exactly one selected cloud it is disabled too.
+        let no_cloud: fn(&mut CirrusApp) = |app| app.scene.selected_clouds.clear();
+        // Registering, the selection is the region a Class op would replace.
+        let register: fn(&mut CirrusApp) = |app| app.tool = super::super::Tool::Register;
+        for prepare in [hide, no_cloud, register] {
+            let (harness, _dir) = class_menu(prepare);
+            assert!(harness
+                .get_by_label("Select points")
+                .accesskit_node()
+                .is_disabled());
+        }
+    }
 
     #[test]
     fn new_class_dialog_names_its_action() {
@@ -728,7 +794,6 @@ mod dialog_tests {
 
     #[test]
     fn typing_a_name_enables_the_primary() {
-        use egui_kittest::kittest::NodeT;
         let mut harness = app_harness();
         harness.state_mut().open_class_form(false);
         harness.run();

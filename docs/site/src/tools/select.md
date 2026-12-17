@@ -80,7 +80,9 @@ The Select menu also has **Select all** (Ctrl A) and **Invert selection**
 ## Splitting a cloud
 
 **Split** turns the selection into a cloud of its own. It works for any
-pending selection: lasso, plane or a filter's result.
+pending selection: lasso, plane, a filter's result or the points of
+[a class](classify.md#selecting-the-points-of-a-class). To split without
+selecting first, see [By class](#by-class) and [By range](#by-range).
 
 1. The selected points are deleted from their cloud, as with **Delete**, in a
    class named "Split off — *new name*".
@@ -101,13 +103,69 @@ Split waits until running edits and filters finish ("Wait for running edits").
 Ctrl Z removes the part and restores the points in the original cloud; Ctrl
 Shift Z brings it back with the same edits.
 
-A part exists only in its scene: save the scene to keep it. To get a file of
-its own, right-click it in the Scene panel, choose **Export…**, and open the
-LAS file. While a part uses a cache, Cirrus refuses to rewrite that cache
+A part exists only in its scene: save the scene to keep it. While new parts are
+still opening, saving is refused with "Wait for the split to finish". To get a
+file of its own, right-click it in the Scene panel, choose **Export…**, and
+open the LAS file. While a part uses a cache, Cirrus refuses to rewrite that cache
 (**Rebuild cache**, opening the source with **Recompute normals** or with
 **Estimate normals** on a cache without normals, or the rebuild of a changed
 source): "Export
 or remove its parts first." See [Files and formats](../files.md#parts-part).
+
+### By class
+
+**Split by class** moves each class you tick into a part of its own.
+
+1. Right-click the cloud in the Scene panel and choose **Split by class…**, or
+   select one cloud and use Classes > Split by class….
+2. The dialog lists the classes of the shown points, each with its point count.
+   The counts fill in while "Counting points…" shows.
+3. Tick the classes to move out, leaving at least one unticked, and click
+   **Split**.
+
+Each part is named after the cloud and the class, for example `name Ground`,
+with a number added when the name is taken. One Ctrl Z removes all the parts of
+that split and restores their points.
+
+### By range
+
+**Split by range** moves the points whose value of a scalar field lies from
+**Low** to **High**, both included, into one part.
+
+1. Show the field on the cloud: choose **Display > Scalar** in the viewport bar
+   and pick it under **Field**.
+2. Right-click the cloud in the Scene panel and choose **Split by range of
+   *field*…**.
+3. **Low** and **High** start at the range the field is shown with. Change them
+   and click **Split**.
+
+The part is named `name field range`. The dialog stays open with a message when
+no point qualifies ("No shown point lies in the range") or when the cloud
+changed while it ran ("The cloud changed; split again."). Low above High
+disables **Split**.
+
+The menu entry appears only when the cloud shows a field. It needs a field saved
+to a file: it is disabled for Height above ground and for a preview of a run.
+
+### What stays in the source
+
+Splitting by class or by range leaves these points where they are:
+
+- points of hidden classes and points outside a clip box;
+- deleted points, even while their deleted class is shown;
+- by class, the points of unticked classes;
+- by range, the points outside Low to High and the points with no value.
+
+The points that move are deleted from the source, those of each part in its own
+"Split off — *part name*" class, and each part starts as a part from **Split**
+does (see above). **Cancel** or Esc closes either dialog without splitting.
+
+Clear a pending selection first: otherwise the menu entry is disabled with
+"Clear the selection first". While edits run it is disabled with "Wait for
+running edits".
+
+To keep the cloud whole, [Clone](#cloning-a-cloud) it first and split the
+clone.
 
 ## Cloning a cloud
 

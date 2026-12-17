@@ -51,6 +51,7 @@ pub enum Command {
     ColorBy(ColorMode),
     ToggleEdl,
     NewClass,
+    SplitByClass,
     RestoreAllDeleted,
     Filter(FilterKind),
     FiltersGuide,
@@ -124,6 +125,7 @@ impl Command {
             .into(),
             Self::ToggleEdl => "Eye-dome lighting".into(),
             Self::NewClass => "New class…".into(),
+            Self::SplitByClass => "Split by class…".into(),
             Self::RestoreAllDeleted => "Restore all deleted".into(),
             Self::Filter(kind) => format!("{}…", FILTERS[kind].name),
             Self::FiltersGuide => "Filters guide…".into(),
@@ -426,7 +428,7 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         title: "Classes",
-        items: &[I(C::NewClass), I(C::RestoreAllDeleted)],
+        items: &[I(C::NewClass), I(C::SplitByClass), I(C::RestoreAllDeleted)],
     },
     Menu {
         title: "Filters",
@@ -811,6 +813,7 @@ mod tests {
             C::CheckUpdates => 52,
             C::GeometricFeatures => 53,
             C::CloneCloud => 54,
+            C::SplitByClass => 55,
         }
     }
 
@@ -844,6 +847,7 @@ mod tests {
             C::ColorBy(ColorMode::Rgb),
             C::ToggleEdl,
             C::NewClass,
+            C::SplitByClass,
             C::RestoreAllDeleted,
             C::Filter(0),
             C::FiltersGuide,
@@ -893,7 +897,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 54);
+        assert_eq!(seen.len(), 55);
     }
 
     #[test]
@@ -926,6 +930,7 @@ mod tests {
             C::ToggleProjection,
             C::ToggleEdl,
             C::NewClass,
+            C::SplitByClass,
             C::RestoreAllDeleted,
             C::FiltersGuide,
             C::CloudToCloud,

@@ -208,13 +208,13 @@ impl UndoStack {
     /// false when undo cannot reach that entry (undone or dropped).
     pub fn join(&mut self, layer_id: u64, command: EditCommand) -> bool {
         let draft = self.draft.iter_mut().flat_map(|d| &mut d.commands);
-        let mut entries = self.undo.iter_mut().chain(draft);
-        let Some(entry) = entries.find_map(|entry| added_layer(entry, layer_id)) else {
-            return false;
-        };
-        let added = std::mem::replace(entry, EditCommand::Group(Vec::new()));
-        *entry = EditCommand::Group(vec![added, command]);
-        true
+        join_in(self.undo.iter_mut().chain(draft), layer_id, command)
+    }
+
+    /// Like [`UndoStack::join`] for an `AddLayer` undone meanwhile: redo
+    /// then brings `command` back with it.
+    pub fn join_redo(&mut self, layer_id: u64, command: EditCommand) -> bool {
+        join_in(self.redo.iter_mut(), layer_id, command)
     }
 
     pub fn undo(&mut self) -> Option<EditCommand> {
@@ -278,6 +278,20 @@ fn prune(command: &mut EditCommand, drop: &impl Fn(&EditCommand) -> bool) -> boo
         return !commands.is_empty();
     }
     !drop(command)
+}
+
+/// Groups the first `AddLayer` of `layer_id` in `entries` with `command`.
+fn join_in<'a>(
+    mut entries: impl Iterator<Item = &'a mut EditCommand>,
+    layer_id: u64,
+    command: EditCommand,
+) -> bool {
+    let Some(entry) = entries.find_map(|entry| added_layer(entry, layer_id)) else {
+        return false;
+    };
+    let added = std::mem::replace(entry, EditCommand::Group(Vec::new()));
+    *entry = EditCommand::Group(vec![added, command]);
+    true
 }
 
 /// The `AddLayer` of `layer_id` in `command`, itself or inside its groups.
@@ -442,8 +456,13 @@ mod tests {
             layer_id: 7,
         });
         history.undo();
-        assert!(!history.join(7, add_cloud));
+        assert!(!history.join(7, add_cloud.clone()));
         assert!(!history.redo_adds(part));
+        // It joins the redo entry instead, and redo brings both back.
+        assert!(history.join_redo(7, add_cloud.clone()));
+        assert!(history.redo_adds(part));
+        assert!(history.redo().is_some_and(|step| step.touches(part)));
+        assert!(!history.join_redo(7, add_cloud));
     }
 
     #[test]

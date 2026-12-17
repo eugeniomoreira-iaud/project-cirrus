@@ -12,7 +12,7 @@ use crate::analysis::{Coverage, HAG_FIELD};
 use crate::classes::FIRST_DELETION_INDEX;
 use crate::cloud_tree::{DropAt, NodeRef};
 use crate::edits::{EditLayer, LayerState};
-use crate::open_jobs::OpenRequest;
+use crate::open_jobs::{OpenErrorKind, OpenRequest};
 use crate::scene::{color_availability, CloudState, Part};
 use crate::undo::EditCommand;
 
@@ -47,13 +47,16 @@ impl CirrusApp {
         let queued = (self.scene_queue.iter())
             .filter(|(id, _)| is_part(*id))
             .filter_map(|(_, relinked)| relinked.clone());
-        // A split or clone not ready yet, or a saved part on its way.
+        // A split or clone not ready yet or waiting for the queue, or a saved
+        // part on its way.
         let opening = (self.submitted_requests.iter())
             .filter(|(job, _)| {
                 self.pending_parts.contains_key(job)
                     || self.scene_opens.get(job).is_some_and(|id| is_part(*id))
             })
-            .filter_map(|(_, request)| match request {
+            .map(|(_, request)| request)
+            .chain(self.waiting_parts.iter().map(|(request, _)| request))
+            .filter_map(|request| match request {
                 OpenRequest::Part { output, .. } | OpenRequest::Existing(output) => {
                     Some(output.clone())
                 }
@@ -98,6 +101,8 @@ impl CirrusApp {
         let id = source.persistent_cloud_id;
         let (source, name) = (source.key, format!("{} copy", source.name));
         let layers = self.active_layers(id);
+        // A new action; submit_parts keeps messages only within it.
+        (self.transient_error, self.last_open_error) = (None, None);
         self.open_part(NewPart {
             source,
             name,
@@ -139,20 +144,37 @@ impl CirrusApp {
             output: source.output_path.clone(),
             mask: new.mask.clone().or_else(|| inherited.cloned()),
         };
-        let submitted = self.open_manager.submit(request.clone());
-        let job = submitted.as_ref().ok().copied();
-        if let Err(error) = &submitted {
-            let why = error.message.clone();
-            self.track(submitted, request);
-            self.split_failed(&new, &why);
-            return;
-        }
-        self.track(submitted, request);
-        if let Some(job) = job {
-            if let Some(status) = self.jobs.get_mut(&job) {
-                status.name = new.name.clone();
+        // Converted once: waiting parts are only submitted again.
+        self.waiting_parts.push_back((request, new));
+        self.submit_parts();
+    }
+
+    /// Submits the waiting parts, oldest first; a full queue keeps the rest
+    /// for a later poll and never fails a part.
+    pub(super) fn submit_parts(&mut self) {
+        while let Some((request, new)) = self.waiting_parts.pop_front() {
+            match self.open_manager.submit(request.clone()) {
+                // Only a full queue; a stopped worker never frees room.
+                Err(error) if error.kind == OpenErrorKind::BusyPath => {
+                    self.waiting_parts.push_front((request, new));
+                    return;
+                }
+                Err(error) => {
+                    let why = error.message.clone();
+                    self.track(Err(error), request);
+                    self.split_failed(&new, &why);
+                }
+                Ok(job) => {
+                    // An earlier part's "Split failed" outlives this submission.
+                    let kept = (self.transient_error.take(), self.last_open_error.take());
+                    self.track(Ok(job), request);
+                    (self.transient_error, self.last_open_error) = kept;
+                    if let Some(status) = self.jobs.get_mut(&job) {
+                        status.name = new.name.clone();
+                    }
+                    self.pending_parts.insert(job, new);
+                }
             }
-            self.pending_parts.insert(job, new);
         }
     }
 
@@ -184,6 +206,7 @@ impl CirrusApp {
         });
         cloud.view = source.view.clone();
         cloud.view.key = key;
+        let selected = self.scene.selected_clouds.clone();
         if let Err(error) = self.scene.add_cloud(cloud) {
             self.transient_error = Some(error);
             self.open_manager.close_cloud(key);
@@ -191,17 +214,23 @@ impl CirrusApp {
         }
         // Only an added cloud may join: closing a failed one would drop the
         // whole step, the source's deletion with it.
-        let added = EditCommand::AddCloud { key };
-        match new.join {
-            None => self.scene.history.push(added),
-            // The step it joins was undone meanwhile: the part goes with it.
-            Some(layer) if !self.scene.history.join(layer, added) => {
+        let added = || EditCommand::AddCloud { key };
+        let history = &mut self.scene.history;
+        let shelve = match new.join {
+            None => {
+                history.push(added());
+                false
+            }
+            Some(layer) if history.join(layer, added()) => false,
+            // The step was undone meanwhile: the part waits shelved for redo.
+            Some(layer) if history.join_redo(layer, added()) => true,
+            // The step is gone: the part goes with it.
+            Some(_) => {
                 self.scene.remove_cloud(key);
                 self.open_manager.close_cloud(key);
                 return;
             }
-            Some(_) => {}
-        }
+        };
         let id = self
             .scene
             .clouds
@@ -221,6 +250,11 @@ impl CirrusApp {
             self.awaiting_first_draw.insert(key);
         }
         self.start_cloud_edits(key);
+        // Set up first: shelving keeps its tree place, layers and overlay.
+        if shelve {
+            self.scene.shelve(key);
+            self.scene.selected_clouds = selected;
+        }
         self.forget_error_after_ready();
     }
 
@@ -406,7 +440,8 @@ pub(super) mod tests {
     /// Returns when every part job has finished.
     pub(in crate::app) fn wait(harness: &mut Harness) {
         let start = Instant::now();
-        while !harness.state().pending_parts.is_empty() {
+        while !harness.state().pending_parts.is_empty() || !harness.state().waiting_parts.is_empty()
+        {
             assert!(harness.state().current_error().is_none());
             assert!(start.elapsed().as_secs() < 300, "part did not open");
             std::thread::sleep(Duration::from_millis(10));
@@ -901,7 +936,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_part_whose_split_was_undone_is_discarded() {
+    fn a_part_whose_split_was_undone_waits_shelved_for_redo() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = app_with_source(dir.path());
         let source = harness.state().scene.clouds[0].key;
@@ -916,15 +951,46 @@ pub(super) mod tests {
         let app = harness.state_mut();
         app.drain_detach_requests();
         assert_eq!(app.scene.clouds.len(), 1);
+        assert_eq!(app.scene.shelved.len(), 1);
+        assert_eq!(app.scene.selected_clouds, [source]);
+        app.redo();
+        assert_eq!(app.scene.clouds.len(), 2);
+        assert_eq!(app.scene.edits.get(1).unwrap().state, LayerState::Active);
+        assert_eq!(layer_members(app, 1).len(), 1);
+    }
+
+    #[test]
+    fn a_part_whose_split_is_gone_is_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = app_with_source(dir.path());
+        let source = harness.state().scene.clouds[0].key;
+        let deletion = EditCommand::AddLayer {
+            key: source,
+            layer_id: 1,
+        };
+        harness.state_mut().scene.history.push(deletion);
+        start(&mut harness, "split", Some(&[1, 3]), Some(1));
+        let app = harness.state_mut();
+        app.undo();
+        // A new action clears redo, the split's step with it.
+        app.scene.history.push(EditCommand::Clip {
+            target: crate::undo::ClipTarget::Scene,
+            before: None,
+            after: None,
+        });
+        wait(&mut harness);
+        let app = harness.state_mut();
+        app.drain_detach_requests();
+        assert_eq!(app.scene.clouds.len(), 1);
         assert!(app.scene.shelved.is_empty());
         assert_eq!(app.octrees.len(), 1);
         assert_eq!(app.scene.edits.layers().len(), 1);
-        assert!(app.scene.history.can_redo());
+        assert!(!app.scene.history.can_redo());
     }
 }
 
 #[cfg(test)]
-mod scene_tests {
+pub(super) mod scene_tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
@@ -965,7 +1031,11 @@ mod scene_tests {
         (harness, id)
     }
 
-    fn save(app: &CirrusApp, path: &Path, unresolved: &[crate::scene_file::CloudDto]) {
+    pub(in crate::app) fn save(
+        app: &CirrusApp,
+        path: &Path,
+        unresolved: &[crate::scene_file::CloudDto],
+    ) {
         let file = snapshot(
             &app.scene,
             unresolved,
@@ -982,7 +1052,7 @@ mod scene_tests {
     }
 
     /// Opens saved cloud `index` of `file` as the app would.
-    fn open_saved(
+    pub(in crate::app) fn open_saved(
         app: &mut CirrusApp,
         file: &SceneFileV1,
         index: usize,

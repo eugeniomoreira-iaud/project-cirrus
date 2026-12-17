@@ -1,7 +1,7 @@
 //! The scene's edit layers and the background jobs that fill them.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
@@ -48,6 +48,9 @@ pub struct EditLayer {
 #[derive(Clone, Default)]
 pub struct EditStack {
     layers: Arc<RwLock<Vec<EditLayer>>>,
+    /// Bumped when a layer is added, removed or changes state; jobs filling
+    /// members do not bump it.
+    changes: Arc<AtomicU64>,
 }
 
 pub(crate) fn base_classes(data: &NodeData) -> Vec<u8> {
@@ -80,7 +83,13 @@ impl EditStack {
     pub fn from_layers(layers: Vec<EditLayer>) -> Self {
         Self {
             layers: Arc::new(RwLock::new(layers)),
+            changes: Arc::default(),
         }
+    }
+
+    /// How many times a layer was added, removed or changed state.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Relaxed)
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Vec<EditLayer>> {
@@ -95,9 +104,15 @@ impl EditStack {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
+    /// `write`, counted in `changes`.
+    fn change(&self) -> std::sync::RwLockWriteGuard<'_, Vec<EditLayer>> {
+        self.changes.fetch_add(1, Ordering::Relaxed);
+        self.write()
+    }
+
     /// Appends a layer as it is; jobs may be filling the others meanwhile.
     pub fn add(&self, layer: EditLayer) {
-        self.write().push(layer);
+        self.change().push(layer);
     }
 
     /// Every layer, in stack order.
@@ -166,7 +181,7 @@ impl EditStack {
 
     /// Adds a pending layer.
     pub fn push(&self, cloud: u64, spec: LayerSpec) {
-        self.write().push(EditLayer {
+        self.change().push(EditLayer {
             cloud,
             layer: Layer {
                 spec,
@@ -178,14 +193,14 @@ impl EditStack {
     }
 
     pub fn remove(&self, id: u64) -> Option<EditLayer> {
-        let mut layers = self.write();
+        let mut layers = self.change();
         let index = layers.iter().position(|edit| edit.layer.spec.id == id)?;
         Some(layers.remove(index))
     }
 
     /// Drops every layer of a closed cloud.
     pub fn remove_cloud(&self, cloud: u64) {
-        self.write().retain(|edit| edit.cloud != cloud);
+        self.change().retain(|edit| edit.cloud != cloud);
     }
 
     pub fn get(&self, id: u64) -> Option<EditLayer> {
@@ -222,7 +237,7 @@ impl EditStack {
 
     pub fn set_state(&self, id: u64, state: LayerState) {
         if let Some(edit) = self
-            .write()
+            .change()
             .iter_mut()
             .find(|edit| edit.layer.spec.id == id)
         {
@@ -243,7 +258,7 @@ impl EditStack {
     /// Disables `cloud`'s layers because its source changed; one status line
     /// per layer.
     pub fn disable_changed(&self, cloud: u64) -> Vec<String> {
-        self.write()
+        self.change()
             .iter_mut()
             .filter(|edit| edit.cloud == cloud && edit.state != LayerState::SourceChanged)
             .map(|edit| {
@@ -286,7 +301,7 @@ impl EditStack {
 
     /// States and completeness of `cloud`'s layers below layer `id`: with the spec, they
     /// decide which points a job on `id` sees.
-    fn fingerprint(&self, cloud: u64, id: u64) -> Vec<(u64, LayerState, bool)> {
+    pub(crate) fn fingerprint(&self, cloud: u64, id: u64) -> Vec<(u64, LayerState, bool)> {
         self.read()
             .iter()
             .filter(|edit| edit.cloud == cloud && edit.layer.spec.id < id)

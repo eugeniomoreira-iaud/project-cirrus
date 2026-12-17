@@ -1,11 +1,11 @@
-﻿# Round 12 progress
+# Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  12/14
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  18/20
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
-Plan 3    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
+Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
 Plan 4    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
 ```
 
@@ -70,7 +70,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 2: Every reader sees the mask
 
@@ -82,7 +82,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 3: Fields shared between clouds
 
@@ -94,7 +94,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 4: Open a part
 
@@ -106,7 +106,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 5: Undo adding a cloud
 
@@ -118,7 +118,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 6: Clone
 
@@ -130,7 +130,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 7: Split makes a part
 
@@ -142,7 +142,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 8: Scene format 5
 
@@ -154,7 +154,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 9: Cache protection
 
@@ -166,7 +166,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ### ✅ Task 10: Row icon, docs, acceptance
 
@@ -178,17 +178,89 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ✅ Review
-- ✅ Commit
+- ✅ Commit `087c28f`
 
 ---
 
 ## Plan 3: Split by class and range
 
-⬜ Not written. Scope from the spec (not a task list):
+[The plan](plan-3-split-by.md). Being implemented. Nothing is committed.
 
-- **Select points** by right-clicking a class.
-- **Split by class:** one new cloud per ticked class.
-- **Split by range:** points inside Low to High of a scalar field.
+### ✅ Task 1: Select points of a class
+
+- **You get:** right-click a class, Select points.
+- **Checks:** review passed after 1 fix (not offered while registering).
+- **Left:** the export report shows "class N", not the class name.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ⬜ Commit
+
+### ✅ Task 2: Several parts as one step
+
+- **You get:** one Ctrl Z undoes a split into many clouds.
+- **Checks:** review found 3 points, all fixed and reviewed again.
+- **Left:** parts waiting to open are not in the jobs list.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ⬜ Commit
+
+### ✅ Task 3: Group points in the background
+
+- **You get:** the window stays responsive.
+- **Checks:** review passed, small points only.
+- **Left:** 2 small fixes, done with task 4.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ⬜ Commit
+
+### ✅ Task 4: Split by class
+
+- **You get:** one new cloud per ticked class.
+- **Checks:** review passed after 1 fix (count never finished during timeline playback). Checked in the real app.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ⬜ Commit
+
+### ✅ Task 5: Split by range
+
+- **You get:** a new cloud from Low to High of a field.
+- **Checks:** review passed, small points only. Checked in the real app.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ⬜ Commit
+
+### ✅ Task 6: Docs, gate and real app
+
+- **You get:** manual pages and a real-app check.
+- **Checks:** full gate passed (1535 tests), ignored app tests passed (67). Real-app check passed: Select points, Delete, undo; split by class, undo, redo; split by range; save, reopen.
+- **Left:** commit.
+
+Steps:
+- ✅ Manual pages
+- ✅ Full gate and ignored tests
+- ✅ Check in the real app
+- ⬜ Commit
+
+### Minor points for the final review
+
+- The right-click menu of a class or cloud row opens only on the name.
 
 ---
 

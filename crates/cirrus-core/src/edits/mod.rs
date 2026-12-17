@@ -19,6 +19,6 @@ pub use layer::{
     LayerKind, LayerSpec, PlaneGeometry, SelectOp, IDENTITY_ROWS,
 };
 pub use members::{Members, NodeMembers};
-pub use select::{eligible, plane_from_points, select};
+pub use select::{eligible, group, plane_from_points, select, GroupKey};
 pub(crate) use select::{in_lasso, in_plane};
 pub use tiles::{region, tiles, RegionPoint, Tile, TILE_POINTS};

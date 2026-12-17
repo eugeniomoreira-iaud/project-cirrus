@@ -47,6 +47,8 @@ enum RowAction {
     Rebuild,
     Reference,
     Clone,
+    SplitByClass,
+    SplitByRange,
     Export,
 }
 
@@ -948,6 +950,11 @@ impl CirrusApp {
                 let ctx = ui.ctx().clone();
                 self.run_command(&ctx, Command::CloneCloud);
             }
+            RowAction::SplitByClass => {
+                let ctx = ui.ctx().clone();
+                self.run_command(&ctx, Command::SplitByClass);
+            }
+            RowAction::SplitByRange => self.open_range_split(),
             RowAction::Export => {
                 let ctx = ui.ctx().clone();
                 self.run_command(&ctx, Command::ExportLas);
@@ -1188,6 +1195,37 @@ impl CirrusApp {
                                         .clicked()
                                     {
                                         out.action = Some((key, RowAction::Clone));
+                                    }
+                                    let split = self.split_reason(cloud.persistent_cloud_id);
+                                    if ui
+                                        .add_enabled(
+                                            split.is_ok(),
+                                            egui::Button::new(theme::icon_label(
+                                                icons::ARROWS_SPLIT,
+                                                "Split by class…",
+                                            )),
+                                        )
+                                        .on_disabled_hover_text(split.err().unwrap_or_default())
+                                        .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::SplitByClass));
+                                    }
+                                    if let Some((field, range)) =
+                                        self.range_reason(cloud.persistent_cloud_id)
+                                    {
+                                        if ui
+                                            .add_enabled(
+                                                range.is_ok(),
+                                                egui::Button::new(theme::icon_label(
+                                                    icons::ARROWS_SPLIT,
+                                                    &format!("Split by range of {field}…"),
+                                                )),
+                                            )
+                                            .on_disabled_hover_text(range.err().unwrap_or_default())
+                                            .clicked()
+                                        {
+                                            out.action = Some((key, RowAction::SplitByRange));
+                                        }
                                     }
                                     if ui
                                         .button(theme::icon_label(icons::EXPORT, "Export…"))

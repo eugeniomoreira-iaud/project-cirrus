@@ -19,9 +19,9 @@ Each row has:
 - a "last used" tag on the class that Enter assigns;
 - an **export** icon: whether the class is written when you export.
 
-Right-click a class for **Assign selection here**, **Show only this**,
-**Rename…**, **Recolour…** and **Remove class**. You can remove only a class
-you created, that no edit uses and no cloud contains.
+Right-click a class for **Assign selection here**, **Select points**, **Show
+only this**, **Rename…**, **Recolour…** and **Remove class**. You can remove
+only a class you created, that no edit uses and no cloud contains.
 
 To see classes in the viewport, set the colour mode to **Classification**
 (View > Color by, or the Display menu on the view bar).
@@ -30,9 +30,25 @@ Clouds converted by an older version of Cirrus have no classification. Use
 **Rebuild cache** on the cloud (right-click in the Scene panel) to import it
 from a LAS source.
 
+## Selecting the points of a class
+
+**Select points** starts a [pending selection](select.md#the-pending-selection)
+of the class's points in the selected cloud, replacing any selection you had.
+Clipped points are not selected. You can then delete, assign or
+[split](select.md#splitting-a-cloud) them, or refine the selection with a lasso
+or plane in **Add** or **Subtract** mode.
+
+The entry is disabled for a hidden class ("Show the class first"), when not
+exactly one cloud is selected ("Select one cloud first"), and while the Register
+tool is active ("The selection is the registration region").
+
+To move several classes into clouds of their own in one step, use
+[Split by class](select.md#by-class).
+
 ## Assigning points to a class
 
-1. Select points with the [lasso, plane](select.md) or a [filter](filters.md).
+1. Select points with the [lasso, plane](select.md), a [filter](filters.md) or
+   a class's **Select points**.
 2. Choose the class:
    - **Enter** assigns the last class you used;
    - **Assign to ▾** on the floating bar, Edit > Assign to, or right-click a

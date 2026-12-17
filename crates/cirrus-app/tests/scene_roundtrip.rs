@@ -486,16 +486,33 @@ fn pending_selection_is_not_saved() {
         .add_cloud(convert(&mut manager, dir.path(), "a", &[[0.0; 3]]))
         .unwrap();
     let key = scene.clouds[0].key;
-    scene.select(key, SelectOp::Add(plane()), true).unwrap();
-    let file = snapshot(
-        &scene,
-        &[],
-        EdlSettings::default(),
-        &Default::default(),
-        &Default::default(),
+    let save = |scene: &Scene| {
+        let file = snapshot(
+            scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        let path = dir.path().join("site.cirrus-scene");
+        save_to(&path, file).unwrap();
+        open_from(&path).unwrap()
+    };
+    for op in [plane(), LayerKind::Class(2)] {
+        scene.select(key, SelectOp::Add(op), true).unwrap();
+        let file = save(&scene);
+        assert!(file.layers.is_empty() && file.layer_data.is_empty());
+        assert!(file.classes.iter().all(|entry| entry.name != "Selection"));
+    }
+    // Committed, the Class selection is saved and reloads with its op.
+    scene.commit_selection(None).unwrap();
+    let reopened = scene_from_file(&save(&scene));
+    let layers = reopened.edits.layers();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(
+        layers[0].layer.spec.ops,
+        [SelectOp::Add(LayerKind::Class(2))]
     );
-    assert!(file.layers.is_empty() && file.layer_data.is_empty());
-    assert!(file.classes.iter().all(|entry| entry.name != "Selection"));
 }
 
 #[test]

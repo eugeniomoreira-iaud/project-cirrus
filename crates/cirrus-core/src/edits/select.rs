@@ -1,6 +1,6 @@
 //! Selection jobs: the points of an octree a lasso or plane layer contains.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::prelude::*;
@@ -95,11 +95,12 @@ fn in_filter(hits: &NodeHits, filter: &FilterSpec, index: u32) -> bool {
     })
 }
 
-fn hit(kind: &LayerKind, p: Vec3, hits: &NodeHits, index: u32) -> bool {
+fn hit(kind: &LayerKind, p: Vec3, class: ClassIndex, hits: &NodeHits, index: u32) -> bool {
     match kind {
         LayerKind::Lasso(lasso) => in_lasso(lasso, p),
         LayerKind::Plane(plane) => in_plane(plane, p),
         LayerKind::Filter(filter) => in_filter(hits, filter, index),
+        LayerKind::Class(wanted) => class == *wanted,
     }
 }
 
@@ -140,13 +141,95 @@ fn select_node(
             let p = position.map(f64::from);
             eligible(visible, clip.as_ref(), spec.scene_clip.as_ref(), p, *class)
                 && spec.ops.iter().fold(false, |selected, op| match op {
-                    SelectOp::Add(kind) => selected || hit(kind, p, &hits, index as u32),
-                    SelectOp::Subtract(kind) => selected && !hit(kind, p, &hits, index as u32),
+                    SelectOp::Add(kind) => selected || hit(kind, p, *class, &hits, index as u32),
+                    SelectOp::Subtract(kind) => {
+                        selected && !hit(kind, p, *class, &hits, index as u32)
+                    }
                     SelectOp::Invert => !selected,
                 })
         })
         .map(|(index, _)| index as u32)
         .collect()
+}
+
+/// The non-empty nodes of `octree` that `nodes` accepts, with their point counts.
+fn visit(
+    octree: &Octree,
+    nodes: &(dyn Fn(&str) -> bool + Sync),
+) -> Result<Vec<(String, NodeId, u32)>> {
+    let mut visit = Vec::new();
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        let node = octree.node(id);
+        let name = octree.node_name(id);
+        if node.num_points > 0 && nodes(&name) {
+            visit.push((name, id, node.num_points));
+        }
+        stack.extend(octree.try_children(id)?);
+    }
+    Ok(visit)
+}
+
+/// A point's group from its node's data and effective classes; `None` leaves
+/// it out.
+pub type GroupKey = dyn Fn(&str, &NodeData, &[ClassIndex]) -> Result<Vec<Option<u32>>> + Sync;
+
+/// Sorts the eligible points of `octree` into groups by `key`. Only the
+/// eligibility fields of `spec` are read: `visible`, `clip` and `scene_clip`.
+/// Members are in the octree's own numbering, so a masked octree's must be
+/// lifted to cache numbering. `publish` gets each node's per-group counts as
+/// the node finishes.
+pub fn group(
+    octree: &Octree,
+    spec: &LayerSpec,
+    effective: &(dyn Fn(&str, &NodeData) -> Vec<ClassIndex> + Sync),
+    key: &GroupKey,
+    cancel: &CancelToken,
+    publish: &(dyn Fn(&BTreeMap<u32, u64>) + Sync),
+) -> Result<BTreeMap<u32, Members>> {
+    let visible = spec.visible.iter().copied().collect::<HashSet<_>>();
+    let clip = spec.clip.map(|clip| clip.frame());
+    let results = visit(octree, &|_| true)?
+        .into_par_iter()
+        .map(|(name, id, points)| {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let data = octree.read_node(id)?;
+            let classes = effective(&name, &data);
+            let keys = key(&name, &data, &classes)?;
+            let mut groups = BTreeMap::<u32, Vec<u32>>::new();
+            for (index, ((position, class), group)) in
+                data.positions.iter().zip(&classes).zip(keys).enumerate()
+            {
+                let p = position.map(f64::from);
+                if let Some(group) = group.filter(|_| {
+                    eligible(&visible, clip.as_ref(), spec.scene_clip.as_ref(), p, *class)
+                }) {
+                    groups.entry(group).or_default().push(index as u32);
+                }
+            }
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            publish(
+                &(groups.iter())
+                    .map(|(&group, indices)| (group, indices.len() as u64))
+                    .collect(),
+            );
+            Ok((name, points, groups))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut members = BTreeMap::<u32, Members>::new();
+    for (name, points, groups) in results {
+        for (group, indices) in groups {
+            members
+                .entry(group)
+                .or_default()
+                .insert(&name, points, indices);
+        }
+    }
+    Ok(members)
 }
 
 /// Runs `spec` over the nodes of `octree` that `nodes` accepts; the rest are
@@ -176,16 +259,7 @@ pub fn select(
             }
         }
     }
-    let mut visit: Vec<(String, NodeId, u32)> = Vec::new();
-    let mut stack = vec![octree.root()];
-    while let Some(id) = stack.pop() {
-        let node = octree.node(id);
-        let name = octree.node_name(id);
-        if node.num_points > 0 && nodes(&name) {
-            visit.push((name, id, node.num_points));
-        }
-        stack.extend(octree.try_children(id)?);
-    }
+    let visit = visit(octree, nodes)?;
     let total = visit.iter().map(|node| u64::from(node.2)).sum();
     let done = AtomicU64::new(0);
     let visible = spec.visible.iter().copied().collect::<HashSet<_>>();

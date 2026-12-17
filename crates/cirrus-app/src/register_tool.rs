@@ -608,7 +608,8 @@ impl Session {
         let filter = |op: &SelectOp| {
             matches!(
                 op,
-                SelectOp::Add(LayerKind::Filter(_)) | SelectOp::Subtract(LayerKind::Filter(_))
+                SelectOp::Add(LayerKind::Filter(_) | LayerKind::Class(_))
+                    | SelectOp::Subtract(LayerKind::Filter(_) | LayerKind::Class(_))
             )
         };
         if region.ops.iter().any(filter) {

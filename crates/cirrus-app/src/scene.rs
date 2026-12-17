@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cirrus_core::edits::{
-    plane_from_points, ClassIndex, LayerKind, LayerSpec, Members, PlaneGeometry, SelectOp,
+    plane_from_points, ClassIndex, Layer, LayerKind, LayerSpec, Members, PlaneGeometry, SelectOp,
 };
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
@@ -20,7 +20,7 @@ use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 use crate::analysis::{Analysis, AnalysisRun, Coverage, FieldRecord, Shown, HAG_CLAMP, HAG_FIELD};
 use crate::classes::ClassTable;
 use crate::cloud_tree::{CloudTree, DropAt, NodeRef};
-use crate::edits::{EditStack, LayerState};
+use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::georef::GeorefRecord;
 use crate::measurements::Measurement;
 use crate::open_jobs::OpenResult;
@@ -569,7 +569,7 @@ impl Scene {
 
     /// Undo of adding a cloud: it leaves the scene with its ID, layers and
     /// tree place kept, unlike [`Scene::remove_cloud`].
-    fn shelve(&mut self, key: CloudKey) {
+    pub(crate) fn shelve(&mut self, key: CloudKey) {
         let Some(index) = self.clouds.iter().position(|cloud| cloud.key == key) else {
             return;
         };
@@ -1337,16 +1337,10 @@ impl Scene {
             .collect()
     }
 
-    /// Re-reads the visible classes and the clip box into the pending
-    /// selection; returns its spec when either changed, to restart its job.
-    pub fn refresh_selection(&mut self) -> Option<LayerSpec> {
-        let id = self.selection?;
-        let (edit_cloud, spec) = self.edits.spec(id)?;
-        let cloud = self
-            .clouds
-            .iter()
-            .find(|cloud| cloud.persistent_cloud_id == edit_cloud)?;
-        let visible = self.visible_classes();
+    /// Which points of cloud `key` a selection or split sees now: the visible
+    /// classes and the active clip boxes. `id`, `target` and `ops` are empty.
+    pub fn eligibility(&self, key: CloudKey) -> Option<LayerSpec> {
+        let cloud = self.clouds.iter().find(|cloud| cloud.key == key)?;
         let clip = cloud
             .view
             .clip
@@ -1360,13 +1354,35 @@ impl Scene {
                     .local_to_world_matrix(DVec3::from_array(cloud.metadata.offset)),
             )
         });
-        if spec.visible == visible && spec.clip == clip && spec.scene_clip == scene_clip {
+        Some(LayerSpec {
+            id: 0,
+            ops: Vec::new(),
+            target: 0,
+            visible: self.visible_classes(),
+            clip,
+            scene_clip,
+        })
+    }
+
+    /// Re-reads the visible classes and the clip box into the pending
+    /// selection; returns its spec when either changed, to restart its job.
+    pub fn refresh_selection(&mut self) -> Option<LayerSpec> {
+        let id = self.selection?;
+        let (edit_cloud, spec) = self.edits.spec(id)?;
+        let key = self
+            .clouds
+            .iter()
+            .find(|cloud| cloud.persistent_cloud_id == edit_cloud)?
+            .key;
+        let now = self.eligibility(key)?;
+        if spec.visible == now.visible && spec.clip == now.clip && spec.scene_clip == now.scene_clip
+        {
             return None;
         }
         self.edits.update(id, |layer| {
-            layer.spec.visible = visible;
-            layer.spec.clip = clip;
-            layer.spec.scene_clip = scene_clip;
+            layer.spec.visible = now.visible;
+            layer.spec.clip = now.clip;
+            layer.spec.scene_clip = now.scene_clip;
         });
         self.edits.spec(id).map(|(_, spec)| spec)
     }
@@ -1405,6 +1421,8 @@ impl Scene {
                         | SelectOp::Subtract(LayerKind::Lasso(_)) => "Lasso",
                         SelectOp::Add(LayerKind::Plane(_))
                         | SelectOp::Subtract(LayerKind::Plane(_)) => "Plane",
+                        SelectOp::Add(LayerKind::Class(_))
+                        | SelectOp::Subtract(LayerKind::Class(_)) => "Class",
                         SelectOp::Invert => "Selection",
                     })
                     .reduce(|a, b| if a == b { a } else { "Selection" })
@@ -1426,6 +1444,65 @@ impl Scene {
             .push(EditCommand::AddLayer { key, layer_id: id });
         self.mark_dirty();
         Some(id)
+    }
+
+    /// Deletes each `(part name, members)` group from cloud `key` into a
+    /// hidden "Split off — <name>" class of its own, as one undo step. The
+    /// layers have no ops: they are complete and never run again. Returns
+    /// the layer IDs.
+    pub fn add_split_deletions(
+        &mut self,
+        key: CloudKey,
+        deletions: Vec<(String, Members)>,
+    ) -> Vec<u64> {
+        self.commit_preview();
+        let Some(cloud) = self.clouds.iter().find(|cloud| cloud.key == key) else {
+            return Vec::new();
+        };
+        let cloud = cloud.persistent_cloud_id;
+        let mut ids = Vec::new();
+        for (name, members) in deletions {
+            let id = self.edits.next_id();
+            // A layer may target a class with no entry; a new class must not land on one.
+            let taken = self.edits.targets();
+            let name = format!("Split off — {name}");
+            let mut skipped = Vec::new();
+            let mut target = self.classes.add_deletion(name.clone());
+            while taken.contains(&target) {
+                skipped.push(target);
+                target = self.classes.add_deletion(name.clone());
+            }
+            skipped
+                .into_iter()
+                .for_each(|index| self.classes.remove(index));
+            let nodes = members.nodes().map(str::to_owned).collect();
+            self.pending_reloads.push((key, nodes));
+            self.edits.add(EditLayer {
+                cloud,
+                layer: Layer {
+                    spec: LayerSpec {
+                        id,
+                        ops: Vec::new(),
+                        target,
+                        visible: Vec::new(),
+                        clip: None,
+                        scene_clip: None,
+                    },
+                    members,
+                    complete: true,
+                },
+                state: LayerState::Active,
+            });
+            ids.push(id);
+        }
+        if !ids.is_empty() {
+            let steps = (ids.iter())
+                .map(|&layer_id| EditCommand::AddLayer { key, layer_id })
+                .collect();
+            self.history.push(EditCommand::Group(steps));
+            self.mark_dirty();
+        }
+        ids
     }
 
     /// Drops the pending selection, with no undo step.
