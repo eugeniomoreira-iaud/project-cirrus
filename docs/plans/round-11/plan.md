@@ -26,8 +26,9 @@ that also updates [PROGRESS.md](PROGRESS.md).
   run and field records, report; partial files removed on cancel or error.
 - Dialog from **Analyse > Geometric features…** and the command palette:
   radius (default as the spec says), check boxes, Run. The estimate is
-  `π · (radius / spacing)²` neighbours, spacing being the finest level spacing
-  times the cloud's scale.
+  `π · (radius / spacing)² / 10` neighbours, spacing being the finest level
+  spacing times the cloud's scale; the `/ 10` matches one real SLAM cloud
+  (6.4 neighbours at 4.7 spacings, 44 at 11.8).
 - Run captures the camera position and stores it in the run parameters.
 - Tests: job writes one readable field per feature; cancel leaves none; the
   command lists in one menu.

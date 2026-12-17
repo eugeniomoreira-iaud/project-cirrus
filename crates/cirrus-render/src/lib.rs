@@ -17,7 +17,7 @@ pub use selection::{select_nodes, DrawNode, NodeSnapshot};
 pub use streaming::{ClassOverlay, DecodedNode, ScalarOverlay, StreamRequest};
 pub use types::{
     ClassStyle, ClipBox, CloudKey, CloudView, ColorMode, EdlSettings, NodeKey, Pane, PickHit,
-    PointRef, RenderLimits, Transform, SCALAR_NONE, SCALAR_RAMP,
+    PointRef, RenderLimits, ScalarRamp, Transform, SCALAR_NONE, SCALAR_RAMP,
 };
 
 // Lets unit tests share the integration-test fixtures in `tests/common`.

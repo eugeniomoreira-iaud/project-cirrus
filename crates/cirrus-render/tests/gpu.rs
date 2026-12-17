@@ -9,7 +9,7 @@ use cirrus_core::NodeData;
 use cirrus_render::gpu::{normalize_intensity, pack_node, GpuPoint};
 use cirrus_render::{
     read_rgba, Camera, ClassStyle, ClipBox, ColorMode, EdlSettings, Projection, RenderEvent,
-    RenderLimits, ScalarOverlay, ViewerEngine, SCALAR_NONE, SCALAR_RAMP,
+    RenderLimits, ScalarOverlay, ScalarRamp, ViewerEngine, SCALAR_NONE, SCALAR_RAMP,
 };
 use glam::DVec3;
 
@@ -124,7 +124,7 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
     let _directory = fixture.directory;
     let cloud = view(1).key;
     let uniform_alignment = u64::from(device.limits().min_uniform_buffer_offset_alignment);
-    let uniform_stride = 512_u64.div_ceil(uniform_alignment) * uniform_alignment;
+    let uniform_stride = 672_u64.div_ceil(uniform_alignment) * uniform_alignment;
     let point_buffer_bytes = 4 * size_of::<GpuPoint>() as u64;
     let minimum_gpu_bytes =
         uniform_stride + uniform_stride + point_buffer_bytes + size_of::<GpuPoint>() as u64;
@@ -191,7 +191,7 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
         RenderLimits {
             point_budget: 100,
             cpu_bytes: 1 << 20,
-            gpu_bytes: 512,
+            gpu_bytes: uniform_stride,
         },
     );
     tight.attach(tight_cloud, fixture.octree);
@@ -523,6 +523,8 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     cloud.color = ColorMode::Scalar {
         low: -0.01,
         high: 0.03,
+        ramp: ScalarRamp::BlueRed,
+        hide_outside: false,
     };
     engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
     let near = |pixel: &[u8], want: [u8; 3]| {
@@ -572,6 +574,30 @@ fn class_palette_colours_and_hides_points() -> Result<(), String> {
     engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
     let (pixels, _) = frame(&mut engine)?;
     assert_eq!(at(&pixels, LEFT), [255, 255, 255], "no RGB draws white");
+
+    // scalar_ramp_and_hiding: the view picks the ramp; hiding drops points
+    // off the ramp from the frame and from picking. The overlay still gives 0.01.
+    let scalar_view = |low: f32, ramp: ScalarRamp, hide_outside: bool| ColorMode::Scalar {
+        low,
+        high: 0.05,
+        ramp,
+        hide_outside,
+    };
+    cloud.color = scalar_view(0.01, ScalarRamp::Viridis, false);
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    let pixel = at(&frame(&mut engine)?.0, LEFT);
+    let viridis = ScalarRamp::Viridis.stops()[0];
+    assert!(near(&pixel, viridis), "Viridis low: {pixel:?}");
+    cloud.color = scalar_view(0.02, ScalarRamp::Viridis, true);
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    assert_eq!(at(&frame(&mut engine)?.0, LEFT), background, "hidden");
+    assert!(
+        pick(&mut engine, 4, LEFT)?.is_none(),
+        "hidden is not picked"
+    );
+    cloud.color = scalar_view(-0.01, ScalarRamp::Viridis, true);
+    engine.set_view(camera.clone(), CLASS_VIEWPORT, vec![cloud.clone()]);
+    assert!(pick(&mut engine, 5, LEFT)?.is_some(), "in range picks");
     Ok(())
 }
 

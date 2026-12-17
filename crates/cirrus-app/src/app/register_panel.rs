@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use cirrus_core::register::{Params, Which};
 use cirrus_core::NodeData;
-use cirrus_render::{PickHit, ScalarOverlay};
+use cirrus_render::{PickHit, ScalarOverlay, ScalarRamp};
 use eframe::egui;
 use egui_phosphor::regular as icons;
 use glam::DVec3;
@@ -26,14 +26,15 @@ const LEGEND_BAR: egui::Vec2 = egui::vec2(160.0, 10.0);
 const LEGEND_SLICES: usize = 32;
 
 /// The legend's ramp bar, low to high.
-pub(super) fn ramp_bar(ui: &mut egui::Ui) {
+pub(super) fn ramp_bar(ui: &mut egui::Ui, ramp: ScalarRamp) {
     let (bar, _) = ui.allocate_exact_size(LEGEND_BAR, egui::Sense::hover());
     let width = bar.width() / LEGEND_SLICES as f32;
     for slice in 0..LEGEND_SLICES {
         let t = (slice as f32 + 0.5) / LEGEND_SLICES as f32 * 2.0 - 1.0;
         let left = bar.left() + width * slice as f32;
         let rect = egui::Rect::from_x_y_ranges(left..=left + width, bar.y_range());
-        ui.painter().rect_filled(rect, 0.0, theme::ramp_colour(t));
+        ui.painter()
+            .rect_filled(rect, 0.0, theme::ramp_colour(ramp, t));
     }
 }
 /// Room kept below the rows for the options, RMSE and action buttons, so Apply
@@ -936,7 +937,7 @@ impl CirrusApp {
                 theme::view_bar_frame().show(ui, |ui| {
                     view_bar_style(ui);
                     ui.vertical(|ui| {
-                        ramp_bar(ui);
+                        ramp_bar(ui, ScalarRamp::BlueRed);
                         let range = format!("−{0} mm … +{0} mm", mm(limit));
                         ui.label(
                             theme::mono(range, theme::CHROME_TEXT).color(theme::viewport_text()),

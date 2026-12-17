@@ -2169,6 +2169,8 @@ impl CirrusApp {
                     record => record.map_or([-0.2, 0.2], |f| histogram_range(f.clamp)),
                 },
                 bins: None,
+                ramp: shown.map_or_else(Default::default, |s| s.ramp),
+                hide_outside: shown.is_some_and(|s| s.hide_outside),
             };
             (key, id, controls)
         });
@@ -2177,7 +2179,9 @@ impl CirrusApp {
                 controls.bins = self.field_histogram(*key);
             }
         }
-        let before = scalar.as_ref().map(|(_, _, c)| (c.shown, c.clamp));
+        let before = scalar
+            .as_ref()
+            .map(|(_, _, c)| (c.shown, c.clamp, c.ramp, c.hide_outside));
         popup
             .align(egui::RectAlign::TOP)
             .width(theme::POPOVER_WIDTH)
@@ -2201,7 +2205,7 @@ impl CirrusApp {
                 );
             });
         let mut field_edit = false;
-        if let (Some((_, id, controls)), Some((shown, clamp))) = (&scalar, before) {
+        if let (Some((_, id, controls)), Some((shown, clamp, ramp, hide))) = (&scalar, before) {
             if controls.shown != shown {
                 field_edit = true;
                 if let Some(field) = controls.shown {
@@ -2212,6 +2216,9 @@ impl CirrusApp {
             } else if controls.clamp != clamp {
                 self.scene
                     .set_clamp(*id, controls.clamp[0], controls.clamp[1]);
+            } else if (controls.ramp, controls.hide_outside) != (ramp, hide) {
+                self.scene
+                    .set_ramp(*id, controls.ramp, controls.hide_outside);
             }
         }
         if self.performance.adaptive_points != adaptive_before {
@@ -2527,6 +2534,8 @@ fn display_controls(
                     *color = ColorMode::Scalar {
                         low: scalar.clamp[0],
                         high: scalar.clamp[1],
+                        ramp: scalar.ramp,
+                        hide_outside: scalar.hide_outside,
                     };
                 }
             }
@@ -2615,6 +2624,7 @@ fn edit_vec3(ui: &mut egui::Ui, label: &str, value: &mut DVec3, speed: f64) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cirrus_render::ScalarRamp;
     use egui_kittest::kittest::{NodeT, Queryable};
 
     #[test]
@@ -2742,6 +2752,8 @@ mod tests {
             clamp: [-0.1, 0.1],
             range: [-0.2, 0.2],
             bins: None,
+            ramp: ScalarRamp::BlueRed,
+            hide_outside: false,
         }
     }
 
@@ -2792,10 +2804,18 @@ mod tests {
             .type_text("0.05");
         harness.key_press(egui::Key::Enter);
         harness.run();
+        harness.get_by_label("Ramp").click();
+        harness.run();
+        harness.get_by_label("Viridis").click();
+        harness.run();
+        harness.get_by_label("Hide outside range").click();
+        harness.run();
         drop(harness);
         assert_eq!(controls.shown, Some(7));
         assert!(matches!(mode, ColorMode::Scalar { .. }));
         assert_eq!(controls.clamp[1], 0.05);
+        assert_eq!(controls.ramp, ScalarRamp::Viridis);
+        assert!(controls.hide_outside);
     }
 
     #[test]
@@ -2837,6 +2857,8 @@ mod tests {
         let mut mode = ColorMode::Scalar {
             low: -0.05,
             high: 0.1,
+            ramp: ScalarRamp::BlueRed,
+            hide_outside: false,
         };
         let (mut size, mut edl, mut adaptive) = (2.0, EdlSettings::default(), true);
         let mut controls = scalar_controls_for(&[(7, "C2C to Scan 1"), (3, "C2C to Scan 2")]);

@@ -363,7 +363,7 @@ impl From<ColorMode> for ColorDto {
             ColorMode::Elevation => ColorDto::Elevation,
             ColorMode::Uniform(color) => ColorDto::Uniform(color),
             ColorMode::Classification => ColorDto::Classification,
-            // Display-only, never stored in a view.
+            // Stored as the analysis `shown` entry, or a view's `scalar`.
             ColorMode::Scalar { .. } => ColorDto::Rgb,
         }
     }
@@ -1295,10 +1295,7 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     }
     if let Some(shown) = scene.analysis.shown.get(&saved.id) {
         if scene.analysis.fields.iter().any(|f| f.id == shown.field) {
-            view.color = ColorMode::Scalar {
-                low: shown.low,
-                high: shown.high,
-            };
+            view.color = shown.color();
         }
     }
     view.visible = saved.visible;
@@ -2043,9 +2040,9 @@ pub(crate) mod tests {
         scene.analysis.shown.insert(
             1,
             Shown {
-                field: 3,
-                low: -0.05,
-                high: 0.05,
+                ramp: cirrus_render::ScalarRamp::Viridis,
+                hide_outside: true,
+                ..Shown::new(3, -0.05, 0.05)
             },
         );
         let mut file = snapshot(
@@ -2063,8 +2060,19 @@ pub(crate) mod tests {
         save_to(&path, file).unwrap();
         let json = std::fs::read_to_string(&path).unwrap();
         assert!(json.contains("\"path\": \"3.field\""), "{json}");
+        assert!(json.contains("\"ramp\": \"Viridis\""), "{json}");
         let loaded = open_from(&path).unwrap();
         assert_eq!(loaded.analysis, scene.analysis);
+
+        // Older files have neither ramp nor hiding.
+        let mut old = serde_json::to_value(&loaded).unwrap();
+        let shown = &mut old["analysis"]["shown"]["1"];
+        let shown = shown.as_object_mut().unwrap();
+        shown.remove("ramp");
+        shown.remove("hide_outside");
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let shown = load(&path).unwrap().analysis.shown[&1];
+        assert_eq!(shown, Shown::new(3, -0.05, 0.05));
 
         let mut old = serde_json::to_value(&loaded).unwrap();
         old.as_object_mut().unwrap().remove("analysis");
@@ -2284,11 +2292,7 @@ pub(crate) mod tests {
         use crate::analysis::{Coverage, Shown};
         use crate::test_support::{analysis_run, field_record};
         let mut scene = two_cloud_scene();
-        let shown = Shown {
-            field: 0,
-            low: -0.05,
-            high: 0.05,
-        };
+        let shown = Shown::new(0, -0.05, 0.05);
         let mut preview = field_record(Path::new("f"), 0, &scene.clouds[0], 5);
         preview.coverage = Coverage::VisiblePart;
         scene.add_run(analysis_run(0, 1), vec![preview]);

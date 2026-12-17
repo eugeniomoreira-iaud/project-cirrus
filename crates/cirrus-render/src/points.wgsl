@@ -26,6 +26,9 @@ struct Uniforms {
     // The previous colour mode, the cloud key's low bits, the previous
     // scalar low and high bits.
     blend_flags: vec4<u32>,
+    // The scalar ramp's five stops (gamma-encoded sRGB in xyz), then the
+    // previous colour mode's.
+    ramp: array<vec4<f32>, 10>,
 };
 
 @group(0) @binding(0)
@@ -69,33 +72,28 @@ fn elevation_gradient(value: f32) -> vec3<f32> {
     return vec3<f32>(t, t * t, 1.0 - t);
 }
 
-// `SCALAR_RAMP` and `SCALAR_NONE` in types.rs, gamma-encoded sRGB.
-const SCALAR_RAMP_0 = vec3<f32>(44.0, 123.0, 182.0) / 255.0;
-const SCALAR_RAMP_1 = vec3<f32>(171.0, 217.0, 233.0) / 255.0;
-const SCALAR_RAMP_2 = vec3<f32>(255.0, 255.0, 191.0) / 255.0;
-const SCALAR_RAMP_3 = vec3<f32>(253.0, 174.0, 97.0) / 255.0;
-const SCALAR_RAMP_4 = vec3<f32>(215.0, 25.0, 28.0) / 255.0;
+// `SCALAR_NONE` in types.rs, gamma-encoded sRGB.
 const SCALAR_NONE = vec3<f32>(138.0, 147.0, 158.0) / 255.0;
 
-// Diverging ramp from low to high. NaN, infinities, low >= high and values
-// outside the range have no colour on the ramp. Segments are mixed one by one: naga's SPIR-V output
-// handles dynamic indexing of a const array poorly.
-fn scalar_ramp(value: f32, low: f32, high: f32) -> vec3<f32> {
-    if (bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u || high <= low
-        || value < low || value > high {
+// NaN, infinities, low >= high and values outside the range have no colour
+// on the ramp.
+fn off_ramp(value: f32, low: f32, high: f32) -> bool {
+    return (bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u || high <= low
+        || value < low || value > high;
+}
+
+// The ramp whose five stops start at `uniforms.ramp[first]`, from low to high.
+fn scalar_ramp(value: f32, low: f32, high: f32, first: u32) -> vec3<f32> {
+    if off_ramp(value, low, high) {
         return SCALAR_NONE;
     }
     let s = (value - low) / (high - low) * 4.0;
-    if s < 1.0 {
-        return mix(SCALAR_RAMP_0, SCALAR_RAMP_1, s);
-    }
-    if s < 2.0 {
-        return mix(SCALAR_RAMP_1, SCALAR_RAMP_2, s - 1.0);
-    }
-    if s < 3.0 {
-        return mix(SCALAR_RAMP_2, SCALAR_RAMP_3, s - 2.0);
-    }
-    return mix(SCALAR_RAMP_3, SCALAR_RAMP_4, s - 3.0);
+    let segment = min(u32(s), 3u);
+    return mix(
+        uniforms.ramp[first + segment].xyz,
+        uniforms.ramp[first + segment + 1u].xyz,
+        s - f32(segment),
+    );
 }
 
 // Inverse of `pack_normal` in gpu.rs; `packed` is not 0.
@@ -143,6 +141,7 @@ fn point_color(
     uniform_color: vec3<f32>,
     scalar_low: f32,
     scalar_high: f32,
+    ramp_first: u32,
     rgb_intensity: vec4<f32>,
     center_relative: vec3<f32>,
     class_style: u32,
@@ -166,7 +165,7 @@ fn point_color(
         encoded_color = elevation_gradient(elevation);
     } else if mode == 5u {
         // The intensity slot holds the scalar overlay's value.
-        encoded_color = scalar_ramp(rgb_intensity.w, scalar_low, scalar_high);
+        encoded_color = scalar_ramp(rgb_intensity.w, scalar_low, scalar_high, ramp_first);
     }
     if mode == 4u || (class_style >> 24u) == 2u {
         encoded_color = vec3<f32>(
@@ -221,6 +220,7 @@ fn vertex_main(
         uniforms.uniform_color.xyz,
         uniforms.intensity_range.z,
         uniforms.intensity_range.w,
+        0u,
         rgb_intensity,
         center_relative,
         class_style,
@@ -233,6 +233,7 @@ fn vertex_main(
             uniforms.blend_color.xyz,
             bitcast<f32>(uniforms.blend_flags.z),
             bitcast<f32>(uniforms.blend_flags.w),
+            5u,
             rgb_intensity,
             center_relative,
             class_style,
@@ -265,10 +266,14 @@ fn vertex_main(
     output.local_position = local_position;
     output.record_index = record_index;
     output.threshold = threshold;
-    // A point draws while its threshold is below the cloud and class fades.
+    // A point draws while its threshold is below the cloud and class fades,
+    // and, with flags.w bit 7, while its scalar value is on the ramp.
+    let off_scalar = uniforms.flags.x == 5u && (uniforms.flags.w & 128u) != 0u
+        && off_ramp(rgb_intensity.w, uniforms.intensity_range.z, uniforms.intensity_range.w);
     output.hidden = u32((class_style >> 24u) == 0u
         || threshold >= uniforms.fade.x
-        || threshold >= class_fade);
+        || threshold >= class_fade
+        || off_scalar);
     // Two-sided: a normal is flipped towards the camera; none faces it.
     var to_camera = vec3<f32>(0.0, 0.0, 1.0);
     if uniforms.view_rows[0].w == 0.0 {

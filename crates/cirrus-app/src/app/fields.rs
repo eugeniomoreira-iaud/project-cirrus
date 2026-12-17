@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cirrus_core::field::FieldFile;
-use cirrus_render::{CloudKey, ScalarOverlay};
+use cirrus_render::{CloudKey, ScalarOverlay, ScalarRamp};
 use eframe::egui;
 
 use super::panels::view_bar_style;
@@ -48,13 +48,16 @@ pub(super) struct ScalarControls {
     /// `histogram_range` of the shown field.
     pub range: [f32; 2],
     pub bins: Option<Vec<u32>>,
+    pub ramp: ScalarRamp,
+    pub hide_outside: bool,
 }
 
 const HISTOGRAM_HEIGHT: f32 = 48.0;
 const HANDLE_GRAB: f32 = 8.0;
 
-/// `Field` chooser, `Low` / `High` and the histogram with draggable clamp
-/// handles. Dragging writes `clamp` every frame; the caller applies it.
+/// `Field` chooser, `Low` / `High`, `Ramp`, `Hide outside range` and the
+/// histogram, in the ramp's colours, with draggable clamp handles. Dragging
+/// writes `clamp` every frame; the caller applies it.
 pub(super) fn scalar_controls(ui: &mut egui::Ui, controls: &mut ScalarControls) {
     let name = controls
         .fields
@@ -80,6 +83,14 @@ pub(super) fn scalar_controls(ui: &mut egui::Ui, controls: &mut ScalarControls) 
             });
         }
     });
+    egui::ComboBox::from_label("Ramp")
+        .selected_text(controls.ramp.name())
+        .show_ui(ui, |ui| {
+            for ramp in ScalarRamp::ALL {
+                ui.selectable_value(&mut controls.ramp, ramp, ramp.name());
+            }
+        });
+    ui.checkbox(&mut controls.hide_outside, "Hide outside range");
     let size = egui::vec2(theme::POPOVER_WIDTH - 24.0, HISTOGRAM_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let [start, end] = controls.range;
@@ -94,7 +105,14 @@ pub(super) fn scalar_controls(ui: &mut egui::Ui, controls: &mut ScalarControls) 
                 egui::pos2(left, top),
                 egui::pos2(left + step, rect.bottom()),
             );
-            ui.painter().rect_filled(bar, 0.0, theme::INK_3);
+            // A bin's centre value, coloured as the viewport colours it.
+            let value = start + (index as f32 + 0.5) / bins.len() as f32 * span;
+            let colour = if (low..=high).contains(&value) {
+                theme::ramp_colour(controls.ramp, (value - low) / (high - low) * 2.0 - 1.0)
+            } else {
+                theme::INK_3
+            };
+            ui.painter().rect_filled(bar, 0.0, colour);
         }
     }
     for side in 0..2 {
@@ -436,20 +454,28 @@ impl CirrusApp {
                     view_bar_style(ui);
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new(name).color(theme::viewport_text()));
-                        ramp_bar(ui);
+                        ramp_bar(ui, shown.ramp);
                         let range = clamp_text(shown.low, shown.high, unit);
                         ui.label(
                             theme::mono(range, theme::CHROME_TEXT).color(theme::viewport_text()),
                         );
-                        ui.horizontal(|ui| {
-                            let side = egui::Vec2::splat(10.0);
-                            let (swatch, _) = ui.allocate_exact_size(side, egui::Sense::hover());
-                            ui.painter().rect_filled(swatch, 0.0, theme::NO_MATCH);
+                        if shown.hide_outside {
                             ui.label(
-                                egui::RichText::new("grey: no value or beyond the range")
+                                egui::RichText::new("hidden: no value or beyond the range")
                                     .color(theme::viewport_text()),
                             );
-                        });
+                        } else {
+                            ui.horizontal(|ui| {
+                                let side = egui::Vec2::splat(10.0);
+                                let (swatch, _) =
+                                    ui.allocate_exact_size(side, egui::Sense::hover());
+                                ui.painter().rect_filled(swatch, 0.0, theme::NO_MATCH);
+                                ui.label(
+                                    egui::RichText::new("grey: no value or beyond the range")
+                                        .color(theme::viewport_text()),
+                                );
+                            });
+                        }
                         let note = record.and_then(|record| record.note.as_ref());
                         if let Some(note) = note {
                             ui.label(egui::RichText::new(note).color(theme::viewport_text()));
@@ -549,6 +575,8 @@ mod tests {
             clamp: [-0.1, 0.1],
             range: [-0.2, 0.2],
             bins: None,
+            ramp: ScalarRamp::BlueRed,
+            hide_outside: false,
         };
         let rect = std::cell::Cell::new(egui::Rect::NOTHING);
         let mut harness = egui_kittest::Harness::new_ui(|ui| {
@@ -727,5 +755,11 @@ mod tests {
         ] {
             harness.get_by_label(&label);
         }
+        harness
+            .state_mut()
+            .scene
+            .set_ramp(1, ScalarRamp::Viridis, true);
+        harness.run();
+        harness.get_by_label("hidden: no value or beyond the range");
     }
 }

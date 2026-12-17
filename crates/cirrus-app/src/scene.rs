@@ -12,7 +12,8 @@ use cirrus_core::format::metadata::Metadata;
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::{Aabb, Octree};
 use cirrus_render::{
-    Camera, ClipBox, CloudKey, CloudView, ColorMode, Projection, RenderLimits, Transform,
+    Camera, ClipBox, CloudKey, CloudView, ColorMode, Projection, RenderLimits, ScalarRamp,
+    Transform,
 };
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
@@ -1078,10 +1079,7 @@ impl Scene {
                     .find(|open| open.persistent_cloud_id == cloud)
                 {
                     open.view.color = if undo {
-                        ColorMode::Scalar {
-                            low: entry.low,
-                            high: entry.high,
-                        }
+                        entry.color()
                     } else {
                         ColorMode::Elevation
                     };
@@ -1501,8 +1499,9 @@ impl Scene {
         fields
     }
 
-    /// Shows the field on its cloud at its default clamp: `shown` entry and
-    /// `view.color = Scalar`. Err `Open <name> first` when the cloud is not open.
+    /// Shows the field on its cloud at its default clamp, keeping the cloud's
+    /// ramp and hiding: `shown` entry and `view.color = Scalar`. Err
+    /// `Open <name> first` when the cloud is not open.
     pub fn show_field(&mut self, field: u64) -> Result<(), String> {
         let (clamp, id, name) = if field == HAG_FIELD {
             let cloud = self.selected().filter(|_| self.ground.is_some());
@@ -1523,10 +1522,36 @@ impl Scene {
             .iter_mut()
             .find(|cloud| cloud.persistent_cloud_id == id)
             .ok_or(format!("Open {name} first"))?;
-        cloud.view.color = ColorMode::Scalar { low, high };
-        self.analysis.shown.insert(id, Shown { field, low, high });
+        let shown = match self.analysis.shown.get(&id) {
+            Some(old) => Shown {
+                field,
+                low,
+                high,
+                ..*old
+            },
+            None => Shown::new(field, low, high),
+        };
+        cloud.view.color = shown.color();
+        self.analysis.shown.insert(id, shown);
         self.mark_dirty();
         Ok(())
+    }
+
+    /// Sets the shown field's ramp and hiding; updates the view.
+    pub fn set_ramp(&mut self, cloud: u64, ramp: ScalarRamp, hide_outside: bool) {
+        let Some(shown) = self.analysis.shown.get_mut(&cloud) else {
+            return;
+        };
+        (shown.ramp, shown.hide_outside) = (ramp, hide_outside);
+        let color = shown.color();
+        if let Some(open) = self
+            .clouds
+            .iter_mut()
+            .find(|open| open.persistent_cloud_id == cloud)
+        {
+            open.view.color = color;
+        }
+        self.mark_dirty();
     }
 
     /// Ignored unless `low < high` and both finite; updates `shown` and the view.
@@ -1538,12 +1563,13 @@ impl Scene {
             return;
         };
         (shown.low, shown.high) = (low, high);
+        let color = shown.color();
         if let Some(open) = self
             .clouds
             .iter_mut()
             .find(|open| open.persistent_cloud_id == cloud)
         {
-            open.view.color = ColorMode::Scalar { low, high };
+            open.view.color = color;
         }
         self.mark_dirty();
     }
@@ -1924,7 +1950,8 @@ pub(crate) mod tests {
         Attribute, AttributeType, BoundingBox, HierarchyInfo, Metadata, SourceFingerprint,
     };
     use cirrus_render::{
-        Camera, ClipBox, CloudKey, CloudView, ColorMode, EdlSettings, RenderLimits, Transform,
+        Camera, ClipBox, CloudKey, CloudView, ColorMode, EdlSettings, RenderLimits, ScalarRamp,
+        Transform,
     };
     use glam::{DQuat, DVec3};
 
@@ -2080,14 +2107,10 @@ pub(crate) mod tests {
         let preview = add(&mut scene, 0, Coverage::VisiblePart);
         let whole = add(&mut scene, 0, Coverage::WholeCloud);
         let other = add(&mut scene, 1, Coverage::VisiblePart);
-        scene.analysis.shown.insert(
-            1,
-            crate::analysis::Shown {
-                field: preview,
-                low: 0.0,
-                high: 1.0,
-            },
-        );
+        scene
+            .analysis
+            .shown
+            .insert(1, crate::analysis::Shown::new(preview, 0.0, 1.0));
         let history = scene.history.undo_len();
         scene.drop_previews(1);
         let ids: Vec<u64> = scene.analysis.fields.iter().map(|f| f.id).collect();
@@ -2125,38 +2148,23 @@ pub(crate) mod tests {
             ColorMode::Scalar { .. }
         ));
         let color = |scene: &Scene| scene.clouds[0].view.color;
-        assert_eq!(
-            color(&scene),
-            ColorMode::Scalar {
-                low: -0.1,
-                high: 0.1
-            }
-        );
+        assert_eq!(color(&scene), Shown::new(ids[0].0, -0.1, 0.1).color());
         scene.set_clamp(1, 0.2, 0.1);
         scene.set_clamp(1, 0.0, 0.0);
-        assert_eq!(
-            color(&scene),
-            ColorMode::Scalar {
-                low: -0.1,
-                high: 0.1
-            }
-        );
+        assert_eq!(color(&scene), Shown::new(ids[0].0, -0.1, 0.1).color());
+        scene.set_ramp(1, ScalarRamp::Viridis, true);
         scene.set_clamp(1, -0.05, 0.02);
-        assert_eq!(
-            color(&scene),
-            ColorMode::Scalar {
-                low: -0.05,
-                high: 0.02
-            }
-        );
-        assert_eq!(
-            scene.analysis.shown[&1],
-            Shown {
-                field: ids[0].0,
-                low: -0.05,
-                high: 0.02
-            }
-        );
+        let shown = Shown {
+            ramp: ScalarRamp::Viridis,
+            hide_outside: true,
+            ..Shown::new(ids[0].0, -0.05, 0.02)
+        };
+        assert_eq!(scene.analysis.shown[&1], shown);
+        assert_eq!(color(&scene), shown.color());
+        // Another field keeps the ramp and hiding.
+        scene.show_field(ids[1].0).unwrap();
+        assert_eq!(scene.analysis.shown[&1].ramp, ScalarRamp::Viridis);
+        assert!(scene.analysis.shown[&1].hide_outside);
         scene.set_color_mode(ColorMode::Elevation).unwrap();
         assert!(scene.analysis.shown.is_empty());
     }

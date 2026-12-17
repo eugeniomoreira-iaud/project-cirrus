@@ -14,7 +14,7 @@ use crate::picking::{crop_to_window, nearest_hit, PickId, PickSnapshot, PICK_WIN
 use crate::streaming::DecodedNode;
 use crate::{
     Camera, ClassStyle, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey, Projection,
-    RenderLimits,
+    RenderLimits, ScalarRamp,
 };
 
 /// 256 class styles packed as `0xVVBBGGRR` u32s.
@@ -228,9 +228,12 @@ pub(crate) struct Uniforms {
     /// The previous colour mode, the low 32 bits of the cloud key and the
     /// previous scalar low and high bits.
     blend_flags: [u32; 4],
+    /// The scalar ramp's five stops, then the previous colour mode's; display
+    /// colours in xyz.
+    ramp: [[f32; 4]; 10],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 512);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 672);
 
 struct ResidentNode {
     buffer: wgpu::Buffer,
@@ -2025,11 +2028,25 @@ impl Uniforms {
             ColorMode::Elevation => (2, [1.0, 1.0, 1.0], [0.0; 2]),
             ColorMode::Uniform(color) => (3, color, [0.0; 2]),
             ColorMode::Classification => (4, [1.0, 1.0, 1.0], [0.0; 2]),
-            ColorMode::Scalar { low, high } => (5, [1.0, 1.0, 1.0], [low, high]),
+            ColorMode::Scalar { low, high, .. } => (5, [1.0, 1.0, 1.0], [low, high]),
+        };
+        let ramp_of = |color| match color {
+            ColorMode::Scalar { ramp, .. } => ramp,
+            _ => ScalarRamp::default(),
         };
         let (mode, uniform_color, clamp) = mode_of(view.color);
         let (from, weight) = view.color_from.unwrap_or((view.color, 1.0));
         let (from_mode, from_color, from_clamp) = mode_of(from);
+        let mut ramp = [[0.0; 4]; 10];
+        for (slot, stop) in ramp_of(view.color)
+            .stops()
+            .into_iter()
+            .chain(ramp_of(from).stops())
+            .enumerate()
+        {
+            let [r, g, b] = stop.map(|v| f32::from(v) / 255.0);
+            ramp[slot] = [r, g, b, 1.0];
+        }
         let mut fade = [view.fade, 1.0, 1.0, 1.0];
         // Mode per box: 0 off, 1 keeps the inside, 2 keeps the outside.
         let local_to_world = view
@@ -2057,6 +2074,13 @@ impl Uniforms {
         // Bit 6: the section slab dims its outside instead of hiding it.
         if view.section_dim && clip_mode >> 4 != 0 {
             clip_mode |= 1 << 6;
+        }
+        // Bit 7: scalar points without a colour on the ramp are hidden.
+        if let ColorMode::Scalar {
+            hide_outside: true, ..
+        } = view.color
+        {
+            clip_mode |= 1 << 7;
         }
         let point_size = if view.point_size.is_finite() {
             view.point_size.clamp(1.0, 256.0)
@@ -2122,6 +2146,7 @@ impl Uniforms {
                 from_clamp[0].to_bits(),
                 from_clamp[1].to_bits(),
             ],
+            ramp,
         }
     }
 }
@@ -2373,7 +2398,7 @@ mod tests {
     use crate::streaming::DecodedNode;
     use crate::{
         Camera, ClassStyle, CloudKey, CloudView, ColorMode, DrawNode, EdlSettings, NodeKey,
-        Projection, RenderLimits, Transform,
+        Projection, RenderLimits, ScalarRamp, Transform,
     };
     use cirrus_core::{NodeData, NodeId};
     use glam::{DQuat, DVec3};
@@ -2679,6 +2704,8 @@ mod tests {
                 ColorMode::Scalar {
                     low: -0.01,
                     high: 0.03,
+                    ramp: ScalarRamp::Viridis,
+                    hide_outside: true,
                 },
                 4.0,
             ),
@@ -2686,17 +2713,22 @@ mod tests {
             0.0,
         );
         assert_eq!(uniforms.flags[0], 5);
+        assert_eq!(uniforms.flags[3] & (1 << 7), 1 << 7);
         assert_eq!(uniforms.intensity_range[2], -0.01);
         assert_eq!(uniforms.intensity_range[3], 0.03);
+        let [r, g, b] = ScalarRamp::Viridis.stops()[4].map(|v| f32::from(v) / 255.0);
+        assert_eq!(uniforms.ramp[4], [r, g, b, 1.0]);
     }
 
     #[test]
-    fn scalar_blend_carries_the_previous_clamp() {
+    fn scalar_blend_carries_the_previous_clamp_and_ramp() {
         let mut view = test_view(ColorMode::Rgb, 4.0);
         view.color_from = Some((
             ColorMode::Scalar {
                 low: -1.0,
                 high: 2.0,
+                ramp: ScalarRamp::Grey,
+                hide_outside: false,
             },
             0.5,
         ));
@@ -2709,15 +2741,15 @@ mod tests {
         );
         assert_eq!(uniforms.blend_flags[2], (-1.0f32).to_bits());
         assert_eq!(uniforms.blend_flags[3], 2.0f32.to_bits());
+        assert_eq!(uniforms.ramp[9], [1.0; 4]);
+        assert_eq!(uniforms.flags[3] & (1 << 7), 0);
     }
 
     #[test]
-    fn scalar_ramp_matches_the_shader() {
-        let shader = include_str!("points.wgsl");
-        for [r, g, b] in crate::SCALAR_RAMP.into_iter().chain([crate::SCALAR_NONE]) {
-            let constant = format!("vec3<f32>({r}.0, {g}.0, {b}.0)");
-            assert!(shader.contains(&constant), "{constant} missing");
-        }
+    fn scalar_none_matches_the_shader() {
+        let [r, g, b] = crate::SCALAR_NONE;
+        let constant = format!("vec3<f32>({r}.0, {g}.0, {b}.0)");
+        assert!(include_str!("points.wgsl").contains(&constant));
     }
 
     #[test]
@@ -3299,11 +3331,11 @@ mod tests {
         let limits = RenderLimits {
             point_budget: 1,
             cpu_bytes: 64 << 20,
-            gpu_bytes: 512 + 40 * (10 * points as u64 + 9),
+            gpu_bytes: 768 + 40 * (10 * points as u64 + 9),
         };
         let cpu = Budget::new(limits.cpu_bytes);
         let mut state = GpuState::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb, limits)?;
-        assert_eq!(state.uniform_stride, 512);
+        assert_eq!(state.uniform_stride, 768);
         state.set_metadata(view.key, test_metadata([0.0, 1.0]));
         for node in 0..10 {
             state.enqueue(vec![Arc::new(DecodedNode {

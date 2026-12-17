@@ -125,18 +125,72 @@ pub enum ColorMode {
     Uniform([f32; 3]),
     /// Per-class palette set with `ViewerEngine::set_class_styles`.
     Classification,
-    /// The scalar overlay's value per point through `SCALAR_RAMP`, with
-    /// `SCALAR_RAMP[0]` at `low` and `SCALAR_RAMP[4]` at `high`. Points without
-    /// a value, beyond the range, or with `low >= high` draw `SCALAR_NONE`.
+    /// The scalar overlay's value per point through `ramp`, with its first
+    /// stop at `low` and its last at `high`. Points without a value, beyond
+    /// the range, or with `low >= high` draw `SCALAR_NONE`, or are neither
+    /// drawn nor picked with `hide_outside`.
     /// The cloud needs an overlay from `ViewerEngine::set_scalar_overlay`;
     /// without one the ramp reads the raw intensity.
     Scalar {
         low: f32,
         high: f32,
+        ramp: ScalarRamp,
+        hide_outside: bool,
     },
 }
 
-/// Diverging ramp of `ColorMode::Scalar` from `low` to `high`, in
+/// Colour ramp of `ColorMode::Scalar`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScalarRamp {
+    #[default]
+    BlueRed,
+    Grey,
+    Viridis,
+    Rainbow,
+}
+
+impl ScalarRamp {
+    pub const ALL: [ScalarRamp; 4] = [Self::BlueRed, Self::Grey, Self::Viridis, Self::Rainbow];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::BlueRed => "Blue-red",
+            Self::Grey => "Grey",
+            Self::Viridis => "Viridis",
+            Self::Rainbow => "Rainbow",
+        }
+    }
+
+    /// Five evenly spaced stops, low to high, gamma-encoded display/sRGB bytes.
+    pub fn stops(self) -> [[u8; 3]; 5] {
+        match self {
+            Self::BlueRed => SCALAR_RAMP,
+            Self::Grey => [
+                [0x00, 0x00, 0x00],
+                [0x40, 0x40, 0x40],
+                [0x80, 0x80, 0x80],
+                [0xBF, 0xBF, 0xBF],
+                [0xFF, 0xFF, 0xFF],
+            ],
+            Self::Viridis => [
+                [0x44, 0x01, 0x54],
+                [0x3B, 0x52, 0x8B],
+                [0x21, 0x91, 0x8C],
+                [0x5E, 0xC9, 0x62],
+                [0xFD, 0xE7, 0x25],
+            ],
+            Self::Rainbow => [
+                [0x00, 0x00, 0xFF],
+                [0x00, 0xFF, 0xFF],
+                [0x00, 0xFF, 0x00],
+                [0xFF, 0xFF, 0x00],
+                [0xFF, 0x00, 0x00],
+            ],
+        }
+    }
+}
+
+/// Diverging Blue-red ramp of `ColorMode::Scalar` from `low` to `high`, in
 /// gamma-encoded display/sRGB bytes.
 pub const SCALAR_RAMP: [[u8; 3]; 5] = [
     [0x2C, 0x7B, 0xB6],

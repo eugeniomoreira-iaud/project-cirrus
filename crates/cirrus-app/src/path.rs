@@ -296,7 +296,13 @@ fn key_state(scene: &Scene, view: &ViewDto) -> (Vec<CloudView>, Vec<ClassStyle>)
             if let Some(saved) = view.clouds.iter().find(|saved| saved.id == id) {
                 let available = color_availability(&cloud.metadata.attributes);
                 let color = ColorMode::from(saved.color);
-                if color_supported(color, available.rgb, available.intensity) {
+                let live = scene.analysis.shown.get(&id).map(|s| s.field);
+                // shortcut: the cloud's one overlay holds the live shown field,
+                // so a key showing another field (or none live) falls back to
+                // its saved colour; swap overlays per key to lift this.
+                if let Some(shown) = saved.scalar.filter(|s| live == Some(s.field)) {
+                    out.color = shown.color();
+                } else if color_supported(color, available.rgb, available.intensity) {
                     out.color = color;
                 }
                 visible = saved.visible;

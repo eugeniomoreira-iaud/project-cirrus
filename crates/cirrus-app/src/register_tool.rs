@@ -15,7 +15,7 @@ use cirrus_core::register::{
     Refinement, Region, ResidualField, Setup, Similarity, Which,
 };
 use cirrus_core::{Aabb, CancelToken, Error, NodeData, Octree};
-use cirrus_render::{Camera, CloudKey, CloudView, ColorMode, PointRef, Transform};
+use cirrus_render::{Camera, CloudKey, CloudView, ColorMode, PointRef, ScalarRamp, Transform};
 use glam::{DQuat, DVec3};
 
 use crate::edits::{eligible_mask, EditStack};
@@ -906,6 +906,8 @@ impl Session {
                 view.color = ColorMode::Scalar {
                     low: -limit,
                     high: limit,
+                    ramp: ScalarRamp::BlueRed,
+                    hide_outside: false,
                 };
             }
         }
@@ -1827,7 +1829,9 @@ pub(crate) mod tests {
             colour(&session),
             ColorMode::Scalar {
                 low: -(limit as f32),
-                high: limit as f32
+                high: limit as f32,
+                ramp: ScalarRamp::BlueRed,
+                hide_outside: false,
             }
         );
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cirrus_render::Transform;
+use cirrus_render::{ColorMode, ScalarRamp, Transform};
 use serde::{Deserialize, Serialize};
 
 use crate::registration::same_transform;
@@ -78,11 +78,50 @@ pub struct AnalysisRun {
     pub summary: serde_json::Value,
 }
 
+/// Serde form of `ScalarRamp`; cirrus-render has no serde.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ScalarRamp")]
+enum RampDef {
+    BlueRed,
+    Grey,
+    Viridis,
+    Rainbow,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
     pub field: u64,
     pub low: f32,
     pub high: f32,
+    /// Absent in older files: Blue-red.
+    #[serde(default, with = "RampDef")]
+    pub ramp: ScalarRamp,
+    /// Absent in older files: off.
+    #[serde(default)]
+    pub hide_outside: bool,
+}
+
+impl Shown {
+    /// The field at `low` and `high` with the default ramp, not hiding.
+    pub fn new(field: u64, low: f32, high: f32) -> Self {
+        Self {
+            field,
+            low,
+            high,
+            ramp: ScalarRamp::default(),
+            hide_outside: false,
+        }
+    }
+
+    /// The colour mode that draws this display.
+    pub fn color(&self) -> ColorMode {
+        ColorMode::Scalar {
+            low: self.low,
+            high: self.high,
+            ramp: self.ramp,
+            hide_outside: self.hide_outside,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

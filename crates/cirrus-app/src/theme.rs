@@ -1,6 +1,6 @@
 //! The one place that sets colors, spacing and fonts for the viewer.
 
-use cirrus_render::{SCALAR_NONE, SCALAR_RAMP};
+use cirrus_render::{ScalarRamp, SCALAR_NONE};
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke, TextStyle};
 
 // Colour tokens mirror the tables in docs/design/design-system.md; a unit test keeps them equal.
@@ -50,22 +50,15 @@ pub const fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
-/// The residual map's ramp from `-limit` to `limit` and its no-match grey,
-/// the renderer's, so the legend matches what the viewport draws.
-pub const RESIDUAL_RAMP: [Color32; 5] = [
-    rgb(SCALAR_RAMP[0]),
-    rgb(SCALAR_RAMP[1]),
-    rgb(SCALAR_RAMP[2]),
-    rgb(SCALAR_RAMP[3]),
-    rgb(SCALAR_RAMP[4]),
-];
+/// The renderer's no-value grey, so legends match what the viewport draws.
 pub const NO_MATCH: Color32 = rgb(SCALAR_NONE);
 
-/// `RESIDUAL_RAMP` at `t` in -1..=1, linear between the stops, clamped.
-pub fn ramp_colour(t: f32) -> Color32 {
+/// The renderer's `ramp` at `t` in -1..=1, linear between the stops, clamped.
+pub fn ramp_colour(ramp: ScalarRamp, t: f32) -> Color32 {
+    let stops = ramp.stops();
     let at = (t.clamp(-1.0, 1.0) + 1.0) * 2.0;
-    let i = (at as usize).min(RESIDUAL_RAMP.len() - 2);
-    let (a, b) = (RESIDUAL_RAMP[i].to_array(), RESIDUAL_RAMP[i + 1].to_array());
+    let i = (at as usize).min(stops.len() - 2);
+    let (a, b) = (stops[i], stops[i + 1]);
     let channel = |c: usize| {
         (f32::from(a[c]) + (f32::from(b[c]) - f32::from(a[c])) * (at - i as f32)).round() as u8
     };
@@ -561,6 +554,8 @@ pub fn install(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    use cirrus_render::SCALAR_RAMP;
+
     use super::*;
 
     fn parse_hex(hex: &str) -> Color32 {
@@ -817,12 +812,15 @@ mod tests {
 
     #[test]
     fn ramp_colour_hits_the_stops() {
-        assert_eq!(ramp_colour(-1.0), RESIDUAL_RAMP[0]);
-        assert_eq!(ramp_colour(0.0), RESIDUAL_RAMP[2]);
-        assert_eq!(ramp_colour(1.0), RESIDUAL_RAMP[4]);
-        assert_eq!(ramp_colour(2.0), RESIDUAL_RAMP[4]);
-        let (a, b) = (RESIDUAL_RAMP[2].to_array(), RESIDUAL_RAMP[3].to_array());
-        let mid = ramp_colour(0.25).to_array();
+        let blue_red = ScalarRamp::BlueRed;
+        assert_eq!(ramp_colour(blue_red, -1.0), rgb(SCALAR_RAMP[0]));
+        assert_eq!(ramp_colour(blue_red, 0.0), rgb(SCALAR_RAMP[2]));
+        assert_eq!(ramp_colour(blue_red, 1.0), rgb(SCALAR_RAMP[4]));
+        assert_eq!(ramp_colour(blue_red, 2.0), rgb(SCALAR_RAMP[4]));
+        let viridis = ScalarRamp::Viridis.stops();
+        assert_eq!(ramp_colour(ScalarRamp::Viridis, -1.0), rgb(viridis[0]));
+        let (a, b) = (SCALAR_RAMP[2], SCALAR_RAMP[3]);
+        let mid = ramp_colour(blue_red, 0.25).to_array();
         for c in 0..3 {
             let want = (f32::from(a[c]) + f32::from(b[c])) / 2.0;
             assert!((f32::from(mid[c]) - want).abs() <= 1.0, "channel {c}");

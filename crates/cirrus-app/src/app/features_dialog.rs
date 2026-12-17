@@ -52,9 +52,12 @@ fn default_radius(cloud: &CloudState) -> f64 {
     ((12.0 * finest_spacing(cloud) * 100.0).round() / 100.0).max(0.01)
 }
 
-/// `π · (radius / spacing)²`, spacing the finest level spacing in scene metres.
+/// `π · (radius / spacing)² / 10`, spacing the finest level spacing in scene
+/// metres.
 fn estimated_neighbours(cloud: &CloudState, radius: f64) -> f64 {
-    std::f64::consts::PI * (radius / finest_spacing(cloud)).powi(2)
+    // shortcut: the /10 is calibrated on one SLAM cloud (6.4 real at 4.7
+    // spacings, 44 at 11.8); recalibrate on other scanners.
+    std::f64::consts::PI * (radius / finest_spacing(cloud)).powi(2) / 10.0
 }
 
 impl CirrusApp {
@@ -374,6 +377,9 @@ mod tests {
         assert!(app.features_dialog.open);
         let cloud = app.scene.selected().unwrap();
         assert_eq!(app.features_dialog.radius, default_radius(cloud));
+        // 12 spacings: some 45 neighbours, as measured on a SLAM scan.
+        let n = estimated_neighbours(cloud, 12.0 * finest_spacing(cloud));
+        assert!((n - 45.2).abs() < 0.1, "{n}");
         assert!(app.features_dialog.radius >= 0.01);
         assert!(checkbox(&harness, "Intensity anomaly")
             .accesskit_node()

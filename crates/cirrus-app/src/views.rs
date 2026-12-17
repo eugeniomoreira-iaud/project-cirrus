@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use cirrus_render::{Camera, ClipBox, ColorMode};
 
+use crate::analysis::{Analysis, Shown, HAG_FIELD};
 use crate::cloud_tree::{FolderId, TreeNode};
 use crate::looks::LookDto;
 use crate::scene::{color_availability, color_supported, Scene};
@@ -40,6 +41,9 @@ pub struct ViewCloudDto {
     pub color: ColorDto,
     pub point_size: f32,
     pub clip: Option<ClipDto>,
+    /// The shown scalar field and its display; absent in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scalar: Option<Shown>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -94,6 +98,11 @@ pub fn capture_view(scene: &Scene, look: &LookDto, name: &str) -> ViewDto {
                 color: cloud.view.color.into(),
                 point_size: cloud.view.point_size,
                 clip: cloud.view.clip.as_ref().map(ClipDto::from),
+                scalar: scene
+                    .analysis
+                    .shown
+                    .get(&cloud.persistent_cloud_id)
+                    .copied(),
             })
             .collect(),
         scene_clip: scene.scene_clip.as_ref().map(ClipDto::from),
@@ -114,10 +123,21 @@ pub fn capture_view(scene: &Scene, look: &LookDto, name: &str) -> ViewDto {
     }
 }
 
+/// A saved scalar display can be shown again: its field is still in the
+/// scene, or it is height above ground and there is a ground model.
+fn field_exists(analysis: &Analysis, shown: &Shown, ground: bool) -> bool {
+    if shown.field == HAG_FIELD {
+        ground
+    } else {
+        analysis.fields.iter().any(|f| f.id == shown.field)
+    }
+}
+
 /// Writes camera, cloud states, scene clip, folder and class visibility and
 /// colours into `scene`; returns the view's look for the caller to adopt.
 /// Clouds, folders and classes the view does not know are left as they are.
 pub fn apply_view(scene: &mut Scene, view: &ViewDto) -> LookDto {
+    let ground = scene.ground.is_some();
     scene.camera = Camera::from(&view.camera);
     scene.scene_clip = view.scene_clip.as_ref().map(ClipBox::from);
     for saved in &view.clouds {
@@ -130,11 +150,15 @@ pub fn apply_view(scene: &mut Scene, view: &ViewDto) -> LookDto {
         };
         let available = color_availability(&cloud.metadata.attributes);
         let color = ColorMode::from(saved.color);
-        if color_supported(color, available.rgb, available.intensity) {
+        if let Some(shown) = saved
+            .scalar
+            .filter(|s| field_exists(&scene.analysis, s, ground))
+        {
+            cloud.view.color = shown.color();
+            scene.analysis.shown.insert(saved.id, shown);
+        } else if color_supported(color, available.rgb, available.intensity) {
             cloud.view.color = color;
-            if !matches!(color, ColorMode::Scalar { .. }) {
-                scene.analysis.shown.remove(&saved.id);
-            }
+            scene.analysis.shown.remove(&saved.id);
         }
         cloud.view.visible = saved.visible;
         cloud.view.point_size = saved.point_size;
@@ -184,16 +208,36 @@ mod tests {
     fn apply_view_drops_shown_field_for_non_scalar_color() {
         let mut scene = two_cloud_scene();
         let view = capture_view(&scene, &LookDto::default(), "a");
-        scene.analysis.shown.insert(
-            1,
-            crate::analysis::Shown {
-                field: 0,
-                low: 0.0,
-                high: 1.0,
-            },
-        );
+        scene.analysis.shown.insert(1, Shown::new(0, 0.0, 1.0));
         apply_view(&mut scene, &view);
         assert!(scene.analysis.shown.is_empty());
+    }
+
+    #[test]
+    fn view_keeps_the_scalar_display() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let record = field_record(std::path::Path::new("f"), 0, &scene.clouds[0], 5);
+        scene.add_run(analysis_run(0, 0), vec![record]);
+        let field = scene.analysis.fields[0].id;
+        let shown = Shown {
+            ramp: cirrus_render::ScalarRamp::Rainbow,
+            hide_outside: true,
+            ..Shown::new(field, -1.0, 2.0)
+        };
+        scene.analysis.shown.insert(1, shown);
+        let view = capture_view(&scene, &LookDto::default(), "a");
+        scene.clouds[0].view.color = ColorMode::Elevation;
+        scene.analysis.shown.clear();
+        apply_view(&mut scene, &view);
+        assert_eq!(scene.analysis.shown[&1], shown);
+        assert_eq!(scene.clouds[0].view.color, shown.color());
+
+        // Older views have no `scalar`.
+        let mut old = serde_json::to_value(&view).unwrap();
+        old["clouds"][0].as_object_mut().unwrap().remove("scalar");
+        let old: ViewDto = serde_json::from_value(old).unwrap();
+        assert_eq!(old.clouds[0].scalar, None);
     }
 
     #[test]
