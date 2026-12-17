@@ -316,8 +316,12 @@ impl CirrusApp {
                                     ui.close();
                                 }
                                 let tabled = run.is_some_and(|r| {
-                                    [crate::planes_job::KIND, crate::thin_job::KIND]
-                                        .contains(&r.kind.as_str())
+                                    [
+                                        crate::planes_job::KIND,
+                                        crate::thin_job::KIND,
+                                        crate::features_job::KIND,
+                                    ]
+                                    .contains(&r.kind.as_str())
                                 });
                                 if (charted || tabled) && ui.button("Export report…").clicked() {
                                     export_analysis = Some(id);

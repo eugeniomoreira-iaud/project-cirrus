@@ -9,6 +9,7 @@ pub mod dev_log;
 pub mod diagnostics;
 pub mod edits;
 pub mod export;
+pub mod features_job;
 pub mod flatness_job;
 pub mod georef;
 pub mod gpu_memory;

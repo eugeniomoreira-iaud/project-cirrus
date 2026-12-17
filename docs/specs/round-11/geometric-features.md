@@ -61,8 +61,10 @@ gets its count). Verticality uses the file's Z after the cloud's transform.
   searched in its own frame at `radius / scale`; Roughness and Density are
   reported in scene units. Verticality applies the transform's rotation to the
   normal.
-- Default radius: 5 times the finest level spacing of the cloud, times its
-  scale, rounded to 0.01 m; editable.
+- Default radius: 12 times the finest level spacing of the cloud, times its
+  scale, rounded to 0.01 m, at least 0.01 m; editable. On a real SLAM scan
+  (finest spacing 4.2 mm) 5 times gave 6 neighbours per point and 9 %
+  Planarity `NaN`; 12 times (0.05 m) gives 44 and 0.7 %.
 - The dialog shows the estimated neighbours per point for the chosen radius and
   warns above 500. It does not forbid a larger radius.
 - `0 ln 0` counts as 0 in Eigenentropy.

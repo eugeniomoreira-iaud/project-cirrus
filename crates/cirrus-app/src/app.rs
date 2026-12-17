@@ -37,6 +37,7 @@ mod contours_dialog;
 mod dialogs;
 pub(crate) mod dock;
 mod export_dialog;
+mod features_dialog;
 mod fields;
 mod filter_dialog;
 mod flatness;
@@ -89,8 +90,10 @@ const FLAT_JOB: u64 = u64::MAX - 6;
 const PLANES_JOB: u64 = u64::MAX - 7;
 /// The running overlap thinning's key in `jobs`.
 const THIN_JOB: u64 = u64::MAX - 8;
-/// The running vegetation report's key in `jobs`; the lowest reserved key.
+/// The running vegetation report's key in `jobs`.
 const VEGETATION_JOB: u64 = u64::MAX - 9;
+/// The running geometric features job's key in `jobs`; the lowest reserved key.
+const FEATURES_JOB: u64 = u64::MAX - 10;
 /// The running ground job's key in `jobs`.
 const GROUND_JOB: u64 = u64::MAX - 5;
 
@@ -377,6 +380,9 @@ pub struct CirrusApp {
     thin_dialog: thin_dialog::ThinDialog,
     /// The running overlap thinning, with its row in `jobs` under `THIN_JOB`.
     thin_run: Option<thin_dialog::ThinRun>,
+    features_dialog: features_dialog::FeaturesDialog,
+    /// The running geometric features job, with its row in `jobs` under `FEATURES_JOB`.
+    features_run: Option<features_dialog::FeatRun>,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// The LAS file a running split writes; it opens as a cloud when done.
@@ -702,6 +708,8 @@ impl CirrusApp {
             planes_run: None,
             thin_dialog: Default::default(),
             thin_run: None,
+            features_dialog: Default::default(),
+            features_run: None,
             flat_straightedge: 2.0,
             section_pngs: Vec::new(),
             split_open: None,
@@ -1262,6 +1270,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling overlap thinning"
+        } else if job == FEATURES_JOB {
+            if let Some(run) = &self.features_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling geometric features"
         } else if job == GROUND_JOB {
             if let Some(run) = &self.ground_run {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2023,6 +2036,7 @@ impl CirrusApp {
             Command::DetectPlanes => self.planes_reason(),
             Command::SegmentPlanes => self.segment_reason(),
             Command::ThinOverlaps => self.thin_reason(),
+            Command::GeometricFeatures => self.features_reason(),
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
             Command::ResetClip if self.scene.selected_clouds.len() > 1 => Err(NO_CLOUD),
             Command::ResetClip if cloud.is_none_or(|cloud| cloud.view.clip.is_none()) => {
@@ -2203,6 +2217,7 @@ impl CirrusApp {
             Command::DetectPlanes => self.open_planes_dialog(),
             Command::SegmentPlanes => self.open_segment_dialog(),
             Command::ThinOverlaps => self.open_thin_dialog(),
+            Command::GeometricFeatures => self.open_features_dialog(),
             Command::CommandPalette => self.palette = Some(Default::default()),
             Command::KeyboardShortcuts => self.shortcut_sheet = true,
             Command::Tool(tool) => self.set_tool(tool),
@@ -2567,11 +2582,12 @@ impl CirrusApp {
             self.flat_run.take().map(|run| run.cancel),
             self.planes_run.take().map(|run| run.cancel),
             self.thin_run.take().map(|run| run.cancel),
+            self.features_run.take().map(|run| run.cancel),
         ];
         for cancel in cancels.into_iter().flatten() {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        for job in [C2C_JOB, FLAT_JOB, PLANES_JOB, THIN_JOB] {
+        for job in [C2C_JOB, FLAT_JOB, PLANES_JOB, THIN_JOB, FEATURES_JOB] {
             self.jobs.remove(&job);
         }
         // Likewise a ground job: its model belongs to the old scene.
@@ -3012,6 +3028,7 @@ impl eframe::App for CirrusApp {
         self.poll_flat_job();
         self.poll_planes_job();
         self.poll_thin_job();
+        self.poll_features_job();
         self.poll_ground_model();
         self.poll_vegetation_report();
         self.sync_terrain();
@@ -3122,6 +3139,7 @@ impl eframe::App for CirrusApp {
         self.planes_dialog_ui(ctx);
         self.segment_dialog_ui(ctx);
         self.thin_dialog_ui(ctx);
+        self.features_dialog_ui(ctx);
         self.matrix_dialog(ctx);
         self.transform_dialog(ctx);
         self.select_dialog(ctx);
@@ -3593,6 +3611,7 @@ impl eframe::App for CirrusApp {
             || self.flat_run.is_some()
             || self.planes_run.is_some()
             || self.thin_run.is_some()
+            || self.features_run.is_some()
             || self.ground_run.is_some()
             || self.vegetation_run.is_some()
         {

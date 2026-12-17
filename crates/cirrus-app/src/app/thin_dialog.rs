@@ -37,7 +37,7 @@ pub(super) struct ThinRun {
 }
 
 /// The cloud's finest level spacing in world metres.
-fn finest_spacing(cloud: &CloudState) -> f64 {
+pub(super) fn finest_spacing(cloud: &CloudState) -> f64 {
     let m = &cloud.metadata;
     let to_world = crate::export::local_to_world(&cloud.view.transform, m.offset);
     m.level_spacing(m.hierarchy.depth) * DVec4::from_array(to_world[0]).truncate().length()

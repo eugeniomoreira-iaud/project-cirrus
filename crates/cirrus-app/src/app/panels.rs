@@ -815,7 +815,7 @@ impl CirrusApp {
         for (job, status) in self
             .jobs
             .iter()
-            .filter(|(job, _)| **job < super::VEGETATION_JOB)
+            .filter(|(job, _)| **job < super::FEATURES_JOB)
         {
             ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);
@@ -2796,6 +2796,39 @@ mod tests {
         assert_eq!(controls.shown, Some(7));
         assert!(matches!(mode, ColorMode::Scalar { .. }));
         assert_eq!(controls.clamp[1], 0.05);
+    }
+
+    #[test]
+    fn field_chooser_takes_one_run_of_every_feature() {
+        use cirrus_core::features::Feature;
+        let names: Vec<String> = Feature::ALL
+            .iter()
+            .map(|&f| crate::features_job::field_name(f, 0.05))
+            .collect();
+        let fields: Vec<(u64, &str)> = (1..).zip(names.iter().map(String::as_str)).collect();
+        let (mut mode, mut size) = (ColorMode::Rgb, 2.0);
+        let (mut edl, mut adaptive) = (EdlSettings::default(), true);
+        let mut controls = scalar_controls_for(&fields);
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            let cloud = Some((&mut mode, &mut size, ColorAvailability::default(), false));
+            display_controls(ui, cloud, Some(&mut controls), &mut edl, &mut adaptive);
+        });
+        harness.run();
+        harness.get_by_label("Scalar").click();
+        harness.run();
+        harness.get_by_label("Field").click();
+        harness.run();
+        for name in &names {
+            harness.get_by_label(name);
+        }
+        harness
+            .get_by_label("Point spacing (r=0.05 m)")
+            .scroll_to_me();
+        harness.run();
+        harness.get_by_label("Point spacing (r=0.05 m)").click();
+        harness.run();
+        drop(harness);
+        assert_eq!(controls.shown, Some(15));
     }
 
     #[test]
