@@ -326,7 +326,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ⬜ Review
-- ✅ Commit `TBD`
+- ✅ Commit `3c36495`
 
 ### ⬜ Task 6: Dialog and commands
 
