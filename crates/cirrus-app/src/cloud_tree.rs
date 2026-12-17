@@ -101,6 +101,30 @@ impl CloudTree {
         take(&mut self.roots, NodeRef::Cloud(cloud));
     }
 
+    /// Where `cloud` sits, as a drop that puts it back there: after its
+    /// previous sibling, else before its next, else into its folder.
+    pub fn place(&self, cloud: u64) -> DropAt {
+        fn find(nodes: &[TreeNode], cloud: u64, parent: Option<FolderId>) -> Option<DropAt> {
+            let me = NodeRef::Cloud(cloud);
+            if let Some(index) = nodes.iter().position(|node| node.node_ref() == me) {
+                let sibling =
+                    |at: Option<usize>| at.and_then(|at| nodes.get(at)).map(TreeNode::node_ref);
+                return Some(
+                    match (sibling(index.checked_sub(1)), sibling(Some(index + 1))) {
+                        (Some(previous), _) => DropAt::After(previous),
+                        (None, Some(next)) => DropAt::Before(next),
+                        (None, None) => parent.map_or(DropAt::End, DropAt::Into),
+                    },
+                );
+            }
+            nodes.iter().find_map(|node| match node {
+                TreeNode::Folder(folder) => find(&folder.children, cloud, Some(folder.id)),
+                TreeNode::Cloud(_) => None,
+            })
+        }
+        find(&self.roots, cloud, None).unwrap_or(DropAt::End)
+    }
+
     /// Every cloud in depth-first display order.
     pub fn order(&self) -> Vec<u64> {
         let mut clouds = Vec::new();

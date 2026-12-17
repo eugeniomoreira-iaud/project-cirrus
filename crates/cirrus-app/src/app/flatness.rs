@@ -162,7 +162,7 @@ impl CirrusApp {
         let (record, field) = flatness_job::records(&run.work, &summary, run.created);
         let id = self.scene.add_run(record, vec![field]);
         if let Some(old) = run.replaces {
-            self.scene.remove_run(old);
+            self.scene.replace_run(id, old);
         }
         self.results_selected = vec![ResultRow::Analysis(id)];
         let f = &summary.flatness;

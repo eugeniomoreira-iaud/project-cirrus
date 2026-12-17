@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cirrus_core::field::FieldFile;
+use cirrus_core::Octree;
 use cirrus_render::{CloudKey, ScalarOverlay, ScalarRamp};
 use eframe::egui;
 
@@ -149,14 +150,19 @@ pub(super) type PreviewValues = Arc<HashMap<String, Arc<[f32]>>>;
 
 /// Where an overlay's values come from.
 pub(super) enum FieldSource {
+    /// In the cache's numbering.
     File(Option<Arc<FieldFile>>),
     Memory(PreviewValues),
 }
 
-/// Reads the node's values from `source` and keeps a copy in `values`. A
+/// Reads the node's values from `source`, reduced to `octree`'s mask, and keeps a copy in `values`. A
 /// missing file or node and a count other than `data.positions.len()` give
 /// all-NaN (grey), never None (raw intensity).
-pub(super) fn field_overlay(source: FieldSource, values: NodeValues) -> ScalarOverlay {
+pub(super) fn field_overlay(
+    source: FieldSource,
+    octree: Option<Arc<Octree>>,
+    values: NodeValues,
+) -> ScalarOverlay {
     Arc::new(move |name, data| {
         let count = data.positions.len();
         let read: Option<Arc<[f32]>> = match &source {
@@ -165,6 +171,13 @@ pub(super) fn field_overlay(source: FieldSource, values: NodeValues) -> ScalarOv
                 .and_then(|file| file.values(name).ok().flatten())
                 .map(Into::into),
             FieldSource::Memory(nodes) => nodes.get(name).cloned(),
+        };
+        // A masked cloud keeps only its own points of cache-numbered values.
+        let read = match (&octree, read) {
+            (Some(octree), Some(read)) if octree.mask().is_some() => {
+                Some(octree.compact(name, read.to_vec()).into())
+            }
+            (_, read) => read,
         };
         let read = read
             .filter(|read| read.len() == count)
@@ -330,9 +343,20 @@ impl CirrusApp {
                 .iter()
                 .find(|record| record.id == field);
             let source = match record {
-                Some(record) if record.coverage == Coverage::VisiblePart => FieldSource::Memory(
-                    self.field_previews.get(&field).cloned().unwrap_or_default(),
-                ),
+                Some(record) if record.coverage == Coverage::VisiblePart => {
+                    // Preview values are in the numbering of the cloud they were
+                    // computed on: a part's fit no other cloud.
+                    let foreign_part = self.scene.clouds.iter().any(|owner| {
+                        owner.persistent_cloud_id == record.cloud.id
+                            && owner.key != key
+                            && self
+                                .octrees
+                                .get(&owner.key)
+                                .is_some_and(|o| o.mask().is_some())
+                    });
+                    let preview = self.field_previews.get(&field).filter(|_| !foreign_part);
+                    FieldSource::Memory(preview.cloned().unwrap_or_default())
+                }
                 _ => FieldSource::File(record.and_then(|record| {
                     match FieldFile::open(Path::new(&record.path)) {
                         Ok(file) => Some(Arc::new(file)),
@@ -346,7 +370,8 @@ impl CirrusApp {
             };
             let values = NodeValues::default();
             if let Some(engine) = &mut self.engine {
-                engine.set_scalar_overlay(key, Some(field_overlay(source, values.clone())));
+                let octree = self.octrees.get(&key).cloned();
+                engine.set_scalar_overlay(key, Some(field_overlay(source, octree, values.clone())));
                 engine.reload_nodes(key, &engine.loaded_nodes(key));
             }
             self.fields_shown.insert(
@@ -483,7 +508,9 @@ impl CirrusApp {
                             ui.label(egui::RichText::new(note).color(theme::viewport_text()));
                         }
                         let stale = match record {
-                            Some(record) => stale_text(&self.scene, record),
+                            Some(record) => {
+                                stale_text(&self.scene, record, cloud.persistent_cloud_id)
+                            }
                             None => self
                                 .scene
                                 .ground
@@ -526,7 +553,7 @@ mod tests {
         let file = Arc::new(FieldFile::open(Path::new(&record.path)).unwrap());
 
         let values = NodeValues::default();
-        let overlay = field_overlay(FieldSource::File(Some(file.clone())), values.clone());
+        let overlay = field_overlay(FieldSource::File(Some(file.clone())), None, values.clone());
         let expected: Vec<f32> = (0..count).map(|p| p as f32).collect();
         assert_eq!(overlay(&name, &data), Some(expected.clone()));
         assert_eq!(&*values.lock().unwrap()[&name], &expected[..]);
@@ -536,9 +563,9 @@ mod tests {
             assert_eq!(read.len(), len);
             assert!(read.iter().all(|v| v.is_nan()));
         };
-        let none = field_overlay(FieldSource::File(None), NodeValues::default());
+        let none = field_overlay(FieldSource::File(None), None, NodeValues::default());
         all_nan(none(&name, &data), count);
-        let overlay = field_overlay(FieldSource::File(Some(file)), NodeValues::default());
+        let overlay = field_overlay(FieldSource::File(Some(file)), None, NodeValues::default());
         let mut short = data.clone();
         short.positions.pop();
         all_nan(overlay(&name, &short), count - 1);
@@ -556,7 +583,11 @@ mod tests {
         let mut nodes = HashMap::new();
         let given: Arc<[f32]> = (0..count).map(|p| p as f32).collect::<Vec<_>>().into();
         nodes.insert(name.clone(), given.clone());
-        let overlay = field_overlay(FieldSource::Memory(Arc::new(nodes)), NodeValues::default());
+        let overlay = field_overlay(
+            FieldSource::Memory(Arc::new(nodes)),
+            None,
+            NodeValues::default(),
+        );
         assert_eq!(overlay(&name, &data), Some(given.to_vec()));
         let all_nan = |read: Option<Vec<f32>>, len: usize| {
             let read = read.unwrap();
@@ -604,6 +635,44 @@ mod tests {
             "{:?}",
             controls.clamp
         );
+    }
+
+    #[test]
+    fn field_written_on_a_part_reads_back_on_part_and_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let points: Vec<[f64; 3]> = (0..8).map(|i| [i as f64, 0.0, 0.0]).collect();
+        let (_, source) = lattice_cloud(dir.path(), 1, &points);
+        let mut part = cirrus_core::Octree::open(&dir.path().join("cloud1.octree")).unwrap();
+        let count = source.node(source.root()).num_points;
+        let mut mask = cirrus_core::edits::Members::default();
+        assert!(mask.insert("r", count, vec![1, 3, 4]));
+        part.apply_mask(Arc::new(mask)).unwrap();
+        let part = Arc::new(part);
+        let path = dir.path().join("a.field");
+        let header = cirrus_core::field::FieldHeader {
+            name: "F".to_owned(),
+            unit: "m".to_owned(),
+        };
+        let mut writer = cirrus_core::field::FieldWriter::create(&path, &header, &part).unwrap();
+        assert!(
+            writer.write("r", 2, &[1.0, 2.0]).is_err(),
+            "past the part's end"
+        );
+        writer.write("r", 0, &[10.0]).unwrap();
+        writer.write("r", 1, &[30.0, 40.0]).unwrap();
+        writer.finish().unwrap();
+        let file = Arc::new(FieldFile::open(&path).unwrap());
+        let whole = file.values("r").unwrap().unwrap();
+        assert_eq!(whole.len(), count as usize);
+        assert_eq!([whole[1], whole[3], whole[4]], [10.0, 30.0, 40.0]);
+        assert_eq!(whole.iter().filter(|v| v.is_nan()).count(), whole.len() - 3);
+        let data = part.read_node(part.root()).unwrap();
+        let drawn = field_overlay(
+            FieldSource::File(Some(file)),
+            Some(part),
+            NodeValues::default(),
+        )("r", &data);
+        assert_eq!(drawn.unwrap(), [10.0, 30.0, 40.0]);
     }
 
     #[test]

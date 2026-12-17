@@ -59,6 +59,16 @@ pub struct FieldRecord {
     /// "unsigned (no normals in Scan 1)"; shown under the legend.
     #[serde(default)]
     pub note: Option<String>,
+    /// Further persistent cloud ids of the same cache that show the field.
+    #[serde(default)]
+    pub shared: Vec<u64>,
+}
+
+impl FieldRecord {
+    /// Whether persistent cloud `id` shows the field.
+    pub fn on(&self, id: u64) -> bool {
+        self.cloud.id == id || self.shared.contains(&id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -141,25 +151,29 @@ pub struct Analysis {
     pub issued_field: u64,
 }
 
-/// Name of the first open cloud (compared, then reference) whose transform
-/// differs from the record's; None when current or not open.
-pub fn moved_cloud(scene: &Scene, field: &FieldRecord) -> Option<String> {
-    [Some(&field.cloud), field.reference.as_ref()]
-        .into_iter()
-        .flatten()
-        .find_map(|saved| {
-            let open = scene
-                .clouds
-                .iter()
-                .find(|cloud| cloud.persistent_cloud_id == saved.id)?;
-            (!same_transform(&open.view.transform, &Transform::from(&saved.transform)))
-                .then(|| open.name.clone())
-        })
+/// Name of the first open cloud (`on`, then the reference) whose transform
+/// differs from the record's; None when current or not open. `on` is the
+/// cloud showing or exporting the field: its owner or one sharing it.
+pub fn moved_cloud(scene: &Scene, field: &FieldRecord, on: u64) -> Option<String> {
+    [
+        Some((on, &field.cloud)),
+        field.reference.as_ref().map(|saved| (saved.id, saved)),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|(id, saved)| {
+        let open = scene
+            .clouds
+            .iter()
+            .find(|cloud| cloud.persistent_cloud_id == id)?;
+        (!same_transform(&open.view.transform, &Transform::from(&saved.transform)))
+            .then(|| open.name.clone())
+    })
 }
 
 /// `Not current: Scan 3 moved since`.
-pub fn stale_text(scene: &Scene, field: &FieldRecord) -> Option<String> {
-    moved_cloud(scene, field).map(|name| format!("Not current: {name} moved since"))
+pub fn stale_text(scene: &Scene, field: &FieldRecord, on: u64) -> Option<String> {
+    moved_cloud(scene, field, on).map(|name| format!("Not current: {name} moved since"))
 }
 
 /// `−0.100 … +0.100 m`.
@@ -210,18 +224,33 @@ mod tests {
             name: "cloud 2".into(),
             transform: TransformDto::from(&scene.clouds[1].view.transform),
         });
-        assert_eq!(stale_text(&scene, &record), None);
+        assert_eq!(stale_text(&scene, &record, 1), None);
         let original = scene.clouds[1].view.transform;
         scene.clouds[1].view.transform.translation += DVec3::new(0.1, 0.0, 0.0);
         assert_eq!(
-            stale_text(&scene, &record).as_deref(),
+            stale_text(&scene, &record, 1).as_deref(),
             Some("Not current: cloud 2 moved since")
         );
         scene.clouds[1].view.transform = original;
-        assert_eq!(stale_text(&scene, &record), None);
+        assert_eq!(stale_text(&scene, &record, 1), None);
         scene.clouds[1].view.transform.translation += DVec3::X;
         scene.clouds.remove(1);
-        assert_eq!(stale_text(&scene, &record), None);
+        assert_eq!(stale_text(&scene, &record, 1), None);
+    }
+
+    #[test]
+    fn a_moved_part_is_not_current() {
+        let mut scene = two_cloud_scene();
+        let mut record = field_record(std::path::Path::new("d"), 1, &scene.clouds[0], 0);
+        record.shared = vec![2];
+        scene.clouds[1].view.transform = scene.clouds[0].view.transform;
+        assert_eq!(stale_text(&scene, &record, 2), None);
+        scene.clouds[1].view.transform.translation += DVec3::X;
+        assert_eq!(stale_text(&scene, &record, 1), None);
+        assert!(stale_text(&scene, &record, 2).is_some());
+        // With the owner closed too.
+        scene.clouds.remove(0);
+        assert!(stale_text(&scene, &record, 2).is_some());
     }
 
     #[test]

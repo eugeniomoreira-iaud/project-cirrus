@@ -4,15 +4,21 @@
 //! `u32` node count, per node `u16` name length, name, `u64` absolute byte
 //! offset, `u32` point count; then little-endian `f32` values per node in table
 //! order. `NaN` means "no value".
+//!
+//! Counts and positions are the cache's, so clouds of one cache share a file.
+//! A masked writer scatters its own numbering into them; readers of a masked
+//! cloud pass values through [`Octree::compact`].
 
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Octree, Result};
+use crate::edits::Members;
+use crate::{Error, NodeId, Octree, Result};
 
 const MAGIC: &[u8; 8] = b"CIRFLD01";
 const FILL_CHUNK: usize = 1 << 18; // 1 MiB of f32
@@ -28,6 +34,7 @@ pub struct FieldWriter {
     temp: PathBuf,
     path: PathBuf,
     nodes: HashMap<String, (u64, u32)>,
+    mask: Option<Arc<Members>>,
 }
 
 fn temp_path(path: &Path) -> PathBuf {
@@ -42,11 +49,20 @@ fn invalid(detail: &str) -> Error {
 
 impl FieldWriter {
     /// Writes header and table to `<path>.tmp` and fills every value with NaN.
-    pub fn create(
+    /// The table lists every cache node with points.
+    pub fn create(path: &Path, header: &FieldHeader, octree: &Octree) -> Result<FieldWriter> {
+        Self::create_for(path, header, octree, |_| true)
+    }
+
+    /// As `create`, with only the nodes `wanted` accepts in the table.
+    pub fn create_for(
         path: &Path,
         header: &FieldHeader,
-        nodes: &[(String, u32)],
+        octree: &Octree,
+        wanted: impl Fn(&str) -> bool,
     ) -> Result<FieldWriter> {
+        let mut nodes = walk(octree, |id| octree.cache_node_points(id))?;
+        nodes.retain(|(name, _)| wanted(name));
         let temp = temp_path(path);
         let json = serde_json::to_vec(header).map_err(|e| invalid(&e.to_string()))?;
         let table_len: usize = nodes.iter().map(|(n, _)| 2 + n.len() + 8 + 4).sum();
@@ -57,7 +73,7 @@ impl FieldWriter {
         head.extend_from_slice(&json);
         head.extend_from_slice(&(nodes.len() as u32).to_le_bytes());
         let mut table = HashMap::new();
-        for (name, count) in nodes {
+        for (name, count) in &nodes {
             let len = u16::try_from(name.len()).map_err(|_| invalid("node name too long"))?;
             head.extend_from_slice(&len.to_le_bytes());
             head.extend_from_slice(name.as_bytes());
@@ -73,6 +89,7 @@ impl FieldWriter {
             temp,
             path: path.to_owned(),
             nodes: table,
+            mask: octree.mask().cloned(),
         };
         file.write_all(&head)?;
         let nan = f32::NAN.to_le_bytes();
@@ -87,19 +104,42 @@ impl FieldWriter {
         Ok(writer)
     }
 
-    /// Writes `values` at points `start..start + values.len()` of `node`;
-    /// `Error::Invalid` for an unknown node or a range past its count.
+    /// Writes `values` at points `start..start + values.len()` of `node`, in the
+    /// numbering of the octree given to `create`; `Error::Invalid` for an unknown node or a range past its count.
     pub fn write(&mut self, node: &str, start: u32, values: &[f32]) -> Result<()> {
         let &(offset, count) = self
             .nodes
             .get(node)
             .ok_or_else(|| invalid(&format!("unknown node {node}")))?;
-        if u64::from(start) + values.len() as u64 > u64::from(count) {
-            return Err(invalid(&format!("range past the end of node {node}")));
+        let past = || invalid(&format!("range past the end of node {node}"));
+        let Some(mask) = &self.mask else {
+            if u64::from(start) + values.len() as u64 > u64::from(count) {
+                return Err(past());
+            }
+            return self.write_at(offset + u64::from(start) * 4, values);
+        };
+        let at: Vec<u32> = mask.get(node).map_or_else(Vec::new, |members| {
+            let members = members.iter().skip(start as usize);
+            members.take(values.len()).collect()
+        });
+        if at.len() != values.len() {
+            return Err(past());
         }
+        let mut done = 0;
+        for run in at.chunk_by(|a, b| a + 1 == *b) {
+            self.write_at(
+                offset + u64::from(run[0]) * 4,
+                &values[done..done + run.len()],
+            )?;
+            done += run.len();
+        }
+        Ok(())
+    }
+
+    fn write_at(&mut self, offset: u64, values: &[f32]) -> Result<()> {
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         let file = self.file.as_mut().expect("file open until finish");
-        file.seek(SeekFrom::Start(offset + u64::from(start) * 4))?;
+        file.seek(SeekFrom::Start(offset))?;
         file.write_all(&bytes)?;
         Ok(())
     }
@@ -191,11 +231,15 @@ impl FieldFile {
 
 /// (name, point count) of every node with points, in export order.
 pub fn field_nodes(octree: &Octree) -> Result<Vec<(String, u32)>> {
+    walk(octree, |id| octree.node(id).num_points)
+}
+
+fn walk(octree: &Octree, points: impl Fn(NodeId) -> u32) -> Result<Vec<(String, u32)>> {
     let mut out = Vec::new();
     let mut stack = vec![octree.root()];
     while let Some(id) = stack.pop() {
         stack.extend(octree.try_children(id)?.into_iter().rev());
-        let count = octree.node(id).num_points;
+        let count = points(id);
         if count > 0 {
             out.push((octree.node_name(id), count));
         }
@@ -214,15 +258,29 @@ mod tests {
         }
     }
 
-    fn nodes() -> Vec<(String, u32)> {
-        vec![("r".into(), 3), ("r0".into(), 0), ("r1".into(), 2)]
+    /// A one-node cache of three points.
+    fn cache(dir: &Path) -> Octree {
+        let ply = "ply\nformat ascii 1.0\nelement vertex 3\nproperty double x\n\
+                   property double y\nproperty double z\nend_header\n0 0 0\n1 0 0\n2 0 0\n";
+        std::fs::write(dir.join("a.ply"), ply).unwrap();
+        let options = crate::ConvertOptions {
+            inputs: vec![dir.join("a.ply")],
+            output: dir.join("a.octree"),
+            spacing: None,
+            memory_budget: None,
+            threads: Some(1),
+            force: false,
+            normals: Default::default(),
+        };
+        crate::convert(&options, &|_| {}, &Default::default()).unwrap();
+        Octree::open(&options.output).unwrap()
     }
 
     #[test]
-    fn round_trip_keeps_nan_and_empty_nodes() {
+    fn round_trip_keeps_nan() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.field");
-        let mut w = FieldWriter::create(&path, &header(), &nodes()).unwrap();
+        let mut w = FieldWriter::create(&path, &header(), &cache(dir.path())).unwrap();
         w.write("r", 0, &[1.5, f32::NAN]).unwrap();
         w.write("r", 2, &[-0.0]).unwrap();
         w.finish().unwrap();
@@ -236,8 +294,6 @@ mod tests {
             .map(|v| v.to_bits())
             .collect();
         assert_eq!(bits, [1.5f32, f32::NAN, -0.0].map(f32::to_bits));
-        assert_eq!(f.values("r0").unwrap(), Some(vec![]));
-        assert!(f.values("r1").unwrap().unwrap().iter().all(|v| v.is_nan()));
         assert_eq!(f.values("x").unwrap(), None);
         assert!(!temp_path(&path).exists());
     }
@@ -245,7 +301,8 @@ mod tests {
     #[test]
     fn write_rejects_unknown_node_and_overflow() {
         let dir = tempfile::tempdir().unwrap();
-        let mut w = FieldWriter::create(&dir.path().join("a.field"), &header(), &nodes()).unwrap();
+        let mut w = FieldWriter::create(&dir.path().join("a.field"), &header(), &cache(dir.path()))
+            .unwrap();
         assert!(matches!(w.write("x", 0, &[1.0]), Err(Error::Invalid(_))));
         assert!(matches!(
             w.write("r", 2, &[1.0, 2.0]),
@@ -257,7 +314,7 @@ mod tests {
     fn dropped_writer_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.field");
-        drop(FieldWriter::create(&path, &header(), &nodes()).unwrap());
+        drop(FieldWriter::create(&path, &header(), &cache(dir.path())).unwrap());
         assert!(!path.exists() && !temp_path(&path).exists());
     }
 

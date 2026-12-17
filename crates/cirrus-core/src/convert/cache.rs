@@ -51,6 +51,20 @@ fn open_matching_cache(
     open_validated(octree_dir)
 }
 
+/// The cache `open_or_convert` would reuse for `opts` without `force`, if
+/// any; never converts.
+pub fn open_matching(opts: &ConvertOptions) -> Result<Option<Octree>> {
+    let inputs = (opts.inputs.iter())
+        .map(|input| SourceFingerprint::of(input))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(open_matching_cache(
+        &opts.output,
+        &inputs,
+        opts.spacing,
+        opts.normals,
+    ))
+}
+
 /// Opens a matching cache or converts the requested source and options.
 ///
 /// `force: true` bypasses a matching cache. A stale cache is replaced even

@@ -264,7 +264,7 @@ impl CirrusApp {
         self.scene.drop_previews(run.work.params.compared);
         let id = self.scene.add_run(record, vec![field]);
         if let Some(old) = run.replaces {
-            self.scene.remove_run(old);
+            self.scene.replace_run(id, old);
         }
         let field = self.scene.analysis.fields.iter().find(|f| f.run == id);
         let fields = &self.scene.analysis.fields;

@@ -538,7 +538,7 @@ fn scalar_fields_round_trip_bit_exact() {
         name: "d".into(),
         unit: "m".into(),
     };
-    let mut writer = FieldWriter::create(&path, &header, &nodes).unwrap();
+    let mut writer = FieldWriter::create(&path, &header, &a).unwrap();
     // The values the export must write, in visiting order, class 2 (root 5..10) dropped.
     let mut expected = Vec::new();
     let mut i = 0u32;

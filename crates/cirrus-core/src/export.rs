@@ -293,7 +293,7 @@ fn write_cloud(
         let values: Vec<Option<Vec<f32>>> = files
             .iter()
             .map(|file| {
-                let read = file.as_ref()?.values(&name).ok()??;
+                let read = octree.compact(&name, file.as_ref()?.values(&name).ok()??);
                 (read.len() == positions.len()).then_some(read)
             })
             .collect();

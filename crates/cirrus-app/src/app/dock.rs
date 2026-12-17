@@ -143,7 +143,10 @@ impl TabViewer for PanelViewer<'_> {
     type Tab = Panel;
 
     fn title(&mut self, tab: &mut Panel) -> egui::WidgetText {
-        let count = self.app.scene.measurements.len();
+        let scene = &self.app.scene;
+        let count = (scene.measurements.iter())
+            .filter(|measurement| !scene.on_shelved(measurement))
+            .count();
         match tab {
             Panel::Measures if count > 0 => format!("Measures {count}").into(),
             Panel::Results => self.app.results_title().into(),

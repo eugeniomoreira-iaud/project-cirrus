@@ -5,10 +5,11 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use memmap2::Mmap;
 
+use crate::edits::{Members, NodeMembers};
 use crate::format::hierarchy::{decode_chunk, NodeRecord, NODE_RECORD_SIZE};
 use crate::format::layout::RecordLayout;
 use crate::format::metadata::{Metadata, Quantizer};
@@ -23,11 +24,13 @@ pub enum Descend {
 }
 
 /// One entry of the node table. Children of a node are contiguous: the k-th set
-/// bit of `node.child_mask` is the node at `first_child + k`.
+/// bit of `node.child_mask` is the node at `first_child + k`. Under a mask
+/// `node.num_points` is the kept count and `raw_points` the cache's.
 #[derive(Debug, Clone, Copy)]
 struct NodeSlot {
     node: Node,
     first_child: u32,
+    raw_points: u32,
 }
 
 #[derive(Debug)]
@@ -39,6 +42,10 @@ pub struct Octree {
     hierarchy: Mutex<File>,
     nodes: RwLock<Vec<NodeSlot>>,
     data: Mmap,
+    /// Cache record indices that exist for this handle; `None` keeps all.
+    mask: Option<Arc<Members>>,
+    /// `metadata.json`'s point total, before a mask recomputes it.
+    cache_points: u64,
 }
 
 /// Compile-time proof that one handle can be shared by renderer and rayon threads.
@@ -56,6 +63,7 @@ fn expand_chunk(
     start: usize,
     records: &[NodeRecord],
     path: &Path,
+    mask: Option<&Members>,
 ) -> crate::Result<()> {
     let root = records.first().ok_or_else(|| crate::Error::Format {
         path: path.to_path_buf(),
@@ -67,8 +75,8 @@ fn expand_chunk(
             detail: "hierarchy chunk root must not be a proxy".to_string(),
         });
     }
-    let expected = nodes[start].node;
-    if expected.parent.is_some() && root.num_points != expected.num_points {
+    let expected = nodes[start];
+    if expected.node.parent.is_some() && root.num_points != expected.raw_points {
         return Err(crate::Error::Format {
             path: path.to_path_buf(),
             detail: "hierarchy chunk root point count does not match its proxy".to_string(),
@@ -101,6 +109,8 @@ fn expand_chunk(
 
     let mut order: Vec<usize> = Vec::with_capacity(records.len());
     order.push(start);
+    // Names parallel to `order`, only needed to look up the mask.
+    let mut names = mask.map(|_| vec![slot_name(nodes, start)]);
 
     let mut i = 0usize;
     while i < order.len() {
@@ -111,7 +121,11 @@ fn expand_chunk(
             let slot = &mut nodes[index];
             slot.node.node_type = record.node_type;
             slot.node.child_mask = record.child_mask;
-            slot.node.num_points = record.num_points;
+            slot.raw_points = record.num_points;
+            slot.node.num_points = match (mask, &names) {
+                (Some(mask), Some(names)) => kept_points(mask, &names[i]),
+                _ => record.num_points,
+            };
             slot.node.byte_offset = record.byte_offset;
             slot.node.byte_size = record.byte_size;
         }
@@ -136,16 +150,41 @@ fn expand_chunk(
                     byte_offset: 0,
                     byte_size: 0,
                 };
+                if let Some(names) = names.as_mut() {
+                    let name = format!("{}{child_index}", names[i]);
+                    names.push(name);
+                }
                 order.push(nodes.len());
                 nodes.push(NodeSlot {
                     node: child,
                     first_child: 0,
+                    raw_points: 0,
                 });
             }
         }
         i += 1;
     }
     Ok(())
+}
+
+fn kept_points(mask: &Members, name: &str) -> u32 {
+    mask.entry(name).map_or(0, |entry| entry.count)
+}
+
+/// `"r"`, `"r0"`, `"r07"`: walks the parent chain.
+fn slot_name(nodes: &[NodeSlot], index: usize) -> String {
+    let mut digits = Vec::new();
+    let mut current = index;
+    while let Some(parent) = nodes[current].node.parent {
+        digits.push(nodes[current].node.child_index);
+        current = parent.0 as usize;
+    }
+    let mut name = String::with_capacity(digits.len() + 1);
+    name.push('r');
+    for &digit in digits.iter().rev() {
+        name.push((b'0' + digit) as char);
+    }
+    name
 }
 
 fn hierarchy_chunk_range(
@@ -234,8 +273,10 @@ impl Octree {
         let mut nodes = vec![NodeSlot {
             node: root,
             first_child: 0,
+            raw_points: 0,
         }];
-        expand_chunk(&mut nodes, 0, &records, &hierarchy_path)?;
+        expand_chunk(&mut nodes, 0, &records, &hierarchy_path, None)?;
+        let cache_points = metadata.points;
 
         Ok(Octree {
             dir: dir.to_path_buf(),
@@ -245,6 +286,8 @@ impl Octree {
             hierarchy: Mutex::new(hierarchy_file),
             nodes: RwLock::new(nodes),
             data,
+            mask: None,
+            cache_points,
         })
     }
 
@@ -270,19 +313,11 @@ impl Octree {
 
     /// `"r"`, `"r0"`, `"r07"` — walks the parent chain.
     pub fn node_name(&self, id: NodeId) -> String {
-        let nodes = self.nodes.read().unwrap();
-        let mut digits = Vec::new();
-        let mut current = id;
-        while let Some(parent) = nodes[current.0 as usize].node.parent {
-            digits.push(nodes[current.0 as usize].node.child_index);
-            current = parent;
-        }
-        let mut name = String::with_capacity(digits.len() + 1);
-        name.push('r');
-        for &digit in digits.iter().rev() {
-            name.push((b'0' + digit) as char);
-        }
-        name
+        slot_name(&self.nodes.read().unwrap(), id.0 as usize)
+    }
+
+    fn slot(&self, id: NodeId) -> NodeSlot {
+        self.nodes.read().unwrap()[id.0 as usize]
     }
 
     pub fn node_count_loaded(&self) -> usize {
@@ -326,12 +361,20 @@ impl Octree {
             if nodes[id.0 as usize].node.node_type != NodeType::Proxy {
                 return Ok(());
             }
-            expand_chunk(&mut nodes, id.0 as usize, &records, &hierarchy_path)?;
+            expand_chunk(
+                &mut nodes,
+                id.0 as usize,
+                &records,
+                &hierarchy_path,
+                self.mask.as_deref(),
+            )?;
         }
         Ok(())
     }
 
-    fn node_byte_range(&self, node: Node) -> crate::Result<Range<usize>> {
+    /// Checked against the cache's own point count, whatever a mask keeps.
+    fn node_byte_range(&self, slot: NodeSlot) -> crate::Result<Range<usize>> {
+        let node = slot.node;
         let path = self.dir.join("octree.bin");
         if node.byte_offset < 0 || node.byte_size < 0 {
             return Err(crate::Error::Format {
@@ -350,7 +393,7 @@ impl Octree {
             path: path.clone(),
             detail: format!("node {} byte size does not fit this platform", node.id.0),
         })?;
-        let expected_byte_size = usize::try_from(node.num_points)
+        let expected_byte_size = usize::try_from(slot.raw_points)
             .map_err(|_| crate::Error::Format {
                 path: path.clone(),
                 detail: format!("node {} point count does not fit this platform", node.id.0),
@@ -365,7 +408,7 @@ impl Octree {
                 path: path.clone(),
                 detail: format!(
                     "node {} byte_size {} does not match {} points with record size {}",
-                    node.id.0, node.byte_size, node.num_points, self.layout.record_size
+                    node.id.0, node.byte_size, slot.raw_points, self.layout.record_size
                 ),
             });
         }
@@ -421,30 +464,30 @@ impl Octree {
                 }
             }
             self.ensure_expanded(id)?;
-            let (node, children) = {
+            let (slot, children) = {
                 let nodes = self.nodes.read().unwrap();
                 let slot = nodes[id.0 as usize];
                 let children = (0..slot.node.child_mask.count_ones() as usize)
                     .map(|offset| NodeId(slot.first_child + offset as u32))
                     .collect::<Vec<_>>();
-                (slot.node, children)
+                (slot, children)
             };
-            self.node_byte_range(node)?;
+            self.node_byte_range(slot)?;
             points =
                 points
-                    .checked_add(node.num_points as u64)
+                    .checked_add(slot.raw_points as u64)
                     .ok_or_else(|| crate::Error::Format {
                         path: self.dir.join("metadata.json"),
                         detail: "hierarchy point count overflows u64".to_string(),
                     })?;
             stack.extend(children);
         }
-        if points != self.metadata.points {
+        if points != self.cache_points {
             return Err(crate::Error::Format {
                 path: self.dir.join("metadata.json"),
                 detail: format!(
                     "hierarchy contains {points} points but metadata records {}",
-                    self.metadata.points
+                    self.cache_points
                 ),
             });
         }
@@ -479,31 +522,177 @@ impl Octree {
     /// Slices this node's records out of the memory map and deinterleaves them.
     pub fn read_node(&self, id: NodeId) -> crate::Result<NodeData> {
         self.ensure_expanded(id)?;
-        let node = self.node(id);
-        let range = self.node_byte_range(node)?;
-        if range.is_empty() {
+        let slot = self.slot(id);
+        let range = self.node_byte_range(slot)?;
+        if range.is_empty() || slot.node.num_points == 0 {
             return Ok(NodeData::default());
         }
-
-        Ok(NodeData::decode(
-            &self.data[range],
-            &self.layout,
-            &self.quantizer,
-        ))
+        let records = &self.data[range];
+        let Some(members) = self.members(id) else {
+            return Ok(NodeData::decode(records, &self.layout, &self.quantizer));
+        };
+        let size = self.layout.record_size;
+        let kept: Vec<u8> = members
+            .iter()
+            .flat_map(|index| &records[index as usize * size..][..size])
+            .copied()
+            .collect();
+        Ok(NodeData::decode(&kept, &self.layout, &self.quantizer))
     }
 
     /// The stored integers of this node's records, in record order.
     pub fn read_positions(&self, id: NodeId) -> crate::Result<Vec<[i32; 3]>> {
         self.ensure_expanded(id)?;
-        let node = self.node(id);
-        let range = self.node_byte_range(node)?;
-        if range.is_empty() || self.layout.record_size == 0 {
+        let slot = self.slot(id);
+        let range = self.node_byte_range(slot)?;
+        let size = self.layout.record_size;
+        if range.is_empty() || size == 0 || slot.node.num_points == 0 {
             return Ok(Vec::new());
         }
-        Ok(self.data[range]
-            .chunks_exact(self.layout.record_size)
-            .map(|record| self.layout.position_of(record))
-            .collect())
+        let records = &self.data[range];
+        Ok(match self.members(id) {
+            Some(members) => members
+                .iter()
+                .map(|index| self.layout.position_of(&records[index as usize * size..]))
+                .collect(),
+            None => records
+                .chunks_exact(size)
+                .map(|record| self.layout.position_of(record))
+                .collect(),
+        })
+    }
+
+    /// This node's kept cache indices, or `None` without a mask.
+    fn members(&self, id: NodeId) -> Option<NodeMembers<'_>> {
+        self.mask.as_ref()?.get(&self.node_name(id))
+    }
+
+    /// The cache's own point count of the node, whatever a mask keeps.
+    pub(crate) fn cache_node_points(&self, id: NodeId) -> u32 {
+        self.slot(id).raw_points
+    }
+
+    pub fn mask(&self) -> Option<&Arc<Members>> {
+        self.mask.as_ref()
+    }
+
+    /// Per-point values of node `node` in cache numbering, reduced to the
+    /// kept points when `values.len()` is the cache's count; other lengths
+    /// are returned unchanged.
+    pub fn compact(&self, node: &str, values: Vec<f32>) -> Vec<f32> {
+        let Some(mask) = &self.mask else {
+            return values;
+        };
+        match self.find(node) {
+            Ok(Some(slot)) if values.len() == slot.raw_points as usize => {
+                mask.get(node).map_or_else(Vec::new, |members| {
+                    members.iter().map(|index| values[index as usize]).collect()
+                })
+            }
+            _ => values,
+        }
+    }
+
+    /// Hides every point outside `mask` (cache record indices per node name):
+    /// node counts, reads and the metadata's point count, position range and
+    /// class histogram then cover the kept points only. Nothing changes on error.
+    pub fn apply_mask(&mut self, mask: Arc<Members>) -> crate::Result<()> {
+        let path = self.dir.join("hierarchy.bin");
+        let error = |detail: String| crate::Error::Format {
+            path: path.clone(),
+            detail,
+        };
+        let size = self.layout.record_size;
+        let mut points = 0u64;
+        let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        let mut histogram = vec![0i64; 256];
+        for (name, entry) in mask.entries() {
+            let slot = self
+                .find(name)?
+                .ok_or_else(|| error(format!("masked node {name} is not in the cache")))?;
+            if slot.raw_points != entry.points {
+                return Err(error(format!(
+                    "masked node {name} has {} points, the cache has {}",
+                    entry.points, slot.raw_points
+                )));
+            }
+            let records = &self.data[self.node_byte_range(slot)?];
+            let mut count = 0u32;
+            for index in entry.stored.borrow().iter() {
+                let start = index as usize * size;
+                let record = records
+                    .get(start..start + size)
+                    .ok_or_else(|| error(format!("masked node {name} has no point {index}")))?;
+                let position = self
+                    .quantizer
+                    .dequantize_global(self.layout.position_of(record));
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(position[axis]);
+                    max[axis] = max[axis].max(position[axis]);
+                }
+                if let Some(offset) = self.layout.classification {
+                    histogram[record[offset] as usize] += 1;
+                }
+                count += 1;
+            }
+            if count != entry.count {
+                return Err(error(format!(
+                    "masked node {name} lists {count} points but records {}",
+                    entry.count
+                )));
+            }
+            points += u64::from(count);
+        }
+
+        // Parents precede their children, so names build in one pass.
+        let nodes = self.nodes.get_mut().unwrap();
+        let mut names: Vec<String> = Vec::with_capacity(nodes.len());
+        for slot in nodes.iter_mut() {
+            let name = match slot.node.parent {
+                Some(parent) => format!("{}{}", names[parent.0 as usize], slot.node.child_index),
+                None => "r".to_string(),
+            };
+            slot.node.num_points = kept_points(&mask, &name);
+            names.push(name);
+        }
+
+        self.metadata.points = points;
+        for attribute in &mut self.metadata.attributes {
+            match attribute.name.as_str() {
+                "position" if points > 0 => {
+                    attribute.min = min.to_vec();
+                    attribute.max = max.to_vec();
+                }
+                "classification" => attribute.histogram = histogram.clone(),
+                _ => {}
+            }
+        }
+        self.mask = Some(mask);
+        Ok(())
+    }
+
+    /// The slot of node `name`, expanding chunks along the way; `None` when
+    /// the hierarchy has no such node.
+    fn find(&self, name: &str) -> crate::Result<Option<NodeSlot>> {
+        let Some(digits) = name.strip_prefix('r') else {
+            return Ok(None);
+        };
+        let mut id = self.root();
+        for digit in digits.bytes() {
+            if !(b'0'..=b'7').contains(&digit) {
+                return Ok(None);
+            }
+            let child = digit - b'0';
+            self.ensure_expanded(id)?;
+            let slot = self.slot(id);
+            if slot.node.child_mask & (1 << child) == 0 {
+                return Ok(None);
+            }
+            let rank = (slot.node.child_mask & ((1 << child) - 1)).count_ones();
+            id = NodeId(slot.first_child + rank);
+        }
+        self.ensure_expanded(id)?;
+        Ok(Some(self.slot(id)))
     }
 
     /// Depth-first, pre-order, children in index order. Returning `Descend::No`

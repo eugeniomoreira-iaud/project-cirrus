@@ -299,7 +299,7 @@ pub fn run(
         name: field_name("C2C", &work.reference.name),
         unit: "m".to_owned(),
     };
-    let mut writer = FieldWriter::create(path, &header, &field_nodes(&work.compared.octree)?)?;
+    let mut writer = FieldWriter::create(path, &header, &work.compared.octree)?;
     let mut write_time = Duration::ZERO;
     let stats = c2c(
         &compared,
@@ -422,7 +422,7 @@ fn run_m3c2(
             name: field_name("M3C2", &work.reference.name),
             unit: "m".to_owned(),
         };
-        let mut writer = FieldWriter::create(path, &header, &field_nodes(octree)?)?;
+        let mut writer = FieldWriter::create(path, &header, octree)?;
         let mut csv = Some(BufWriter::new(File::create(&csv_path)?));
         writeln!(csv.as_mut().unwrap(), "x,y,z,nx,ny,nz,d,lod,significant")?;
         let (mut write_time, mut written) = (Duration::ZERO, 0u64);
@@ -567,6 +567,7 @@ pub fn records(work: &C2cWork, outcome: &C2cOutcome, created: i64) -> (AnalysisR
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default(),
         created,
+        shared: Vec::new(),
         note: match p.m3c2 {
             None => (!s.signed).then(|| sign_text(false, reference)),
             Some(m) => Some(format!(

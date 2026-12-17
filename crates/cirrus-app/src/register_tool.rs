@@ -1194,6 +1194,7 @@ pub(crate) mod tests {
             generation: 0,
         };
         let third = CloudState {
+            part: None,
             key,
             name: "cloud 3".to_owned(),
             metadata: c2.metadata.clone(),

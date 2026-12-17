@@ -13,7 +13,7 @@ Finished rounds are in `done/`, superseded or historical documents in `obsolete/
 Finished tasks over listed tasks. A task with a smoke or evidence check still owed is not finished. Round 01 has no plan file and is not counted.
 
 ```
-All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  286/303
+All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  297/313
 
 Round 02  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  15/28
 Round 03  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  27/27
@@ -25,7 +25,7 @@ Round 08  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  40/40
 Round 09  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  22/22
 Round 10  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  9/9
 Round 11  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  4/4
-Round 12  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  2/4
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  12/14
 ```
 
 ## Still open across rounds
@@ -169,7 +169,7 @@ Split and clone without files, merge, split by class and range, clip box checkbo
 
 | Status | Open | Recorded in |
 |---|---|---|
-| partly | Plan 1 task 2; plans 2 and 3 not written | [PROGRESS](round-12/PROGRESS.md) |
+| partly | Plans 3 and 4 not written | [PROGRESS](round-12/PROGRESS.md) |
 
 - Spec: [split, clone and clip switch](../specs/round-12/split-clone-and-clip-switch.md)
 - Plan: [1 clip box checkboxes](round-12/plan-1-clip-boxes.md)

@@ -1092,6 +1092,7 @@ mod tests {
                 scale: 1.0,
             },
             clip: None,
+            part: None,
         });
         harness.state_mut().scene.tree.insert(7);
         harness.run();

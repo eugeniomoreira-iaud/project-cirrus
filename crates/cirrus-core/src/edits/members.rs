@@ -112,6 +112,70 @@ impl Members {
             .map(|(name, entry)| (name.as_str(), entry))
     }
 
+    pub(crate) fn entry(&self, node: &str) -> Option<&NodeEntry> {
+        self.nodes.get(node)
+    }
+
+    /// Indices in the numbering of `outer`'s parent: index `k` of a node
+    /// becomes the `k`-th member of `outer` in that node (part numbering to
+    /// cache numbering). `None` is the identity.
+    pub fn lift(&self, outer: Option<&Members>) -> Members {
+        let Some(outer) = outer else {
+            return self.clone();
+        };
+        let mut lifted = Members::default();
+        for (name, entry) in &self.nodes {
+            let Some(parent) = outer.nodes.get(name) else {
+                continue;
+            };
+            let kept: Vec<u32> = parent.stored.borrow().iter().collect();
+            let indices = entry
+                .stored
+                .borrow()
+                .iter()
+                .filter_map(|k| kept.get(k as usize).copied())
+                .collect();
+            lifted.insert(name, parent.points, indices);
+        }
+        lifted
+    }
+
+    /// Cache numbering to `mask`'s numbering: each index becomes its rank
+    /// among the mask's members in that node; indices outside the mask drop.
+    pub fn restrict(&self, mask: &Members) -> Members {
+        let mut restricted = Members::default();
+        for (name, entry) in &self.nodes {
+            let Some(kept) = mask.nodes.get(name) else {
+                continue;
+            };
+            let members: Vec<u32> = kept.stored.borrow().iter().collect();
+            let indices = entry
+                .stored
+                .borrow()
+                .iter()
+                .filter_map(|index| members.binary_search(&index).ok().map(|k| k as u32))
+                .collect();
+            restricted.insert(name, kept.count, indices);
+        }
+        restricted
+    }
+
+    /// Members of `self` that `other` does not hold, in the same numbering.
+    pub fn subtract(&self, other: &Members) -> Members {
+        let mut kept = Members::default();
+        for (name, entry) in &self.nodes {
+            let gone = other.get(name);
+            let indices = entry
+                .stored
+                .borrow()
+                .iter()
+                .filter(|&index| gone.is_none_or(|gone| !gone.contains(index)))
+                .collect();
+            kept.insert(name, entry.points, indices);
+        }
+        kept
+    }
+
     /// Inserts a decoded entry as read from a layer file.
     pub(crate) fn insert_entry(&mut self, node: String, entry: NodeEntry) {
         self.nodes.insert(node, entry);

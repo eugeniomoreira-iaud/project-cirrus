@@ -95,6 +95,11 @@ impl EditStack {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
+    /// Appends a layer as it is; jobs may be filling the others meanwhile.
+    pub fn add(&self, layer: EditLayer) {
+        self.write().push(layer);
+    }
+
     /// Every layer, in stack order.
     pub fn layers(&self) -> Vec<EditLayer> {
         self.read().clone()

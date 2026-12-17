@@ -9,7 +9,7 @@ use std::time::Instant;
 use cirrus_core::c2c::C2cCloud;
 use cirrus_core::edits::{ClassIndex, CloudClip, Members, TILE_POINTS};
 use cirrus_core::features::{features, Feature, FeatureStats};
-use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
+use cirrus_core::field::{FieldHeader, FieldWriter};
 use cirrus_core::{CancelToken, Error};
 use serde::{Deserialize, Serialize};
 
@@ -151,7 +151,6 @@ pub fn run(
     let keep = eligible(work, cancel)?;
     let t_eligible = start.elapsed().as_secs_f64();
     let p = &work.params;
-    let table = field_nodes(&work.cloud.octree)?;
     let mut writers = p
         .features
         .iter()
@@ -161,7 +160,7 @@ pub fn run(
                 name: field_name(f, p.radius),
                 unit: f.unit().to_owned(),
             };
-            FieldWriter::create(path, &header, &table)
+            FieldWriter::create(path, &header, &work.cloud.octree)
         })
         .collect::<cirrus_core::Result<Vec<_>>>()?;
     let mut samples = vec![(0u64, Vec::new()); p.features.len()];
@@ -286,6 +285,7 @@ pub fn records(
             lod: None,
             path: path.to_string_lossy().replace('\\', "/"),
             created,
+            shared: Vec::new(),
             note: note(f),
         })
         .collect();
@@ -355,6 +355,7 @@ pub fn report(run: &AnalysisRun) -> Option<OperationReport> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use cirrus_core::field::field_nodes;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 

@@ -84,11 +84,11 @@ pub(super) fn bytes_text(bytes: f64) -> String {
     }
 }
 
-/// Why `record` cannot export, before its file is looked at.
-fn field_skip(scene: &Scene, record: &FieldRecord) -> Option<&'static str> {
+/// Why cloud `id` cannot export `record`, before its file is looked at.
+fn field_skip(scene: &Scene, record: &FieldRecord, id: u64) -> Option<&'static str> {
     if record.coverage == Coverage::VisiblePart {
         Some("preview only")
-    } else if stale_text(scene, record).is_some() {
+    } else if stale_text(scene, record, id).is_some() {
         Some("not current")
     } else {
         None
@@ -171,12 +171,13 @@ impl CirrusApp {
                 size_text(points, dialog.rgb)
             )
         };
-        let has_fields =
-            chosen.iter().any(|(id, ..)| {
-                self.scene.analysis.fields.iter().any(|record| {
-                    record.cloud.id == *id && field_skip(&self.scene, record).is_none()
-                })
-            });
+        let has_fields = chosen.iter().any(|(id, ..)| {
+            self.scene
+                .analysis
+                .fields
+                .iter()
+                .any(|record| record.on(*id) && field_skip(&self.scene, record, *id).is_none())
+        });
         let primary = format!("Export {}", files_text(files));
         let classes: Vec<ClassEntry> = self.scene.classes.entries().cloned().collect();
         let header = format!("Clouds · {} of {}", chosen.len(), listed.len());
@@ -316,14 +317,8 @@ impl CirrusApp {
     /// (name, run title, path), oldest first.
     fn cloud_fields(&self, id: u64, cloud: &str) -> (Vec<(String, String, PathBuf)>, Vec<String>) {
         let (mut usable, mut skipped) = (Vec::new(), Vec::new());
-        for record in self
-            .scene
-            .analysis
-            .fields
-            .iter()
-            .filter(|r| r.cloud.id == id)
-        {
-            let reason = field_skip(&self.scene, record).or_else(|| {
+        for record in self.scene.analysis.fields.iter().filter(|r| r.on(id)) {
+            let reason = field_skip(&self.scene, record, id).or_else(|| {
                 FieldFile::open(Path::new(&record.path))
                     .is_err()
                     .then_some("file missing")
@@ -433,37 +428,17 @@ impl CirrusApp {
                     }
                 }
                 ExportEvent::Finished { points, files } => {
-                    match self.split_open.take() {
-                        Some(path) => {
-                            self.edit_tool.message = Some(format!(
-                                "Split {points} points into {}; it opens as a new cloud.",
-                                path.display()
-                            ));
-                            self.submit(crate::open_jobs::OpenRequest::Source {
-                                input: path,
-                                output: None,
-                            });
-                        }
-                        None => {
-                            self.edit_tool.message = Some(format!(
-                                "Exported {points} points to {}.",
-                                files_text(files)
-                            ));
-                        }
-                    }
+                    self.edit_tool.message = Some(format!(
+                        "Exported {points} points to {}.",
+                        files_text(files)
+                    ));
                     ended = true;
                 }
                 ExportEvent::Failed(reason) => {
-                    self.transient_error = Some(match self.split_open.take() {
-                        Some(_) => format!(
-                            "Split failed: {reason}. The points stay deleted; Ctrl+Z restores them."
-                        ),
-                        None => format!("Export failed: {reason}"),
-                    });
+                    self.transient_error = Some(format!("Export failed: {reason}"));
                     ended = true;
                 }
                 ExportEvent::Cancelled => {
-                    self.split_open = None;
                     self.edit_tool.message = Some("Export cancelled.".to_owned());
                     ended = true;
                 }

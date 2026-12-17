@@ -30,6 +30,7 @@ pub enum Command {
     Undo,
     Redo,
     DeleteSelection,
+    CloneCloud,
     AssignLastClass,
     AssignClass(u32),
     NewClassFromSelection,
@@ -96,6 +97,7 @@ impl Command {
             Self::Undo => "Undo".into(),
             Self::Redo => "Redo".into(),
             Self::DeleteSelection => "Delete selection".into(),
+            Self::CloneCloud => "Clone".into(),
             Self::AssignLastClass => "Assign last class".into(),
             // The menu names each entry after its class.
             Self::AssignClass(_) => String::new(),
@@ -287,6 +289,7 @@ impl Command {
             Self::Filter(3) => icons::MOUNTAINS,
             Self::Filter(4) => icons::HEIGHT_ABOVE_GROUND,
             Self::Filter(5) => icons::TREE,
+            Self::CloneCloud => icons::COPY,
             Self::AssignLastClass => icons::TAG,
             Self::RestoreAllDeleted => icons::ARROW_COUNTER_CLOCKWISE,
             Self::FitSelected => icons::FRAME_CORNERS,
@@ -390,6 +393,7 @@ pub const MENUS: &[Menu] = &[
             I(C::Redo),
             S,
             I(C::DeleteSelection),
+            I(C::CloneCloud),
             S,
             I(C::AssignLastClass),
             MenuItem::Classes,
@@ -806,6 +810,7 @@ mod tests {
             C::ExportContours => 51,
             C::CheckUpdates => 52,
             C::GeometricFeatures => 53,
+            C::CloneCloud => 54,
         }
     }
 
@@ -821,6 +826,7 @@ mod tests {
             C::Undo,
             C::Redo,
             C::DeleteSelection,
+            C::CloneCloud,
             C::AssignLastClass,
             C::AssignClass(0),
             C::NewClassFromSelection,
@@ -887,7 +893,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 53);
+        assert_eq!(seen.len(), 54);
     }
 
     #[test]
@@ -904,6 +910,7 @@ mod tests {
             C::Undo,
             C::Redo,
             C::DeleteSelection,
+            C::CloneCloud,
             C::AssignLastClass,
             C::NewClassFromSelection,
             C::ResetTransform,

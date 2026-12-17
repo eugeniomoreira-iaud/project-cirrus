@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -49,6 +49,7 @@ pub(crate) mod menu_model;
 mod ortho_export;
 mod palette;
 mod panels;
+mod parts;
 mod path_job;
 mod planes;
 pub(crate) mod preview;
@@ -132,6 +133,18 @@ fn unsaved_step(dirty: bool, choice: Option<UnsavedChoice>) -> UnsavedStep {
         Some(UnsavedChoice::Save) if dirty => UnsavedStep::Save,
         None if dirty => UnsavedStep::Ask,
         _ => UnsavedStep::Proceed,
+    }
+}
+
+/// How saved cloud `cloud` opens from `output`: a part with its mask
+/// applied before anything sees it; `None` when its mask could not be read.
+fn saved_request(cloud: &CloudDto, output: PathBuf) -> Option<OpenRequest> {
+    match &cloud.part {
+        Some(part) if part.file.is_some() => Some(OpenRequest::Part {
+            output,
+            mask: Some(Arc::clone(part.mask.as_ref()?)),
+        }),
+        _ => Some(OpenRequest::Existing(output)),
     }
 }
 
@@ -344,10 +357,13 @@ pub struct CirrusApp {
     /// Saved clouds not open yet (still opening or missing); they stay in
     /// later saves until reopened, relinked or removed.
     unresolved_clouds: Vec<CloudDto>,
-    /// Saved cloud IDs waiting to be submitted for opening.
-    scene_queue: VecDeque<u64>,
+    /// Saved cloud IDs waiting to be submitted for opening, with the folder a
+    /// relink chose (`None` opens the saved `output_path`).
+    scene_queue: VecDeque<(u64, Option<PathBuf>)>,
     /// Open job to the saved cloud ID it reopens or relinks.
     scene_opens: HashMap<u64, u64>,
+    /// Open job to the part it makes.
+    pending_parts: HashMap<u64, parts::NewPart>,
     unsaved_prompt: Option<Proceed>,
     remove_prompt: Option<dialogs::RemoveTarget>,
     /// Delete and Backspace remove clouds, not points, after a click in the Clouds panel.
@@ -388,8 +404,6 @@ pub struct CirrusApp {
     features_run: Option<features_dialog::FeatRun>,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
-    /// The LAS file a running split writes; it opens as a cloud when done.
-    split_open: Option<PathBuf>,
     /// What to continue with once the running save succeeds.
     after_save: Option<Proceed>,
     /// Set only by `--acceptance-report`.
@@ -620,6 +634,7 @@ impl CirrusApp {
                 analysis: Default::default(),
                 tree: Default::default(),
                 ground: None,
+                shelved: Default::default(),
             },
             startup_error,
             engine,
@@ -689,6 +704,7 @@ impl CirrusApp {
             unresolved_clouds: Vec::new(),
             scene_queue: VecDeque::new(),
             scene_opens: HashMap::new(),
+            pending_parts: HashMap::new(),
             unsaved_prompt: None,
             remove_prompt: None,
             clouds_focus: false,
@@ -716,7 +732,6 @@ impl CirrusApp {
             features_run: None,
             flat_straightedge: 2.0,
             section_pngs: Vec::new(),
-            split_open: None,
             after_save: None,
             acceptance: None,
             screenshot: None,
@@ -1030,7 +1045,9 @@ impl CirrusApp {
                                 .and_then(|stem| stem.to_str())
                                 .map(|stem| format!("{stem}.octree"))
                                 .unwrap_or_else(|| "cloud.octree".to_owned()),
-                            OpenRequest::Existing(_) => "cloud.octree".to_owned(),
+                            OpenRequest::Existing(_) | OpenRequest::Part { .. } => {
+                                "cloud.octree".to_owned()
+                            }
                         };
                         rfd::FileDialog::new()
                             .add_filter("Cirrus octree", &["octree"])
@@ -1153,16 +1170,14 @@ impl CirrusApp {
                             input,
                             output: Some(path),
                         },
-                        existing @ OpenRequest::Existing(_) => existing,
+                        existing => existing,
                     };
                     self.track(retried, request);
                 }
                 DialogKind::File | DialogKind::Directory => self.queue_open(vec![path]),
                 DialogKind::OpenScene => self.start_scene_load(ctx, path),
                 DialogKind::SaveScene => self.start_scene_save(ctx, path),
-                DialogKind::Relink { id } => {
-                    self.submit_saved(id, OpenRequest::Existing(path));
-                }
+                DialogKind::Relink { id } => self.relink(id, &path),
                 DialogKind::ExportFolder => self.export_dialog.folder = Some(path),
                 DialogKind::SectionFolder => self.section_export.folder = Some(path),
                 DialogKind::OrthoFile => self.ortho_dialog.file = Some(path),
@@ -1211,7 +1226,7 @@ impl CirrusApp {
             Ok(job) => {
                 let path = match &request {
                     OpenRequest::Source { input, .. } => input,
-                    OpenRequest::Existing(path) => path,
+                    OpenRequest::Existing(path) | OpenRequest::Part { output: path, .. } => path,
                 };
                 self.jobs.insert(
                     job,
@@ -1299,6 +1314,7 @@ impl CirrusApp {
     }
 
     fn poll_open_jobs(&mut self) {
+        self.open_manager.set_protected(self.protected_caches());
         for event in self.open_manager.poll() {
             match event {
                 OpenJobEvent::Progress {
@@ -1317,6 +1333,11 @@ impl CirrusApp {
                 OpenJobEvent::Ready { job, result } => {
                     self.jobs.remove(&job);
                     self.submitted_requests.remove(&job);
+                    if let Some(part) = self.pending_parts.remove(&job) {
+                        let (cloud, octree) = into_cloud_state(result);
+                        self.finish_part(part, cloud, octree);
+                        continue;
+                    }
                     let opened = self.scene_opens.remove(&job);
                     let saved = opened.and_then(|id| {
                         let index = self.unresolved_clouds.iter().position(|c| c.id == id)?;
@@ -1328,6 +1349,21 @@ impl CirrusApp {
                     let first = self.scene.clouds.is_empty() && saved.is_none();
                     let (cloud, octree) = into_cloud_state(result);
                     let key = cloud.key;
+                    // Record indices mean nothing in another cache: the part
+                    // must not show, so it stays unresolved before it attaches.
+                    if let Some(saved) = saved.as_ref().filter(|saved| {
+                        saved.part.as_ref().is_some_and(|part| part.file.is_some())
+                            && !saved.source_identity.same_content(&cloud.source_identity)
+                    }) {
+                        self.transient_error = Some(format!(
+                            "{} stays closed: its cache changed since the scene was saved.",
+                            saved.name
+                        ));
+                        drop(octree);
+                        self.open_manager.close_cloud(key);
+                        self.unresolved_clouds.push(saved.clone());
+                        continue;
+                    }
                     if let Some(acceptance) = &mut self.acceptance {
                         acceptance.cloud_ready(job, key, &cloud.output_path);
                     }
@@ -1371,6 +1407,9 @@ impl CirrusApp {
                 OpenJobEvent::Failed { job, error } => {
                     // A saved cloud that fails to open stays unresolved for relinking.
                     self.scene_opens.remove(&job);
+                    if let Some(part) = self.pending_parts.remove(&job) {
+                        self.split_failed(&part, &error.message);
+                    }
                     self.jobs.remove(&job);
                     let request = self.submitted_requests.remove(&job);
                     self.failed_destination = if matches!(
@@ -1387,6 +1426,9 @@ impl CirrusApp {
                 }
                 OpenJobEvent::Cancelled { job } => {
                     self.scene_opens.remove(&job);
+                    if let Some(part) = self.pending_parts.remove(&job) {
+                        self.split_failed(&part, "it was cancelled");
+                    }
                     self.jobs.remove(&job);
                     self.submitted_requests.remove(&job);
                 }
@@ -1487,6 +1529,7 @@ impl CirrusApp {
                 return;
             }
         };
+        self.open_manager.set_protected(self.protected_caches());
         match self
             .open_manager
             .request_rebuild(cloud.key, source, cloud.output_path.clone())
@@ -1512,6 +1555,13 @@ impl CirrusApp {
     /// Without a renderer nothing maps the reader, so the detach is
     /// acknowledged immediately.
     fn drain_detach_requests(&mut self) {
+        // A shelved cloud whose redo entry went is closed like any other.
+        for key in self.scene.take_dropped_shelved() {
+            self.open_manager.close_cloud(key);
+        }
+        let shelved = &self.scene.shelved;
+        self.awaiting_first_draw
+            .retain(|key| !shelved.contains_key(key));
         for key in self.open_manager.take_detach_requests() {
             self.octrees.remove(&key);
             if let Some(cloud) = self.scene.clouds.iter().find(|cloud| cloud.key == key) {
@@ -2015,6 +2065,10 @@ impl CirrusApp {
             {
                 Err("Select points first")
             }
+            Command::CloneCloud => match cloud {
+                Some(cloud) => self.clone_reason(cloud.persistent_cloud_id),
+                None => Err(NO_CLOUD),
+            },
             Command::ResetTransform
             | Command::SelectAll
             | Command::InvertSelection
@@ -2167,6 +2221,7 @@ impl CirrusApp {
             Command::AssignClass(class) => {
                 self.commit_pending(Some(class));
             }
+            Command::CloneCloud => self.clone_selected(),
             Command::NewClassFromSelection => self.open_class_form(true),
             Command::NewClass => self.open_class_form(false),
             Command::ResetTransform => edit = self.scene.reset_transform(key.expect("checked")),
@@ -2488,6 +2543,7 @@ impl CirrusApp {
                             }
                         }
                     }
+                    self.adopt_saved_parts(&save.path);
                     // Edits made while saving keep the scene dirty.
                     self.scene.saved_revision = save.revision;
                     self.scene_path = Some(save.path);
@@ -2530,6 +2586,7 @@ impl CirrusApp {
             .clouds
             .iter()
             .map(|cloud| cloud.key)
+            .chain(self.scene.shelved.keys().copied())
             .collect::<Vec<_>>()
         {
             self.open_manager.close_cloud(key);
@@ -2637,7 +2694,7 @@ impl CirrusApp {
         self.views_panel = Default::default();
         self.render_still = file.render_still.clone().unwrap_or_default();
         self.render_path = file.render_path.clone().unwrap_or_else(path_render_default);
-        self.scene_queue = file.clouds.iter().map(|cloud| cloud.id).collect();
+        self.scene_queue = file.clouds.iter().map(|cloud| (cloud.id, None)).collect();
         self.unresolved_clouds = file.clouds;
         self.scene_path = Some(path);
         self.measure.cancel();
@@ -2787,21 +2844,66 @@ impl CirrusApp {
 
     fn submit_scene_clouds(&mut self) {
         while self.scene_opens.len() < SCENE_OPENS_IN_FLIGHT {
-            let Some(id) = self.scene_queue.pop_front() else {
+            let Some((id, relinked)) = self.scene_queue.pop_front() else {
                 break;
             };
             let Some(cloud) = self.unresolved_clouds.iter().find(|cloud| cloud.id == id) else {
                 continue;
             };
-            let path = PathBuf::from(&cloud.output_path);
+            let output = (relinked.clone()).unwrap_or_else(|| PathBuf::from(&cloud.output_path));
+            let Some(request) = saved_request(cloud, output) else {
+                continue;
+            };
             if self
-                .submit_saved(id, OpenRequest::Existing(path))
+                .submit_saved(id, request)
                 .is_some_and(|error| error.retryable)
             {
                 // A full queue or a restarting worker: try again next frame.
-                self.scene_queue.push_front(id);
+                self.scene_queue.push_front((id, relinked));
                 break;
             }
+        }
+    }
+
+    /// Relinks saved cloud `id` to `path`, and every other unresolved cloud
+    /// of the same cache with it.
+    fn relink(&mut self, id: u64, path: &Path) {
+        let Some(old) = (self.unresolved_clouds.iter())
+            .find(|cloud| cloud.id == id)
+            .map(|cloud| cloud.output_path.clone())
+        else {
+            return;
+        };
+        let same =
+            |other: &str| other == old || (cfg!(windows) && other.eq_ignore_ascii_case(&old));
+        let mut unreadable = None;
+        for cloud in &mut self.unresolved_clouds {
+            if !same(&cloud.output_path) {
+                continue;
+            }
+            // A part whose mask was not read tries its file again.
+            if let Some(part) = cloud.part.as_mut().filter(|part| part.mask.is_none()) {
+                if let Some(file) = &part.file {
+                    match cirrus_core::edits::read_layer(Path::new(file)) {
+                        Ok(layer) => part.mask = Some(Arc::new(layer.members)),
+                        Err(error) => {
+                            unreadable = Some(format!(
+                                "{} stays closed: its part file could not be read: {error}",
+                                cloud.name
+                            ));
+                            continue;
+                        }
+                    }
+                }
+            }
+            let id = cloud.id;
+            self.scene_queue.retain(|(queued, _)| *queued != id);
+            self.scene_queue.push_back((id, Some(path.to_path_buf())));
+        }
+        self.submit_scene_clouds();
+        // After submitting, which clears the toast.
+        if unreadable.is_some() {
+            self.transient_error = unreadable;
         }
     }
 
@@ -4366,6 +4468,7 @@ mod tests {
                 scale: 1.0,
             },
             clip: None,
+            part: None,
         });
         harness.state_mut().scene.tree.insert(7);
         harness.run();

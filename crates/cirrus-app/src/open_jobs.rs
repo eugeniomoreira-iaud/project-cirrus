@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use cirrus_core::convert::{CancelToken, Progress};
+use cirrus_core::edits::Members;
 use cirrus_core::format::metadata::Metadata;
 use cirrus_core::{ConvertOptions, NormalsMode, Octree};
 use cirrus_render::{CloudKey, RenderEvent};
@@ -76,6 +77,12 @@ pub enum OpenRequest {
     Source {
         input: PathBuf,
         output: Option<PathBuf>,
+    },
+    /// A part of the cloud cached in `output`: the points in `mask`, or all
+    /// of them without one. Never converts.
+    Part {
+        output: PathBuf,
+        mask: Option<Arc<Members>>,
     },
 }
 
@@ -191,6 +198,9 @@ struct PathLeases {
     entries: Vec<PathLease>,
     /// Paths held for a pending rebuild job until it reaches a terminal.
     reservations: Vec<(PathBuf, u64)>,
+    /// Caches that parts in the scene read, never written: lease key and the
+    /// path as the user knows it.
+    protected: Vec<(PathBuf, PathBuf)>,
 }
 
 struct PathLease {
@@ -231,6 +241,7 @@ impl PathLeases {
         }) {
             return Err(busy_path_error(key, &path));
         }
+        self.check_protected(&path, key)?;
         self.check_reservations(&path, job, key)?;
         self.entries.push(PathLease {
             path,
@@ -239,6 +250,20 @@ impl PathLeases {
             writer: Some(job),
         });
         Ok(())
+    }
+
+    /// The user's path of a protected cache that overlaps lease key `path`.
+    fn protected(&self, path: &Path) -> Option<&Path> {
+        (self.protected.iter())
+            .find(|(protected, _)| paths_overlap(protected, path))
+            .map(|(_, shown)| shown.as_path())
+    }
+
+    fn check_protected(&self, path: &Path, key: CloudKey) -> Result<(), OpenError> {
+        match self.protected(path) {
+            Some(shown) => Err(protected_error(shown, key)),
+            None => Ok(()),
+        }
     }
 
     /// Refuses `path` while an overlapping rebuild is pending, and refuses a
@@ -387,6 +412,9 @@ pub struct OpenManager {
     detaching: HashSet<CloudKey>,
     /// Source conversions refused for their destination, by failed job.
     failed: HashMap<u64, OpenRequest>,
+    /// The paths last given to `set_protected`, so an unchanged list skips
+    /// canonicalizing.
+    protected_from: Vec<PathBuf>,
     shutting_down: bool,
     next_job: u64,
     next_cloud: u64,
@@ -486,6 +514,7 @@ impl OpenManager {
             detach_requests: Vec::new(),
             detaching: HashSet::new(),
             failed: HashMap::new(),
+            protected_from: Vec::new(),
             shutting_down: false,
             next_job: 0,
             next_cloud: 0,
@@ -502,6 +531,31 @@ impl OpenManager {
     #[cfg(test)]
     pub(crate) fn submitted(&self) -> u64 {
         self.next_job
+    }
+
+    /// Sets the caches that open, shelved or unresolved parts read. Neither a
+    /// rebuild nor a conversion may write them.
+    pub fn set_protected(&mut self, paths: Vec<PathBuf>) {
+        if paths == self.protected_from {
+            return;
+        }
+        let mut resolved = true;
+        let keys = paths
+            .iter()
+            .map(|path| {
+                let key = canonical_path_for_lease(path).unwrap_or_else(|_| {
+                    resolved = false;
+                    platform_path_key(lexically_normalize(path.clone()))
+                });
+                (key, path.clone())
+            })
+            .collect();
+        self.leases
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .protected = keys;
+        // A lexical key is retried on the next call: its path may exist by then.
+        self.protected_from = if resolved { paths } else { Vec::new() };
     }
 
     /// What conversions sent from now on do about normals.
@@ -653,6 +707,7 @@ impl OpenManager {
                     retryable: true,
                 });
             };
+            leases.check_protected(&mapped.path, key)?;
             let overlapping = leases
                 .entries
                 .iter()
@@ -1095,8 +1150,19 @@ fn run_request(
             key: request.key,
         };
     }
+    let cache = |input: &Path, mask: Option<&Arc<Members>>| {
+        octree_directory(input)
+            .map_err(|message| OpenError {
+                cloud: Some(request.key),
+                kind: OpenErrorKind::UnsupportedInput,
+                message,
+                retryable: false,
+            })
+            .and_then(|output| open_existing(request, input, &output, mask, leases))
+    };
     let opened = match &request.request {
-        OpenRequest::Existing(input) => open_existing(request, input, leases),
+        OpenRequest::Existing(input) => cache(input, None),
+        OpenRequest::Part { output, mask } => cache(output, mask.as_ref()),
         OpenRequest::Source { input, output } => {
             open_source(request, input, output.as_deref(), progress, leases, hooks)
         }
@@ -1153,23 +1219,25 @@ fn cancelled_or_dead(request: &WorkerRequest, live_keys: &Arc<Mutex<HashSet<Clou
 fn open_existing(
     request: &WorkerRequest,
     input: &Path,
+    output: &Path,
+    mask: Option<&Arc<Members>>,
     leases: &Arc<Mutex<PathLeases>>,
 ) -> Result<OpenResult, OpenError> {
-    let output = octree_directory(input).map_err(|message| OpenError {
-        cloud: Some(request.key),
-        kind: OpenErrorKind::UnsupportedInput,
-        message,
-        retryable: false,
-    })?;
-    let output = std::fs::canonicalize(&output)
+    let output = std::fs::canonicalize(output)
         .map_err(|error| classify_io(error, request.key, input, false))?;
     let lease_path = platform_path_key(lexically_normalize(output.clone()));
     leases
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .acquire_read(lease_path, request.job, request.key)?;
-    let octree = Octree::open(&output)
+    let mut octree = Octree::open(&output)
         .map_err(|error| classify_core(error, request.key, input, &output, false))?;
+    // Before the metadata is cloned: counts and bounds are the mask's.
+    if let Some(mask) = mask {
+        octree
+            .apply_mask(Arc::clone(mask))
+            .map_err(|error| classify_core(error, request.key, input, &output, false))?;
+    }
     let metadata = octree.metadata().clone();
     let source_identity = SourceIdentity::from_cache(&output)
         .map_err(|error| classify_core(error, request.key, input, &output, false))?;
@@ -1207,10 +1275,20 @@ fn open_source(
         .unwrap_or_else(|| cirrus_core::convert::cache::octree_path_for(input));
     let lease_path = canonical_path_for_lease(&output)
         .map_err(|error| classify_io(error, request.key, &output, true))?;
-    leases
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .acquire_write(lease_path, request.job, request.key)?;
+    // A cache that parts read is never written; one that already matches the
+    // source opens read-only.
+    let read_only = {
+        let mut leases = leases.lock().unwrap_or_else(|poison| poison.into_inner());
+        let shown = (!request.force)
+            .then(|| leases.protected(&lease_path).map(Path::to_path_buf))
+            .flatten();
+        if shown.is_some() {
+            leases.acquire_read(lease_path, request.job, request.key)?;
+        } else {
+            leases.acquire_write(lease_path, request.job, request.key)?;
+        }
+        shown
+    };
     let options = ConvertOptions {
         inputs: vec![input.to_path_buf()],
         output: output.clone(),
@@ -1235,14 +1313,20 @@ fn open_source(
             message: format!("{:?}: {} of {}", update.pass, update.done, update.total),
         });
     };
-    hooks.before_conversion(request.job);
-    let octree = cirrus_core::convert::cache::open_or_convert(
-        input,
-        Some(options),
-        &update_progress,
-        &request.cancel,
-    )
-    .map_err(|error| classify_core(error, request.key, input, &output, true))?;
+    let octree = if let Some(shown) = read_only {
+        cirrus_core::convert::cache::open_matching(&options)
+            .map_err(|error| classify_core(error, request.key, input, &output, false))?
+            .ok_or_else(|| protected_error(&shown, request.key))?
+    } else {
+        hooks.before_conversion(request.job);
+        cirrus_core::convert::cache::open_or_convert(
+            input,
+            Some(options),
+            &update_progress,
+            &request.cancel,
+        )
+        .map_err(|error| classify_core(error, request.key, input, &output, true))?
+    };
     let metadata = octree.metadata().clone();
     let source_identity = SourceIdentity::from_cache(&output)
         .map_err(|error| classify_core(error, request.key, input, &output, true))?;
@@ -1356,6 +1440,20 @@ fn platform_path_key(path: PathBuf) -> PathBuf {
 #[cfg(not(windows))]
 fn platform_path_key(path: PathBuf) -> PathBuf {
     path
+}
+
+fn protected_error(shown: &Path, key: CloudKey) -> OpenError {
+    let shown = shown.to_string_lossy();
+    let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+    OpenError {
+        cloud: Some(key),
+        kind: OpenErrorKind::BusyPath,
+        message: format!(
+            "{} is read by parts in the scene. Export or remove its parts first.",
+            shown
+        ),
+        retryable: false,
+    }
 }
 
 fn busy_path_error(key: CloudKey, path: &Path) -> OpenError {
@@ -1788,6 +1886,130 @@ mod tests {
             manager.cancel(job);
         }
         release_sender.send(()).unwrap();
+    }
+
+    #[test]
+    fn a_part_opens_a_cache_its_source_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("a.octree");
+        crate::test_support::write_test_octree(&output, None);
+        let mut manager = OpenManager::new();
+        let source = open_existing(&mut manager, &output);
+        let job = manager
+            .submit(OpenRequest::Part {
+                output: source.output_path.clone(),
+                mask: None,
+            })
+            .unwrap();
+        assert!(matches!(
+            wait_for_terminal(&mut manager, job),
+            OpenJobEvent::Ready { .. }
+        ));
+        // A relink may name the cache's metadata.json, as Existing does.
+        let job = manager
+            .submit(OpenRequest::Part {
+                output: output.join("metadata.json"),
+                mask: None,
+            })
+            .unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("a part did not open from metadata.json");
+        };
+        assert_eq!(result.output_path, source.output_path);
+    }
+
+    const PARTS_REFUSAL: &str = "Export or remove its parts first.";
+
+    #[test]
+    fn rebuild_is_refused_while_a_part_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        let opened = open_existing(&mut manager, &output);
+        let job = manager
+            .submit(OpenRequest::Part {
+                output: opened.output_path.clone(),
+                mask: None,
+            })
+            .unwrap();
+        assert!(matches!(
+            wait_for_terminal(&mut manager, job),
+            OpenJobEvent::Ready { .. }
+        ));
+        manager.set_protected(vec![opened.output_path.clone()]);
+
+        let error = manager
+            .request_rebuild(opened.key, source, output)
+            .unwrap_err();
+        assert!(error.message.contains(PARTS_REFUSAL), "{}", error.message);
+        assert!(manager.take_detach_requests().is_empty());
+    }
+
+    #[test]
+    fn conversion_is_refused_for_an_unresolved_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        manager.set_protected(vec![output.clone()]);
+
+        let job = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(output.clone()),
+            })
+            .unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("conversion of a protected cache was not refused");
+        };
+        assert!(error.message.contains(PARTS_REFUSAL), "{}", error.message);
+        // The user's path, not the lease key.
+        let shown = format!("{} is read by parts", output.display());
+        assert!(error.message.starts_with(&shown), "{}", error.message);
+    }
+
+    #[test]
+    fn a_protected_cache_that_matches_its_source_opens_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.ply");
+        write_test_ply(&source);
+        let output = dir.path().join("source.octree");
+        let mut manager = OpenManager::new();
+        let request = OpenRequest::Source {
+            input: source,
+            output: Some(output.clone()),
+        };
+        let job = manager.submit(request.clone()).unwrap();
+        let OpenJobEvent::Ready { result: first, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("the source did not convert");
+        };
+        let written = std::fs::metadata(output.join("octree.bin"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        manager.set_protected(vec![output.clone()]);
+
+        let job = manager.submit(request).unwrap();
+        let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("a matching protected cache did not open");
+        };
+        assert_eq!(result.metadata.points, first.metadata.points);
+        let after = std::fs::metadata(output.join("octree.bin"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(after, written, "the protected cache was rewritten");
+    }
+
+    #[test]
+    fn removing_the_last_part_allows_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        let opened = open_existing(&mut manager, &output);
+        manager.set_protected(vec![output.clone()]);
+        manager.set_protected(Vec::new());
+
+        assert!(manager.request_rebuild(opened.key, source, output).is_ok());
     }
 
     fn open_existing(manager: &mut OpenManager, output: &Path) -> OpenResult {

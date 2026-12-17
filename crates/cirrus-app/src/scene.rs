@@ -1,11 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cirrus_core::edits::{
-    plane_from_points, ClassIndex, LayerKind, LayerSpec, PlaneGeometry, SelectOp,
+    plane_from_points, ClassIndex, LayerKind, LayerSpec, Members, PlaneGeometry, SelectOp,
 };
 use cirrus_core::format::layout::RecordLayout;
 use cirrus_core::format::metadata::Metadata;
@@ -19,7 +19,7 @@ use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
 use crate::analysis::{Analysis, AnalysisRun, Coverage, FieldRecord, Shown, HAG_CLAMP, HAG_FIELD};
 use crate::classes::ClassTable;
-use crate::cloud_tree::CloudTree;
+use crate::cloud_tree::{CloudTree, DropAt, NodeRef};
 use crate::edits::{EditStack, LayerState};
 use crate::georef::GeorefRecord;
 use crate::measurements::Measurement;
@@ -82,6 +82,16 @@ pub struct Scene {
     pub analysis: Analysis,
     /// The last ground model found by the Ground filter.
     pub ground: Option<crate::ground::GroundModel>,
+    /// Clouds whose adding was undone, kept with their layers until redo
+    /// brings them back or the redo entry goes. Not drawn and not saved.
+    pub shelved: HashMap<CloudKey, Shelved>,
+}
+
+/// An undone added cloud and where it sat in the tree.
+pub struct Shelved {
+    pub cloud: CloudState,
+    index: usize,
+    place: DropAt,
 }
 
 /// A named clip box kept with the scene.
@@ -103,6 +113,24 @@ pub struct CloudState {
     /// Scene-unique ID that survives saving; runtime keys never persist.
     pub persistent_cloud_id: u64,
     pub view: CloudView,
+    /// Set for a part of another cloud; its point mask lives in the octree.
+    pub part: Option<Part>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub source_name: String,
+    /// Kept points in cache numbering; `None` for a clone of a whole cloud.
+    pub mask: Option<Arc<Members>>,
+}
+
+/// Global box of the cloud's extent: a part's points, not the cache's cube.
+pub fn extent(cloud: &CloudState) -> [[f64; 3]; 2] {
+    let cube = &cloud.metadata.bounding_box;
+    match &cloud.part {
+        Some(part) if part.mask.is_some() => tight_bounds(&cloud.metadata),
+        _ => [cube.min, cube.max],
+    }
 }
 
 pub fn color_supported(mode: ColorMode, has_rgb: bool, has_intensity: bool) -> bool {
@@ -129,19 +157,19 @@ pub fn fitted(camera: &Camera, bounds: Aabb, viewport: [u32; 2]) -> Camera {
     }
 }
 
-/// World-space box around the cloud's eight global bounding-box corners after
+/// World-space box around the eight corners of the cloud's `extent` after
 /// its whole-cloud transform.
 pub fn transformed_bounds(cloud: &CloudState) -> Aabb {
-    let bounds = &cloud.metadata.bounding_box;
+    let [low, high] = extent(cloud);
     let offset = DVec3::from_array(cloud.metadata.offset);
     let mut min = DVec3::INFINITY;
     let mut max = DVec3::NEG_INFINITY;
     for corner in 0..8 {
         let pick = |axis: usize| {
             if corner & (1 << axis) == 0 {
-                bounds.min[axis]
+                low[axis]
             } else {
-                bounds.max[axis]
+                high[axis]
             }
         };
         let global = DVec3::new(pick(0), pick(1), pick(2));
@@ -484,6 +512,7 @@ impl Scene {
 
     /// Removes a closed or replaced cloud generation, its edit history, edit
     /// layers and measurements, so the scene keeps no dangling cloud IDs.
+    /// A shelved cloud goes the same way.
     pub fn remove_cloud(&mut self, key: CloudKey) {
         let count = self.clouds.len();
         if let Some(id) = self
@@ -491,6 +520,10 @@ impl Scene {
             .iter()
             .find(|cloud| cloud.key == key)
             .map(|cloud| cloud.persistent_cloud_id)
+            .or_else(|| {
+                let shelved = self.shelved.remove(&key)?;
+                Some(shelved.cloud.persistent_cloud_id)
+            })
         {
             self.measurements.retain(|measurement| {
                 measurement
@@ -517,6 +550,14 @@ impl Scene {
         {
             self.cancel_preview();
         }
+        self.deselect(key);
+        if self.clouds.len() != count {
+            self.mark_dirty();
+        }
+    }
+
+    /// Drops `key` from the selection; an emptied selection takes the first cloud.
+    fn deselect(&mut self, key: CloudKey) {
         if self.is_selected(key) {
             self.selected_clouds.retain(|selected| *selected != key);
             if self.selected_clouds.is_empty() {
@@ -524,9 +565,75 @@ impl Scene {
                     .extend(self.clouds.first().map(|cloud| cloud.key));
             }
         }
-        if self.clouds.len() != count {
-            self.mark_dirty();
+    }
+
+    /// Undo of adding a cloud: it leaves the scene with its ID, layers and
+    /// tree place kept, unlike [`Scene::remove_cloud`].
+    fn shelve(&mut self, key: CloudKey) {
+        let Some(index) = self.clouds.iter().position(|cloud| cloud.key == key) else {
+            return;
+        };
+        let id = self.clouds[index].persistent_cloud_id;
+        if self
+            .selection
+            .and_then(|layer| self.edits.get(layer))
+            .is_some_and(|edit| edit.cloud == id)
+        {
+            self.clear_selection();
         }
+        let place = self.tree.place(id);
+        self.tree.remove_cloud(id);
+        let cloud = self.clouds.remove(index);
+        self.deselect(key);
+        self.shelved.insert(
+            key,
+            Shelved {
+                cloud,
+                index,
+                place,
+            },
+        );
+    }
+
+    /// Redo of adding a cloud: back where it was, selected.
+    fn unshelve(&mut self, key: CloudKey) {
+        let Some(Shelved {
+            cloud,
+            index,
+            place,
+        }) = self.shelved.remove(&key)
+        else {
+            return;
+        };
+        let id = cloud.persistent_cloud_id;
+        self.tree.insert(id);
+        // When the anchor is gone the cloud stays last.
+        let _ = self.tree.move_node(NodeRef::Cloud(id), place);
+        self.clouds.insert(index.min(self.clouds.len()), cloud);
+        self.select_only(key);
+    }
+
+    /// Forgets the shelved clouds no redo entry can bring back, like
+    /// [`Scene::remove_cloud`], and returns their keys for closing.
+    pub fn take_dropped_shelved(&mut self) -> Vec<CloudKey> {
+        let dropped = self
+            .shelved
+            .keys()
+            .copied()
+            .filter(|key| !self.history.redo_adds(*key))
+            .collect::<Vec<_>>();
+        for &key in &dropped {
+            self.remove_cloud(key);
+        }
+        dropped
+    }
+
+    /// True when `measurement` touches a shelved (undone) cloud: it is then
+    /// neither listed nor saved.
+    pub fn on_shelved(&self, measurement: &Measurement) -> bool {
+        measurement.points.iter().any(|end| {
+            (self.shelved.values()).any(|s| s.cloud.persistent_cloud_id == end.persistent_cloud_id)
+        })
     }
 
     /// Union of every open cloud's transformed bounds.
@@ -779,7 +886,9 @@ impl Scene {
 
     /// Clears translation and rotation and restores the default pivot.
     pub fn reset_transform(&mut self, key: CloudKey) -> Result<(), String> {
-        let pivot = default_pivot(&self.cloud_mut(key)?.metadata);
+        let cloud = self.cloud_mut(key)?;
+        let [min, max] = extent(cloud).map(DVec3::from_array);
+        let pivot = (min + max) * 0.5 - DVec3::from_array(cloud.metadata.offset);
         self.set_transform_as(key, Transform::identity(pivot), StepSource::Reset, None)
     }
 
@@ -930,6 +1039,7 @@ impl Scene {
             EditCommand::Views { before, after } => before != after,
             EditCommand::AddLayer { .. }
             | EditCommand::Restore { .. }
+            | EditCommand::AddCloud { .. }
             | EditCommand::RemoveRun { .. } => true,
             EditCommand::Group(commands) => commands.iter().any(|command| {
                 matches!(command, EditCommand::Transform { before, after, .. } if before != after)
@@ -1091,6 +1201,14 @@ impl Scene {
             self.views = if undo { before } else { after }.clone();
             return;
         }
+        if let EditCommand::AddCloud { key } = *command {
+            if undo {
+                self.shelve(key);
+            } else {
+                self.unshelve(key);
+            }
+            return;
+        }
         if let Some((key, layer_id, active)) = layer {
             let state = if active {
                 LayerState::Active
@@ -1144,6 +1262,7 @@ impl Scene {
             EditCommand::AddLayer { .. }
             | EditCommand::Restore { .. }
             | EditCommand::Views { .. }
+            | EditCommand::AddCloud { .. }
             | EditCommand::RemoveRun { .. }
             | EditCommand::Group(_) => {
                 unreachable!("handled above")
@@ -1459,6 +1578,55 @@ impl Scene {
         true
     }
 
+    /// Removes run `old`, recomputed as run `new`; the new fields stay on,
+    /// and shown on, the clouds the old ones were shared with.
+    pub fn replace_run(&mut self, new: u64, old: u64) {
+        let fields = &self.analysis.fields;
+        let replaced: Vec<&FieldRecord> = fields.iter().filter(|f| f.run == old).collect();
+        let shared: Vec<u64> = replaced.iter().flat_map(|f| f.shared.clone()).collect();
+        let shown: Vec<(u64, Shown)> = self
+            .analysis
+            .shown
+            .iter()
+            .filter(|(_, shown)| replaced.iter().any(|f| f.id == shown.field))
+            .map(|(cloud, shown)| (*cloud, *shown))
+            .collect();
+        if let Some(field) = self
+            .analysis
+            .fields
+            .iter_mut()
+            .find(|f| f.run == new && f.coverage != Coverage::VisiblePart)
+        {
+            for id in shared {
+                if !field.on(id) {
+                    field.shared.push(id);
+                }
+            }
+            let (id, [low, high]) = (field.id, field.clamp);
+            let on: Vec<u64> = std::iter::once(field.cloud.id)
+                .chain(field.shared.iter().copied())
+                .collect();
+            for (cloud, old) in shown.into_iter().filter(|(cloud, _)| on.contains(cloud)) {
+                let entry = Shown {
+                    field: id,
+                    low,
+                    high,
+                    ..old
+                };
+                self.analysis.shown.insert(cloud, entry);
+                if let Some(open) = self
+                    .clouds
+                    .iter_mut()
+                    .find(|open| open.persistent_cloud_id == cloud)
+                {
+                    open.view.color = entry.color();
+                }
+            }
+        }
+        // Last: clouds rebound above stay out of its undo step.
+        self.remove_run(old);
+    }
+
     /// Removes runs whose fields are all VisiblePart on persistent cloud
     /// `cloud`, their fields and `shown` entries. Not undoable, not dirty.
     pub fn drop_previews(&mut self, cloud: u64) {
@@ -1493,13 +1661,23 @@ impl Scene {
             .analysis
             .fields
             .iter()
-            .filter(|field| field.cloud.id == cloud)
+            .filter(|field| field.on(cloud))
             .collect();
         fields.sort_by_key(|field| std::cmp::Reverse(field.created));
         fields
     }
 
-    /// Shows the field on its cloud at its default clamp, keeping the cloud's
+    /// The open cloud that shows `record`: the selected one if it can, else the
+    /// one it was computed on, else any it is shared with.
+    pub fn field_target(&self, record: &FieldRecord) -> Option<&CloudState> {
+        let open = |id| self.clouds.iter().find(|c| c.persistent_cloud_id == id);
+        self.selected()
+            .filter(|c| record.on(c.persistent_cloud_id))
+            .or_else(|| open(record.cloud.id))
+            .or_else(|| record.shared.iter().find_map(|&id| open(id)))
+    }
+
+    /// Shows the field on its cloud (see `field_target`) at its default clamp, keeping the cloud's
     /// ramp and hiding: `shown` entry and `view.color = Scalar`. Err
     /// `Open <name> first` when the cloud is not open.
     pub fn show_field(&mut self, field: u64) -> Result<(), String> {
@@ -1514,7 +1692,9 @@ impl Scene {
                 .iter()
                 .find(|record| record.id == field)
                 .ok_or("No such scalar field.")?;
-            (record.clamp, record.cloud.id, record.cloud.name.clone())
+            let target = self.field_target(record);
+            let id = target.map_or(record.cloud.id, |c| c.persistent_cloud_id);
+            (record.clamp, id, record.cloud.name.clone())
         };
         let [low, high] = clamp;
         let cloud = self
@@ -1887,6 +2067,7 @@ pub fn into_cloud_state(result: OpenResult) -> (CloudState, Arc<Octree>) {
             source_identity: result.source_identity,
             persistent_cloud_id: 0,
             view,
+            part: None,
         },
         octree,
     )
@@ -1997,6 +2178,7 @@ pub(crate) mod tests {
             output_path: PathBuf::new(),
             source_identity: SourceIdentity { files: Vec::new() },
             persistent_cloud_id: id,
+            part: None,
             view: CloudView {
                 scene_clip: None,
                 section_clip: None,
@@ -2046,6 +2228,7 @@ pub(crate) mod tests {
             analysis: Default::default(),
             tree: CloudTree::from_roots(vec![TreeNode::Cloud(1), TreeNode::Cloud(2)]),
             ground: None,
+            shelved: Default::default(),
         }
     }
 
@@ -2118,6 +2301,73 @@ pub(crate) mod tests {
         assert_eq!(scene.analysis.runs.len(), 2);
         assert!(scene.analysis.shown.is_empty());
         assert_eq!(scene.history.undo_len(), history);
+    }
+
+    #[test]
+    fn remove_run_clears_the_field_from_both_clouds() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let mut record = field_record(std::path::Path::new("d"), 0, &scene.clouds[0], 5);
+        record.shared = vec![2];
+        let run = scene.add_run(analysis_run(0, 0), vec![record]);
+        let id = scene.analysis.fields[0].id;
+        assert_eq!(scene.cloud_fields(2).len(), 1);
+        // The selected cloud shows it, not the one it was computed on.
+        scene.selected_clouds = vec![scene.clouds[1].key];
+        scene.show_field(id).unwrap();
+        assert_eq!(scene.analysis.shown.keys().collect::<Vec<_>>(), [&2]);
+        scene.selected_clouds = vec![scene.clouds[0].key];
+        scene.show_field(id).unwrap();
+        assert!(scene.remove_run(run));
+        assert!(scene.analysis.shown.is_empty());
+        assert!(scene.cloud_fields(1).is_empty() && scene.cloud_fields(2).is_empty());
+    }
+
+    #[test]
+    fn replace_run_keeps_the_field_shared_and_shown() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let dir = std::path::Path::new("d");
+        let mut record = field_record(dir, 0, &scene.clouds[0], 5);
+        record.shared = vec![2];
+        let old = scene.add_run(analysis_run(0, 0), vec![record]);
+        scene.selected_clouds = vec![scene.clouds[1].key];
+        scene.show_field(scene.analysis.fields[0].id).unwrap();
+        let record = field_record(dir, 0, &scene.clouds[0], 6);
+        let new = scene.add_run(analysis_run(0, 0), vec![record]);
+        scene.replace_run(new, old);
+        let field = &scene.analysis.fields[0];
+        assert_eq!((scene.analysis.fields.len(), &field.shared), (1, &vec![2]));
+        assert_eq!(scene.analysis.shown[&2].field, field.id);
+        assert!(matches!(
+            scene.clouds[1].view.color,
+            ColorMode::Scalar { .. }
+        ));
+    }
+
+    #[test]
+    fn undo_and_redo_after_replace_run_keep_the_new_field_shown() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let dir = std::path::Path::new("d");
+        let mut record = field_record(dir, 0, &scene.clouds[0], 5);
+        record.shared = vec![2];
+        let old = scene.add_run(analysis_run(0, 0), vec![record]);
+        let old_field = scene.analysis.fields[0].id;
+        scene.selected_clouds = vec![scene.clouds[1].key];
+        scene.show_field(old_field).unwrap();
+        let record = field_record(dir, 0, &scene.clouds[0], 6);
+        let new = scene.add_run(analysis_run(0, 0), vec![record]);
+        scene.replace_run(new, old);
+        let field = scene.analysis.shown[&2].field;
+        assert!(scene.undo());
+        assert!(scene.analysis.fields.iter().any(|f| f.id == old_field));
+        assert!(scene.redo());
+        assert_eq!(scene.analysis.shown[&2].field, field);
+        assert!(matches!(
+            scene.clouds[1].view.color,
+            ColorMode::Scalar { .. }
+        ));
     }
 
     #[test]

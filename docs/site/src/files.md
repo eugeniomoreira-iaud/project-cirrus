@@ -15,11 +15,14 @@ its opposite mean the same surface. Lighting uses it; a point with no normal
 The cache records the source files' path, size and modification time. If the
 source changes, Cirrus rebuilds the cache the next time it opens it. You can
 delete a cache to free space; Cirrus rebuilds it from the source when needed.
+Deleting or rebuilding a cache loses the saved parts that use it (see
+[Parts](#parts-part)): their points are record numbers in the old cache, so
+they no longer open. Export a part you want to keep for good.
 
 ## Scene file (`.cirrus-scene`)
 
 A scene is saved as a `.cirrus-scene` file (JSON text), currently **version
-4**. Cirrus opens scene versions 1 to 4; older scenes open with the missing
+5**. Cirrus opens scene versions 1 to 5; older scenes open with the missing
 parts at their defaults (the standard class table, no edits, scale 1, no
 registrations or history).
 
@@ -63,6 +66,20 @@ can still bring the run back; the next save deletes files no run uses.
 A new field starts as `cirrus-fields/c2c-<time>.field` in the system temp
 folder. Save and Save As copy it into the edits folder as `<id>.field`, so each
 scene keeps its own copy. A Visible part preview is never written.
+
+### Parts (`.part`)
+
+A cloud made by **Split** or **Clone** is a part: it reads another cloud's
+`.octree` cache and has no files of its own outside the scene. A split part
+saves the record numbers of its points as `<cloud id>.part` in the edits
+folder; a clone of a whole cloud needs no file. Until the scene is saved, a
+part lives only in memory. Opening the `.octree` folder alone shows all the
+points of the cache.
+
+If the `.part` file is missing or unreadable, or the cache changed since the
+scene was saved, the part does not open: the Scene panel lists it with a
+warning, and saving keeps its entry and file untouched. While a part in the
+scene uses a cache, any conversion that would write that cache is refused.
 
 Scenes saved by this version may contain history steps (Move, Rotate) that
 earlier builds cannot read.

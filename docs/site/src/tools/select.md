@@ -83,14 +83,40 @@ The Select menu also has **Select all** (Ctrl A) and **Invert selection**
 pending selection: lasso, plane or a filter's result.
 
 1. The selected points are deleted from their cloud, as with **Delete**, in a
-   class named "Split off — *file*".
-2. They are written in world coordinates to `name split 1.las` (the number
-   goes up when the file exists) in the folder of the cloud's source.
-3. That file is converted and opens as a new cloud.
+   class named "Split off — *new name*".
+2. A new cloud named `name split 1` (the number goes up when the name is
+   taken) appears in the same folder of the Scene panel, holding exactly those
+   points, and is selected.
+3. It starts with the original cloud's edits as they were before the split,
+   its transform, view settings and cloud clip box. It shows the same scalar
+   fields, normals and attributes.
 
-The new file keeps position, colour, intensity and class. Normals and extra
-attributes are not carried over. Ctrl Z restores the points in the original
-cloud. The new cloud stays open until you close it.
+No file is written and nothing is converted: the new cloud is a **part**. It
+reads the original cloud's cache and keeps only its own points. Its Scene row
+shows a puzzle icon with the tooltip "Part of *source*, saved only in the
+scene". From then on the two clouds are independent: moving, editing or
+removing one never changes the other.
+
+Split waits until running edits and filters finish ("Wait for running edits").
+Ctrl Z removes the part and restores the points in the original cloud; Ctrl
+Shift Z brings it back with the same edits.
+
+A part exists only in its scene: save the scene to keep it. To get a file of
+its own, right-click it in the Scene panel, choose **Export…**, and open the
+LAS file. While a part uses a cache, Cirrus refuses to rewrite that cache
+(**Rebuild cache**, opening the source with **Recompute normals** or with
+**Estimate normals** on a cache without normals, or the rebuild of a changed
+source): "Export
+or remove its parts first." See [Files and formats](../files.md#parts-part).
+
+## Cloning a cloud
+
+**Clone** (right-click a row in the Scene panel, or the Edit menu, with one
+cloud selected) adds a cloud named `name copy` with the same points, edits,
+classes, transform and view settings. The original cloud does not change.
+Measurements stay on the original. Like a split, a clone shares the cache, is
+saved only in the scene, and Ctrl Z removes it. Cloning a part keeps only the
+part's points.
 
 ## Deleting is reversible
 

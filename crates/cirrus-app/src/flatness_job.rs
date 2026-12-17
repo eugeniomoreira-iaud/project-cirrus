@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use cirrus_core::c2c::C2cCloud;
 use cirrus_core::edits::Members;
-use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
+use cirrus_core::field::{FieldHeader, FieldWriter};
 use cirrus_core::plane::{flatness, Flatness};
 use cirrus_core::CancelToken;
 use serde::{Deserialize, Serialize};
@@ -59,15 +59,13 @@ pub fn run(
 ) -> cirrus_core::Result<FlatSummary> {
     let start = std::time::Instant::now();
     let selected: HashSet<&str> = work.keep.nodes().collect();
-    let table: Vec<_> = field_nodes(&work.cloud.octree)?
-        .into_iter()
-        .filter(|(name, _)| selected.contains(name.as_str()))
-        .collect();
     let header = FieldHeader {
         name: FIELD.to_owned(),
         unit: "m".to_owned(),
     };
-    let mut writer = FieldWriter::create(&work.path, &header, &table)?;
+    let mut writer = FieldWriter::create_for(&work.path, &header, &work.cloud.octree, |name| {
+        selected.contains(&name)
+    })?;
     let cloud = C2cCloud {
         octree: &work.cloud.octree,
         local_to_world: work.cloud.local_to_world,
@@ -146,6 +144,7 @@ pub fn records(work: &FlatWork, summary: &FlatSummary, created: i64) -> (Analysi
         lod: None,
         path: work.path.to_string_lossy().replace('\\', "/"),
         created,
+        shared: Vec::new(),
         note: Some(side_text(f.wall).to_owned()),
     };
     (run, field)
@@ -375,6 +374,7 @@ pub fn report(run: &AnalysisRun) -> Option<OperationReport> {
 
 #[cfg(test)]
 mod tests {
+    use cirrus_core::field::field_nodes;
     use std::sync::atomic::AtomicBool;
 
     use cirrus_core::Error;

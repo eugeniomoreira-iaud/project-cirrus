@@ -118,7 +118,7 @@ fn stale_run(scene: &Scene, run: u64) -> Option<String> {
         .fields
         .iter()
         .filter(|field| field.run == run)
-        .find_map(|field| crate::analysis::stale_text(scene, field))
+        .find_map(|field| crate::analysis::stale_text(scene, field, field.cloud.id))
 }
 
 impl CirrusApp {
@@ -333,13 +333,9 @@ impl CirrusApp {
                                     .fields
                                     .iter()
                                     .find(|field| field.run == id);
-                                let cloud = first.and_then(|field| {
-                                    self.scene
-                                        .clouds
-                                        .iter()
-                                        .find(|c| c.persistent_cloud_id == field.cloud.id)
-                                        .map(|c| c.key)
-                                });
+                                let cloud = first
+                                    .and_then(|field| self.scene.field_target(field))
+                                    .map(|c| c.key);
                                 if let Some(field) = first.map(|field| field.id) {
                                     let button = ui.add_enabled(
                                         cloud.is_some(),

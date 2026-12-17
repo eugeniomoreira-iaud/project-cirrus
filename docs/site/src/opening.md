@@ -93,7 +93,8 @@ Each opened cloud has a row in the Scene panel. Click the eye to show or hide
 it. Click a row to select the cloud; Shift-click or Ctrl-click to add or
 remove it from the selection. Right-click a row for:
 
-- **Fit**, **Show only this**, **Hide**;
+- **Fit**, **Rename**, **Show only this**, **Hide**;
+- **Clone** and **Export…** (see [Cloning a cloud](tools/select.md#cloning-a-cloud));
 - **Rebuild cache**;
 - **Use as reference** (see [Registration](registration/concepts.md));
 - **Remove from scene**, after a confirmation. The file on disk is kept.

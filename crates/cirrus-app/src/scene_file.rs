@@ -5,15 +5,16 @@
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use cirrus_core::Aabb;
 use cirrus_render::{Camera, ClipBox, ColorMode, EdlSettings, Projection, RenderLimits, Transform};
 use glam::{DQuat, DVec3};
 
-use cirrus_core::edits::{read_layer, write_layer, Layer};
+use cirrus_core::edits::{read_layer, write_layer, Layer, LayerSpec, Members};
 
 use crate::analysis::{Analysis, Coverage};
-use crate::classes::{ClassEntry, ClassTable};
+use crate::classes::{ClassEntry, ClassTable, FIRST_DELETION_INDEX};
 use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode, UNNUMBERED};
 use crate::edits::{EditLayer, EditStack, LayerState};
 use crate::georef::GeorefRecord;
@@ -21,16 +22,16 @@ use crate::looks::{AutoInputs, LookDto, RenderSettingsDto};
 use crate::measurements::{MeasureKind, Measurement, MeasurementEndpoint};
 use crate::registration::RegistrationRecord;
 use crate::scene::{
-    color_availability, color_supported, CloudState, SavedBox, Scene, SourceIdentity,
+    color_availability, color_supported, CloudState, Part, SavedBox, Scene, SourceIdentity,
 };
 use crate::section::Section;
 use crate::transform_steps::TransformStep;
 use crate::views::{PathDto, ViewDto, ViewsState};
 
 /// The scene format version this build writes; it also reads version 1,
-/// which has no class table, version 2, which has no edit layers, and
-/// version 3, which has no cloud scale.
-pub const SCENE_VERSION: u32 = 4;
+/// which has no class table, version 2, which has no edit layers, version
+/// 3, which has no cloud scale, and version 4, which has no parts.
+pub const SCENE_VERSION: u32 = 5;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct SceneFileV1 {
@@ -98,8 +99,8 @@ pub struct SceneFileV1 {
     /// the scene rather than in its JSON.
     #[serde(skip)]
     pub layer_data: Vec<Layer>,
-    /// One status line per layer file that could not be read; the scene
-    /// opens without those layers.
+    /// One status line per layer or part file that could not be read; the
+    /// scene opens without those layers, and those parts stay unresolved.
     #[serde(skip)]
     pub layer_errors: Vec<String>,
     /// The last ground model; absent in older files.
@@ -181,6 +182,21 @@ pub struct CloudDto {
     pub color: ColorDto,
     pub transform: TransformDto,
     pub clip: Option<ClipDto>,
+    /// Set for a part of another cloud; absent before version 5.
+    #[serde(default)]
+    pub part: Option<PartDto>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct PartDto {
+    /// `{cloud id}.part` in the edits folder, holding the kept points in
+    /// cache numbering; absent for a clone of a whole cloud. Once opened it
+    /// is the file's absolute path, which a later save copies from.
+    pub file: Option<String>,
+    pub source_name: String,
+    /// The kept points: in memory for an open part, read from `file` on open.
+    #[serde(skip)]
+    pub mask: Option<Arc<Members>>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -532,6 +548,14 @@ pub fn validate(file: &SceneFileV1) -> Result<(), String> {
                 return Err(format!("{}: must not be empty", at(field)));
             }
         }
+        let part_file = cloud.part.as_ref().and_then(|part| part.file.as_ref());
+        if let Some(file) = part_file.filter(|file| **file != part_file_name(cloud.id)) {
+            return Err(format!(
+                "{}: must be {}, not {file:?}",
+                at("part.file"),
+                part_file_name(cloud.id)
+            ));
+        }
         if !(1.0..=20.0).contains(&cloud.point_size) {
             return Err(format!(
                 "{}: must be 1 to 20 pixels, not {}",
@@ -731,7 +755,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads and validates a scene file; versions other than 1 to 4 are refused
+/// Reads and validates a scene file; versions other than 1 to 5 are refused
 /// before their contents are interpreted.
 pub fn load(path: &Path) -> Result<SceneFileV1, String> {
     let bytes =
@@ -796,8 +820,62 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
             ground.path = portable(&target);
         }
     }
+    // Names first: validation wants `<id>.part`; files are written after it.
+    let mut stored_parts = Vec::new();
+    for (index, cloud) in file.clouds.iter_mut().enumerate() {
+        let name = part_file_name(cloud.id);
+        // A clone of a whole cloud has no mask file to name.
+        if let Some(file) = (cloud.part.as_mut()).and_then(|part| part.file.as_mut()) {
+            stored_parts.push((index, std::mem::replace(file, name)));
+        }
+    }
     relocate(&mut file, |stored| relative_path(&dir, stored));
     validate(&file)?;
+    for (index, stored) in stored_parts {
+        let cloud = &file.clouds[index];
+        let name = part_file_name(cloud.id);
+        let part = cloud.part.as_ref().expect("collected above");
+        let target = folder.join(&name);
+        std::fs::create_dir_all(&folder)
+            .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
+        match &part.mask {
+            // An open part: its points are in memory.
+            Some(mask) if stored == name => {
+                let layer = Layer {
+                    spec: LayerSpec {
+                        id: cloud.id,
+                        ops: Vec::new(),
+                        target: 0,
+                        visible: Vec::new(),
+                        clip: None,
+                        scene_clip: None,
+                    },
+                    members: (**mask).clone(),
+                    complete: true,
+                };
+                write_layer(&target, &layer)
+                    .map_err(|error| format!("Cannot save part {}: {error}", cloud.name))?;
+            }
+            // An unresolved part keeps its file as it is; Save as copies it.
+            _ => {
+                let source = PathBuf::from(&stored);
+                let same =
+                    std::fs::canonicalize(&source).ok() == std::fs::canonicalize(&target).ok();
+                if !same && source.is_file() {
+                    std::fs::copy(&source, &target)
+                        .map_err(|error| format!("Cannot copy part {}: {error}", cloud.name))?;
+                } else if !same {
+                    // An older file of that name would open with the wrong points.
+                    match std::fs::remove_file(&target) {
+                        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                            return Err(format!("Cannot remove {}: {error}", target.display()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
     if !file.layers.is_empty() {
         std::fs::create_dir_all(&folder)
             .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
@@ -820,6 +898,11 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
         .map(|field| field.path.rsplit('/').next().unwrap_or_default())
         .chain(file.kept_fields.iter().map(String::as_str))
         .collect::<HashSet<_>>();
+    // Open and unresolved parts alike; an undone part holds its points in memory.
+    let parts = (file.clouds.iter())
+        .filter_map(|cloud| cloud.part.as_ref()?.file.as_ref())
+        .map(|name| folder.join(name))
+        .collect::<HashSet<_>>();
     if let Ok(entries) = std::fs::read_dir(&folder) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -832,6 +915,7 @@ pub fn save_to(path: &Path, mut file: SceneFileV1) -> Result<Vec<(u64, String)>,
                 .map(|stem| format!("{stem}.field"));
             if (name == GROUND_RASTER && file.ground.is_none())
                 || (extension == Some("layer") && !kept.contains(&path))
+                || (extension == Some("part") && !parts.contains(&path))
                 || (extension == Some("field") && !fields.contains(name.as_ref()))
                 || cores_of.is_some_and(|field| !fields.contains(field.as_str()))
             {
@@ -851,6 +935,15 @@ pub fn saved_ground_raster(path: &Path) -> Option<String> {
         .join(edits_folder(path))
         .join(GROUND_RASTER);
     raster.is_file().then(|| portable(&raster))
+}
+
+/// The absolute path of cloud `id`'s part file in the scene at `path`, once saved.
+pub fn saved_part_file(path: &Path, id: u64) -> Option<String> {
+    let file = scene_dir(path)
+        .ok()?
+        .join(edits_folder(path))
+        .join(part_file_name(id));
+    file.is_file().then(|| portable(&file))
 }
 
 /// `site.cirrus-edits` for `site.cirrus-scene`.
@@ -878,7 +971,29 @@ pub fn open_from(path: &Path) -> Result<SceneFileV1, String> {
                 .push(format!("Layer {} could not be read: {error}", entry.id)),
         }
     }
+    for cloud in &mut file.clouds {
+        let Some(part) = &mut cloud.part else {
+            continue;
+        };
+        let Some(name) = &part.file else {
+            continue;
+        };
+        let path = folder.join(name);
+        match read_layer(&path) {
+            Ok(layer) => part.mask = Some(Arc::new(layer.members)),
+            Err(error) => file.layer_errors.push(format!(
+                "{} stays closed: its part file could not be read: {error}",
+                cloud.name
+            )),
+        }
+        part.file = Some(portable(&path));
+    }
     Ok(file)
+}
+
+/// `<cloud id>.part`, in the edits folder.
+fn part_file_name(id: u64) -> String {
+    format!("{id}.part")
 }
 
 fn scene_dir(path: &Path) -> Result<PathBuf, String> {
@@ -1004,12 +1119,23 @@ pub fn snapshot(
     render_still: &RenderSettingsDto,
 ) -> SceneFileV1 {
     let camera = &scene.camera;
-    let saved_layers = scene
+    // A shelved (undone) cloud leaves nothing in the file.
+    let shelved = scene
+        .shelved
+        .values()
+        .map(|s| s.cloud.persistent_cloud_id)
+        .collect::<HashSet<_>>();
+    let (saved_layers, shelved_layers): (Vec<_>, Vec<_>) = scene
         .edits
         .layers()
         .into_iter()
         .filter(|edit| matches!(edit.state, LayerState::Active | LayerState::SourceChanged))
-        .collect::<Vec<_>>();
+        .partition(|edit| !shelved.contains(&edit.cloud));
+    let shelved_classes = shelved_layers
+        .iter()
+        .map(|edit| edit.layer.spec.target)
+        .filter(|target| *target >= FIRST_DELETION_INDEX)
+        .collect::<HashSet<_>>();
     let mut clouds = scene
         .clouds
         .iter()
@@ -1026,6 +1152,14 @@ pub fn snapshot(
                 color: view.color.into(),
                 transform: TransformDto::from(&view.transform),
                 clip: view.clip.as_ref().map(ClipDto::from),
+                part: cloud.part.as_ref().map(|part| PartDto {
+                    file: part
+                        .mask
+                        .is_some()
+                        .then(|| part_file_name(cloud.persistent_cloud_id)),
+                    source_name: part.source_name.clone(),
+                    mask: part.mask.clone(),
+                }),
             }
         })
         .collect::<Vec<_>>();
@@ -1042,8 +1176,7 @@ pub fn snapshot(
     // disk (unresolved) stays.
     let mut analysis = scene.analysis.clone();
     analysis.fields.retain(|field| {
-        field.coverage != Coverage::VisiblePart
-            && clouds.iter().any(|cloud| cloud.id == field.cloud.id)
+        field.coverage != Coverage::VisiblePart && clouds.iter().any(|cloud| field.on(cloud.id))
     });
     let runs: HashSet<u64> = scene
         .analysis
@@ -1060,10 +1193,13 @@ pub fn snapshot(
         .map(|f| f.run)
         .collect();
     analysis.runs.retain(|run| !previews.contains(&run.id));
+    for field in &mut analysis.fields {
+        field.shared.retain(|id| !shelved.contains(id));
+    }
     let kept = analysis.fields.iter().map(|f| f.id).collect::<HashSet<_>>();
     analysis
         .shown
-        .retain(|_, shown| kept.contains(&shown.field));
+        .retain(|id, shown| kept.contains(&shown.field) && !shelved.contains(id));
     let transform_steps = scene
         .transform_steps
         .iter()
@@ -1100,6 +1236,7 @@ pub fn snapshot(
         measurements: scene
             .measurements
             .iter()
+            .filter(|measurement| !scene.on_shelved(measurement))
             .map(|measurement| MeasurementDto {
                 first: endpoint(&measurement.points[0]),
                 second: endpoint(&measurement.points[1]),
@@ -1110,7 +1247,7 @@ pub fn snapshot(
         classes: scene
             .classes
             .entries()
-            .filter(|entry| !entry.highlight)
+            .filter(|entry| !entry.highlight && !shelved_classes.contains(&entry.index))
             .cloned()
             .collect(),
         layers: saved_layers
@@ -1210,7 +1347,19 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
                     .collect(),
             })
             .collect(),
-        last_cloud_id: file.clouds.iter().map(|cloud| cloud.id).max().unwrap_or(0),
+        // A kept field may name an unsaved cloud; its id is never reissued.
+        last_cloud_id: file
+            .clouds
+            .iter()
+            .map(|cloud| cloud.id)
+            .chain(
+                file.analysis
+                    .fields
+                    .iter()
+                    .flat_map(|field| field.shared.iter().copied().chain([field.cloud.id])),
+            )
+            .max()
+            .unwrap_or(0),
         classes: ClassTable::from_entries(file.classes.iter().cloned()),
         edits: EditStack::from_layers(
             file.layers
@@ -1241,6 +1390,7 @@ pub fn scene_from_file(file: &SceneFileV1) -> Scene {
             sections
         },
         section_dim: false,
+        shelved: Default::default(),
         georeference: file.georeference.clone(),
         ground: file.ground.clone(),
         crs: file.crs,
@@ -1287,6 +1437,10 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     cloud.persistent_cloud_id = saved.id;
     cloud.name = saved.name.clone();
     cloud.original_input = PathBuf::from(&saved.original_input);
+    cloud.part = saved.part.as_ref().map(|part| Part {
+        source_name: part.source_name.clone(),
+        mask: part.mask.clone(),
+    });
     let color = ColorMode::from(saved.color);
     let available = color_availability(&cloud.metadata.attributes);
     let view = &mut cloud.view;
@@ -1404,6 +1558,7 @@ pub(crate) mod tests {
                 max: [1.0; 3],
                 keep_inside: false,
             }),
+            part: None,
         }
     }
 
@@ -1523,8 +1678,8 @@ pub(crate) mod tests {
     #[test]
     fn validation_rejects_bad_records_with_field_context() {
         type Corrupt = fn(&mut SceneFileV1);
-        let cases: [(&str, Corrupt); 24] = [
-            ("version", |file| file.version = 5),
+        let cases: [(&str, Corrupt); 25] = [
+            ("version", |file| file.version = 6),
             ("duplicate cloud ID", |file| file.clouds[1].id = 1),
             ("camera.target", |file| file.camera.target[1] = f64::NAN),
             ("camera.distance", |file| file.camera.distance = 0.0),
@@ -1591,6 +1746,13 @@ pub(crate) mod tests {
                     enabled: true,
                 }];
             }),
+            ("clouds[0].part.file", |file| {
+                file.clouds[0].part = Some(PartDto {
+                    file: Some("../1.part".to_owned()),
+                    source_name: "cloud 2".to_owned(),
+                    mask: None,
+                });
+            }),
             ("tree: cloud 9 is not in clouds", |file| {
                 file.tree = vec![TreeNodeDto::Cloud(9)]
             }),
@@ -1642,6 +1804,23 @@ pub(crate) mod tests {
         assert_eq!(file.version, 3);
         assert!(file.clouds.iter().all(|cloud| cloud.transform.scale == 1.0));
         assert!(file.registrations.is_empty());
+    }
+
+    #[test]
+    fn version_4_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.cirrus-scene");
+        let mut old = serde_json::to_value(sample()).unwrap();
+        old["version"] = 4.into();
+        for cloud in old["clouds"].as_array_mut().unwrap() {
+            assert!(cloud.as_object_mut().unwrap().remove("part").is_some());
+        }
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let file = open_from(&path).unwrap();
+        assert_eq!(file.version, 4);
+        assert_eq!(file.clouds.len(), sample().clouds.len());
+        assert!(file.clouds.iter().all(|cloud| cloud.part.is_none()));
+        assert!(file.layer_errors.is_empty());
     }
 
     #[test]
@@ -2027,6 +2206,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_unsaved_cloud_named_by_a_field_keeps_its_id() {
+        use crate::test_support::{analysis_run, field_record};
+        let mut scene = two_cloud_scene();
+        let mut record = field_record(Path::new("d"), 0, &scene.clouds[0], 5);
+        record.shared = vec![9];
+        scene.add_run(analysis_run(0, 0), vec![record]);
+        let file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(scene_from_file(&file).last_cloud_id, 9);
+    }
+
+    #[test]
     fn analysis_round_trips() {
         use crate::analysis::{FieldRecord, Shown};
         use crate::test_support::{analysis_run, field_record};
@@ -2191,6 +2387,47 @@ pub(crate) mod tests {
             !folder.join("9.cores.csv").exists(),
             "a stray core CSV is pruned"
         );
+    }
+
+    #[test]
+    fn shared_field_is_one_file_after_save() {
+        use crate::test_support::{analysis_run, field_record};
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let path = root.join("scene.cirrus-scene");
+        let mut scene = two_cloud_scene();
+        let mut record = field_record(Path::new(&portable(&root)), 0, &scene.clouds[0], 5);
+        record.shared = vec![2];
+        std::fs::write(&record.path, b"x").unwrap();
+        scene.add_run(analysis_run(0, 1), vec![record]);
+        // The cloud it was computed on is removed; the other still shows it.
+        scene.clouds.remove(0);
+        scene.tree =
+            crate::cloud_tree::CloudTree::from_roots(vec![crate::cloud_tree::TreeNode::Cloud(2)]);
+        let mut file = snapshot(
+            &scene,
+            &[],
+            EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(file.analysis.fields.len(), 1);
+        for cloud in &mut file.clouds {
+            cloud.original_input = portable(&root.join("scan.las"));
+            cloud.output_path = portable(&root.join("scan.octree"));
+        }
+        assert_eq!(save_to(&path, file).unwrap().len(), 1);
+        let files = std::fs::read_dir(root.join("scene.cirrus-edits"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "field")
+            })
+            .count();
+        assert_eq!(files, 1);
     }
 
     #[test]

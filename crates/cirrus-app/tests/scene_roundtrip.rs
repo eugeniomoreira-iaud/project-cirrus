@@ -110,6 +110,7 @@ fn new_scene() -> Scene {
         analysis: Default::default(),
         tree: Default::default(),
         ground: None,
+        shelved: Default::default(),
     }
 }
 
@@ -265,7 +266,7 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     assert!(scene.is_dirty());
 
     let json = std::fs::read_to_string(&path).unwrap();
-    assert!(json.contains(r#""version": 4"#), "{json}");
+    assert!(json.contains(r#""version": 5"#), "{json}");
     let edits = dir.path().join("scenes").join("site.cirrus-edits");
     let mut layer_files = std::fs::read_dir(&edits)
         .unwrap()
@@ -417,9 +418,9 @@ fn scenes_round_trip_relink_and_keep_missing_clouds() {
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
     let old = open_from(&v1_path).unwrap();
     assert_eq!(scene_from_file(&old).classes, ClassTable::default());
-    v1["version"] = 5.into();
+    v1["version"] = 6.into();
     std::fs::write(&v1_path, serde_json::to_vec(&v1).unwrap()).unwrap();
-    assert!(open_from(&v1_path).unwrap_err().contains("version 5"));
+    assert!(open_from(&v1_path).unwrap_err().contains("version 6"));
 }
 
 fn plane() -> LayerKind {

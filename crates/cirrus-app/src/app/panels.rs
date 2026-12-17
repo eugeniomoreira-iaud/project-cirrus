@@ -46,6 +46,8 @@ enum RowAction {
     Close,
     Rebuild,
     Reference,
+    Clone,
+    Export,
 }
 
 enum FolderAction {
@@ -942,6 +944,17 @@ impl CirrusApp {
                 let ctx = ui.ctx().clone();
                 self.run_command(&ctx, Command::FitSelected);
             }
+            RowAction::Clone => {
+                let ctx = ui.ctx().clone();
+                self.run_command(&ctx, Command::CloneCloud);
+            }
+            RowAction::Export => {
+                let ctx = ui.ctx().clone();
+                self.run_command(&ctx, Command::ExportLas);
+                if let Some(id) = self.scene.selected().map(|c| c.persistent_cloud_id) {
+                    self.export_dialog.clouds = vec![id];
+                }
+            }
             RowAction::Rebuild => self.rebuild_selected_cloud(),
             RowAction::Reference => {
                 if let Some(id) = self.scene.selected().map(|c| c.persistent_cloud_id) {
@@ -1062,6 +1075,15 @@ impl CirrusApp {
                             theme::mono(format_points(cloud.metadata.points), theme::COUNT_TEXT)
                                 .color(dim),
                         );
+                        if let Some(part) = &cloud.part {
+                            let tip =
+                                format!("Part of {}, saved only in the scene", part.source_name);
+                            let icon = ui.colored_label(dim, icons::PUZZLE_PIECE);
+                            icon.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tip)
+                            });
+                            icon.on_hover_text(tip);
+                        }
                         if let Some(error) = self.cloud_errors.get(&key) {
                             ui.colored_label(ui.visuals().error_fg_color, icons::WARNING)
                                 .on_hover_text(error);
@@ -1156,6 +1178,23 @@ impl CirrusApp {
                                     {
                                         out.renaming = Some((node, cloud.name.clone()));
                                     }
+                                    let clone = self.clone_reason(cloud.persistent_cloud_id);
+                                    if ui
+                                        .add_enabled(
+                                            clone.is_ok(),
+                                            egui::Button::new(theme::icon_label(icons::COPY, "Clone")),
+                                        )
+                                        .on_disabled_hover_text(clone.err().unwrap_or_default())
+                                        .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::Clone));
+                                    }
+                                    if ui
+                                        .button(theme::icon_label(icons::EXPORT, "Export…"))
+                                        .clicked()
+                                    {
+                                        out.action = Some((key, RowAction::Export));
+                                    }
                                     if ui
                                         .button(theme::icon_label(icons::EYE, "Show only this"))
                                         .clicked()
@@ -1235,7 +1274,7 @@ impl CirrusApp {
             return;
         }
         // Waiting for its turn to open: not missing yet.
-        if self.scene_queue.contains(&saved.id) {
+        if self.scene_queue.iter().any(|(id, _)| *id == saved.id) {
             ui.horizontal(|ui| {
                 ui.add_space(indent);
                 ui.add(egui::Spinner::new());
@@ -1526,8 +1565,8 @@ impl CirrusApp {
             if ui
                 .add_enabled(state.is_ok(), egui::Button::new("Split"))
                 .on_hover_text(
-                    "Move the selected points into a new cloud: they are written to a LAS \
-                     file next to the source and deleted here (Ctrl+Z restores them)",
+                    "Move the selected points into a new cloud on the same cache: they are \
+                     deleted here and no file is written (Ctrl+Z undoes both)",
                 )
                 .on_disabled_hover_text(state.err().unwrap_or_default())
                 .clicked()
@@ -1542,7 +1581,7 @@ impl CirrusApp {
             self.run_command(&ctx, command);
         }
         if split {
-            self.split_selection(&ctx);
+            self.split_selection();
         }
     }
 
@@ -1691,12 +1730,12 @@ impl CirrusApp {
         egui::CollapsingHeader::new("Info")
             .default_open(true)
             .show(ui, |ui| {
-                let bounds = &cloud.metadata.bounding_box;
+                let [min, max] = crate::scene::extent(cloud);
                 let spacing = format!("{:.3}", cloud.metadata.spacing);
                 for (name, value) in [
                     ("Points", format_count(cloud.metadata.points)),
-                    ("Min", format!("{:.3?}", bounds.min)),
-                    ("Max", format!("{:.3?}", bounds.max)),
+                    ("Min", format!("{min:.3?}")),
+                    ("Max", format!("{max:.3?}")),
                     ("Spacing", spacing),
                 ] {
                     ui.horizontal_wrapped(|ui| {
@@ -1871,6 +1910,9 @@ impl CirrusApp {
                 "Measure tool (M): Distance, Polyline, Area or Height. Values in source units.",
             );
             for (index, measurement) in self.scene.measurements.iter().enumerate() {
+                if self.scene.on_shelved(measurement) {
+                    continue;
+                }
                 let points = measurement.world_points(&self.scene);
                 ui.horizontal(|ui| {
                     let label = match &points {
@@ -3303,6 +3345,32 @@ mod tests {
     }
 
     #[test]
+    fn a_part_row_says_it_lives_in_the_scene() {
+        let mut harness = rail_harness(true);
+        harness.state_mut().scene.clouds[0].part = Some(crate::scene::Part {
+            source_name: "site".into(),
+            mask: None,
+        });
+        harness.run();
+        let tip = "Part of site, saved only in the scene";
+        assert_eq!(harness.get_all_by_label(tip).count(), 1);
+        harness
+            .get_all_by_label("cloud 1")
+            .next()
+            .unwrap()
+            .click_secondary();
+        harness.run();
+        harness.get_by_label_contains("Export…").click();
+        harness.run();
+        let app = harness.state();
+        assert!(app.export_dialog.open);
+        assert_eq!(
+            app.export_dialog.clouds,
+            [app.scene.clouds[0].persistent_cloud_id]
+        );
+    }
+
+    #[test]
     fn a_cloud_renames_from_its_menu() {
         let mut harness = rail_harness(true);
         let rename = |harness: &mut AppHarness| {
@@ -3718,6 +3786,7 @@ mod tests {
                 scale: 1.0,
             },
             clip: None,
+            part: None,
         });
         let tree = &mut app.scene.tree;
         tree.insert(3);

@@ -48,6 +48,8 @@ pub enum EditCommand {
         fields: Vec<FieldRecord>,
         shown: Vec<(u64, Shown)>,
     },
+    /// A cloud was added; undo shelves it, redo brings it back.
+    AddCloud { key: CloudKey },
     /// Several clouds' `Transform` commands as one step (a handle drag).
     Group(Vec<EditCommand>),
 }
@@ -82,8 +84,26 @@ impl EditCommand {
             Self::Clip { target, .. } => *target == ClipTarget::Cloud(key),
             Self::Transform { key: own, .. }
             | Self::AddLayer { key: own, .. }
-            | Self::Restore { key: own, .. } => *own == key,
+            | Self::Restore { key: own, .. }
+            | Self::AddCloud { key: own } => *own == key,
             Self::Group(commands) => commands.iter().any(|command| command.touches(key)),
+        }
+    }
+
+    /// Whether the command changes cloud `key` other than by adding it.
+    fn changes(&self, key: CloudKey) -> bool {
+        match self {
+            Self::AddCloud { .. } => false,
+            Self::Group(commands) => commands.iter().any(|command| command.changes(key)),
+            other => other.touches(key),
+        }
+    }
+
+    fn adds_cloud(&self, key: CloudKey) -> bool {
+        match self {
+            Self::AddCloud { key: own } => *own == key,
+            Self::Group(commands) => commands.iter().any(|command| command.adds_cloud(key)),
+            _ => false,
         }
     }
 }
@@ -179,6 +199,24 @@ impl UndoStack {
         !self.redo.is_empty()
     }
 
+    /// Whether some redo entry would add cloud `key` back.
+    pub fn redo_adds(&self, key: CloudKey) -> bool {
+        self.redo.iter().any(|command| command.adds_cloud(key))
+    }
+
+    /// Makes the undoable `AddLayer` of `layer_id` one step with `command`;
+    /// false when undo cannot reach that entry (undone or dropped).
+    pub fn join(&mut self, layer_id: u64, command: EditCommand) -> bool {
+        let draft = self.draft.iter_mut().flat_map(|d| &mut d.commands);
+        let mut entries = self.undo.iter_mut().chain(draft);
+        let Some(entry) = entries.find_map(|entry| added_layer(entry, layer_id)) else {
+            return false;
+        };
+        let added = std::mem::replace(entry, EditCommand::Group(Vec::new()));
+        *entry = EditCommand::Group(vec![added, command]);
+        true
+    }
+
     pub fn undo(&mut self) -> Option<EditCommand> {
         let command = match &mut self.draft {
             Some(draft) => {
@@ -204,26 +242,54 @@ impl UndoStack {
         Some(command)
     }
 
-    /// Drops the steps of a discarded layer.
+    /// Drops the steps of a discarded layer, inside groups too: a split
+    /// whose deletion failed keeps its part as a step of its own.
     pub fn remove_layer(&mut self, id: u64) {
-        let other = |command: &EditCommand| {
-            !matches!(command, EditCommand::AddLayer { layer_id, .. }
-                | EditCommand::Restore { layer_id, .. } if *layer_id == id)
-        };
-        self.undo.retain(other);
-        self.redo.retain(other);
-        if let Some(draft) = &mut self.draft {
-            draft.commands.retain(other);
-        }
+        self.retain(|command| {
+            prune(command, &|command| {
+                matches!(command, EditCommand::AddLayer { layer_id, .. }
+                    | EditCommand::Restore { layer_id, .. } if *layer_id == id)
+            })
+        });
     }
 
-    /// Drops every command of a closed or replaced cloud generation.
+    /// Drops every command of a closed or replaced cloud generation. A step
+    /// that only added it (a split part) keeps its other commands, so
+    /// removing the part leaves the source's deletion undoable.
     pub fn remove_cloud(&mut self, key: CloudKey) {
-        self.undo.retain(|command| !command.touches(key));
-        self.redo.retain(|command| !command.touches(key));
+        let added = |command: &EditCommand| matches!(command, EditCommand::AddCloud { key: own } if *own == key);
+        self.retain(|command| !command.changes(key) && prune(command, &added));
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&mut EditCommand) -> bool) {
+        self.undo.retain_mut(&mut keep);
+        self.redo.retain_mut(&mut keep);
         if let Some(draft) = &mut self.draft {
-            draft.commands.retain(|command| !command.touches(key));
+            draft.commands.retain_mut(keep);
         }
+    }
+}
+
+/// Removes the commands `drop` picks from `command` and its groups; false
+/// when nothing is left of it.
+fn prune(command: &mut EditCommand, drop: &impl Fn(&EditCommand) -> bool) -> bool {
+    if let EditCommand::Group(commands) = command {
+        commands.retain_mut(|command| prune(command, drop));
+        return !commands.is_empty();
+    }
+    !drop(command)
+}
+
+/// The `AddLayer` of `layer_id` in `command`, itself or inside its groups.
+fn added_layer(command: &mut EditCommand, layer_id: u64) -> Option<&mut EditCommand> {
+    if matches!(command, EditCommand::AddLayer { layer_id: id, .. } if *id == layer_id) {
+        return Some(command);
+    }
+    match command {
+        EditCommand::Group(commands) => commands
+            .iter_mut()
+            .find_map(|command| added_layer(command, layer_id)),
+        _ => None,
     }
 }
 
@@ -327,6 +393,104 @@ mod tests {
         history.remove_cloud(old);
         assert_eq!(history.undo.len(), 0);
         assert_eq!(history.draft_len(), Some(130));
+    }
+
+    #[test]
+    fn join_reaches_only_an_undoable_add_layer() {
+        let mut history = UndoStack::default();
+        let (source, part) = (
+            CloudKey {
+                id: 1,
+                generation: 1,
+            },
+            CloudKey {
+                id: 2,
+                generation: 1,
+            },
+        );
+        let add_cloud = EditCommand::AddCloud { key: part };
+        history.push(EditCommand::AddLayer {
+            key: source,
+            layer_id: 7,
+        });
+        history.push(clip(ClipTarget::Scene));
+        assert!(!history.join(8, add_cloud.clone()));
+        assert!(history.join(7, add_cloud.clone()));
+        assert_eq!(history.undo_len(), 2);
+        // Already grouped: the layer is still found.
+        assert!(history.join(7, add_cloud.clone()));
+        assert_eq!(history.undo_len(), 2);
+        let mut nested = UndoStack::default();
+        nested.push(EditCommand::AddLayer {
+            key: source,
+            layer_id: 7,
+        });
+        assert!(nested.join(7, add_cloud.clone()) && nested.join(7, add_cloud.clone()));
+        assert!(nested.undo().is_some());
+        assert!(nested.redo_adds(part));
+        // Removing the part keeps the source's deletion step.
+        nested.remove_cloud(part);
+        assert!(!nested.can_undo() && !nested.redo_adds(part));
+        assert!(nested.redo().is_some_and(|step| step.touches(source)));
+        history.undo();
+        history.undo();
+        assert!(history.redo_adds(part));
+        // Undone before the part arrived: nothing to join.
+        let mut history = UndoStack::default();
+        history.push(EditCommand::AddLayer {
+            key: source,
+            layer_id: 7,
+        });
+        history.undo();
+        assert!(!history.join(7, add_cloud));
+        assert!(!history.redo_adds(part));
+    }
+
+    #[test]
+    fn a_split_step_loses_only_the_removed_part_or_layer() {
+        let (source, part) = (
+            CloudKey {
+                id: 1,
+                generation: 1,
+            },
+            CloudKey {
+                id: 2,
+                generation: 1,
+            },
+        );
+        let split = || {
+            EditCommand::Group(vec![
+                EditCommand::AddLayer {
+                    key: source,
+                    layer_id: 7,
+                },
+                EditCommand::AddCloud { key: part },
+            ])
+        };
+        let only = |step: Option<EditCommand>| match step {
+            Some(EditCommand::Group(commands)) if commands.len() == 1 => commands[0].clone(),
+            other => panic!("{other:?}"),
+        };
+        let mut history = UndoStack::default();
+        history.push(split());
+        history.remove_cloud(part);
+        let left = only(history.undo());
+        assert!(matches!(left, EditCommand::AddLayer { layer_id: 7, .. }));
+        // The source going takes the whole step.
+        history.push(split());
+        history.remove_cloud(source);
+        assert!(!history.can_undo());
+        // A failed deletion leaves the part its own step.
+        history.push(split());
+        history.remove_layer(7);
+        let left = only(history.undo());
+        assert!(matches!(left, EditCommand::AddCloud { key } if key == part));
+        // Nothing left of a group: it goes.
+        history.push(EditCommand::Group(vec![EditCommand::AddCloud {
+            key: part,
+        }]));
+        history.remove_cloud(part);
+        assert!(!history.can_undo());
     }
 
     #[test]

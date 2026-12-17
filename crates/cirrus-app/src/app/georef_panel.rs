@@ -404,6 +404,7 @@ mod tests {
                 scale: 1.0,
             },
             clip: None,
+            part: None,
         });
         harness.run();
         let ctx = harness.ctx.clone();

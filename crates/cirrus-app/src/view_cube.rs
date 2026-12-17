@@ -397,6 +397,7 @@ mod tests {
                 analysis: Default::default(),
                 tree: Default::default(),
                 ground: None,
+                shelved: Default::default(),
             };
             face.apply(&mut scene);
             let camera = &scene.camera;

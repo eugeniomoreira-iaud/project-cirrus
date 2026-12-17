@@ -1,19 +1,19 @@
-# Round 12 progress
+﻿# Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  2/4
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  12/14
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
-Plan 2    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
+Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
+Plan 4    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
 ```
 
-Updated 2026-12-17. Plan 1 is committed (`a6dbedc`), not pushed.
+Updated 2026-12-17. Plan 2 is done.
 
 Marks: 🟩 ✅ finished, 🟨 🔶 under way, ⬜ not started.
 
 ---
-
 ## Plan 1: Clip box checkboxes
 
 Switch each clip box on and off without losing it.
@@ -56,23 +56,143 @@ Steps:
 
 ---
 
-## Plan 2: Split, Clone, Split by class and range
+## Plan 2: Split and Clone
 
-⬜ Not written. It is written after plan 1 is verified. Scope from the spec (not yet a task list):
+[The plan](plan-2-parts.md). A part shares the cache and sees only its own points.
 
-- **Split:** instant, writes no file. The new cloud holds only the selected points.
-- **Clone:** same points, edits, classes and settings.
-- **Undo:** one Ctrl Z removes the split or clone.
-- **Saving:** scene format 5, one `.part` file per part.
-- **Safety:** a cache with open parts cannot be rebuilt.
-- **Split by class:** one new cloud per ticked class.
-- **Split by range:** points inside Low to High of a scalar field.
-- **Select points:** right-click a class.
-- **Check every tool:** analysis, filters, export and picking must ignore points outside a part.
+### ✅ Task 1: Mask in the reader
+
+- **You get:** nothing visible; the base for parts.
+- **Checks:** review passed.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 2: Every reader sees the mask
+
+- **You get:** proof that no tool reads points outside a part.
+- **Checks:** review passed after 2 fixes.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 3: Fields shared between clouds
+
+- **You get:** a part keeps the scalar fields, with no extra file.
+- **Checks:** review passed.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 4: Open a part
+
+- **You get:** a part with its own view and edits.
+- **Checks:** review passed.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 5: Undo adding a cloud
+
+- **You get:** one Ctrl Z removes a split or clone.
+- **Checks:** review found 2 bugs, fixed in task 6.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 6: Clone
+
+- **You get:** Clone in the Edit menu and row menu.
+- **Checks:** review passed.
+- **Left:** after a recompute, Ctrl Z restores the old run but shared clouds keep the new field.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 7: Split makes a part
+
+- **You get:** instant Split, no files.
+- **Checks:** review passed, fixes checked with task 8.
+- **Left:** points removed by reclassify are not left out of the mask.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 8: Scene format 5
+
+- **You get:** parts survive save and reopen.
+- **Checks:** review passed.
+- **Left:** a copied cache with new file times keeps its parts closed. A clone of a whole cloud did not reopen; fixed and tested in the real-app check.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 9: Cache protection
+
+- **You get:** a cache with parts cannot be rebuilt by mistake.
+- **Checks:** review found 7 points, all fixed.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
+
+### ✅ Task 10: Row icon, docs, acceptance
+
+- **You get:** parts are marked in the Scene panel.
+- **Checks:** full gate and ignored tests passed. Real-app check passed after 1 fix: split, undo, redo, clone, save, reopen, Rebuild cache refused.
+- **Left:** nothing.
+
+Steps:
+- ✅ Tests
+- ✅ Implement
+- ✅ Review
+- ✅ Commit
 
 ---
 
-## Plan 3: Merge
+## Plan 3: Split by class and range
+
+⬜ Not written. Scope from the spec (not a task list):
+
+- **Select points** by right-clicking a class.
+- **Split by class:** one new cloud per ticked class.
+- **Split by range:** points inside Low to High of a scalar field.
+
+---
+
+## Plan 4: Merge
 
 ⬜ Not written. It needs plan 2. Scope from the spec (not yet a task list):
 

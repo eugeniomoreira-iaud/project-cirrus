@@ -245,6 +245,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Drop scans here");
         harness.state_mut().scene.clouds.push(CloudState {
+            part: None,
             key,
             name: "a".to_owned(),
             metadata: cirrus_core::format::metadata::Metadata::read(&path.join("metadata.json"))

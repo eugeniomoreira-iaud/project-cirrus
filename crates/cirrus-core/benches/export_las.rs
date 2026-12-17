@@ -22,7 +22,7 @@ fn bench(c: &mut Criterion) {
         name: "z".into(),
         unit: "m".into(),
     };
-    let mut writer = FieldWriter::create(&field, &header, &nodes).unwrap();
+    let mut writer = FieldWriter::create(&field, &header, &octree).unwrap();
     // Same traversal as `field_nodes`, so ids line up with `nodes`.
     let mut ids = Vec::new();
     let mut stack = vec![octree.root()];

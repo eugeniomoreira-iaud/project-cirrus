@@ -117,6 +117,7 @@ pub fn field_record(dir: &Path, id: u64, cloud: &CloudState, created: i64) -> Fi
             .replace('\\', "/"),
         created,
         note: None,
+        shared: Vec::new(),
     }
 }
 
@@ -127,7 +128,7 @@ pub fn write_field(record: &FieldRecord, octree: &Octree, value: impl Fn(usize, 
         name: record.name.clone(),
         unit: record.unit.clone(),
     };
-    let mut writer = FieldWriter::create(Path::new(&record.path), &header, &nodes).unwrap();
+    let mut writer = FieldWriter::create(Path::new(&record.path), &header, octree).unwrap();
     for (index, (name, count)) in nodes.iter().enumerate() {
         let values: Vec<f32> = (0..*count as usize).map(|p| value(index, p)).collect();
         writer.write(name, 0, &values).unwrap();
@@ -278,6 +279,7 @@ pub fn lattice_cloud(dir: &Path, id: u64, points: &[[f64; 3]]) -> (CloudState, A
             pane: None,
         },
         metadata,
+        part: None,
     };
     (cloud, Arc::new(octree))
 }
