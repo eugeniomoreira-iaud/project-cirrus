@@ -14,7 +14,7 @@ use egui_phosphor::regular as icons;
 use super::dialogs::{modal, DialogChoice, Footer};
 use super::export_dialog::bytes_text;
 use super::{format_count, CirrusApp, DialogKind, JobStatus, MERGE_JOB};
-use crate::analysis::{source_note, stored_field_id};
+use crate::analysis::{source_note, stored_field_id, stored_fields};
 use crate::classes::FIRST_DELETION_INDEX;
 use crate::cloud_tree::{DropAt, FolderId, NodeRef};
 use crate::edits::remaining_bounds;
@@ -30,6 +30,8 @@ use crate::undo::EditCommand;
 pub(super) struct MergePlan {
     /// The scene it began in; a replaced scene numbers its clouds again.
     epoch: u64,
+    /// The cache being written, `{folder}/{name}.octree`.
+    pub(super) output: PathBuf,
     /// Persistent IDs of the merged clouds, in the Scene panel's order.
     originals: Vec<u64>,
     /// Show the **Source** field.
@@ -199,9 +201,17 @@ impl CirrusApp {
             }
         }
         let (points, bytes) = estimate(&sources);
+        // Analysis fields, then the fields the cloud's cache stores.
         let per_cloud: Vec<Vec<String>> = sources
             .iter()
-            .map(|source| source.fields.iter().map(|field| field.0.clone()).collect())
+            .map(|source| {
+                let analysis = source.fields.iter().map(|field| field.0.clone());
+                let stored = (self.scene.clouds.iter())
+                    .find(|cloud| cloud.persistent_cloud_id == source.id)
+                    .into_iter()
+                    .flat_map(|cloud| stored_fields(cloud).into_iter().map(|field| field.1));
+                analysis.chain(stored).collect()
+            })
             .collect();
         self.merge_dialog = MergeDialog {
             open: true,
@@ -352,6 +362,7 @@ impl CirrusApp {
             self.transient_error = Some(format!("Merge failed: {reason}"));
             return;
         }
+        let output = folder.join(format!("{}.octree", self.merge_dialog.name));
         let request = MergeRequest {
             sources: self.merge_sources(&ids),
             name: self.merge_dialog.name.clone(),
@@ -362,6 +373,7 @@ impl CirrusApp {
         };
         let plan = MergePlan {
             epoch: self.scene_epoch,
+            output,
             originals: ids,
             source: self.merge_dialog.source,
         };
@@ -537,6 +549,7 @@ mod tests {
 
     use cirrus_core::edits::{LayerSpec, Members, SelectOp};
     use cirrus_core::format::layout::RecordLayout;
+    use cirrus_core::format::metadata::{Attribute, AttributeType};
     use cirrus_render::ColorMode;
     use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -1065,6 +1078,33 @@ mod tests {
         let app = harness.state();
         let path = app.scene.clouds[2].output_path.clone();
         assert_eq!(app.protected_caches(), [(path, ProtectReason::Merged)]);
+    }
+
+    #[test]
+    fn a_running_merges_output_is_a_protected_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        start(&mut harness);
+        // Listed nowhere else: the merged cloud is not in the scene yet.
+        let output = dir.path().join("cloud 100.octree");
+        assert!(harness.state().merge.is_some());
+        assert_eq!(
+            harness.state().protected_caches(),
+            [(output, ProtectReason::Merged)]
+        );
+        wait(&mut harness);
+    }
+
+    #[test]
+    fn a_stored_field_counts_in_the_dialogs_fields_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = merge_app(dir.path(), 2);
+        let app = harness.state_mut();
+        let stored = Attribute::new("Source", AttributeType::Float, 1);
+        app.scene.clouds[0].metadata.attributes.push(stored);
+        open_dialog(&mut harness);
+        let line = "1 in all, 1 not in every cloud (no value there)";
+        assert_eq!(harness.state().merge_dialog.fields.as_deref(), Some(line));
     }
 
     #[test]

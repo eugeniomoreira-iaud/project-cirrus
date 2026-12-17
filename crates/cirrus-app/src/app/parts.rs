@@ -48,8 +48,13 @@ impl CirrusApp {
                 Some(OpenRequest::Existing(output)) => Some(output.clone()),
                 _ => None,
             });
+        // A running merge's output is listed nowhere else yet.
+        let writing = (self.merge.is_some())
+            .then(|| self.merge_plan.as_ref().map(|plan| plan.output.clone()))
+            .flatten();
         let merged = merged
             .chain(merging)
+            .chain(writing)
             .map(|path| (path, ProtectReason::Merged));
         let is_part = |id: u64| {
             (self.unresolved_clouds.iter()).any(|saved| saved.id == id && saved.part.is_some())

@@ -1283,6 +1283,13 @@ fn open_source(
     let output = explicit_output
         .map(Path::to_path_buf)
         .unwrap_or_else(|| cirrus_core::convert::cache::octree_path_for(input));
+    // A merged cache is the only copy of its cloud, whether or not the scene
+    // lists it now; conversion would replace it, forced or not.
+    if Metadata::read(&output.join("metadata.json"))
+        .is_ok_and(|metadata| metadata.sources.is_empty())
+    {
+        return Err(protected_error(&output, ProtectReason::Merged, request.key));
+    }
     let lease_path = canonical_path_for_lease(&output)
         .map_err(|error| classify_io(error, request.key, &output, true))?;
     // A protected cache is never written; one that already matches the
@@ -1718,9 +1725,10 @@ mod tests {
     fn cancelled_late_ready_is_dropped_before_its_path_is_released() {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("cached.octree");
-        write_test_octree(&output, None);
         let source = dir.path().join("replacement.ply");
         write_test_ply(&source);
+        // A cache with a source file: one without is a merged cache, never replaced.
+        write_test_octree(&output, Some(&source));
         let (reached_sender, reached_receiver) = mpsc::sync_channel(0);
         let (release_sender, release_receiver) = mpsc::sync_channel(0);
         let mut manager = OpenManager::with_completion_gate(reached_sender, release_receiver);
@@ -2067,6 +2075,54 @@ mod tests {
         let opened = open_existing(&mut manager, &output);
         assert!(opened.metadata.sources.is_empty());
         assert_eq!(std::fs::read(output.join("octree.bin")).unwrap(), before);
+    }
+
+    /// Both files of a cache that `write_test_octree` wrote with no source.
+    fn merged_bytes(output: &Path) -> (Vec<u8>, Vec<u8>) {
+        (
+            std::fs::read(output.join("octree.bin")).unwrap(),
+            std::fs::read(output.join("metadata.json")).unwrap(),
+        )
+    }
+
+    /// No scene lists the cache: the scene was replaced, the cloud closed, or
+    /// this is a later session.
+    #[test]
+    fn a_merged_cache_on_disk_is_not_overwritten_by_a_source_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = merged_fixture(dir.path());
+        // The source's default cache path is the merged cache.
+        let default_output = dir.path().join("source.octree");
+        std::fs::rename(&output, &default_output).unwrap();
+        let before = merged_bytes(&default_output);
+        let mut manager = OpenManager::new();
+        let job = manager
+            .submit(OpenRequest::Source {
+                input: source.clone(),
+                output: None,
+            })
+            .unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("a source open overwrote a merged cache");
+        };
+        assert_eq!(
+            error.message,
+            format!("{} {MERGED_REFUSAL}", default_output.display())
+        );
+        assert_eq!(merged_bytes(&default_output), before);
+
+        // A forced rebuild takes the same path through the worker.
+        let opened = open_existing(&mut manager, &default_output);
+        let job = manager
+            .request_rebuild(opened.key, source, default_output.clone())
+            .unwrap();
+        drop(opened.octree);
+        manager.accept_render_event(&RenderEvent::Detached(opened.key));
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("a forced conversion overwrote a merged cache");
+        };
+        assert!(error.message.contains(MERGED_REFUSAL), "{}", error.message);
+        assert_eq!(merged_bytes(&default_output), before);
     }
 
     #[test]
