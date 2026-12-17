@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜  20/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  21/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  2/9
+Plan 4    🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜  3/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -292,17 +292,17 @@ Steps:
 - ⬜ Review
 - ✅ Commit `af686c8`
 
-### ⬜ Task 3: Stored fields in Display
+### ✅ Task 3: Stored fields in Display
 
-- **You get:** extra attributes of a cache listed as fields.
-- **Checks:** none yet.
-- **Left:** all.
+- **You get:** extra attributes of a cache listed as fields, with Source labels in the legend.
+- **Checks:** 7 tests in fields.rs passed, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit `TBD`
 
 ### ⬜ Task 4: A merged cache is never rewritten
 

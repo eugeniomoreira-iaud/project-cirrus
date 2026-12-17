@@ -14,7 +14,7 @@ use egui_phosphor::regular as icons;
 
 use super::dialogs::{modal, DialogChoice, Footer};
 use super::{format_count, CirrusApp};
-use crate::analysis::{Coverage, HAG_FIELD};
+use crate::analysis::{is_stored, stored_fields, Coverage, HAG_FIELD};
 use crate::classes::{las_class_name, FIRST_DELETION_INDEX};
 use crate::edits::{base_classes, LayerState};
 use crate::open_jobs::FileJob;
@@ -288,6 +288,16 @@ impl CirrusApp {
         let name = match record {
             Some(record) => record.name.clone(),
             None if shown.field == HAG_FIELD => "Height above ground".to_owned(),
+            None if is_stored(shown.field) => {
+                let cloud = self
+                    .scene
+                    .clouds
+                    .iter()
+                    .find(|c| c.persistent_cloud_id == id)?;
+                (stored_fields(cloud).into_iter())
+                    .find(|f| f.0 == shown.field)?
+                    .1
+            }
             None => return None,
         };
         // Height above ground and previews have no file to read.

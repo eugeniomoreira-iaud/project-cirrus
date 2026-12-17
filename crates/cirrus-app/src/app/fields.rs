@@ -13,7 +13,10 @@ use eframe::egui;
 use super::panels::view_bar_style;
 use super::register_panel::ramp_bar;
 use super::CirrusApp;
-use crate::analysis::{clamp_text, histogram, histogram_range, stale_text, Coverage, HAG_FIELD};
+use crate::analysis::{
+    clamp_text, histogram, histogram_range, is_stored, source_note, stale_text, stored_fields,
+    Coverage, HAG_FIELD,
+};
 use crate::c2c_job::{C2cParams, C2cWork};
 use crate::registration::mm;
 use crate::theme;
@@ -153,6 +156,8 @@ pub(super) enum FieldSource {
     /// In the cache's numbering.
     File(Option<Arc<FieldFile>>),
     Memory(PreviewValues),
+    /// The extra attribute of this name, read from the node itself.
+    Extra(String),
 }
 
 /// Reads the node's values from `source`, reduced to `octree`'s mask, and keeps a copy in `values`. A
@@ -171,6 +176,11 @@ pub(super) fn field_overlay(
                 .and_then(|file| file.values(name).ok().flatten())
                 .map(Into::into),
             FieldSource::Memory(nodes) => nodes.get(name).cloned(),
+            FieldSource::Extra(attribute) => data
+                .extras
+                .iter()
+                .find(|(extra, _)| extra == attribute)
+                .map(|(_, values)| values.as_slice().into()),
         };
         // A masked cloud keeps only its own points of cache-numbered values.
         let read = match (&octree, read) {
@@ -281,6 +291,12 @@ impl CirrusApp {
             .filter(|cloud| Some(cloud.key) != residual)
             .filter_map(|cloud| {
                 let shown = self.scene.analysis.shown.get(&cloud.persistent_cloud_id)?;
+                // A stored field whose attribute is gone from the cache shows nothing.
+                if is_stored(shown.field)
+                    && !stored_fields(cloud).iter().any(|f| f.0 == shown.field)
+                {
+                    return None;
+                }
                 if shown.field != HAG_FIELD {
                     return Some((cloud.key, (shown.field, None)));
                 }
@@ -342,7 +358,14 @@ impl CirrusApp {
                 .fields
                 .iter()
                 .find(|record| record.id == field);
+            let stored = (self.scene.clouds.iter())
+                .filter(|cloud| cloud.key == key)
+                .flat_map(stored_fields)
+                .find(|f| f.0 == field);
             let source = match record {
+                _ if stored.is_some() => {
+                    FieldSource::Extra(stored.map(|f| f.1).unwrap_or_default())
+                }
                 Some(record) if record.coverage == Coverage::VisiblePart => {
                     // Preview values are in the numbering of the cloud they were
                     // computed on: a part's fit no other cloud.
@@ -370,7 +393,9 @@ impl CirrusApp {
             };
             let values = NodeValues::default();
             if let Some(engine) = &mut self.engine {
-                let octree = self.octrees.get(&key).cloned();
+                // A node's own extras are already reduced to a part's mask.
+                let octree = (self.octrees.get(&key).cloned())
+                    .filter(|_| !matches!(source, FieldSource::Extra(_)));
                 engine.set_scalar_overlay(key, Some(field_overlay(source, octree, values.clone())));
                 engine.reload_nodes(key, &engine.loaded_nodes(key));
             }
@@ -422,18 +447,18 @@ impl CirrusApp {
         {
             return cached(view);
         }
-        let record = self
-            .scene
-            .analysis
-            .fields
-            .iter()
-            .find(|record| record.id == view.field)?;
+        let record = (self.scene.analysis.fields.iter()).find(|record| record.id == view.field);
+        let stored = (self.scene.clouds.iter())
+            .filter(|c| c.key == cloud)
+            .flat_map(stored_fields)
+            .find(|f| f.0 == view.field);
+        let clamp = record.map(|record| record.clamp).or(stored.map(|f| f.2))?;
         // ponytail: rescans loaded values; per-node bins if it shows in frame time.
         let mut values = view.values.lock().ok()?;
         values.retain(|name, _| loaded.binary_search(name).is_ok());
         let bins = histogram(
             values.values().flat_map(|node| node.iter().copied()),
-            histogram_range(record.clamp),
+            histogram_range(clamp),
         );
         drop(values);
         view.histogram = Some((loaded, bins.clone()));
@@ -459,10 +484,12 @@ impl CirrusApp {
             .fields
             .iter()
             .find(|record| record.id == view.field);
-        let (name, unit) = match record {
-            Some(record) => (record.name.as_str(), record.unit.as_str()),
-            None if view.field == HAG_FIELD => ("Height above ground", "m"),
-            None => return,
+        let stored = (stored_fields(cloud).into_iter()).find(|f| f.0 == view.field);
+        let (name, unit) = match (record, &stored) {
+            (Some(record), _) => (record.name.as_str(), record.unit.as_str()),
+            (None, _) if view.field == HAG_FIELD => ("Height above ground", "m"),
+            (None, Some((_, name, _))) => (name.as_str(), ""),
+            (None, None) => return,
         };
         let lift = if self.residual_shown.is_some() {
             RESIDUAL_LEGEND_HEIGHT
@@ -503,7 +530,11 @@ impl CirrusApp {
                                 );
                             });
                         }
-                        let note = record.and_then(|record| record.note.as_ref());
+                        let attribute = stored.as_ref().and_then(|(_, name, _)| {
+                            cloud.metadata.attributes.iter().find(|a| a.name == *name)
+                        });
+                        let note = (record.and_then(|record| record.note.clone()))
+                            .or(attribute.and_then(source_note));
                         if let Some(note) = note {
                             ui.label(egui::RichText::new(note).color(theme::viewport_text()));
                         }
@@ -511,6 +542,7 @@ impl CirrusApp {
                             Some(record) => {
                                 stale_text(&self.scene, record, cloud.persistent_cloud_id)
                             }
+                            None if stored.is_some() => None,
                             None => self
                                 .scene
                                 .ground
@@ -537,6 +569,7 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
+    use crate::analysis::stored_field_id;
     use crate::scene::tests::two_cloud_scene;
     use crate::test_support::{analysis_run, field_record, lattice_cloud, write_field};
 
@@ -832,5 +865,236 @@ mod tests {
             .set_ramp(1, ScalarRamp::Viridis, true);
         harness.run();
         harness.get_by_label("hidden: no value or beyond the range");
+    }
+
+    /// A cache of two lattice clouds merged with a **Source** field.
+    fn merged_cloud(dir: &Path) -> (crate::scene::CloudState, Arc<Octree>) {
+        let line = |x: f64| -> Vec<[f64; 3]> { (0..8).map(|i| [x + i as f64, 0.0, 0.0]).collect() };
+        let input = |name: &str, octree: Arc<Octree>| cirrus_core::source::MergeInput {
+            name: name.to_owned(),
+            cloud: cirrus_core::export::ExportCloud {
+                octree,
+                layers: Vec::new(),
+                local_to_world: IDENTITY,
+                fields: Vec::new(),
+            },
+            fields: Vec::new(),
+        };
+        let (_, a) = lattice_cloud(dir, 1, &line(0.0));
+        let (_, b) = lattice_cloud(dir, 2, &line(20.0));
+        let output = dir.join("merged.octree");
+        let options = cirrus_core::merge::MergeOptions {
+            name: "merged".into(),
+            output: output.clone(),
+            source_field: true,
+            memory_budget: None,
+            threads: Some(1),
+        };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        cirrus_core::merge::merge_clouds(
+            vec![input("station 1", a), input("station 2", b)],
+            &options,
+            &|_| {},
+            &cancel,
+        )
+        .unwrap();
+        let octree = Arc::new(Octree::open(&output).unwrap());
+        let (mut cloud, _) = lattice_cloud(dir, 3, &line(40.0));
+        cloud.metadata = octree.metadata().clone();
+        (cloud, octree)
+    }
+
+    /// A cloud with `cloud`'s cache metadata, on a lattice file numbered `id`.
+    fn like(dir: &Path, cloud: &crate::scene::CloudState, id: u64) -> crate::scene::CloudState {
+        let (mut like, _) = lattice_cloud(dir, id, &[[0.0; 3], [1.0; 3]]);
+        like.metadata = cloud.metadata.clone();
+        like
+    }
+
+    #[test]
+    fn display_lists_a_caches_extra_attributes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cloud, _) = merged_cloud(dir.path());
+        let id = stored_field_id("Source");
+        assert!(is_stored(id) && id != HAG_FIELD);
+        assert_eq!(
+            stored_fields(&cloud),
+            [(id, "Source".to_owned(), [0.0, 1.0])]
+        );
+        let mut scene = two_cloud_scene();
+        scene.clouds[0] = cloud;
+        let chooser = scene.field_choices(&scene.clouds[0]);
+        assert_eq!(chooser, [(id, "Source".to_owned())]);
+        scene.selected_clouds = vec![scene.clouds[0].key];
+        scene.show_field(id).unwrap();
+        let shown = scene.analysis.shown[&scene.clouds[0].persistent_cloud_id];
+        assert_eq!((shown.field, shown.low, shown.high), (id, 0.0, 1.0));
+    }
+
+    #[test]
+    fn a_stored_field_colours_by_its_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cloud, octree) = merged_cloud(dir.path());
+        let root = octree.root();
+        let (name, data) = (octree.node_name(root), octree.read_node(root).unwrap());
+        let expected = &data.extras.iter().find(|(n, _)| n == "Source").unwrap().1;
+        assert!(expected.contains(&1.0) && expected.contains(&0.0));
+        let values = NodeValues::default();
+        let overlay = field_overlay(FieldSource::Extra("Source".into()), None, values.clone());
+        assert_eq!(overlay(&name, &data).as_ref(), Some(expected));
+        assert_eq!(&*values.lock().unwrap()[&name], &expected[..]);
+
+        let mut harness = crate::app::tests::app_harness();
+        let app = harness.state_mut();
+        app.scene = two_cloud_scene();
+        app.scene.clouds[0] = cloud;
+        let key = app.scene.clouds[0].key;
+        app.scene.selected_clouds = vec![key];
+        app.scene.show_field(stored_field_id("Source")).unwrap();
+        app.sync_fields();
+        assert_eq!(app.fields_shown[&key].field, stored_field_id("Source"));
+    }
+
+    #[test]
+    fn nan_values_are_grey_in_a_stored_field() {
+        let data = cirrus_core::reader::NodeData {
+            positions: vec![[0.0; 3]; 3],
+            extras: vec![("F".into(), vec![f32::NAN, 1.0, 2.0])],
+            ..Default::default()
+        };
+        let overlay = field_overlay(FieldSource::Extra("F".into()), None, NodeValues::default());
+        let read = overlay("r", &data).unwrap();
+        assert!(read[0].is_nan());
+        assert_eq!(read[1..], [1.0, 2.0]);
+        // No such attribute: all grey, never raw intensity.
+        let other = field_overlay(FieldSource::Extra("G".into()), None, NodeValues::default());
+        assert!(other("r", &data).unwrap().iter().all(|v| v.is_nan()));
+    }
+
+    #[test]
+    fn a_shown_stored_field_survives_save_and_reopen() {
+        use crate::scene_file::{restore_cloud, scene_from_file, snapshot};
+        let dir = tempfile::tempdir().unwrap();
+        let (cloud, _) = merged_cloud(dir.path());
+        let id = stored_field_id("Source");
+        let mut scene = two_cloud_scene();
+        scene.clouds[0] = like(dir.path(), &cloud, 10);
+        scene.selected_clouds = vec![scene.clouds[0].key];
+        scene.show_field(id).unwrap();
+        let persistent = scene.clouds[0].persistent_cloud_id;
+        let file = snapshot(
+            &scene,
+            &[],
+            cirrus_render::EdlSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(file.analysis.shown[&persistent].field, id);
+        let saved = file.clouds.iter().find(|c| c.id == persistent).unwrap();
+        let scalar = |scene: &crate::scene::Scene| {
+            matches!(
+                scene.clouds.last().unwrap().view.color,
+                cirrus_render::ColorMode::Scalar { .. }
+            )
+        };
+        let mut reopened = scene_from_file(&file);
+        let mut again = like(dir.path(), &cloud, 11);
+        again.view.color = cirrus_render::ColorMode::Elevation;
+        restore_cloud(&mut reopened, again, saved);
+        assert_eq!(reopened.analysis.shown[&persistent].field, id);
+        assert!(scalar(&reopened));
+
+        // The attribute is gone from the cache: no field, like a missing record.
+        let mut gone = like(dir.path(), &cloud, 12);
+        gone.metadata.attributes.retain(|a| a.name != "Source");
+        gone.view.color = cirrus_render::ColorMode::Elevation;
+        let mut reopened = scene_from_file(&file);
+        restore_cloud(&mut reopened, gone, saved);
+        assert!(!reopened.analysis.shown.contains_key(&persistent));
+        assert!(!scalar(&reopened));
+    }
+
+    #[test]
+    fn a_part_lists_the_fields_of_its_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cloud, _) = merged_cloud(dir.path());
+        let mut part = like(dir.path(), &cloud, 13);
+        part.part = Some(crate::scene::Part {
+            source_name: cloud.name.clone(),
+            mask: None,
+        });
+        assert_eq!(stored_fields(&part), stored_fields(&cloud));
+        assert_eq!(stored_fields(&part).len(), 1);
+    }
+
+    #[test]
+    fn the_source_note_names_the_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cloud, _) = merged_cloud(dir.path());
+        let attribute = cloud
+            .metadata
+            .attributes
+            .iter()
+            .find(|a| a.name == "Source")
+            .unwrap();
+        assert_eq!(
+            source_note(attribute).as_deref(),
+            Some("0 station 1 \u{b7} 1 station 2")
+        );
+        let mut plain = attribute.clone();
+        plain.description = "a scanner extra byte".into();
+        assert_eq!(source_note(&plain), None);
+    }
+
+    #[test]
+    fn an_las_with_extra_bytes_lists_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut descriptor = [0u8; cirrus_core::source::las::EXTRA_BYTES_DESCRIPTOR_SIZE];
+        descriptor[2] = 9;
+        descriptor[4..14].copy_from_slice(b"curvature\0");
+        let mut builder = las::Builder::from((1, 4));
+        builder.point_format = las::point::Format::new(0).unwrap();
+        builder.point_format.extra_bytes = 4;
+        builder.vlrs.push(las::Vlr {
+            user_id: "LASF_Spec".into(),
+            record_id: 4,
+            description: String::new(),
+            data: descriptor.to_vec(),
+        });
+        let path = dir.path().join("a.las");
+        let mut writer = las::Writer::from_path(&path, builder.into_header().unwrap()).unwrap();
+        for i in 0..8u8 {
+            let point = las::Point {
+                x: f64::from(i),
+                y: 0.0,
+                z: 0.0,
+                extra_bytes: (0.5 + f32::from(i)).to_le_bytes().to_vec(),
+                ..Default::default()
+            };
+            writer.write_point(point).unwrap();
+        }
+        writer.close().unwrap();
+        let output = dir.path().join("a.octree");
+        let options = cirrus_core::ConvertOptions {
+            inputs: vec![path],
+            output: output.clone(),
+            spacing: None,
+            memory_budget: None,
+            threads: Some(1),
+            force: false,
+            normals: Default::default(),
+        };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        cirrus_core::convert(&options, &|_| {}, &cancel).unwrap();
+        let (mut cloud, _) = lattice_cloud(dir.path(), 1, &[[0.0; 3], [1.0; 3]]);
+        cloud.metadata = Octree::open(&output).unwrap().metadata().clone();
+        assert_eq!(
+            stored_fields(&cloud),
+            [(
+                stored_field_id("curvature"),
+                "curvature".to_owned(),
+                [0.5, 7.5]
+            )]
+        );
     }
 }

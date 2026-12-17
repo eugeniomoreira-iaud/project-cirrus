@@ -17,7 +17,10 @@ use cirrus_render::{
 };
 use glam::{DQuat, DVec2, DVec3, DVec4, EulerRot};
 
-use crate::analysis::{Analysis, AnalysisRun, Coverage, FieldRecord, Shown, HAG_CLAMP, HAG_FIELD};
+use crate::analysis::{
+    is_stored, stored_fields, Analysis, AnalysisRun, Coverage, FieldRecord, Shown, HAG_CLAMP,
+    HAG_FIELD,
+};
 use crate::classes::ClassTable;
 use crate::cloud_tree::{CloudTree, DropAt, NodeRef};
 use crate::edits::{EditLayer, EditStack, LayerState};
@@ -1744,6 +1747,21 @@ impl Scene {
         fields
     }
 
+    /// (id, name) the Display list offers for `cloud`: its analysis fields, its stored fields, then
+    /// height above ground when there is a ground model.
+    pub fn field_choices(&self, cloud: &CloudState) -> Vec<(u64, String)> {
+        let mut choices: Vec<(u64, String)> = self
+            .cloud_fields(cloud.persistent_cloud_id)
+            .iter()
+            .map(|f| (f.id, f.name.clone()))
+            .collect();
+        choices.extend(stored_fields(cloud).into_iter().map(|f| (f.0, f.1)));
+        if self.ground.is_some() {
+            choices.push((HAG_FIELD, "Height above ground".to_owned()));
+        }
+        choices
+    }
+
     /// The open cloud that shows `record`: the selected one if it can, else the
     /// one it was computed on, else any it is shared with.
     pub fn field_target(&self, record: &FieldRecord) -> Option<&CloudState> {
@@ -1762,6 +1780,11 @@ impl Scene {
             let cloud = self.selected().filter(|_| self.ground.is_some());
             let cloud = cloud.ok_or("Run Ground first")?;
             (HAG_CLAMP, cloud.persistent_cloud_id, cloud.name.clone())
+        } else if is_stored(field) {
+            let cloud = self.selected().ok_or("No such scalar field.")?;
+            let stored = stored_fields(cloud).into_iter().find(|f| f.0 == field);
+            let (_, _, clamp) = stored.ok_or("No such scalar field.")?;
+            (clamp, cloud.persistent_cloud_id, cloud.name.clone())
         } else {
             let record = self
                 .analysis

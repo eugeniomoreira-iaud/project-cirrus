@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use cirrus_render::{Camera, ClipBox, ColorMode};
 
-use crate::analysis::{Analysis, Shown, HAG_FIELD};
+use crate::analysis::{is_stored, stored_fields, Analysis, Shown, HAG_FIELD};
 use crate::cloud_tree::{FolderId, TreeNode};
 use crate::looks::LookDto;
-use crate::scene::{color_availability, color_supported, Scene};
+use crate::scene::{color_availability, color_supported, CloudState, Scene};
 use crate::scene_file::{CameraDto, ClipDto, ColorDto};
 
 fn default_step() -> f32 {
@@ -125,9 +125,11 @@ pub fn capture_view(scene: &Scene, look: &LookDto, name: &str) -> ViewDto {
 
 /// A saved scalar display can be shown again: its field is still in the
 /// scene, or it is height above ground and there is a ground model.
-fn field_exists(analysis: &Analysis, shown: &Shown, ground: bool) -> bool {
+fn field_exists(analysis: &Analysis, shown: &Shown, ground: bool, cloud: &CloudState) -> bool {
     if shown.field == HAG_FIELD {
         ground
+    } else if is_stored(shown.field) {
+        stored_fields(cloud).iter().any(|f| f.0 == shown.field)
     } else {
         analysis.fields.iter().any(|f| f.id == shown.field)
     }
@@ -152,7 +154,7 @@ pub fn apply_view(scene: &mut Scene, view: &ViewDto) -> LookDto {
         let color = ColorMode::from(saved.color);
         if let Some(shown) = saved
             .scalar
-            .filter(|s| field_exists(&scene.analysis, s, ground))
+            .filter(|s| field_exists(&scene.analysis, s, ground, cloud))
         {
             cloud.view.color = shown.color();
             scene.analysis.shown.insert(saved.id, shown);

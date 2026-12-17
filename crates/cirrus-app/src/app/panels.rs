@@ -13,7 +13,7 @@ use super::menu_model::native_shortcut;
 use super::{
     format_count, format_gb, format_points, CirrusApp, DialogKind, EdlSettings, Panel, Tool,
 };
-use crate::analysis::{histogram_range, HAG_CLAMP, HAG_FIELD};
+use crate::analysis::{histogram_range, stored_fields, HAG_CLAMP, HAG_FIELD};
 use crate::cloud_tree::{DropAt, Folder, FolderId, NodeRef, TreeNode};
 use crate::commands::{
     filter_commands, group_of, next_in_group, Command, MenuItem, RailGroup, DIAGNOSTICS, KEYED,
@@ -2272,32 +2272,33 @@ impl CirrusApp {
             .scene
             .selected()
             .map(|c| (c.key, c.persistent_cloud_id));
-        let mut scalar = selected_id.map(|(key, id)| {
-            let fields = self.scene.cloud_fields(id);
-            let shown = self.scene.analysis.shown.get(&id).copied();
-            let record = shown
-                .and_then(|s| fields.iter().find(|f| f.id == s.field))
-                .or(fields.first());
-            let hag = shown.is_some_and(|s| s.field == HAG_FIELD);
-            let mut chooser: Vec<(u64, String)> =
-                fields.iter().map(|f| (f.id, f.name.clone())).collect();
-            if self.scene.ground.is_some() {
-                chooser.push((HAG_FIELD, "Height above ground".to_owned()));
-            }
-            let controls = ScalarControls {
-                fields: chooser,
-                shown: shown.map(|s| s.field),
-                clamp: shown.map_or(record.map_or([-0.1, 0.1], |f| f.clamp), |s| [s.low, s.high]),
-                range: match record {
-                    _ if hag => histogram_range(HAG_CLAMP),
-                    record => record.map_or([-0.2, 0.2], |f| histogram_range(f.clamp)),
-                },
-                bins: None,
-                ramp: shown.map_or_else(Default::default, |s| s.ramp),
-                hide_outside: shown.is_some_and(|s| s.hide_outside),
-            };
-            (key, id, controls)
-        });
+        let mut scalar = selected_id
+            .zip(self.scene.selected())
+            .map(|((key, id), cloud)| {
+                let fields = self.scene.cloud_fields(id);
+                let shown = self.scene.analysis.shown.get(&id).copied();
+                let record = shown
+                    .and_then(|s| fields.iter().find(|f| f.id == s.field))
+                    .or(fields.first());
+                let hag = shown.is_some_and(|s| s.field == HAG_FIELD);
+                let stored =
+                    shown.and_then(|s| stored_fields(cloud).into_iter().find(|f| f.0 == s.field));
+                let controls = ScalarControls {
+                    fields: self.scene.field_choices(cloud),
+                    shown: shown.map(|s| s.field),
+                    clamp: shown
+                        .map_or(record.map_or([-0.1, 0.1], |f| f.clamp), |s| [s.low, s.high]),
+                    range: match (record, stored) {
+                        _ if hag => histogram_range(HAG_CLAMP),
+                        (_, Some((_, _, clamp))) => histogram_range(clamp),
+                        (record, None) => record.map_or([-0.2, 0.2], |f| histogram_range(f.clamp)),
+                    },
+                    bins: None,
+                    ramp: shown.map_or_else(Default::default, |s| s.ramp),
+                    hide_outside: shown.is_some_and(|s| s.hide_outside),
+                };
+                (key, id, controls)
+            });
         if let (true, Some((key, _, controls))) = (open, scalar.as_mut()) {
             if controls.shown.is_some() {
                 controls.bins = self.field_histogram(*key);

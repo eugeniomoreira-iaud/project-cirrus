@@ -13,7 +13,7 @@ use glam::{DQuat, DVec3};
 
 use cirrus_core::edits::{read_layer, write_layer, Layer, LayerSpec, Members};
 
-use crate::analysis::{Analysis, Coverage};
+use crate::analysis::{is_stored, stored_fields, Analysis, Coverage};
 use crate::classes::{ClassEntry, ClassTable, FIRST_DELETION_INDEX};
 use crate::cloud_tree::{CloudTree, Folder, FolderId, TreeNode, UNNUMBERED};
 use crate::edits::{EditLayer, EditStack, LayerState};
@@ -1197,9 +1197,11 @@ pub fn snapshot(
         field.shared.retain(|id| !shelved.contains(id));
     }
     let kept = analysis.fields.iter().map(|f| f.id).collect::<HashSet<_>>();
-    analysis
-        .shown
-        .retain(|id, shown| kept.contains(&shown.field) && !shelved.contains(id));
+    analysis.shown.retain(|id, shown| {
+        let closed = !clouds.iter().any(|cloud| cloud.id == *id);
+        let stored = is_stored(shown.field) && !closed;
+        (kept.contains(&shown.field) || stored) && !shelved.contains(id)
+    });
     let transform_steps = scene
         .transform_steps
         .iter()
@@ -1443,12 +1445,20 @@ pub fn restore_cloud(scene: &mut Scene, mut cloud: CloudState, saved: &CloudDto)
     });
     let color = ColorMode::from(saved.color);
     let available = color_availability(&cloud.metadata.attributes);
+    let stored = stored_fields(&cloud);
     let view = &mut cloud.view;
     if color_supported(color, available.rgb, available.intensity) {
         view.color = color;
     }
-    if let Some(shown) = scene.analysis.shown.get(&saved.id) {
-        if scene.analysis.fields.iter().any(|f| f.id == shown.field) {
+    if let Some(shown) = scene.analysis.shown.get(&saved.id).copied() {
+        if is_stored(shown.field) {
+            // The attribute is gone from the cache: no field, like a missing record.
+            if stored.iter().any(|f| f.0 == shown.field) {
+                view.color = shown.color();
+            } else {
+                scene.analysis.shown.remove(&saved.id);
+            }
+        } else if scene.analysis.fields.iter().any(|f| f.id == shown.field) {
             view.color = shown.color();
         }
     }

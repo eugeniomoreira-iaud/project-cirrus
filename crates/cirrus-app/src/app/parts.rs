@@ -8,7 +8,7 @@ use cirrus_core::Octree;
 use cirrus_render::{CloudKey, ColorMode};
 
 use super::CirrusApp;
-use crate::analysis::{Coverage, HAG_FIELD};
+use crate::analysis::{is_stored, Coverage, HAG_FIELD};
 use crate::classes::FIRST_DELETION_INDEX;
 use crate::cloud_tree::{DropAt, NodeRef};
 use crate::edits::{EditLayer, LayerState};
@@ -307,6 +307,7 @@ impl CirrusApp {
         }
         let shown = analysis.shown.get(&source).copied().filter(|shown| {
             shown.field == HAG_FIELD
+                || is_stored(shown.field)
                 || analysis
                     .fields
                     .iter()

@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use cirrus_core::format::metadata::{Attribute, AttributeType};
 use cirrus_render::{ColorMode, ScalarRamp, Transform};
 use serde::{Deserialize, Serialize};
 
 use crate::registration::same_transform;
-use crate::scene::Scene;
+use crate::scene::{CloudState, Scene};
 use crate::scene_file::TransformDto;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +186,51 @@ pub fn clamp_text(low: f32, high: f32, unit: &str) -> String {
 /// Virtual field id of height above ground: computed from the ground model, never stored or exported.
 pub const HAG_FIELD: u64 = u64::MAX;
 pub const HAG_CLAMP: [f32; 2] = [-10.0, 10.0];
+
+/// Set in the id of a field stored as an extra attribute of the cache.
+pub const STORED_FIELD_BIT: u64 = 1 << 63;
+
+/// Scene id of the stored field `name`: FNV-1a of the name with `STORED_FIELD_BIT` set, so a saved
+/// `Shown` finds it again.
+pub fn stored_field_id(name: &str) -> u64 {
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    STORED_FIELD_BIT | (hash & !STORED_FIELD_BIT)
+}
+
+pub fn is_stored(id: u64) -> bool {
+    id != HAG_FIELD && id & STORED_FIELD_BIT != 0
+}
+
+/// The extra attributes of the cloud's cache as fields: id, name and `[min, max]` (widened when it
+/// is a point or unknown, so a clamp can span it).
+pub fn stored_fields(cloud: &CloudState) -> Vec<(u64, String, [f32; 2])> {
+    cloud
+        .metadata
+        .attributes
+        .iter()
+        .filter(|a| a.attr_type == AttributeType::Float && a.num_elements == 1)
+        .map(|a| {
+            let low = a.min.first().map_or(0.0, |v| *v as f32);
+            let high = a.max.first().map_or(low + 1.0, |v| *v as f32);
+            let high = if high > low { high } else { low + 1.0 };
+            (stored_field_id(&a.name), a.name.clone(), [low, high])
+        })
+        .collect()
+}
+
+/// `0 station 1 · 1 station 2` from a description holding a JSON array of labels.
+pub fn source_note(attribute: &Attribute) -> Option<String> {
+    let labels: Vec<String> = serde_json::from_str(&attribute.description).ok()?;
+    (!labels.is_empty()).then(|| {
+        let numbered = labels.iter().enumerate();
+        numbered
+            .map(|(index, label)| format!("{index} {label}"))
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ")
+    })
+}
 
 pub const HISTOGRAM_BINS: usize = 64;
 
