@@ -259,7 +259,7 @@ Parked (owner to review; none blocks the release):
 - In the real app: the Register tool, pair marks (disc, dashed ring, label), the Show control, the residual map and legend, the charts window.
 - Compare the Register snapshots with board 07.
 - Decide the plan 05 divergence rows; then update board 07 to match.
-- Tag and push `v0.2.0`.
+- Done: `v0.2.0` is tagged and pushed.
 
 ## Plan 06 — Register split and transform history
 

@@ -1,5 +1,7 @@
 # Round 02 session handoff
 
+> Historical. Superseded by [PROGRESS.md](PROGRESS.md), which records later work.
+
 Paused on 2026-09-06 at the user's request to conserve credits. Round 02 is
 incomplete. Resume at **Plan 02 Task 2**, not Plan 01.
 

@@ -26,7 +26,8 @@ Each plan consumes the preceding runnable application.
 | 02 workflows | 1/4 | 3 | 0 |
 | 03 scene tools | 0/4 | 4 | 0 |
 | 04 acceptance and handoff | 0/3 | 2 | 1 (real-GPU evidence) |
-| 05 performance tiers | 0/4 | 3 | 1 (section 8 evidence) |
+| 05 performance tiers | 1/4 | 3 | 0 (section 8 evidence still owed) |
+| 06 uniform density | 8/8 | 0 | 0 |
 
 **How to update this file:** in each task commit set the row's status and short
 SHA. A task is `done` only after its tests, clippy, review and its plan's manual
@@ -173,7 +174,7 @@ any tracked edits. Task 2 is not implemented or verified.
 
 ## Plan 05 — Performance tiers and developer log
 
-0/4 done, 3 smoke pending, 1 open · File: [05-performance.md](05-performance.md) · spec: [performance-tiers-design.md](../../specs/round-02/performance-tiers-design.md)
+1/4 done, 3 smoke pending, section 8 evidence owed · File: [05-performance.md](05-performance.md) · spec: [performance-tiers-design.md](../../specs/round-02/performance-tiers-design.md)
 
 | # | Task | Status | Commit | Completed |
 |---|---|---|---|---|
@@ -225,7 +226,7 @@ File: [06-uniform-density.md](06-uniform-density.md) · spec: [uniform-density-d
 
 ## Resuming in a fresh session
 
-Next: Plan 02 Task 2, safe close and cache rebuild.
+Plans 02 to 06 are implemented; the remaining smoke checks and evidence are in the tables above.
 All five Plan 01 tasks and final integration review passed their required gates.
 
 Point the session at the plan file and the task number from the first `todo` row

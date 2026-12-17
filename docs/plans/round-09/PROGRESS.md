@@ -5,7 +5,7 @@ Plans are written one at a time, in the order of the spec's section 13.
 Plans 01 and 03 run on branch `r09-ground`; 02 and 04 need round 08
 finished and are written after it merges.
 
-Status: **round 09 complete** (plans 01 to 04). Acceptance: [round-09-acceptance](../../round-09-acceptance/README.md); laptop, 2B+ and owner real-app checks owed. Round 10 is on hold by owner decision.
+Status: **round 09 complete** (plans 01 to 04). Acceptance: [round-09-acceptance](../../round-09-acceptance/README.md); laptop, 2B+ and owner real-app checks owed. Meshing (the roadmap's round 10) is on hold by owner decision; round 10 became automatic Fine align (`3148acd`).
 
 Update the row's status and short SHA in the same commit as the task.
 
@@ -71,7 +71,7 @@ File: [02-hag-and-vegetation.md](02-hag-and-vegetation.md)
 | 4 | HAG and Vegetation dialogs | done | 8bd53a5 |
 | 5 | Height above ground as a scalar field | done | 64f1909, 14e2a3b |
 | 6 | Vegetation report and benches | done (HAG 10m 102 M pts/s vs 50 M target; vegetation before: 10m 30.4 s, 3.92 M candidates of 10 M = 129 K candidate pts/s; 1m 3.02 s, 392 K candidates = 130 K/s; after the speed-up: 10m 1.84 s = 2.13 M candidate pts/s (5.4 M pts/s total), 1m 0.149 s = 2.63 M candidate pts/s; 5 M target MISSED ~2.3x, see R17; 64 rayon threads) | ff3cab9, da6904a |
-| 7 | Docs and snapshots | done | |
+| 7 | Docs and snapshots | done | 7cbcf0f |
 
 ### Plan 02 rulings
 

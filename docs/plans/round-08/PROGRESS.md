@@ -254,7 +254,7 @@ See the plan's Rulings section.
 - Flatness on 10 M points (wall, Members of every point): 1.82 s, 5.5 M pts/s (was 2.80 s). Under 2 s: met. Phases of one run: sums 0.10 s, residuals 0.63 s, straightedge 1.05 s (was 1.96 s).
 - Snap pick (gather radius 0.25 + Intersection snap, 750 k points, every node loaded): 22.5 ms. Under 50 ms: met. Corner found 0.8 mm from the origin.
 - Overlap thinning (`offset_pair`, voxel 0.05, `TILE_POINTS`, 64 rayon threads; pts/s counts 2n, the points of both clouds): 1 M per cloud -> 176 ms, 11.4 M pts/s (one tile, so one thread); 10 M -> 518 ms, 38.6 M pts/s. 10 M at 20 M pts/s or more: met. One 10 M run: 8 tiles, 31.9 M points read with margins and box overreads, read 2.12 s and count 0.84 s summed over tiles, 27.9 % selected.
-- Round close: `docs/round-08-acceptance/README.md` (all rows re-run in one session on the CPU). Target missed: LAS export with fields, 6.89 M pts/s against 20 M pts/s. All other CPU targets met.
+- Round close: `docs/round-08-acceptance/README.md` (all rows re-run in one session on the CPU). Target missed: LAS export with fields, 6.89 M pts/s against 20 M pts/s. All other CPU targets met. Later met: 21.5 M pts/s with parallel encoding (`3688b03`, desktop run in the same file).
 
 ## Owed to the owner (round 08)
 

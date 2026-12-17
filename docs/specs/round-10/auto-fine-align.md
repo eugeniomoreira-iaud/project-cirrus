@@ -13,7 +13,7 @@ change) and scan against scan (little or much overlap).
 
 ## Behaviour
 
-An **Automatic** checkbox on the Fine align step (off by default). When on:
+An **Automatic** checkbox on the Fine align step (on by default since `fe1505b`). When on:
 
 1. Start from the pair result, or from where the cloud sits.
 2. Load and sample only the part both clouds share.
@@ -49,4 +49,4 @@ Uses `refine_points` unchanged for each pass. Old scenes and records load.
 
 ## Not covered by testing yet
 
-No real drone and laser pair is available; scale is tested on synthetic data.
+Real-data runs on a SLAM pair and a drone mesh are recorded in the round 10 `PROGRESS.md`; scale is tested on synthetic data.

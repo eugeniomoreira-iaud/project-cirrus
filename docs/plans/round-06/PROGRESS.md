@@ -1,6 +1,6 @@
 # Round 06 Progress
 
-Status: complete, 2026-12-15. Plans 01 to 12 are done; owner real-app checks listed per plan are pending.
+Status: complete, 2026-12-15. Plans 01 to 05 and 07 to 13 are done (plan 13 in `3148acd`); owner real-app checks listed per plan are pending.
 
 Specs: [toolbars.md](../../specs/round-06/toolbars.md) (revision 2), [tool-icons.md](../../design/tool-icons.md).
 Plans are written one at a time: 01 transform handles and cloud selection
@@ -122,12 +122,12 @@ File: [03-clip-box.md](03-clip-box.md)
 
 | # | Task | Status | Commit |
 |---|---|---|---|
-| 1 | Clip math in core and the shader | done | |
-| 2 | Scene box model | done | |
-| 3 | Viewport editing | done | |
-| 4 | Clip window | done | |
-| 5 | Boxes tab | done | |
-| 6 | Docs and gate | done | |
+| 1 | Clip math in core and the shader | done | 3055c36 |
+| 2 | Scene box model | done | 3055c36 |
+| 3 | Viewport editing | done | 3055c36 |
+| 4 | Clip window | done | 3055c36 |
+| 5 | Boxes tab | done | 3055c36 |
+| 6 | Docs and gate | done | 3055c36 |
 
 ## Plan 04 — Native menus on macOS
 
@@ -138,7 +138,7 @@ File: [04-macos-menus.md](04-macos-menus.md)
 | 1 | Menu model | done | `75154c0` |
 | 2 | Native events, shortcut routing, in-window bar | done | `7424287`, `0caad49` |
 | 3 | macOS menu bar with muda | done; real-app checks pending | `c0ff2c9`, `9f7517d` |
-| 4 | Docs | done | |
+| 4 | Docs | done | 9c3b833 |
 
 ## Plan 05 — Cloud tree: quick remove and folders
 

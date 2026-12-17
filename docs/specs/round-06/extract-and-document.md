@@ -1,6 +1,6 @@
 # Extract and document
 
-Status: draft, 2026-12-14. Written by an agent while the owner was away; every
+Status: implemented by round 06 plans 08 to 12. Drafted 2026-12-14, written by an agent while the owner was away; every
 open question is settled in section 15 so work can proceed, and the owner
 reviews those calls. Implements the rest of round 06 in the
 [operations roadmap](../round-05/operations-roadmap.md) (sections 2.6, 3.1 to

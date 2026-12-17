@@ -1,0 +1,143 @@
+# Specs and plans: what is done
+
+Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance records and the git history. See also the general [documentation index](../README.md).
+
+- **done**: every task row's status says done, even if a smoke or owner check is still owed (listed as open).
+- **partly**: at least one task row's status is not done (pending, open, or smoke pending only).
+- **not started**: no implementation work.
+
+## Still open across rounds
+
+1. **Release v0.3.0 is not tagged.** The version bump is done; the [Mac checklist](../release/v0.3.0-mac-checklist.md) is still mostly unticked, including its finding that macOS may show an in-window menu bar.
+2. **Real-GPU and reference-laptop acceptance:** [round 02 orbit evidence](../round-02-acceptance.md) is all pending, round 04 owner acceptance is pending, and the laptop columns for [round 08](../round-08-acceptance/README.md) and [round 09](../round-09-acceptance/README.md) are empty.
+3. **2B+ project acceptance:** [round 05](#round-05), [round 08](#round-08), [round 09](#round-09).
+4. **Owner real-app checks** (rounds 02, 03 and 05 to 09, including picking in the side-by-side view): listed in the [Mac checklist](../release/v0.3.0-mac-checklist.md), sections 2 to 5, the [divergence log](../design/divergences.md) and each round's `PROGRESS.md`.
+5. **Missed speed targets** (desktop run, [round 09 record](../round-09-acceptance/README.md) and [round 08 record](../round-08-acceptance/README.md)):
+   - Vegetation: 1.6 M candidate points/s at 10 M (target 5 M). Being worked on.
+   - Flatness and verticality: 2.82 s on 10 M (target under 2 s). Being worked on.
+   - Ground: met at 10 M (43.7 M points/s), missed at 1 M (19.2 M points/s; target 30 M). Commit `70d2287`.
+   - M3C2: met at 10 M, missed at 1 M (176 k core points/s; target 200 k).
+6. **GPU cloud-to-cloud distance** (round 08 plan 03) is deferred; no plan file ([round 08](#round-08)).
+7. **Comparisons with CloudCompare and py4dgeo** for M3C2, plane fit, plane detection and registration. Only C2C has been compared.
+8. **Filter performance follow-ups:** the default spacing still comes from the deepest octree level and filters are still capped at 4 threads ([round 03](#round-03)).
+9. **GPU memory probes** have not been run on Windows (DXGI), Linux (Vulkan) or Intel Mac ([round 03](#round-03) handoff).
+10. **Round 11** (geometric features) is specified and planned, not started ([round 11](#round-11)).
+11. **Deferred UI features and parked minor findings:** `defer` rows in the [divergence log](../design/divergences.md) and the "parked" notes in each `PROGRESS.md`.
+
+## Round 01
+
+Out-of-core storage and conversion. Spec: [cirrus-core design](../specs/round-01/2026-09-03-cirrus-core-design.md). Implemented, with no plan file.
+
+## Round 02
+
+Desktop viewer, performance tiers, uniform point density.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| partly | Plan 04 task 2 (real-GPU evidence); smoke checks in plans 02 to 05 | [PROGRESS](round-02/PROGRESS.md), [acceptance](../round-02-acceptance.md) |
+
+- Specs: [desktop viewer](../specs/round-02/desktop-viewer-design.md), [performance tiers](../specs/round-02/performance-tiers-design.md), [UI redesign](../specs/round-02/ui-redesign-design.md), [uniform density](../specs/round-02/uniform-density-design.md)
+- Plans: [00 overview](round-02/00-overview.md), [01 viewer](round-02/01-viewer.md), [02 workflows](round-02/02-workflows.md), [03 tools](round-02/03-tools.md), [04 acceptance](round-02/04-acceptance.md), [05 performance](round-02/05-performance.md), [06 uniform density](round-02/06-uniform-density.md)
+- Notes: [session handoff](round-02/HANDOFF.md) (historical)
+
+## Round 03
+
+Classes, non-destructive editing, noise filters, LAS export.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| done | Smoke checks for plan 04 task 6 and plan 05 task 5; filter performance follow-ups; GPU memory probes on other platforms | [PROGRESS](round-03/PROGRESS.md) |
+
+- Specs: [editing and classes](../specs/round-03/editing-classes-design.md), [editing UX](../specs/round-03/editing-ux-design.md), [adaptive memory](../specs/round-03/adaptive-memory-design.md)
+- Plans: [01 classes](round-03/01-classes.md), [02 edit layers](round-03/02-edit-layers.md), [03 select-first editing](round-03/03-select-first-editing.md), [03b adaptive memory](round-03/03b-adaptive-memory.md), [04 filters](round-03/04-filters.md), [05 LAS export](round-03/05-las-export.md)
+- Notes: [filter citations](round-03/04-filters-citations.md), [filter handoff](round-03/04-filters-handoff.md) (historical), [filter performance](round-03/04-filters-performance-notes.md)
+
+## Round 04
+
+Design system adoption.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| partly | Plan 05 task 8: owner acceptance and round close | [PROGRESS](round-04/PROGRESS.md) |
+
+- Spec: [design system adoption](../specs/round-04/design-system-adoption-design.md)
+- Plans: [01 foundation](round-04/01-foundation.md), [02 chrome](round-04/02-chrome.md), [03 viewport and tools](round-04/03-viewport-tools.md), [04 dialogs and states](round-04/04-dialogs-states.md), [05 reconciliation](round-04/05-reconciliation.md)
+
+## Round 05
+
+Registration, operation reports, transform history.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| done | 2B+ orbit, cancel and memory checks; residual-map timings; CloudCompare comparison; board 07 comparison; weak outlier flag at 4 to 5 pairs | [PROGRESS](round-05/PROGRESS.md) |
+
+- Specs: [operations roadmap](../specs/round-05/operations-roadmap.md) (rounds 05 onward), [registration](../specs/round-05/registration-design.md), [register split](../specs/round-05/registration-split.md)
+- Plans: [01 transform scale](round-05/01-transform-scale.md), [02 registration engine](round-05/02-registration-engine.md), [03 operation report](round-05/03-operation-report.md), [04 Register tool](round-05/04-register-tool.md), [05 charts](round-05/05-register-charts.md), [06 register split](round-05/06-register-split.md)
+
+## Round 06
+
+Handles, dock, clip boxes, menus, cloud tree, measures, sections, DXF, orthophoto, georeference, side-by-side pairs.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| done | Owner real-app checks for each plan; macOS menu checks; picking in the side-by-side view | [PROGRESS](round-06/PROGRESS.md), [Mac checklist](../release/v0.3.0-mac-checklist.md) |
+
+- Specs: [toolbars](../specs/round-06/toolbars.md), [clip box](../specs/round-06/clip-box.md), [clip box drafts](../specs/round-06/clip-box-drafts.md), [macOS menus](../specs/round-06/macos-menus.md), [cloud tree](../specs/round-06/cloud-tree.md), [extract and document](../specs/round-06/extract-and-document.md), [pairs side by side](../specs/round-06/pairs-side-by-side.md)
+- Plans (there is no plan 06): [01 handles](round-06/01-handles-and-select.md), [02 dock and tools](round-06/02-dock-and-grouped-tools.md), [03 clip box](round-06/03-clip-box.md), [04 macOS menus](round-06/04-macos-menus.md), [05 cloud tree](round-06/05-cloud-tree.md), [07 clip box drafts](round-06/07-clip-box-drafts.md), [08 measures](round-06/08-measures.md), [09 Results and Section](round-06/09-results-and-section.md), [10 section output](round-06/10-section-output.md), [11 orthophoto](round-06/11-orthophoto-export.md), [12 georeference](round-06/12-georeference.md), [13 pairs side by side](round-06/13-pairs-side-by-side.md)
+
+## Round 07
+
+Quality render, looks, normals and light, camera path.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| done | Real-app checks (Render dialog, preview, light, scrubbed path); church renders; 10-second path; Mac and integrated-GPU timings | [PROGRESS](round-07/PROGRESS.md) |
+
+- Spec: [render and camera path](../specs/round-07/render-and-camera-path.md), with its [spike code](../specs/round-07/spike/hq-spike.rs)
+- Plans: [01 render core](round-07/01-render-core.md), [02 looks and presets](round-07/02-looks-and-presets.md), [03 normals and light](round-07/03-normals-and-light.md), [04 views and path](round-07/04-views-and-path.md)
+
+## Round 08
+
+Scalar fields, C2C, M3C2, flatness, plane detection, overlap thinning.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| done (GPU C2C deferred) | GPU C2C; flatness target; M3C2 at 1 M; laptop and 2B+ acceptance; comparisons; real-app checks | [PROGRESS](round-08/PROGRESS.md), [acceptance](../round-08-acceptance/README.md) |
+
+LAS export with fields missed its target at round close and is met in the later desktop run (21.5 M points/s).
+
+- Spec: [analyse](../specs/round-08/analyse.md)
+- Plans (plan 03 was not written): [01 scalar fields](round-08/01-scalar-fields-and-results.md), [02 C2C](round-08/02-c2c.md), [04 M3C2](round-08/04-m3c2.md), [05 plane fit](round-08/05-plane-fit-and-snapping.md), [06 planes and thinning](round-08/06-planes-thinning-acceptance.md)
+
+## Round 09
+
+Ground, height above ground, vegetation, contours, geometric segmentation.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| done | Vegetation target; ground at 1 M; laptop and 2B+ acceptance; real-app checks | [PROGRESS](round-09/PROGRESS.md), [acceptance](../round-09-acceptance/README.md) |
+
+- Spec: [classify](../specs/round-09/classify.md)
+- Plans: [01 ground](round-09/01-ground.md), [02 height and vegetation](round-09/02-hag-and-vegetation.md), [03 contours](round-09/03-contours.md), [04 segment planes](round-09/04-segment-planes.md)
+
+## Round 10
+
+Automatic Fine align. The meshing work the roadmap once called round 10 is on hold.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| done | None recorded; real data was run on the SLAM pair and a drone mesh | [PROGRESS](round-10/PROGRESS.md) |
+
+- Spec: [automatic Fine align](../specs/round-10/auto-fine-align.md)
+- Plan: [01 automatic Fine align](round-10/01-auto-fine-align.md)
+
+## Round 11
+
+Geometric features as scalar fields.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| not started | Everything (task 01, engine, onward) | [PROGRESS](round-11/PROGRESS.md) |
+
+- Spec: [geometric features](../specs/round-11/geometric-features.md)
+- Plan: [geometric features](round-11/plan.md)

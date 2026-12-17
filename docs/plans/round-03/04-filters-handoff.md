@@ -1,5 +1,7 @@
 # Handoff — plan 04 (noise filters), owner smoke check
 
+> Historical. `feat/filters` was merged into `main` in `1cd85ed`.
+
 
 > Committed copy for work on another machine. The `.superpowers/` ledger, task reports and smoke logs are gitignored and stay on the Mac. Companion notes: [performance](04-filters-performance-notes.md), [citations](04-filters-citations.md). On Windows, start the app with `cargo run -p cirrus-app` (add `--release` for timing).
 Written 2026-12-11. Read this first, then `progress.md` in this folder.
