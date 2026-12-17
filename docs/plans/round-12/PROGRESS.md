@@ -350,7 +350,7 @@ Steps:
 - ✅ Tests
 - ✅ Implement
 - ⬜ Review
-- ✅ Commit `pending`
+- ✅ Commit `b3c7f0a`
 
 ### ⬜ Task 8: Split by source
 
