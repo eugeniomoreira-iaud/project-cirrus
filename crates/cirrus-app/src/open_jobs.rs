@@ -193,14 +193,23 @@ struct PendingRebuild {
     awaiting: HashSet<CloudKey>,
 }
 
+/// Why a cache is never written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtectReason {
+    /// Parts in the scene read it.
+    Parts,
+    /// It is a merged cloud, the only copy: it records no source file.
+    Merged,
+}
+
 #[derive(Default)]
 struct PathLeases {
     entries: Vec<PathLease>,
     /// Paths held for a pending rebuild job until it reaches a terminal.
     reservations: Vec<(PathBuf, u64)>,
-    /// Caches that parts in the scene read, never written: lease key and the
-    /// path as the user knows it.
-    protected: Vec<(PathBuf, PathBuf)>,
+    /// Caches in the scene that are never written: lease key, the path as the
+    /// user knows it, and why.
+    protected: Vec<(PathBuf, PathBuf, ProtectReason)>,
 }
 
 struct PathLease {
@@ -252,16 +261,17 @@ impl PathLeases {
         Ok(())
     }
 
-    /// The user's path of a protected cache that overlaps lease key `path`.
-    fn protected(&self, path: &Path) -> Option<&Path> {
+    /// The user's path and reason of a protected cache that overlaps lease
+    /// key `path`; the first listed wins.
+    fn protected(&self, path: &Path) -> Option<(&Path, ProtectReason)> {
         (self.protected.iter())
-            .find(|(protected, _)| paths_overlap(protected, path))
-            .map(|(_, shown)| shown.as_path())
+            .find(|(protected, _, _)| paths_overlap(protected, path))
+            .map(|(_, shown, reason)| (shown.as_path(), *reason))
     }
 
     fn check_protected(&self, path: &Path, key: CloudKey) -> Result<(), OpenError> {
         match self.protected(path) {
-            Some(shown) => Err(protected_error(shown, key)),
+            Some((shown, reason)) => Err(protected_error(shown, reason, key)),
             None => Ok(()),
         }
     }
@@ -414,7 +424,7 @@ pub struct OpenManager {
     failed: HashMap<u64, OpenRequest>,
     /// The paths last given to `set_protected`, so an unchanged list skips
     /// canonicalizing.
-    protected_from: Vec<PathBuf>,
+    protected_from: Vec<(PathBuf, ProtectReason)>,
     shutting_down: bool,
     next_job: u64,
     next_cloud: u64,
@@ -533,21 +543,21 @@ impl OpenManager {
         self.next_job
     }
 
-    /// Sets the caches that open, shelved or unresolved parts read. Neither a
+    /// Sets the caches that parts read or that are merged clouds. Neither a
     /// rebuild nor a conversion may write them.
-    pub fn set_protected(&mut self, paths: Vec<PathBuf>) {
+    pub fn set_protected(&mut self, paths: Vec<(PathBuf, ProtectReason)>) {
         if paths == self.protected_from {
             return;
         }
         let mut resolved = true;
         let keys = paths
             .iter()
-            .map(|path| {
+            .map(|(path, reason)| {
                 let key = canonical_path_for_lease(path).unwrap_or_else(|_| {
                     resolved = false;
                     platform_path_key(lexically_normalize(path.clone()))
                 });
-                (key, path.clone())
+                (key, path.clone(), *reason)
             })
             .collect();
         self.leases
@@ -1275,12 +1285,14 @@ fn open_source(
         .unwrap_or_else(|| cirrus_core::convert::cache::octree_path_for(input));
     let lease_path = canonical_path_for_lease(&output)
         .map_err(|error| classify_io(error, request.key, &output, true))?;
-    // A cache that parts read is never written; one that already matches the
+    // A protected cache is never written; one that already matches the
     // source opens read-only.
     let read_only = {
         let mut leases = leases.lock().unwrap_or_else(|poison| poison.into_inner());
         let shown = (!request.force)
-            .then(|| leases.protected(&lease_path).map(Path::to_path_buf))
+            .then(|| {
+                (leases.protected(&lease_path)).map(|(shown, reason)| (shown.to_path_buf(), reason))
+            })
             .flatten();
         if shown.is_some() {
             leases.acquire_read(lease_path, request.job, request.key)?;
@@ -1313,10 +1325,10 @@ fn open_source(
             message: format!("{:?}: {} of {}", update.pass, update.done, update.total),
         });
     };
-    let octree = if let Some(shown) = read_only {
+    let octree = if let Some((shown, reason)) = read_only {
         cirrus_core::convert::cache::open_matching(&options)
             .map_err(|error| classify_core(error, request.key, input, &output, false))?
-            .ok_or_else(|| protected_error(&shown, request.key))?
+            .ok_or_else(|| protected_error(&shown, reason, request.key))?
     } else {
         hooks.before_conversion(request.job);
         cirrus_core::convert::cache::open_or_convert(
@@ -1442,16 +1454,17 @@ fn platform_path_key(path: PathBuf) -> PathBuf {
     path
 }
 
-fn protected_error(shown: &Path, key: CloudKey) -> OpenError {
+fn protected_error(shown: &Path, reason: ProtectReason, key: CloudKey) -> OpenError {
     let shown = shown.to_string_lossy();
     let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+    let why = match reason {
+        ProtectReason::Parts => "is read by parts in the scene. Export or remove its parts first.",
+        ProtectReason::Merged => "is a merged cloud with no source file. Export it first.",
+    };
     OpenError {
         cloud: Some(key),
         kind: OpenErrorKind::BusyPath,
-        message: format!(
-            "{} is read by parts in the scene. Export or remove its parts first.",
-            shown
-        ),
+        message: format!("{shown} {why}"),
         retryable: false,
     }
 }
@@ -1593,7 +1606,7 @@ mod tests {
 
     use super::{
         paths_overlap, FileJob, OpenErrorKind, OpenJobEvent, OpenManager, OpenRequest, OpenResult,
-        ShutdownReport,
+        ProtectReason, ShutdownReport,
     };
     use crate::test_support::{write_test_octree, write_test_ply};
 
@@ -1936,7 +1949,7 @@ mod tests {
             wait_for_terminal(&mut manager, job),
             OpenJobEvent::Ready { .. }
         ));
-        manager.set_protected(vec![opened.output_path.clone()]);
+        manager.set_protected(vec![(opened.output_path.clone(), ProtectReason::Parts)]);
 
         let error = manager
             .request_rebuild(opened.key, source, output)
@@ -1950,7 +1963,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (source, output) = rebuild_fixture(dir.path());
         let mut manager = OpenManager::new();
-        manager.set_protected(vec![output.clone()]);
+        manager.set_protected(vec![(output.clone(), ProtectReason::Parts)]);
 
         let job = manager
             .submit(OpenRequest::Source {
@@ -1986,7 +1999,7 @@ mod tests {
             .unwrap()
             .modified()
             .unwrap();
-        manager.set_protected(vec![output.clone()]);
+        manager.set_protected(vec![(output.clone(), ProtectReason::Parts)]);
 
         let job = manager.submit(request).unwrap();
         let OpenJobEvent::Ready { result, .. } = wait_for_terminal(&mut manager, job) else {
@@ -2000,13 +2013,105 @@ mod tests {
         assert_eq!(after, written, "the protected cache was rewritten");
     }
 
+    const MERGED_REFUSAL: &str = "is a merged cloud with no source file. Export it first.";
+
+    /// A cache with no source file, and a source whose conversion would land on it.
+    fn merged_fixture(dir: &Path) -> (PathBuf, PathBuf) {
+        let source = dir.join("source.ply");
+        write_test_ply(&source);
+        let output = dir.join("merged.octree");
+        write_test_octree(&output, None);
+        (source, output)
+    }
+
+    /// Converting a source onto the merged cache fails and leaves it as it was.
+    fn refuses_to_write_a_merged_cache(set_mode: impl FnOnce(&mut OpenManager)) {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = merged_fixture(dir.path());
+        let before = std::fs::read(output.join("metadata.json")).unwrap();
+        let mut manager = OpenManager::new();
+        set_mode(&mut manager);
+        manager.set_protected(vec![(output.clone(), ProtectReason::Merged)]);
+        let job = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(output.clone()),
+            })
+            .unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("conversion of a merged cache was not refused");
+        };
+        let shown = format!("{} {MERGED_REFUSAL}", output.display());
+        assert_eq!(error.message, shown);
+        assert_eq!(std::fs::read(output.join("metadata.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_merged_cache_refuses_recompute_normals() {
+        refuses_to_write_a_merged_cache(|manager| manager.recompute_normals = true);
+    }
+
+    #[test]
+    fn a_merged_cache_refuses_estimate_normals() {
+        refuses_to_write_a_merged_cache(|manager| manager.estimate_normals = true);
+    }
+
+    #[test]
+    fn a_merged_cache_opens_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, output) = merged_fixture(dir.path());
+        let before = std::fs::read(output.join("octree.bin")).unwrap();
+        let mut manager = OpenManager::new();
+        manager.recompute_normals = true;
+        manager.set_protected(vec![(output.clone(), ProtectReason::Merged)]);
+        let opened = open_existing(&mut manager, &output);
+        assert!(opened.metadata.sources.is_empty());
+        assert_eq!(std::fs::read(output.join("octree.bin")).unwrap(), before);
+    }
+
+    #[test]
+    fn rebuild_stays_disabled_with_its_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = merged_fixture(dir.path());
+        let reason = crate::scene::rebuild_source(&[]).unwrap_err();
+        assert!(reason.contains("no source file"), "{reason}");
+        let mut manager = OpenManager::new();
+        let opened = open_existing(&mut manager, &output);
+        manager.set_protected(vec![(output.clone(), ProtectReason::Merged)]);
+
+        let error = manager
+            .request_rebuild(opened.key, source, output)
+            .unwrap_err();
+        assert!(error.message.contains(MERGED_REFUSAL), "{}", error.message);
+        assert!(manager.take_detach_requests().is_empty());
+    }
+
+    #[test]
+    fn parts_keep_their_own_refusal_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, output) = rebuild_fixture(dir.path());
+        let mut manager = OpenManager::new();
+        manager.set_protected(vec![(output.clone(), ProtectReason::Parts)]);
+        let job = manager
+            .submit(OpenRequest::Source {
+                input: source,
+                output: Some(output),
+            })
+            .unwrap();
+        let OpenJobEvent::Failed { error, .. } = wait_for_terminal(&mut manager, job) else {
+            panic!("conversion of a protected cache was not refused");
+        };
+        assert!(error.message.contains(PARTS_REFUSAL), "{}", error.message);
+        assert!(!error.message.contains("merged"), "{}", error.message);
+    }
+
     #[test]
     fn removing_the_last_part_allows_rebuild() {
         let dir = tempfile::tempdir().unwrap();
         let (source, output) = rebuild_fixture(dir.path());
         let mut manager = OpenManager::new();
         let opened = open_existing(&mut manager, &output);
-        manager.set_protected(vec![output.clone()]);
+        manager.set_protected(vec![(output.clone(), ProtectReason::Parts)]);
         manager.set_protected(Vec::new());
 
         assert!(manager.request_rebuild(opened.key, source, output).is_ok());

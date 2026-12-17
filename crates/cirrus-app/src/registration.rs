@@ -471,10 +471,9 @@ fn result_text(record: &RegistrationRecord) -> String {
 
 fn cloud_text(role: &str, c: &RecordCloud) -> String {
     format!(
-        "### {role}: {}\n\n- Octree: `{}`\n{}- Points: {}\n- Transform at solve: {}",
+        "### {role}: {}\n\n{}- Points: {}\n- Transform at solve: {}",
         c.name,
-        c.octree,
-        file_lines(&c.sources, &c.identity),
+        file_lines(&c.octree, &c.sources, &c.identity),
         c.points,
         transform_text(&Transform::from(&c.transform))
     )

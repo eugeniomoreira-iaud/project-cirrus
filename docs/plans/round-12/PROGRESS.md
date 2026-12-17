@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  21/27
+Round 12  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  22/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜  3/9
+Plan 4    🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  4/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -304,17 +304,17 @@ Steps:
 - ⬜ Review
 - ✅ Commit `cf1fec5`
 
-### ⬜ Task 4: A merged cache is never rewritten
+### ✅ Task 4: A merged cache is never rewritten
 
-- **You get:** every write path refused.
-- **Checks:** none yet.
-- **Left:** all.
+- **You get:** every write path refused, with its own wording for a merged cache and for parts. The export and registration reports say "no source file".
+- **Checks:** 6 new tests in open_jobs, 1 in export, 1 in parts passed, clippy and format passed. Review by the controller still to do.
+- **Left:** nothing.
 
 Steps:
-- ⬜ Tests
-- ⬜ Implement
+- ✅ Tests
+- ✅ Implement
 - ⬜ Review
-- ⬜ Commit
+- ✅ Commit
 
 ### ⬜ Task 5: The merge job
 

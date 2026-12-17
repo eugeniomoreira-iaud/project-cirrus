@@ -176,16 +176,21 @@ fn export_section(
     }
 }
 
-/// The `- Source:` lines for the files the converter read, from the octree
-/// metadata; an octree converted before the metadata recorded them lists its
-/// own files (`- Octree file:`). Each line ends with a newline.
-pub(crate) fn file_lines(sources: &[SourceFingerprint], identity: &SourceIdentity) -> String {
-    let (label, files) = if sources.is_empty() {
-        ("Octree file", identity.files.as_slice())
+/// The `- Octree:` line for `octree` and the `- Source:` lines for the files
+/// the converter read, from the octree metadata. An octree with none (a merged
+/// cloud, or one converted before the metadata recorded them) says so and
+/// lists its own files (`- Octree file:`). Each line ends with a newline.
+pub(crate) fn file_lines(
+    octree: &str,
+    sources: &[SourceFingerprint],
+    identity: &SourceIdentity,
+) -> String {
+    let (label, files, note) = if sources.is_empty() {
+        ("Octree file", identity.files.as_slice(), ", no source file")
     } else {
-        ("Source", sources)
+        ("Source", sources, "")
     };
-    let mut out = String::new();
+    let mut out = format!("- Octree: `{octree}`{note}\n");
     for file in files {
         let _ = writeln!(
             out,
@@ -225,13 +230,9 @@ pub(crate) fn citation_line(c: &Citation) -> String {
 }
 
 fn source_section(out: &mut String, source: &ExportSource) {
-    let _ = writeln!(
-        out,
-        "### {}\n\n- Octree: `{}`",
-        source.name,
-        plain_path(&source.octree_path)
-    );
+    let _ = writeln!(out, "### {}\n", source.name);
     out.push_str(&file_lines(
+        &plain_path(&source.octree_path),
         &source.octree.metadata().sources,
         &source.identity,
     ));
@@ -790,6 +791,21 @@ mod tests {
             filter_info(&FilterSpec::StatisticalOutlier { k: 6, n: 1.0 }).citations[0].title;
         assert_eq!(text.matches(title).count(), 1);
         assert!(!text.contains("## Export"));
+    }
+
+    #[test]
+    fn the_report_names_a_cache_without_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = source(dir.path());
+        let merged = dir.path().join("merged");
+        write_test_tree(&merged, None, 0);
+        source.octree = Arc::new(Octree::open(&merged).unwrap());
+        source.identity = SourceIdentity::from_cache(&merged).unwrap();
+        source.octree_path = merged;
+        let text = report("Site", &[&source], &[], &classes(), None);
+        let path = plain_path(&source.octree_path);
+        assert!(text.contains(&format!("- Octree: `{path}`, no source file\n")));
+        assert!(!text.contains("- Source:"));
     }
 
     #[test]

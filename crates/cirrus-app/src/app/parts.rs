@@ -12,7 +12,7 @@ use crate::analysis::{is_stored, Coverage, HAG_FIELD};
 use crate::classes::FIRST_DELETION_INDEX;
 use crate::cloud_tree::{DropAt, NodeRef};
 use crate::edits::{EditLayer, LayerState};
-use crate::open_jobs::{OpenErrorKind, OpenRequest};
+use crate::open_jobs::{OpenErrorKind, OpenRequest, ProtectReason};
 use crate::scene::{color_availability, CloudState, Part};
 use crate::undo::EditCommand;
 
@@ -33,10 +33,15 @@ pub(super) struct NewPart {
 
 impl CirrusApp {
     /// The caches read by parts that are open, shelved by undo, unresolved,
-    /// still opening, or queued for a relinked folder.
-    pub(super) fn protected_caches(&self) -> Vec<PathBuf> {
+    /// still opening, or queued for a relinked folder; and the caches of open
+    /// or shelved clouds with no source file, merged clouds.
+    pub(super) fn protected_caches(&self) -> Vec<(PathBuf, ProtectReason)> {
         let open = self.scene.clouds.iter();
         let shelved = self.scene.shelved.values().map(|shelved| &shelved.cloud);
+        // First: a merged cache stays unwritable once its parts are gone.
+        let merged = (open.clone().chain(shelved.clone()))
+            .filter(|cloud| cloud.metadata.sources.is_empty())
+            .map(|cloud| (cloud.output_path.clone(), ProtectReason::Merged));
         let is_part = |id: u64| {
             (self.unresolved_clouds.iter()).any(|saved| saved.id == id && saved.part.is_some())
         };
@@ -62,13 +67,15 @@ impl CirrusApp {
                 }
                 OpenRequest::Source { .. } => None,
             });
-        open.chain(shelved)
+        let parts = open
+            .chain(shelved)
             .filter(|cloud| cloud.part.is_some())
             .map(|cloud| cloud.output_path.clone())
             .chain(unresolved.map(|saved| PathBuf::from(&saved.output_path)))
             .chain(queued)
             .chain(opening)
-            .collect()
+            .map(|path| (path, ProtectReason::Parts));
+        merged.chain(parts).collect()
     }
 
     /// After a save to `scene`, unresolved parts read their files in its
@@ -325,6 +332,7 @@ impl CirrusApp {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -338,7 +346,7 @@ pub(super) mod tests {
     use crate::cloud_tree::FolderId;
     use crate::commands::Command;
     use crate::edits::LayerState;
-    use crate::open_jobs::OpenRequest;
+    use crate::open_jobs::{OpenRequest, ProtectReason};
     use crate::scene::{default_clip, fitted, transformed_bounds};
     use crate::scene_file::TransformDto;
     use crate::test_support::registration_record;
@@ -771,13 +779,38 @@ pub(super) mod tests {
         let (mut harness, key, _, _) = source_and_part(dir.path());
         let app = harness.state_mut();
         let cache = app.scene.clouds[1].output_path.clone();
-        assert_eq!(app.protected_caches(), std::slice::from_ref(&cache));
+        let parts = (cache.clone(), ProtectReason::Parts);
+        assert_eq!(app.protected_caches(), std::slice::from_ref(&parts));
         app.undo();
         assert!(app.scene.shelved.contains_key(&key));
-        assert_eq!(app.protected_caches(), [cache]);
+        assert_eq!(app.protected_caches(), [parts]);
         app.scene.restore_edit(1);
         app.drain_detach_requests();
         assert!(app.protected_caches().is_empty());
+    }
+
+    #[test]
+    fn a_cloud_without_sources_protects_its_cache_as_merged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut harness, key, _, _) = source_and_part(dir.path());
+        let app = harness.state_mut();
+        let source = app.scene.clouds[0].output_path.clone();
+        let part = app.scene.clouds[1].output_path.clone();
+        for cloud in &mut app.scene.clouds {
+            cloud.metadata.sources.clear();
+        }
+        // Merged first, so its parts never turn the refusal into theirs.
+        let merged = (source, ProtectReason::Merged);
+        let parts = (part, ProtectReason::Parts);
+        assert_eq!(app.protected_caches()[0], merged);
+        assert!(app.protected_caches().contains(&parts));
+        // Shelved by undo, it still counts.
+        app.undo();
+        assert!(app.scene.shelved.contains_key(&key));
+        assert_eq!(app.protected_caches()[0], merged);
+        app.scene.restore_edit(1);
+        app.drain_detach_requests();
+        assert_eq!(app.protected_caches(), [merged]);
     }
 
     #[test]
@@ -790,7 +823,7 @@ pub(super) mod tests {
         // Rebuild refuses a protected cache (open_jobs tests); the source
         // here was not opened through the worker, so check the list itself.
         let cache = app.scene.clouds[0].output_path.clone();
-        assert_eq!(app.protected_caches(), [cache]);
+        assert_eq!(app.protected_caches(), [(cache, ProtectReason::Parts)]);
         wait(&mut harness);
     }
 
@@ -829,15 +862,17 @@ pub(super) mod tests {
             (2, Some(dir.path().join("plain.octree"))),
         ]
         .into();
-        assert!(app.protected_caches().contains(&relinked));
-        assert!(!(app.protected_caches()).contains(&dir.path().join("plain.octree")));
+        let parts = |path: PathBuf| (path, ProtectReason::Parts);
+        assert!(app.protected_caches().contains(&parts(relinked)));
+        let plain = parts(dir.path().join("plain.octree"));
+        assert!(!app.protected_caches().contains(&plain));
         // In flight: the submitted request holds the relinked path.
         app.scene_queue.clear();
         let opening = dir.path().join("opening.octree");
         app.scene_opens.insert(7, 1);
         app.submitted_requests
             .insert(7, OpenRequest::Existing(opening.clone()));
-        assert!(app.protected_caches().contains(&opening));
+        assert!(app.protected_caches().contains(&parts(opening)));
     }
 
     #[test]
