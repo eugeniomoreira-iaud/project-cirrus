@@ -48,3 +48,34 @@ and a QEMU CPU model, so the laptop run decides whether the miss is real.
   (`cargo run -p cirrus-app -- --open <octree> ...`).
 - CloudCompare comparisons of C2C, M3C2, plane fit and plane detection, and the
   py4dgeo comparison of M3C2 on a shared fixture.
+
+## Desktop run, 2026-12-16
+
+AMD Ryzen 9 7950X (16 cores), 31 GB RAM, NVIDIA RTX 4070 Ti, Windows 11
+10.0.26200, commit 1eb61d1. CPU operations, Criterion medians, release
+profile. Not the reference laptop or the 2B+ project.
+
+| Operation | Measured | Target |
+|---|---|---|
+| C2C, CPU | 1 M: 3.73 M pts/s; 10 M: 7.58 M pts/s | recorded |
+| M3C2 | 1 M: 176 k cores/s; 10 M: 216 k cores/s | met at 10 M, missed at 1 M |
+| Plane detection, 10 M | 18.7 s (1 M: 1.45 s) | met |
+| Flatness and verticality, 10 M | 2.82 s | MISSED (under 2 s) |
+| Plane snapping | 29.5 ms per pick | met |
+| Overlap thinning | 1 M: 7.8 M pts/s; 10 M: 25.8 M pts/s | met at 10 M |
+| LAS export with fields, 10 M | 4.45 M pts/s | MISSED (20 M pts/s) |
+
+C2C against CloudCompare 2.13.2: Almofala drone mesh registered on the SLAM
+cloud, 1,763,149 compared and 1,866,890 reference points (sampled), 0.5 m
+cutoff, `c2c` of `cirrus-core` (not the app dialog). Unsigned distances.
+
+| Value | Cirrus | CloudCompare |
+|---|---|---|
+| Matched under 0.5 m | 1,744,709 | 1,744,710 |
+| Mean | 0.05894 m | 0.05894 m |
+| Median | 0.03650 m | 0.03650 m |
+| p75 | 0.05761 m | 0.05761 m |
+| p95 | 0.21096 m | 0.21096 m |
+
+Still owed: M3C2, plane fit and plane detection comparisons, py4dgeo, the
+real-app checks.

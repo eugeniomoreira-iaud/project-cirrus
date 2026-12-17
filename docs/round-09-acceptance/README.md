@@ -43,3 +43,19 @@ the misses are real.
 - Ground, Height above ground and Vegetation on the 2B+ project: throughput from the report phase timings, a manual orbit during each job, cancel, peak memory.
 - Real app (`cargo run -p cirrus-app -- --open <octree>`): Ground, Height above ground and Vegetation dialogs, the HAG scalar field, Export contours with the viewport overlay, and Segment planes with Select and Export report.
 - Open an exported contours DXF in the owner's CAD tool and check the elevations.
+
+## Desktop run, 2026-12-16
+
+AMD Ryzen 9 7950X (16 cores), 31 GB RAM, NVIDIA RTX 4070 Ti, Windows 11
+10.0.26200, commit 1eb61d1. CPU operations, Criterion medians, release
+profile. Not the reference laptop or the 2B+ project.
+
+| Operation | Measured | Target |
+|---|---|---|
+| Ground (CSF) | 1 M: 10.2 M pts/s; 10 M: 18.4 M pts/s | MISSED (30 M pts/s) |
+| Height above ground, 10 M | 58 M pts/s | met |
+| Vegetation | 1 M: 2.4 M candidate pts/s; 10 M: 1.6 M candidate pts/s | MISSED (5 M) |
+| Segment planes, 1,000 planes | 4.1 ms | met |
+
+The ground and segment accuracy tests pass (10 M ground error 0.90 %).
+Contour timing was not re-measured. The real-app checks are still owed.
