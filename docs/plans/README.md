@@ -8,7 +8,7 @@ Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance r
 
 ## Still open across rounds
 
-1. **Release v0.3.0 is not tagged.** The version bump is done; the [Mac checklist](../release/v0.3.0-mac-checklist.md) is still mostly unticked, including its finding that macOS may show an in-window menu bar.
+1. **Mac checks:** v0.3.0 and v0.4.0 are released, but the [Mac checklist](../release/v0.3.0-mac-checklist.md) is still mostly unticked, including its finding that macOS may show an in-window menu bar.
 2. **Real-GPU and reference-laptop acceptance:** [round 02 orbit evidence](../round-02-acceptance.md) is all pending, round 04 owner acceptance is pending, and the laptop columns for [round 08](../round-08-acceptance/README.md) and [round 09](../round-09-acceptance/README.md) are empty.
 3. **2B+ project acceptance:** [round 05](#round-05), [round 08](#round-08), [round 09](#round-09).
 4. **Owner real-app checks** (rounds 02, 03 and 05 to 09, including picking in the side-by-side view): listed in the [Mac checklist](../release/v0.3.0-mac-checklist.md), sections 2 to 5, the [divergence log](../design/divergences.md) and each round's `PROGRESS.md`.
@@ -20,7 +20,7 @@ Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance r
 7. **Comparisons with CloudCompare and py4dgeo** for M3C2, plane fit, plane detection and registration. Only C2C has been compared.
 8. **Filter performance follow-ups:** the default spacing still comes from the deepest octree level and filters are still capped at 4 threads ([round 03](#round-03)).
 9. **GPU memory probes** have not been run on Windows (DXGI), Linux (Vulkan) or Intel Mac ([round 03](#round-03) handoff).
-10. **Release v0.4.0 is not tagged.** Round 11 (geometric features) is implemented, documented and bumped to 0.4.0; push, CI, the `release.yml` dry run and the tag are still owed ([round 11](#round-11)). Laptop and 2B+ runs of the features job are owed too ([acceptance](../round-11-acceptance.md)).
+10. **Geometric features on real hardware:** laptop and 2B+ runs are owed ([acceptance](../round-11-acceptance.md)).
 11. **Deferred UI features and parked minor findings:** `defer` rows in the [divergence log](../design/divergences.md) and the "parked" notes in each `PROGRESS.md`.
 
 ## Round 01
@@ -136,7 +136,7 @@ Geometric features as scalar fields.
 
 | Status | Open | Recorded in |
 |---|---|---|
-| partly | Task 04: push, CI, `release.yml` dry run, tag `v0.4.0`; laptop and 2B+ runs | [PROGRESS](round-11/PROGRESS.md), [acceptance](../round-11-acceptance.md) |
+| done (v0.4.0) | Laptop and 2B+ runs | [PROGRESS](round-11/PROGRESS.md), [acceptance](../round-11-acceptance.md) |
 
 - Spec: [geometric features](../specs/round-11/geometric-features.md)
 - Plan: [geometric features](round-11/plan.md)
