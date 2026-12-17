@@ -7,6 +7,7 @@ pub mod convert;
 pub mod edits;
 pub mod error;
 pub mod export;
+pub mod features;
 pub mod field;
 pub mod format;
 pub(crate) mod grid;
