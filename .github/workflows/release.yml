@@ -33,6 +33,7 @@ jobs:
           mkdir -p dist
           cd target/release
           7z a "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip" cirrus-app.exe ../../LICENSE ../../NOTICE ../../crates/cirrus-app/assets/fonts/OFL-*.txt ../../crates/cirrus-app/assets/fonts/LICENSE-*.txt
+          7z l "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip"
       - name: Installer
         shell: pwsh
         run: |
@@ -75,6 +76,7 @@ jobs:
           codesign --force --deep --sign - "$app"
           cp LICENSE NOTICE crates/cirrus-app/assets/fonts/OFL-*.txt crates/cirrus-app/assets/fonts/LICENSE-*.txt staging/
           ln -s /Applications staging/Applications
+          ls -l staging
           hdiutil create -volname Cirrus -srcfolder staging -format UDZO \
             "dist/cirrus-$VERSION-universal-apple-darwin.dmg"
       - uses: actions/upload-artifact@v4
