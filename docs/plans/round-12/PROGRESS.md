@@ -367,8 +367,8 @@ Steps:
 ### 🔶 Task 9: Docs, gate and real app
 
 - **You get:** manual page `merge.md`, with Files and Select updated.
-- **Checks:** fmt and clippy passed. Ignored tests passed (app 45 and 21 snapshots, core, render). `test --workspace` had 3 flaky split_by timing failures (Plan 3 tests); two reruns of the app library gave 963 passed and 1 flaky failure. To fix before release.
-- **Left:** the real-app check (merge, Source, legend note, Split by source, save, reopen), then the review.
+- **Checks:** fmt and clippy passed. Ignored tests passed (app 45 and 21 snapshots, core, render). The 3 flaky split_by timing tests are fixed (`62df706`); `test --workspace` is green.
+- **Left:** the real-app check (merge, Source, legend note, Split by source, save, reopen). Not run: the screen-control prompt got no answer while the owner was away, and a headless launch did not load the scene. Run it by hand before calling the round done.
 
 Steps:
 - ✅ Docs
