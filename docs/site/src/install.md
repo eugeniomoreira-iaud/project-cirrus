@@ -12,6 +12,13 @@ of the project repository. Each release has three files:
 
 Cirrus draws on the graphics card, so keep its drivers up to date.
 
+## Updating
+
+**Help > Check for updates…** asks GitHub for the latest release and, when it
+is newer than yours, links to its download page. Cirrus checks only when you
+choose the command, and installs nothing by itself. Download the new file and
+install it as below; your scenes and settings are kept.
+
 ## Windows
 
 **Installer.** Run the `-setup.exe` file. It installs Cirrus for the current

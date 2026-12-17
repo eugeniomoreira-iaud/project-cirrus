@@ -236,6 +236,7 @@ pub(crate) fn op_for(
 
 pub struct CirrusApp {
     scene: Scene,
+    update_check: crate::update::UpdateCheck,
     startup_error: Option<String>,
     engine: Option<ViewerEngine>,
     render_state: Option<eframe::egui_wgpu::RenderState>,
@@ -685,6 +686,7 @@ impl CirrusApp {
             renaming: None,
             last_folder: None,
             filter_dialog: Default::default(),
+            update_check: Default::default(),
             contours_dialog: Default::default(),
             export_dialog: Default::default(),
             export: None,
@@ -2225,6 +2227,7 @@ impl CirrusApp {
                     self.transient_error = Some(format!("Open log folder failed: {error}"));
                 }
             }
+            Command::CheckUpdates => self.update_check.start(ctx),
             Command::TogglePanel(panel) => {
                 self.toggle_panel(panel);
                 self.layout_dirty = true;
@@ -2994,6 +2997,7 @@ impl eframe::App for CirrusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_begin = Instant::now();
         self.poll_screenshot(ctx);
+        self.update_check.show(ctx);
         #[cfg(target_os = "macos")]
         self.drain_native_menus(ctx);
         if let Some(acceptance) = &mut self.acceptance {

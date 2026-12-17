@@ -68,6 +68,7 @@ pub enum Command {
     MeasureMode(MeasureKind),
     ToggleDebugMode,
     OpenLogFolder,
+    CheckUpdates,
     /// Closes an open panel, else opens it.
     TogglePanel(Panel),
     TogglePanelIcons,
@@ -154,6 +155,7 @@ impl Command {
             Self::MeasureMode(MeasureKind::Height) => "Height".into(),
             Self::ToggleDebugMode => "Debug mode".into(),
             Self::OpenLogFolder => "Open log folder".into(),
+            Self::CheckUpdates => "Check for updates…".into(),
             // The palette says Show or Hide.
             Self::TogglePanel(panel) => panel.name().into(),
             Self::TogglePanelIcons => "Collapse panels to icons".into(),
@@ -479,6 +481,7 @@ pub const MENUS: &[Menu] = &[
             S,
             I(C::FiltersGuide),
             S,
+            I(C::CheckUpdates),
             MenuItem::Diagnostics,
         ],
     },
@@ -797,6 +800,7 @@ mod tests {
             C::ThinOverlaps => 49,
             C::SegmentPlanes => 50,
             C::ExportContours => 51,
+            C::CheckUpdates => 52,
         }
     }
 
@@ -854,6 +858,7 @@ mod tests {
             C::TogglePanel(Panel::History),
             C::TogglePanelIcons,
             C::ResetLayout,
+            C::CheckUpdates,
         ];
         let tools = [
             Tool::Navigate,
@@ -876,7 +881,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 51);
+        assert_eq!(seen.len(), 52);
     }
 
     #[test]
@@ -945,6 +950,7 @@ mod tests {
             C::Tool(Tool::Render),
             C::TogglePanelIcons,
             C::ResetLayout,
+            C::CheckUpdates,
         ];
         let mut listed: Vec<Command> = MENUS
             .iter()

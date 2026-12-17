@@ -38,6 +38,7 @@ pub mod theme;
 pub mod thin_job;
 pub mod transform_steps;
 pub mod undo;
+mod update;
 pub mod view_cube;
 pub mod viewport;
 pub mod views;

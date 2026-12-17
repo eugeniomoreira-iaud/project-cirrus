@@ -10,6 +10,14 @@ This guide is task-oriented. Start with [Install](install.md) and the
 [Registration](registration/index.md) is the longest chapter and walks through
 three complete workflows.
 
+## Licence and citation
+
+Cirrus is free software under the
+[Apache License 2.0](https://github.com/eugeniomoreira-iaud/project-cirrus/blob/main/LICENSE).
+If you redistribute it, keep its `NOTICE` file. If you use it in research or
+published work, please cite it as described in
+[CITATION.cff](https://github.com/eugeniomoreira-iaud/project-cirrus/blob/main/CITATION.cff).
+
 ## How Cirrus handles large clouds
 
 A survey project can hold billions of points, more than fits in memory. Cirrus

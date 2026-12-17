@@ -30,7 +30,7 @@ use **Open cloud…** or **Open scene…**.
 | Filters | Statistical, radius and small-cluster outlier filters |
 | Tools | Navigate, Lasso select, Plane, Clip box, Transform, Move, Rotate, Measure, Inspect, Align by pairs, Fine align (ICP), Georeference |
 | Window | One row per panel, Collapse panels to icons, Reset layout |
-| Help | Command palette, Keyboard shortcuts, Filters guide…, Diagnostics |
+| Help | Command palette, Keyboard shortcuts, Filters guide…, Check for updates…, Diagnostics |
 
 On macOS the menus (plus Window and Help) are in the system menu bar at the
 top of the screen, so they also work in full screen; the in-window bar keeps
