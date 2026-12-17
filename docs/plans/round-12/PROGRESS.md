@@ -1,12 +1,12 @@
 # Round 12 progress
 
 ```
-Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  18/20
+Round 12  🟩🟩🟩🟩🟩🟩🟨⬜⬜⬜  18/27
 
 Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  2/2
 Plan 2    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  10/10
 Plan 3    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  6/6
-Plan 4    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  not written
+Plan 4    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/9
 ```
 
 Updated 2026-12-17. Plan 2 is done.
@@ -266,14 +266,115 @@ Steps:
 
 ## Plan 4: Merge
 
-⬜ Not written. It needs plan 2. Scope from the spec (not yet a task list):
+[The plan](plan-4-merge.md). Written, not started.
 
-- **Merge clouds or a folder** from the right-click or Edit menu.
-- **Dialog:** name, folder, size estimate, optional `Source` field.
-- **Kept:** colour, intensity, normals, extra attributes, classes and scalar fields.
-- **Writes a new cache.** The originals are hidden, not removed.
-- **Display > Scalar** also lists the fields stored in a cache.
-- **Split by source** takes the merged cloud apart again.
+### ⬜ Task 1: Read an octree as shown
+
+- **You get:** a point source with transform, layers, mask, fields and a union of attributes.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 2: Convert any sources, merge_clouds
+
+- **You get:** the new cache, with no source file.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 3: Stored fields in Display
+
+- **You get:** extra attributes of a cache listed as fields.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 4: A merged cache is never rewritten
+
+- **You get:** every write path refused.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 5: The merge job
+
+- **You get:** a job thread with progress and Cancel.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 6: Dialog and commands
+
+- **You get:** Merge N clouds… in the menus.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 7: Open the result, hide the originals
+
+- **You get:** one undo step.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 8: Split by source
+
+- **You get:** one part per input.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
+
+### ⬜ Task 9: Docs, gate and real app
+
+- **You get:** manual page and a real-app check.
+- **Checks:** none yet.
+- **Left:** all.
+
+Steps:
+- ⬜ Tests
+- ⬜ Implement
+- ⬜ Review
+- ⬜ Commit
 
 ---
 
