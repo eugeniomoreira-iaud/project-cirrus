@@ -6,14 +6,14 @@ Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance r
 - **partly**: at least one task row's status is not done (pending, open, or smoke pending only).
 - **not started**: no implementation work.
 
-Finished rounds are in `done/`, superseded or historical documents in `obsolete/`; rounds 02, 04 and 12 are still open.
+Finished rounds are in `done/`, superseded or historical documents in `obsolete/`; rounds 02, 04, 12 and 13 are still open.
 
 
 
 Finished tasks over listed tasks. A task with a smoke or evidence check still owed is not finished. Round 01 has no plan file and is not counted.
 
 ```
-All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  311/326
+All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  311/330
 
 Round 02  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  15/28
 Round 03  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  27/27
@@ -26,6 +26,7 @@ Round 09  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  22/22
 Round 10  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  9/9
 Round 11  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  4/4
 Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  26/27
+Round 13  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
 ```
 
 ## Still open across rounds
@@ -173,3 +174,14 @@ Split and clone without files, merge, split by class and range, clip box checkbo
 
 - Spec: [split, clone and clip switch](../specs/round-12/split-clone-and-clip-switch.md)
 - Plan: [1 clip box checkboxes](round-12/plan-1-clip-boxes.md)
+
+## Round 13
+
+Export the fields a cloud stores, and choose which fields to export.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| not started | Plan 1 (4 tasks) written; spec waits for approval | [PROGRESS](round-13/PROGRESS.md) |
+
+- Spec: [export stored fields](../specs/round-13/export-stored-fields.md)
+- Plan: [1 export stored fields](round-13/plan-1-export-fields.md)

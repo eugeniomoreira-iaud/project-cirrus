@@ -1,0 +1,37 @@
+# Round 13 progress
+
+```
+Round 13  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
+
+Plan 1    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
+```
+
+Updated 2026-12-18. Spec and plan 1 are written, not started.
+
+## Plan 1: Export stored fields
+
+Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-fields](../../specs/round-13/export-stored-fields.md).
+
+### ⬜ Task 1: Core reads a stored field
+
+- **You get:** `export_las` can write a field stored in the cache.
+- **Checks:** not run.
+- **Left:** everything.
+
+### ⬜ Task 2: The app lists stored fields and names them
+
+- **You get:** export sources carry stored fields; names are cut and numbered.
+- **Checks:** not run.
+- **Left:** everything.
+
+### ⬜ Task 3: The Scalar fields list in the dialog
+
+- **You get:** the Export dialog lists the fields with a checkbox each.
+- **Checks:** not run.
+- **Left:** everything.
+
+### ⬜ Task 4: Docs, gate and real app
+
+- **You get:** the manual updated; the real-app check done.
+- **Checks:** not run.
+- **Left:** everything.
