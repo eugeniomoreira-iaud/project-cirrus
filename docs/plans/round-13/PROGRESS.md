@@ -21,7 +21,7 @@ Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-f
 ### ✅ Task 2: The app lists stored fields and names them
 
 - **You get:** export sources carry stored fields; names are cut and numbered; the report names where each field came from.
-- **Checks:** `cargo test -p cirrus-app export` passed; gate green. Commit feat: export lists a cache's stored fields.
+- **Checks:** `cargo test -p cirrus-app export` passed; gate green. Commit 76c906a.
 - **Left:** nothing.
 
 ### ⬜ Task 3: The Scalar fields list in the dialog
