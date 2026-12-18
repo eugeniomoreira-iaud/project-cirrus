@@ -33,6 +33,7 @@ mod c2c_dialog;
 mod charts_window;
 mod class_tree;
 mod clip_tool;
+mod clutter;
 mod contours_dialog;
 mod dialogs;
 pub(crate) mod dock;
@@ -423,6 +424,9 @@ pub struct CirrusApp {
     features_dialog: features_dialog::FeaturesDialog,
     /// The running geometric features job, with its row in `jobs` under `FEATURES_JOB`.
     features_run: Option<features_dialog::FeatRun>,
+    clutter_dialog: clutter::ClutterDialog,
+    /// The running clutter finder, with its row in `jobs` under `CLUTTER_JOB`.
+    clutter_run: Option<clutter::ClutterRun>,
     /// Section PNGs waiting for the section job to finish.
     section_pngs: Vec<crate::ortho::OrthoRequest>,
     /// What to continue with once the running save succeeds.
@@ -761,6 +765,8 @@ impl CirrusApp {
             thin_run: None,
             features_dialog: Default::default(),
             features_run: None,
+            clutter_dialog: Default::default(),
+            clutter_run: None,
             flat_straightedge: 2.0,
             section_pngs: Vec::new(),
             after_save: None,
@@ -1334,6 +1340,11 @@ impl CirrusApp {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "Cancelling geometric features"
+        } else if job == CLUTTER_JOB {
+            if let Some(run) = &self.clutter_run {
+                run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            "Cancelling clutter finder"
         } else if job == GROUND_JOB {
             if let Some(run) = &self.ground_run {
                 run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2147,6 +2158,7 @@ impl CirrusApp {
             Command::FlatnessVerticality => self.flat_reason().map(|_| ()),
             Command::DetectPlanes => self.planes_reason(),
             Command::SegmentPlanes => self.segment_reason(),
+            Command::FindClutter => self.clutter_reason(self.clutter_source()),
             Command::ThinOverlaps => self.thin_reason(),
             Command::GeometricFeatures => self.features_reason(),
             Command::FitSelected if self.scene.selected_clouds.is_empty() => Err(NO_CLOUD),
@@ -2331,6 +2343,7 @@ impl CirrusApp {
             },
             Command::DetectPlanes => self.open_planes_dialog(),
             Command::SegmentPlanes => self.open_segment_dialog(),
+            Command::FindClutter => self.open_clutter_dialog(),
             Command::ThinOverlaps => self.open_thin_dialog(),
             Command::GeometricFeatures => self.open_features_dialog(),
             Command::CommandPalette => self.palette = Some(Default::default()),
@@ -2721,6 +2734,9 @@ impl CirrusApp {
         for job in [C2C_JOB, FLAT_JOB, PLANES_JOB, THIN_JOB, FEATURES_JOB] {
             self.jobs.remove(&job);
         }
+        // The clutter finder too, and the field file it was writing.
+        self.drop_clutter_run();
+        self.clutter_dialog = Default::default();
         // Likewise a ground job: its model belongs to the old scene.
         if let Some(run) = self.ground_run.take() {
             run.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3213,6 +3229,7 @@ impl eframe::App for CirrusApp {
         self.poll_planes_job();
         self.poll_thin_job();
         self.poll_features_job();
+        self.poll_clutter();
         self.poll_ground_model();
         self.poll_vegetation_report();
         self.sync_terrain();
@@ -3327,6 +3344,7 @@ impl eframe::App for CirrusApp {
         self.segment_dialog_ui(ctx);
         self.thin_dialog_ui(ctx);
         self.features_dialog_ui(ctx);
+        self.clutter_dialog_ui(ctx);
         self.matrix_dialog(ctx);
         self.transform_dialog(ctx);
         self.select_dialog(ctx);
@@ -3800,6 +3818,7 @@ impl eframe::App for CirrusApp {
             || self.planes_run.is_some()
             || self.thin_run.is_some()
             || self.features_run.is_some()
+            || self.clutter_run.is_some()
             || self.ground_run.is_some()
             || self.vegetation_run.is_some()
         {

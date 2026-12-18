@@ -2153,6 +2153,8 @@ impl CirrusApp {
                                 "Waiting"
                             } else if *id == super::SECTION_JOB {
                                 "Working"
+                            } else if *id == super::CLUTTER_JOB {
+                                "Finding clutter"
                             } else {
                                 "Opening"
                             };

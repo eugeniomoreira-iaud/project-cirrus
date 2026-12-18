@@ -61,6 +61,7 @@ pub enum Command {
     FlatnessVerticality,
     DetectPlanes,
     SegmentPlanes,
+    FindClutter,
     GeometricFeatures,
     ThinOverlaps,
     CommandPalette,
@@ -136,6 +137,7 @@ impl Command {
             Self::FlatnessVerticality => "Flatness and verticality".into(),
             Self::DetectPlanes => "Detect planes…".into(),
             Self::SegmentPlanes => "Segment planes…".into(),
+            Self::FindClutter => "Find clutter…".into(),
             Self::GeometricFeatures => "Geometric features…".into(),
             Self::ThinOverlaps => "Thin overlaps…".into(),
             Self::CommandPalette => "Command palette".into(),
@@ -267,6 +269,7 @@ impl Command {
             Self::FlatnessVerticality => icons::LEVEL,
             Self::DetectPlanes => icons::POLYGON,
             Self::SegmentPlanes => icons::BUILDINGS,
+            Self::FindClutter => icons::BROOM,
             Self::GeometricFeatures => icons::SHAPES,
             Self::ThinOverlaps => icons::INTERSECT,
             Self::Tool(Tool::Navigate) => icons::HAND,
@@ -446,6 +449,7 @@ pub const MENUS: &[Menu] = &[
             I(C::FlatnessVerticality),
             I(C::DetectPlanes),
             I(C::SegmentPlanes),
+            I(C::FindClutter),
             I(C::GeometricFeatures),
         ],
     },
@@ -819,6 +823,7 @@ mod tests {
             C::CloneCloud => 54,
             C::SplitByClass => 55,
             C::MergeClouds => 56,
+            C::FindClutter => 57,
         }
     }
 
@@ -862,6 +867,7 @@ mod tests {
             C::FlatnessVerticality,
             C::DetectPlanes,
             C::SegmentPlanes,
+            C::FindClutter,
             C::GeometricFeatures,
             C::ThinOverlaps,
             C::CommandPalette,
@@ -903,7 +909,7 @@ mod tests {
                 assert!(KEYED.contains(&command), "{command:?} missing from KEYED");
             }
         }
-        assert_eq!(seen.len(), 56);
+        assert_eq!(seen.len(), 57);
     }
 
     #[test]
@@ -945,6 +951,7 @@ mod tests {
             C::FlatnessVerticality,
             C::DetectPlanes,
             C::SegmentPlanes,
+            C::FindClutter,
             C::GeometricFeatures,
             C::ThinOverlaps,
             C::CommandPalette,
@@ -1146,6 +1153,7 @@ mod tests {
                 MenuItem::Command(C::FlatnessVerticality),
                 MenuItem::Command(C::DetectPlanes),
                 MenuItem::Command(C::SegmentPlanes),
+                MenuItem::Command(C::FindClutter),
                 MenuItem::Command(C::GeometricFeatures)
             ]
         ));
@@ -1153,6 +1161,7 @@ mod tests {
         assert_eq!(C::M3c2.label(), "M3C2 distance…");
         assert_eq!(C::DetectPlanes.label(), "Detect planes…");
         assert_eq!(C::SegmentPlanes.label(), "Segment planes…");
+        assert_eq!(C::FindClutter.label(), "Find clutter…");
         assert_eq!(C::GeometricFeatures.label(), "Geometric features…");
     }
 
