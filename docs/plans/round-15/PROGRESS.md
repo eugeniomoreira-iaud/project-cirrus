@@ -1,9 +1,9 @@
 # Round 15 progress
 
 ```
-Round 15  🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜  3/8
+Round 15  🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  4/8
 
-Plan 1    🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜  3/8
+Plan 1    🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  4/8
 ```
 
 Updated 2026-12-18. Spec approved with all defaults; plan written. Waits only for rounds 13 and 14 to merge (the spec gate).
@@ -27,10 +27,10 @@ Plan: [plan-1-rebrand.md](plan-1-rebrand.md). Spec: [rebrand-to-nebula](../../sp
 - **Checks:** gate; ignored tests; snapshots reviewed.
 - **Left:** nothing. Commit a399ff5.
 
-### ⬜ Task 4: Packaging and CI
+### ✅ Task 4: Packaging and CI
 - **You get:** installer, bundle and release assets named Nebula; upgrade removes old shortcuts and exe.
 - **Checks:** workflow parses; first tag run.
-- **Left:** everything.
+- **Left:** nothing; first tag run checks the workflow and installer. Commit f3f3120.
 
 ### ⬜ Task 5: Repo files and live docs
 - **You get:** README, NOTICE, CITATION, AGENTS, docs site and design docs renamed.
