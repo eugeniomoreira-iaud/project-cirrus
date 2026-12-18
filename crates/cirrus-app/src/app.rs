@@ -2937,8 +2937,15 @@ impl CirrusApp {
         else {
             return;
         };
-        let same =
-            |other: &str| other == old || (cfg!(windows) && other.eq_ignore_ascii_case(&old));
+        // A part records the canonical path and its source the one the user
+        // gave (8.3 names on Windows, /var against /private/var on macOS);
+        // the canonical forms match while the old folder still exists.
+        let canonical_old = std::fs::canonicalize(&old).ok();
+        let same = |other: &str| {
+            other == old
+                || (cfg!(windows) && other.eq_ignore_ascii_case(&old))
+                || (canonical_old.is_some() && std::fs::canonicalize(other).ok() == canonical_old)
+        };
         let mut unreadable = None;
         for cloud in &mut self.unresolved_clouds {
             if !same(&cloud.output_path) {
