@@ -15,7 +15,7 @@ Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-f
 ### ✅ Task 1: Core reads a stored field
 
 - **You get:** `export_las` can write a field stored in the cache.
-- **Checks:** `cargo test -p cirrus-core --test export_las` 21 passed; gate green.
+- **Checks:** `cargo test -p cirrus-core --test export_las` 21 passed; gate green. Commit 62d7550.
 - **Left:** nothing.
 
 ### ⬜ Task 2: The app lists stored fields and names them
