@@ -1325,6 +1325,14 @@ pub(super) mod scene_tests {
         app.relink(source, &dir.path().join("cloud100.octree"));
         let mut opening = app.scene_opens.values().copied().collect::<Vec<_>>();
         opening.sort_unstable();
-        assert_eq!(opening, [source.min(id), source.max(id)]);
+        assert_eq!(
+            opening,
+            [source.min(id), source.max(id)],
+            "transient={:?} last={:?} queue={:?} unresolved={:?}",
+            app.transient_error,
+            app.last_open_error,
+            app.scene_queue,
+            app.unresolved_clouds
+        );
     }
 }
