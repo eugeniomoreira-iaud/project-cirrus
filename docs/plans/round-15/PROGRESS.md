@@ -1,9 +1,9 @@
 # Round 15 progress
 
 ```
-Round 15  🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜  1/8
+Round 15  🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  2/8
 
-Plan 1    🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜  1/8
+Plan 1    🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  2/8
 ```
 
 Updated 2026-12-18. Spec approved with all defaults; plan written. Waits only for rounds 13 and 14 to merge (the spec gate).
@@ -17,10 +17,10 @@ Plan: [plan-1-rebrand.md](plan-1-rebrand.md). Spec: [rebrand-to-nebula](../../sp
 - **Checks:** legacy-name tests; gate.
 - **Left:** nothing. Commit 56d9562.
 
-### ⬜ Task 2: Rename the crates and paths
+### ✅ Task 2: Rename the crates and paths
 - **You get:** `nebula-core`, `nebula-render`, `nebula-app`, `nebula-convert`.
 - **Checks:** workspace builds; gate.
-- **Left:** everything.
+- **Left:** nothing. Commit 50a6cad.
 
 ### ⬜ Task 3: Rename the runtime strings
 - **You get:** UI, reports, DXF layers, labels, env vars and the data folder say Nebula.
