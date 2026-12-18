@@ -15,7 +15,7 @@ Open:
 - **Open-cloud picker cannot pick an `.octree` folder.** A native dialog cannot pick a file or a folder. Fixed after 0.6.3: the welcome card now has an Open .octree folder… button (File > Open .octree folder always worked).
 - **Align by pairs opened unexpectedly** once. Not reproduced; no cause found.
 - **Apply in Align by pairs and Fine align left the command open** (reported after the test). Fixed in 0.6.3: Apply returns to Navigate.
-- **Performance popover.** Auto, High and Medium behaviour is unclear.
+- **Performance popover.** Auto, High and Medium behaviour looked unclear during the test. Code review found no defect: Auto picks a tier from the GPU, each tier sets a point budget (High 2 M, Medium 1 M, Low 250 k). Possibly a wording issue; not pursued.
 - **Merge size estimate low.** 667 MB estimated, 795 MB on disk. Fixed in 0.6.3: the estimate counts the Source field.
 
 Not applicable: Purge is not a feature (Delete moves points to a Deleted layer).
