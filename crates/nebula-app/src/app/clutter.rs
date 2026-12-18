@@ -594,6 +594,14 @@ impl NebulaApp {
                     None => {}
                 }
             });
+        // The window grows when results arrive; without a second frame the footer stays clipped until input.
+        if let Some(found) = &self.clutter_dialog.found {
+            let key = egui::Id::new(("clutter_relayout", found.run));
+            if ctx.data_mut(|d| d.get_temp::<bool>(key).is_none()) {
+                ctx.data_mut(|d| d.insert_temp(key, true));
+                ctx.request_repaint();
+            }
+        }
         if cancel {
             self.cancel_job(CLUTTER_JOB);
         }
