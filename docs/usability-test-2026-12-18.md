@@ -4,7 +4,7 @@ Real-app walkthrough on Windows. Builds: 0.6.0 (main walkthrough), 0.6.2 (re-che
 
 ## Covered
 
-Open cloud, orbit, command palette, Detect planes (59), Find clutter (380 objects; footer fix confirmed in 0.6.2), Export dialog, Clean (statistical outlier), Clip box (save, scene save, reopen: box kept), Classify Ground, Geometric features, visualization modes, point budget, Merge (33.3 M points), Export LAS (counts match).
+Open cloud, orbit, command palette, Detect planes (59), Find clutter (380 objects; footer fix confirmed in 0.6.2), Export dialog, Clean (statistical outlier), Clip box (save, scene save, reopen: box kept), Classify Ground, Geometric features, visualization modes, point budget, Merge (33.3 M points), Export LAS (counts match). Delete all (19 M points) then Restore all deleted (command palette): cloud came back whole.
 
 ## Findings
 
@@ -17,8 +17,8 @@ Open:
 - **Performance popover.** Auto, High and Medium behaviour is unclear.
 - **Merge size estimate low.** 667 MB estimated, 795 MB on disk.
 
-Not applicable: Purge is not a feature (Delete moves points to a Deleted layer; Restore all deleted exists).
+Not applicable: Purge is not a feature (Delete moves points to a Deleted layer).
 
 ## Not done
 
-Restore all deleted was not exercised. No test scope was set, so the list above is what was run.
+No test scope was set, so the list above is what was run.
