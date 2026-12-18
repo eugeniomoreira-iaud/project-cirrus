@@ -92,7 +92,7 @@
 
 ### Task 5: Docs, gate and real app
 
-**Files:** new `docs/site/src/tools/clutter.md` and its `SUMMARY.md` line, `docs/site/src/tools/segment.md` and `planes.md` (a pointer), `docs/plans/round-14/PROGRESS.md`, `docs/plans/README.md`
+**Files:** new `docs/site/src/tools/clutter.md` and its `SUMMARY.md` line, `docs/site/src/tools/segment.md` and `planes.md` (a pointer), `docs/site/src/interface.md` (Analyse command list), `docs/design/design-system.md` (Analyse row and a dialog section), `docs/plans/round-14/PROGRESS.md`, `docs/plans/README.md`
 
 - [ ] Write the docs: the dialog, how a point is judged structure or clutter, review before assign, the class, the field, export, limits (flat-to-wall furniture, columns and radiators are clutter until unticked, curved surfaces, no names)
 - [ ] Full gate and `'test -p cirrus-app -- --ignored --test-threads=1'`: `0 failed`; re-record the clutter dialog snapshot
