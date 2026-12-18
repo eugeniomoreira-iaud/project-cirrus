@@ -26,11 +26,11 @@ No test scope was set, so the list above is what was run.
 
 ## macOS pass, 0.6.5
 
-Second pass, same day, on macOS 26.6.2 (Apple M5). Build: the released `nebula-0.6.5-universal-apple-darwin.dmg` installed to `/Applications/Nebula.app`, not a local `cargo run`. Data: the 400 k-point `terrain.octree` fixture, the only cloud on this Mac. The app was driven in the background through accessibility tooling while the user worked elsewhere, which limits what could be reached (see Not done).
+Second pass, same day, on macOS 26.6.2 (Apple M5). Build: the released `nebula-0.6.5-universal-apple-darwin.dmg` installed to `/Applications/Nebula.app`, not a local `cargo run`. Data: the 400 k-point `terrain.octree` fixture, the only cloud on this Mac. The app was driven in the background through accessibility tooling while the user worked elsewhere, which limits what could be reached (see Not done). The DMG was fetched with `gh release download`, so Gatekeeper and the quarantine flag were not exercised.
 
 ### Covered
 
-Install from the DMG (no quarantine prompt), first launch, welcome card, the Mac menu bar, About, Help > Keyboard shortcuts, command palette, opening a cloud from the command line, orbit by drag, wheel zoom, View > Top view, the Export LAS/LAZ dialog, Help > Check for updates.
+Install from the DMG, first launch, welcome card, the Mac menu bar, About, Help > Keyboard shortcuts, command palette, opening a cloud from the command line, orbit by drag, wheel zoom, View > Top view, the Export LAS/LAZ dialog, Help > Check for updates.
 
 ### Findings
 
@@ -44,10 +44,11 @@ Checked and not defects:
 - About shows "Nebula, Version 0.6.5 (0.6.5)". An earlier read that it did nothing was wrong: the panel had opened on another Space.
 - Check for updates says "Nebula v0.6.5 is up to date", so the renamed repository constant resolves.
 - The status bar reads `-- fps` at rest by design: `HealthTracker::update` clears its window when the viewport is not repainting.
-- The yellow block in the terrain fixture is data, not a render artifact. Top view shows a raised rectangle, and yellow is the top of the height ramp.
+- Quitting with an unsaved scene asks "Save changes to Untitled scene?" with Don't save, Cancel and Save, and adds "Point data on disk is never changed." Cancel returns to the app.
+- The yellow block in the terrain fixture reads as data, not a render artifact: Top view shows it as a rectangle in plan, and yellow is the top of the height ramp. The fixture generator was not read to confirm it.
 
 ### Not done
 
-- Native Open and Save panels. Background automation cannot deliver Return or `Cmd-Shift-G` to an NSOpenPanel, so Open cloud…, Open .octree folder…, Open scene… and every save or export that ends in a panel were not exercised. This is a limitation of the test harness, not a reported app problem.
+- Native Open and Save panels. On macOS they run in a separate process, and the background accessibility tooling used here is not allowed to act on another process's panel beyond pressing Cancel, so Open cloud…, Open .octree folder…, Open scene… and every save or export that ends in a panel were not completed. Covering them needs full-screen control or a human at the keyboard. This is a limitation of the test harness, not a reported app problem. What was seen before cancelling: the panel opens at the last folder, the sidebar and list respond, and with a folder selected the Open button enables, so the Windows finding that a native dialog cannot pick a folder does not apply here.
 - Scene save and reopen, drag and drop onto the welcome card, and conversion of a raw LAS/PLY through the UI.
 - Any analysis tool, and anything at scale: the largest cloud on this Mac is 400 k points, so the Windows findings on large clouds do not have a macOS counterpart.

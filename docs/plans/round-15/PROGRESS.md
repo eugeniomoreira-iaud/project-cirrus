@@ -1,9 +1,9 @@
 # Round 15 progress
 
 ```
-Round 15  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  7/8
+Round 15  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  7/8
 
-Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  7/8
+Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  7/8
 ```
 
 Updated 2026-12-18. Hosting done: the repository, remote, Pages and local folder are renamed. v0.6.5 is released and the macOS install is checked on a real Mac; only the Windows upgrade check is left.
@@ -50,4 +50,4 @@ Plan: [plan-1-rebrand.md](plan-1-rebrand.md). Spec: [rebrand-to-nebula](../../sp
 ### 🔶 Task 8: Release and real-app check
 - **You get:** a release under the new name and a verified upgrade from 0.5.0.
 - **Checks:** upgrade check; whole-window screenshot.
-- **Left:** the Windows upgrade check from an installed v0.5.0. macOS is done: v0.6.5 released, `nebula-0.6.5-universal-apple-darwin.dmg` installed to `/Applications/Nebula.app` (bundle id `io.github.eugeniomoreira-iaud.nebula`, version 0.6.5), and the real-app check renders the 400 k-point terrain fixture at `.shots/install-check.png` with the Nebula wordmark and the migrated data folder. The old `/Applications/Cirrus.app` is still installed; the macOS build has no uninstall step, so remove it by hand.
+- **Left:** the Windows upgrade check from an installed v0.5.0. macOS is done: v0.6.5 released, `nebula-0.6.5-universal-apple-darwin.dmg` installed to `/Applications/Nebula.app` (bundle id `io.github.eugeniomoreira-iaud.nebula`, version 0.6.5), and the real-app check renders the 400 k-point terrain fixture at `.shots/install-check.png` with the Nebula wordmark. The data-folder migration was not exercised: this Mac has `~/Library/Application Support/Nebula` and no `Cirrus` folder, so `migrate_legacy_data_dir` had nothing to move. The old `/Applications/Cirrus.app` is still installed; the macOS build has no uninstall step, so remove it by hand.

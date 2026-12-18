@@ -2,20 +2,20 @@
 
 Rounds 02 to 14 were written under the earlier name, so their crate paths read `cirrus-*`.
 
-Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance records and the git history. See also the general [documentation index](../README.md).
+Status as of 2026-12-18, taken from each round's `PROGRESS.md`, the acceptance records and the git history. See also the general [documentation index](../README.md).
 
 - **done**: every task row's status says done, even if a smoke or owner check is still owed (listed as open).
 - **partly**: at least one task row's status is not done (pending, open, or smoke pending only).
 - **not started**: no implementation work.
 
-Finished rounds are in `done/`, superseded or historical documents in `obsolete/`; rounds 02, 04, 12, 13 and 14 are still open.
+Finished rounds are in `done/`, superseded or historical documents in `obsolete/`; rounds 02, 04, 12, 13, 14 and 15 are still open.
 
 
 
 Finished tasks over listed tasks. A task with a smoke or evidence check still owed is not finished. Round 01 has no plan file and is not counted.
 
 ```
-All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  318/335
+All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  325/343
 
 Round 02  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  15/28
 Round 03  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  27/27
@@ -30,6 +30,7 @@ Round 11  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  4/4
 Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  26/27
 Round 13  🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜  3/4
 Round 14  🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜  4/5
+Round 15  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  7/8
 ```
 
 ## Still open across rounds
