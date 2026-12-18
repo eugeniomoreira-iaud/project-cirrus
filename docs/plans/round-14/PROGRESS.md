@@ -40,5 +40,5 @@ Plan: [plan-1-clutter-finder.md](plan-1-clutter-finder.md). Spec: [clutter-finde
 ### 🔶 Task 5: Docs, gate and real app
 
 - **You get:** the manual page [Find clutter](../../site/src/tools/clutter.md) with pointers from Segment planes, Plane detection, the Tools index and the interface tour; the design-system Analyse row, icon row and dialog row; an ignored snapshot test `snapshot_clutter_dialog` (recorded, copied to `docs/site/src/images/clutter_dialog.png`).
-- **Checks:** gate green (fmt, clippy, `test --workspace`). `test -p cirrus-app --no-fail-fast -- --ignored --test-threads=1`: 1 failed, the `command_palette` snapshot, because the palette now lists Find clutter; it needs re-recording with the owner's OK. Commit c92796c.
+- **Checks:** gate green (fmt, clippy, `test --workspace`). `test -p cirrus-app --no-fail-fast -- --ignored --test-threads=1`: 1 failed, the `command_palette` snapshot, because the palette now lists Find clutter; re-recorded in the snapshot commit and checked by eye. Commit c92796c.
 - **Left:** the real-app check (open a real room scan, Detect planes, Find clutter, review, Assign, hide the class, export without it; full-window screenshots). The owner deferred it until after the rename round. The task counts as not finished until it is done.

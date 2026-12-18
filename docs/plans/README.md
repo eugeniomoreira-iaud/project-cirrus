@@ -181,7 +181,7 @@ Find clutter in a room scan: Analyse > Find clutter… groups the points that ar
 
 | Status | Open | Recorded in |
 |---|---|---|
-| partly | Plan 1: tasks 1 to 4 done; task 5 (docs and gate done except the `command_palette` snapshot re-record, real-app check left; the owner deferred it until after the rename round) | [PROGRESS](round-14/PROGRESS.md) |
+| partly | Plan 1: tasks 1 to 4 done; task 5 (docs and gate done, real-app check left; the owner deferred it until after the rename round) | [PROGRESS](round-14/PROGRESS.md) |
 
 - Spec: [clutter finder](../specs/round-14/clutter-finder.md)
 - Plan: [1 clutter finder](round-14/plan-1-clutter-finder.md)
