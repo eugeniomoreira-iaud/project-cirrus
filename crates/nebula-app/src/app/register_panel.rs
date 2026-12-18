@@ -361,19 +361,20 @@ impl NebulaApp {
             self.charts = Some(String::new());
         }
         if apply {
-            match session.apply(&mut self.scene) {
-                Ok(_) => {
-                    self.edit_tool.message = Some(format!("Applied to {name}. Ctrl Z undoes it."))
-                }
-                Err(error) => {
-                    self.edit_tool.message = Some(error);
-                    return;
-                }
+            if let Err(error) = session.apply(&mut self.scene) {
+                self.edit_tool.message = Some(error);
+                return;
             }
         }
         if apply || discard {
             self.register = Session::new(&self.scene, Kind::Fine);
             self.select_session_cloud();
+        }
+        if apply {
+            // The command is done: close it. The tool change clears the message.
+            self.set_tool(Tool::Navigate);
+            self.applied_over = Some(self.scene.selection);
+            self.edit_tool.message = Some(format!("Applied to {name}. Ctrl Z undoes it."));
         }
     }
 
@@ -575,16 +576,9 @@ impl NebulaApp {
             session.clear_pairs();
         }
         if apply {
-            match session.apply(&mut self.scene) {
-                Ok(_) => {
-                    self.edit_tool.message = Some(format!(
-                        "Applied to {name}. Ctrl Z undoes it · Shift R refines it."
-                    ))
-                }
-                Err(error) => {
-                    self.edit_tool.message = Some(error);
-                    return;
-                }
+            if let Err(error) = session.apply(&mut self.scene) {
+                self.edit_tool.message = Some(error);
+                return;
             }
         }
         if apply || discard {
@@ -596,6 +590,14 @@ impl NebulaApp {
             self.select_session_cloud();
         } else if overlay {
             self.register_show(Show::Both);
+        }
+        if apply {
+            // The command is done: close it. The tool change clears the message.
+            self.set_tool(Tool::Navigate);
+            self.applied_over = Some(self.scene.selection);
+            self.edit_tool.message = Some(format!(
+                "Applied to {name}. Ctrl Z undoes it · Shift R refines it."
+            ));
         }
     }
 
@@ -1477,11 +1479,12 @@ mod tests {
             app.edit_tool.message.as_deref(),
             Some("Applied to cloud 2. Ctrl Z undoes it · Shift R refines it.")
         );
-        // One view again, with a fresh session, and Shift R still reaches Fine align.
+        // The command closes: back to Navigate, with a fresh one-view session kept.
         let next = app.align.as_ref().unwrap();
         assert!(next.pairs.is_empty());
         assert_eq!(next.show, Show::Both);
-        assert_eq!(app.tool, Tool::AlignPairs);
+        assert_eq!(app.tool, Tool::Navigate);
+        // Shift R still reaches Fine align: the rail remembers Align by pairs.
         shift_r(&mut harness);
         assert_eq!(harness.state().tool, Tool::Register);
     }
@@ -1905,6 +1908,7 @@ mod tests {
         harness.get_by_label("Apply to cloud 2").click();
         harness.run();
         let app = harness.state();
+        assert_eq!(app.tool, Tool::Navigate, "Apply closes Fine align");
         assert_eq!(app.scene.history.undo_len(), 2);
         assert_eq!(app.scene.registrations.len(), 1);
         let record = app.scene.registrations[0].clone();

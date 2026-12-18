@@ -58,7 +58,7 @@ scale shown next to it should be within a few hundred ppm of 1 for TLS data.
 
 Click **Preview** to move station 2 to the result without committing it. When
 the RMSE is acceptable, click **Apply to station 2**. The status line says
-"Applied to station 2. Ctrl Z undoes it · Shift R refines it." The split view then turns into the single **Overlay** view; press **Tab** to split again.
+"Applied to station 2. Ctrl Z undoes it · Shift R refines it." Apply closes the command and returns you to the Navigate tool; the view is the single **Overlay** view, and **Tab** splits it again in the next Align by pairs run.
 
 ## 3. Fine align (ICP)
 

@@ -469,6 +469,9 @@ pub struct NebulaApp {
     align: Option<crate::register_tool::Session>,
     /// The Fine align session; kept while another tool is active.
     register: Option<crate::register_tool::Session>,
+    /// The pending selection when an alignment was just applied: while it is
+    /// unchanged, Ctrl Z undoes that alignment before the selection.
+    applied_over: Option<Option<u64>>,
     /// The Georeference session; kept while another tool is active.
     georef: Option<crate::georef::GeorefSession>,
     /// The Charts panel's selected chart title; `Some` while the panel is open.
@@ -800,6 +803,7 @@ impl NebulaApp {
             octrees: HashMap::new(),
             align: None,
             register: None,
+            applied_over: None,
             georef: None,
             charts: None,
             residual_shown: None,
@@ -1858,6 +1862,7 @@ impl NebulaApp {
             return;
         }
         let Some(id) = self.scene.selection.filter(|_| self.undo_pops_selection()) else {
+            self.applied_over = None;
             if self.scene.undo() {
                 self.refresh_pending();
             }
@@ -1878,6 +1883,7 @@ impl NebulaApp {
     /// session is active, or it is in the Region step.
     fn undo_pops_selection(&self) -> bool {
         self.scene.selection.is_some()
+            && self.applied_over != Some(self.scene.selection)
             && self.clip_edit.draft.is_none()
             && self
                 .session()
