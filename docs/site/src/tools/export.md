@@ -25,7 +25,7 @@ applied. The source files and the cache are not changed.
    for LAS.
 
 The export runs in the background; follow and cancel it from the jobs button
-in the status line. Cirrus never overwrites a file: if a file of the same name
+in the status line. Nebula never overwrites a file: if a file of the same name
 exists in the folder, choose another folder.
 
 ### What is written
@@ -97,7 +97,7 @@ Per section it writes `<name>.dxf` and a `<name>-report` folder with
 `report.md`, `lines.csv` and the residual chart as SVG. The drawing is in the
 section's 2D frame; the report records the frame, plane, thickness, point
 count, timings and a table of the lines. A section not yet fitted is fitted
-first. Cirrus never overwrites: if a name exists in the folder the dialog says
+first. Nebula never overwrites: if a name exists in the folder the dialog says
 so. With an EPSG code set, the DXF has a `CRS: EPSG:<code>` comment and the
 report a `CRS` line.
 
@@ -122,7 +122,7 @@ section.
    image is always split.
 6. Under **File**, click **Choose…**, then **Export orthophoto**.
 
-Next to `<name>.png` Cirrus writes `<name>.pgw`, the world file, so a CAD
+Next to `<name>.png` Nebula writes `<name>.pgw`, the world file, so a CAD
 program places the image at its true position and scale, and a
 `<name>-report` folder with `report.md` and a coverage mask. Points are read
 at the level of detail the resolution needs, which can take longer than

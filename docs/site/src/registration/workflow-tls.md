@@ -3,7 +3,7 @@
 Use this workflow for scanner stations of one survey: levelled, true to scale,
 overlapping by a good margin. The example registers station 2 onto station 1.
 
-The figures come from Cirrus's interface tests on small synthetic clouds, so
+The figures come from Nebula's interface tests on small synthetic clouds, so
 their viewport is empty; the panels are what you will see.
 
 ## 1. Open the clouds and choose the reference
@@ -91,7 +91,7 @@ Click **Next**.
 
 ![Fine align, step 3: Refine, with Advanced open](../images/register_refine.png)
 
-- **Automatic**: on by default. Cirrus picks the start distance and the sample
+- **Automatic**: on by default. Nebula picks the start distance and the sample
   in several passes, and **Advanced** is greyed out.
 - **Estimate scale**: leave off for TLS.
 - **Keep vertical axis**: keep on for levelled scanners.

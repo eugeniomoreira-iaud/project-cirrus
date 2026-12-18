@@ -1,11 +1,11 @@
 # Potree compatibility
 
-Cirrus uses the Potree 2.0 directory layout. Automated checks cover reading a
-PotreeConverter 2.x octree and comparing Cirrus conversion of the same input.
+Nebula uses the Potree 2.0 directory layout. Automated checks cover reading a
+PotreeConverter 2.x octree and comparing Nebula conversion of the same input.
 
-The reference fixture and Cirrus output use different cubic root placement:
-PotreeConverter anchors the cube at the tight minimum, while Cirrus expands the
-tight bounds around their center as required by the Cirrus format specification.
+The reference fixture and Nebula output use different cubic root placement:
+PotreeConverter anchors the cube at the tight minimum, while Nebula expands the
+tight bounds around their center as required by the Nebula format specification.
 The compatibility test therefore validates that each root is cubic, then checks
 equal point totals and decoded point multisets within the sum of both outputs'
 quantization steps.
@@ -24,9 +24,9 @@ The fixture is stored under `tests/fixtures/external/`, which is gitignored.
 
 The first test opens `lion.octree`, traverses every hierarchy node, decodes its
 points, and checks the sum against `metadata.points`. The second converts
-`lion_takanawa.copc.laz` with Cirrus and compares both decoded point multisets.
+`lion_takanawa.copc.laz` with Nebula and compares both decoded point multisets.
 
-## View Cirrus output in Potree
+## View Nebula output in Potree
 
 This is a manual acceptance procedure. A successful automated compatibility
 test does not record a viewer result.

@@ -106,7 +106,7 @@ Shift Z brings it back with the same edits.
 A part exists only in its scene: save the scene to keep it. While new parts are
 still opening, saving is refused with "Wait for the split to finish". To get a
 file of its own, right-click it in the Scene panel, choose **Export…**, and
-open the LAS file. While a part uses a cache, Cirrus refuses to rewrite that cache
+open the LAS file. While a part uses a cache, Nebula refuses to rewrite that cache
 (**Rebuild cache**, opening the source with **Recompute normals** or with
 **Estimate normals** on a cache without normals, or the rebuild of a changed
 source): "Export

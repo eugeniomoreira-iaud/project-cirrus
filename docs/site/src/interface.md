@@ -1,6 +1,6 @@
 # Interface tour
 
-![The Cirrus window with no cloud open](images/empty_workspace.png)
+![The Nebula window with no cloud open](images/empty_workspace.png)
 
 The window has six parts:
 
@@ -36,8 +36,8 @@ use **Open cloud…** or **Open scene…**.
 On macOS the menus (plus Window and Help) are in the system menu bar at the
 top of the screen, so they also work in full screen; the in-window bar keeps
 only the logo, the scene name and **Search commands**. Windows and Linux are
-unchanged. The **Cirrus** app menu holds About Cirrus, Hide Cirrus, Hide
-Others, Show All and Quit Cirrus (Command Q); Quit is not in File there. The
+unchanged. The **Nebula** app menu holds About Nebula, Hide Nebula, Hide
+Others, Show All and Quit Nebula (Command Q); Quit is not in File there. The
 Window menu starts with Minimize, Zoom and Enter Full Screen, then the panel
 rows, and Help has the macOS search field. Only Command shortcuts are shown in
 these menus; single-key shortcuts still work (see Keyboard shortcuts). While
@@ -173,7 +173,7 @@ open it again (it opens as a floating window beside the dock). **Collapse
 panels to icons** does the same as the dock button. **Reset layout** returns
 the dock, its width and the rail buttons to their defaults.
 
-Cirrus remembers your layout between sessions in a `layout.json` file (see
+Nebula remembers your layout between sessions in a `layout.json` file (see
 [Files and formats](files.md)).
 
 ## Command palette

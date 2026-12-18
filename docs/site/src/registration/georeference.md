@@ -31,14 +31,14 @@ CP03;512066,305;4381260,512;42,008
 
 ## Picking
 
-Click the target on a cloud. The pick fills the row Cirrus is waiting for
+Click the target on a cloud. The pick fills the row Nebula is waiting for
 ("Click the point for CP04"), or the selected row. Different rows may be
 picked on different clouds. Zoom in before you click: the status line states
 the pick precision for that zoom. Click a row's number to select it and pick
 again.
 
 Three picked rows solve it; four or more are better. The panel shows each
-row's **Residual** in millimetres (red when Cirrus suggests checking the
+row's **Residual** in millimetres (red when Nebula suggests checking the
 point), the **RMS**, and the tilt and scale the solve implies.
 
 - **Keep vertical** (on) turns the clouds about the vertical axis only.

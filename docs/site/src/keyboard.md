@@ -2,7 +2,7 @@
 
 On macOS, press **Command** wherever this page says **Ctrl**.
 
-Press **Ctrl /** in Cirrus to see the shortcut sheet, or **Ctrl K** to search
+Press **Ctrl /** in Nebula to see the shortcut sheet, or **Ctrl K** to search
 every command.
 
 ![The keyboard shortcut sheet](images/keyboard_sheet.png)

@@ -1,4 +1,4 @@
-# Cirrus desktop viewer
+# Nebula desktop viewer
 
 This guide moved to the user manual. Read it at
 <https://eugeniomoreira-iaud.github.io/project-cirrus/> or in the repository

@@ -12,9 +12,9 @@ reference.
 one, use **Fine align**, which has a **To** list; it starts from where the
 cloud is now, so the two must already be roughly in place.
 
-Cirrus registers the moving cloud onto the target **as the target is now**.
+Nebula registers the moving cloud onto the target **as the target is now**.
 If the target has not been registered yet, the moving cloud lands relative to
-its unregistered position, and Cirrus warns: "B is not aligned yet. C will
+its unregistered position, and Nebula warns: "B is not aligned yet. C will
 follow it, not the reference." A later move of B does not carry C along; the
 Inspector then notes on C's registration "B moved after this alignment".
 

@@ -2,7 +2,7 @@
 
 Registration brings clouds captured separately into one coordinate system:
 several scanner stations, a drone survey and a laser scan, or overlapping
-pieces of a mobile scan. Cirrus registers one cloud at a time onto another,
+pieces of a mobile scan. Nebula registers one cloud at a time onto another,
 with two tools in the **Register** group of the rail:
 
 | Tool | Key | What it does |

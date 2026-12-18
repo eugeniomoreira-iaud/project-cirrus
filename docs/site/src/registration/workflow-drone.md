@@ -45,7 +45,7 @@ Fine align estimates scale only at its finest level. It keeps the new scale
 only when it differs from the pair scale by more than twice its uncertainty
 and fits the points both clouds share no worse; otherwise it keeps the pair scale and says
 "Scale not significant: kept the pair scale…". A scale that reaches the bound
-is never offered; Cirrus warns that the estimate is not trustworthy.
+is never offered; Nebula warns that the estimate is not trustworthy.
 
 ## 4. Review
 

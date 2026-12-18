@@ -58,7 +58,7 @@ is closed or a Selection run's selection no longer exists.
 ## Files
 
 Fields are written to the temp folder first and copied into the scene's
-`.cirrus-edits` folder on save; see [Files and formats](../files.md).
+`.nebula-edits` folder on save; see [Files and formats](../files.md).
 Cancelling a run leaves no file and adds no row.
 
 ## M3C2 distance
@@ -79,7 +79,7 @@ a level of detection for each value.
 - **Core spacing** (m, 0.050) sets the core points: the compared cloud's
   octree level whose spacing is closest, so every point of that level is a
   core. A spacing finer than the cloud makes every point a core.
-- **Registration error** (mm, 0.0) is typed by hand; Cirrus does not read it
+- **Registration error** (mm, 0.0) is typed by hand; Nebula does not read it
   from a registration. It adds to the level of detection.
 - Tolerance does not apply and is hidden.
 

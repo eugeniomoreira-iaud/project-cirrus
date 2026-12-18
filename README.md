@@ -1,9 +1,9 @@
-# Project Cirrus
+# Project Nebula
 
 Fast, out-of-core point cloud viewer and toolkit. Built for multi-billion-point
 scans on a laptop.
 
-Cirrus is a CloudCompare alternative with a different foundation: clouds live on
+Nebula is a CloudCompare alternative with a different foundation: clouds live on
 disk as a multi-resolution octree and stream to the GPU on demand, so the
 dataset never has to fit in RAM or VRAM. Rust core, egui + wgpu interface.
 
@@ -86,7 +86,7 @@ Agent rules: [`AGENTS.md`](AGENTS.md).
 CloudCompare loads whole clouds into RAM and VRAM, renders through OpenGL point
 sprites without level of detail, and runs most operations on one thread. That
 caps practical datasets around a few hundred million points on a workstation.
-Cirrus starts from the opposite assumption: the cloud is bigger than memory.
+Nebula starts from the opposite assumption: the cloud is bigger than memory.
 
 ## Formats
 
@@ -118,23 +118,23 @@ cargo run --release -p nebula-app
 
 Download an installer from the repository's GitHub Releases page:
 
-- Windows: `cirrus-<version>-x86_64-pc-windows-msvc-setup.exe` installs for the
+- Windows: `nebula-<version>-x86_64-pc-windows-msvc-setup.exe` installs for the
   current user without administrator rights. The `.zip` holds a portable
   `nebula-app.exe`.
-- macOS (Apple Silicon and Intel): open `cirrus-<version>-universal-apple-darwin.dmg`
-  and drag Cirrus into Applications.
+- macOS (Apple Silicon and Intel): open `nebula-<version>-universal-apple-darwin.dmg`
+  and drag Nebula into Applications.
 
 Builds are not code-signed, so the operating system warns on first launch:
 
 - Windows SmartScreen ("Windows protected your PC"): click **More info**, then
   **Run anyway**.
 - macOS Gatekeeper ("cannot be opened" or "unidentified developer"): right-click
-  Cirrus in Applications and choose **Open**. On macOS 15 and later, try to open
+  Nebula in Applications and choose **Open**. On macOS 15 and later, try to open
   it once, then go to System Settings > Privacy & Security and click
   **Open Anyway**. Alternatively, in Terminal:
 
   ```
-  xattr -dr com.apple.quarantine /Applications/Cirrus.app
+  xattr -dr com.apple.quarantine /Applications/Nebula.app
   ```
 
 ### Debug mode
@@ -143,8 +143,8 @@ Turn on **Debug mode** in the status bar to record a usage log (events and
 per-frame timings, JSON Lines) for each session. The setting persists across
 restarts. Each log starts with the app version, operating system, CPU, memory
 and graphics adapter. The folder button next to the switch opens the log
-folder: `%LOCALAPPDATA%\Cirrus\logs` on Windows,
-`~/Library/Application Support/Cirrus/logs` on macOS. Send the `.jsonl` files
+folder: `%LOCALAPPDATA%\Nebula\logs` on Windows,
+`~/Library/Application Support/Nebula/logs` on macOS. Send the `.jsonl` files
 from there. Developers can still pass `--dev-log <file>` instead.
 
 ## Releasing

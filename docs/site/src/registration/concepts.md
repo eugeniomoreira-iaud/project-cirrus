@@ -15,7 +15,7 @@
   [Workflow C](workflow-slam.md)).
 
 A tick next to a cloud in the lists means it already has a current
-registration. If you choose a target that is not yet aligned, Cirrus warns:
+registration. If you choose a target that is not yet aligned, Nebula warns:
 "*target* is not aligned yet. *moving* will follow it, not the reference."
 Align the target first.
 
@@ -50,7 +50,7 @@ point to the target's surface along that surface's normal.
 
 Laser scanners measure true distances, so TLS clouds need no scale. Drone
 photogrammetry and some SLAM clouds can be slightly too large or too small.
-Cirrus can estimate one uniform scale factor and shows its difference from 1
+Nebula can estimate one uniform scale factor and shows its difference from 1
 in **parts per million** (ppm): +13,200 ppm means 1.0132, or 13.2 mm too long
 per metre.
 
@@ -77,7 +77,7 @@ clouds, such as vegetation, people or construction changes.
 ## The never-worse guard
 
 Fine align never offers a result that is worse than where it started. After a
-refinement Cirrus compares the result with the starting alignment:
+refinement Nebula compares the result with the starting alignment:
 
 - the **score** (a point-to-plane RMS on a fixed sample, where a point with no partner counts as the cut distance, so it also measures how much overlaps) must not get
   worse (when the scale was estimated, the points both clouds share must fit

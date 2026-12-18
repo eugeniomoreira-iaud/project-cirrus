@@ -1,5 +1,7 @@
 # Specs and plans: what is done
 
+Rounds 02 to 14 were written under the earlier name, so their crate paths read `cirrus-*`.
+
 Status as of 2026-12-17, taken from each round's `PROGRESS.md`, the acceptance records and the git history. See also the general [documentation index](../README.md).
 
 - **done**: every task row's status says done, even if a smoke or owner check is still owed (listed as open).

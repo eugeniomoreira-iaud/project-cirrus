@@ -1,6 +1,7 @@
 # Summary
 
 [Introduction](introduction.md)
+[The Nebula brand](brand.md)
 
 - [Install](install.md)
 - [Interface tour](interface.md)

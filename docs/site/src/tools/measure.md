@@ -12,7 +12,7 @@ Polyline, Area, Height and Inspect point.
 - **Area:** click the corners in turn, at least three. Double-click the last
   (or press Enter) to finish; the outline is drawn closed. The area is taken on
   the best-fit plane of the corners.
-- **Height:** click two points. Cirrus draws a vertical line and a horizontal
+- **Height:** click two points. Nebula draws a vertical line and a horizontal
   line between them and reports the height difference (Δz).
 
 **Snap to** in the options bar sets how picks land. **Nearest point** (the

@@ -1,6 +1,6 @@
 # Introduction
 
-Cirrus is a desktop application for viewing, cleaning, registering and
+Nebula is a desktop application for viewing, cleaning, registering and
 exporting large point clouds. It is built for terrestrial laser scanning (TLS),
 drone photogrammetry and mobile (SLAM) scans of buildings and sites, and it
 runs on an ordinary laptop with a dedicated graphics card.
@@ -12,19 +12,19 @@ three complete workflows.
 
 ## Licence and citation
 
-Cirrus is free software under the
+Nebula is free software under the
 [Apache License 2.0](https://github.com/eugeniomoreira-iaud/project-cirrus/blob/main/LICENSE).
 If you redistribute it, keep its `NOTICE` file. If you use it in research or
 published work, please cite it as described in
 [CITATION.cff](https://github.com/eugeniomoreira-iaud/project-cirrus/blob/main/CITATION.cff).
 
-## How Cirrus handles large clouds
+## How Nebula handles large clouds
 
-A survey project can hold billions of points, more than fits in memory. Cirrus
+A survey project can hold billions of points, more than fits in memory. Nebula
 never loads a whole cloud at once.
 
 - **A cache on disk holds every point.** The first time you open a LAS, LAZ,
-  E57 or PLY file, Cirrus converts it into an octree cache: a folder named
+  E57 or PLY file, Nebula converts it into an octree cache: a folder named
   after the source with the extension `.octree` (for example `church.laz`
   becomes `church.octree`), written next to the source file. The cache keeps
   all the points, sorted into a tree of nested cells. Later openings reuse the
@@ -38,7 +38,7 @@ never loads a whole cloud at once.
 - **Edits are layers.** Deleting or classifying points records the edit as a
   layer stored with your scene. Deleted points move into a hidden "Deleted"
   class and can be restored at any time.
-- **The source is never modified.** Cirrus does not write to your LAS, LAZ, E57
+- **The source is never modified.** Nebula does not write to your LAS, LAZ, E57
   or PLY files. Moves, rotations, registrations, edits and classes live in the
   scene file. You get new files only when you export.
 
@@ -46,8 +46,8 @@ never loads a whole cloud at once.
 
 - **Cloud**: one converted scan or dataset in the scene.
 - **Scene**: the set of open clouds with their positions, edits, classes and
-  measurements. You save it as a `.cirrus-scene` file.
+  measurements. You save it as a `.nebula-scene` file.
 - **Source units**: the units of the coordinates in the source file, usually
-  metres. Cirrus does not convert units.
+  metres. Nebula does not convert units.
 - **Pending selection**: points you have selected but not yet deleted or
   classified.

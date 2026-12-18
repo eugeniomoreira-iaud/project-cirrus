@@ -83,7 +83,7 @@ Selecting **points** is a different task: see
 
 ## Level of detail
 
-Cirrus draws a level of detail that depends on the distance to the camera, and
+Nebula draws a level of detail that depends on the distance to the camera, and
 loads finer detail while the camera is still. The status line says
 "Loading detail" while it does. Tools that pick a point by clicking (Measure,
 Inspect, Plane, Align by pairs) can only hit points that are drawn, so zoom

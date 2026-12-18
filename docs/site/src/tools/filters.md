@@ -53,7 +53,7 @@ Points within the max distance of the cloth are ground.
 The filter runs on the selected cloud. Click **Find ground**; the ground
 becomes a pending selection like any other filter's result. The cloth is kept
 as the scene's ground model and saved with the scene as
-`<scene>.cirrus-edits/ground.raster`. A second run on another cloud replaces
+`<scene>.nebula-edits/ground.raster`. A second run on another cloud replaces
 the model. The ground model appears in [Results](../results.md); **Export
 report…** in the dialog writes the report. Its counts and residual histogram
 come from a coarse sample of the cloud, so shares differ slightly from the

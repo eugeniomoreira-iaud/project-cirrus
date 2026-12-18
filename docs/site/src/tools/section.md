@@ -32,7 +32,7 @@ scene.
 ## Series
 
 Tick **Series**, set the **Step** (0.50 m by default) and the **Count** (5),
-then click: Cirrus creates that many sections, each one step further along the
+then click: Nebula creates that many sections, each one step further along the
 normal from the first, named Section 1, Section 2 and so on. Use it for a
 set of plans every 0.5 m.
 

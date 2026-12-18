@@ -1,6 +1,6 @@
 # Classify
 
-Cirrus uses the LAS point classes. Classes control what is drawn, what can be
+Nebula uses the LAS point classes. Classes control what is drawn, what can be
 selected and what is exported.
 
 ## The Classes panel
@@ -26,7 +26,7 @@ only a class you created, that no edit uses and no cloud contains.
 To see classes in the viewport, set the colour mode to **Classification**
 (View > Color by, or the Display menu on the view bar).
 
-Clouds converted by an older version of Cirrus have no classification. Use
+Clouds converted by an older version of Nebula have no classification. Use
 **Rebuild cache** on the cloud (right-click in the Scene panel) to import it
 from a LAS source.
 

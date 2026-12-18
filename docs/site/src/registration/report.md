@@ -10,7 +10,7 @@ check or repeat it.
 - After applying, use the **Export report…** link in the Inspector's
   **Registration** section.
 
-Choose an **empty** folder. Cirrus writes the files straight into it and
+Choose an **empty** folder. Nebula writes the files straight into it and
 refuses a folder that already holds files.
 
 ## Files
@@ -32,7 +32,7 @@ SVG charts open in any browser or drawing program.
 
 ## Contents of report.md
 
-1. **Title and metadata**: moving and target clouds, date, Cirrus version,
+1. **Title and metadata**: moving and target clouds, date, Nebula version,
    whether the result was applied, and the random seed (the refinement is
    deterministic).
 2. **Result**: the applied result, whether it passed the never-worse check,

@@ -55,7 +55,7 @@ directions. A point with fewer than 3 neighbours gets no value.
 
 ## Which side is positive
 
-Two features need to know which side of a surface is its front. Cirrus takes
+Two features need to know which side of a surface is its front. Nebula takes
 the camera position when you click **Run**, as
 [Flatness and verticality](flatness.md) does, and records it with the run.
 Run again from another place and these two features may change sign or

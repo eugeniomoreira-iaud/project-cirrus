@@ -39,7 +39,7 @@ that are not open yet are left out.
   disabled with "Nothing to merge".
 - The footer gives an upper estimate such as "About 42 M points, about 1.3 GB".
 
-Cirrus never writes over anything. If `<name>.octree` or `<name>.octree.partial`
+Nebula never writes over anything. If `<name>.octree` or `<name>.octree.partial`
 already exists in the folder, **Merge** is disabled and the dialog says "*file*
 already exists there. Choose another name or folder."
 
@@ -110,10 +110,10 @@ changed: the cloud was not added."
 
 ## A merged cloud has no source file
 
-A merged cache records no source file: it is the only copy of its points. Cirrus
+A merged cache records no source file: it is the only copy of its points. Nebula
 therefore never rebuilds or rewrites it. **Rebuild cache** is disabled for it, with
 the hint "Rebuild disabled: this cache records no source file." Opening it with
-**Recompute normals** on just opens it as it is. Cirrus refuses only a conversion
+**Recompute normals** on just opens it as it is. Nebula refuses only a conversion
 that would write over it, for example opening a source file whose cache path is
 the merged cache: that fails with "*path* is a merged cloud with no source file.
 Export it first." The cache is protected whether or not it is open in the scene.

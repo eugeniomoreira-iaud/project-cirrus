@@ -20,7 +20,7 @@ a copy of it. **Rename** and **Delete** work on saved looks only. Saved looks
 are shared by every scene and kept in `looks.json`, in the same folder as
 `layout.json` (see [Files](../files.md)). A name already used by a built-in
 look is refused.
-If `looks.json` cannot be read, Cirrus keeps it aside as `looks.json.bad`,
+If `looks.json` cannot be read, Nebula keeps it aside as `looks.json.bad`,
 starts a fresh list and says so in the status line.
 
 The look and the Output settings are saved with the scene.
@@ -117,7 +117,7 @@ is always kept. **Resume** skips frames whose PNG already exists and decodes.
 `<name>_report.txt` lists, per frame, the wait for detail and whether it timed
 out or was limited by GPU memory.
 
-When `ffmpeg` is on `PATH`, Cirrus then makes the video in that folder with
+When `ffmpeg` is on `PATH`, Nebula then makes the video in that folder with
 
 ```text
 ffmpeg -y -framerate <fps> -i <name>_%05d.png -c:v libx264 -pix_fmt yuv420p -crf 18 <name>.mp4

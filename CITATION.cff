@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use Cirrus or any part of its code, please cite it."
-title: Cirrus
+message: "If you use Nebula or any part of its code, please cite it."
+title: Nebula
 type: software
 authors:
   - given-names: Eugênio
