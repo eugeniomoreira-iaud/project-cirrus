@@ -79,6 +79,6 @@
 **Files:** `docs/site/src/tools/merge.md`, `docs/site/src/files.md`, the export page of the manual (find it under `docs/site/src`), `docs/plans/round-13/PROGRESS.md`, `docs/plans/README.md`
 
 - [x] Write the docs: the list, All and None, run and stored fields, name cut and numbering, and remove the "export drops stored fields" notes from merge.md and files.md
-- [x] Full gate and `'test -p cirrus-app -- --ignored --test-threads=1'`: `0 failed`
+- [ ] Full gate and `'test -p cirrus-app -- --ignored --test-threads=1'`: `0 failed`
 - [ ] Real app (ask before taking the screen; keep the window left of any always-on-top window): merge two clouds, open Export, tick some fields, export, open the LAS in the app and check the fields in Display; take a full-window screenshot
 - [ ] Commit `docs: export stored fields`
