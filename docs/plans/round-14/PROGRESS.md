@@ -19,10 +19,10 @@ Plan: [plan-1-clutter-finder.md](plan-1-clutter-finder.md). Spec: [clutter-finde
 - **Speed:** `cargo bench -p cirrus-core --bench clutter`, room with one table-top object: 1 M points 2.43 ms (415 M points/s), 10 M points 22.3 ms (452 M points/s). Target 20 M points/s at 10 M: met. The objects are few (37 k candidates in 10 M), so this is mostly the plane test; a cluttered scan costs more in the grouping.
 - **Left:** nothing.
 
-### 🔶 Task 2: The job, the run and the field
+### ✅ Task 2: The job, the run and the field
 
 - **You get:** a clutter job with its run row, `Object` field and report.
-- **Checks:** `test -p cirrus-app clutter_job` 6 passed, `the_open_job_filters_still_skip_reserved_keys` passed; gate green (fmt, clippy, `test --workspace`). Commit pending.
+- **Checks:** `test -p cirrus-app clutter_job` 6 passed, `the_open_job_filters_still_skip_reserved_keys` passed; gate green (fmt, clippy, `test --workspace`). Commit f3c94f2.
 - **Left:** nothing.
 
 ### ⬜ Task 3: The command and the dialog
