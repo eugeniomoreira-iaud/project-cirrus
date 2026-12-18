@@ -54,3 +54,5 @@ A run shows its planes as found: if you move the cloud later the outlines
 follow it, but the row's angles stay as detected until you run again. The run
 is saved with the scene. There is no preview while the run works, only a
 progress bar; one detection runs at a time.
+
+[Find clutter](clutter.md) uses a Planes run to find the points that are not on the planes.

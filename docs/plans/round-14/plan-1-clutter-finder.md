@@ -12,7 +12,7 @@
 
 **Decided here (the spec leaves these open):**
 - A plane's **outline** is its oriented box in the plane's own axes (`DetectedPlane.plane.axes`, `half[0..2]`), grown by the margin. The hull is not used. `shortcut:` an L-shaped plane gets its bounding rectangle, so a little of the notch counts as structure; upgrade to the hull test if a real scan shows it.
-- Clustering uses a voxel grid with cell = *Cluster distance* and 26-neighbour union-find (the `cluster_tile` pattern in `edits/filter.rs`, copied, because its `find` is private). Two points up to about √3 × the distance apart can join. `shortcut:` an exact distance test is not made.
+- Clustering uses a voxel grid with cell = *Cluster distance* and 26-neighbour union-find (the `cluster_tile` pattern in `edits/filter.rs`, copied, because its `find` is private). Two points up to about 2 × √3 × the distance apart can join. `shortcut:` an exact distance test is not made.
 - The **Object** field is written as a `.field` file like the Features run's fields and recorded in the run; Ctrl Z does not remove it (analysis fields are not part of the undo stack). The spec's acceptance line says so.
 - There was no "not current" check for a Planes run. The new check compares `PlanesParams.local_to_world` with `crate::export::local_to_world(&cloud.view.transform, cloud.metadata.offset)`; it is added in the clutter code only.
 - The job key is `CLUTTER_JOB = u64::MAX - 12`, below `MERGE_JOB`; the two "open job" filters (`panels.rs`, `states.rs`) that compare `< MERGE_JOB` change to `< CLUTTER_JOB`, and the "lowest reserved key" comment moves.

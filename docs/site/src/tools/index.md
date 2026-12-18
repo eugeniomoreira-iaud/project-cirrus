@@ -16,6 +16,7 @@ Each tool group on the rail has a page here:
 - [Flatness and verticality](flatness.md) checks a wall or floor against its best-fit plane.
 - [Plane detection](planes.md) finds the walls and floors of a cloud.
 - [Segment planes](segment.md) labels detected planes Wall, Floor, Ceiling or Roof.
+- [Find clutter](clutter.md) finds the furniture and objects that are not on the room's planes and assigns them to a class.
 - [Geometric features](features.md) turns the local shape around each point (planarity, roughness, dip and more) into scalar fields.
 - [Overlap thinning](thin.md) selects doubled-up points where scans overlap.
 - [Results](../results.md) lists registrations and sections.

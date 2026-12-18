@@ -13,7 +13,7 @@ Finished rounds are in `done/`, superseded or historical documents in `obsolete/
 Finished tasks over listed tasks. A task with a smoke or evidence check still owed is not finished. Round 01 has no plan file and is not counted.
 
 ```
-All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  311/326
+All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  315/331
 
 Round 02  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  15/28
 Round 03  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  27/27
@@ -26,6 +26,7 @@ Round 09  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  22/22
 Round 10  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  9/9
 Round 11  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  4/4
 Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  26/27
+Round 14  🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜  4/5
 ```
 
 ## Still open across rounds
@@ -173,3 +174,14 @@ Split and clone without files, merge, split by class and range, clip box checkbo
 
 - Spec: [split, clone and clip switch](../specs/round-12/split-clone-and-clip-switch.md)
 - Plan: [1 clip box checkboxes](round-12/plan-1-clip-boxes.md)
+
+## Round 14
+
+Find clutter in a room scan: Analyse > Find clutter… groups the points that are not on the Planes run's planes into objects and assigns the ticked ones to the class Clutter.
+
+| Status | Open | Recorded in |
+|---|---|---|
+| partly | Plan 1: tasks 1 to 4 done; task 5 (docs and gate done except the `command_palette` snapshot re-record, real-app check left; the owner deferred it until after the rename round) | [PROGRESS](round-14/PROGRESS.md) |
+
+- Spec: [clutter finder](../specs/round-14/clutter-finder.md)
+- Plan: [1 clutter finder](round-14/plan-1-clutter-finder.md)

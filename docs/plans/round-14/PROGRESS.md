@@ -1,12 +1,12 @@
 # Round 14 progress
 
 ```
-Round 14  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  4/5
+Round 14  🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜  4/5
 
-Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  4/5
+Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜  4/5
 ```
 
-Updated 2026-12-18. Spec approved and plan 1 written; tasks 1 to 4 done on branch r14-clutter-finder.
+Updated 2026-12-18. Spec approved and plan 1 written; tasks 1 to 4 done and task 5 done except the real-app check, on branch r14-clutter-finder. The owner deferred the real-app check until after the rename round.
 
 ## Plan 1: Clutter finder
 
@@ -37,8 +37,8 @@ Plan: [plan-1-clutter-finder.md](plan-1-clutter-finder.md). Spec: [clutter-finde
 - **Checks:** `test -p cirrus-app clutter` 25 passed (12 new), `test -p cirrus-app --test scene_roundtrip` 6 passed; gate green (fmt, clippy, `test --workspace`). Commit 71cbf43.
 - **Left:** nothing. A result is refused when the cloud moved, closed or was edited since the search.
 
-### ⬜ Task 5: Docs, gate and real app
+### 🔶 Task 5: Docs, gate and real app
 
-- **You get:** the manual page and the real-app check.
-- **Checks:** not run.
-- **Left:** everything.
+- **You get:** the manual page [Find clutter](../../site/src/tools/clutter.md) with pointers from Segment planes, Plane detection, the Tools index and the interface tour; the design-system Analyse row, icon row and dialog row; an ignored snapshot test `snapshot_clutter_dialog` (recorded, copied to `docs/site/src/images/clutter_dialog.png`).
+- **Checks:** gate green (fmt, clippy, `test --workspace`). `test -p cirrus-app --no-fail-fast -- --ignored --test-threads=1`: 1 failed, the `command_palette` snapshot, because the palette now lists Find clutter; it needs re-recording with the owner's OK. Commit: see the git log, `docs: find clutter`.
+- **Left:** the real-app check (open a real room scan, Detect planes, Find clutter, review, Assign, hide the class, export without it; full-window screenshots). The owner deferred it until after the rename round. The task counts as not finished until it is done.

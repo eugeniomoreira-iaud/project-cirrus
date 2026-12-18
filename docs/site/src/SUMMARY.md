@@ -19,6 +19,7 @@
   - [Flatness and verticality](tools/flatness.md)
   - [Plane detection](tools/planes.md)
   - [Segment planes](tools/segment.md)
+  - [Find clutter](tools/clutter.md)
   - [Geometric features](tools/features.md)
   - [Merge](tools/merge.md)
   - [Export](tools/export.md)

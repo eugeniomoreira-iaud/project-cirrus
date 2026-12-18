@@ -877,6 +877,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn snapshot_clutter_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = found(dir.path());
+        harness.snapshot_options(
+            "clutter_dialog",
+            &egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(300),
+        );
+    }
+
+    #[test]
     fn objects_are_listed_largest_first() {
         let dir = tempfile::tempdir().unwrap();
         let harness = found(dir.path());

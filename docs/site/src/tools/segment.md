@@ -45,3 +45,5 @@ tilt, height, inliers) and the timing.
 
 Labels are not saved with the scene. They are worked out again each time the
 dialog opens, so corrections are lost when it closes.
+
+To find what is *not* on these planes (furniture, boxes), see [Find clutter](clutter.md).
