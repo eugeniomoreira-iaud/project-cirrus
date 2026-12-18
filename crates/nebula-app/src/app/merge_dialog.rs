@@ -206,6 +206,8 @@ impl NebulaApp {
             }
         }
         let (points, bytes) = estimate(&sources);
+        // The "Source" field the dialog ticks by default: one f32 per point.
+        let bytes = bytes + points * std::mem::size_of::<f32>() as u64;
         // Analysis fields, then the fields the cloud's cache stores.
         let per_cloud: Vec<Vec<String>> = sources
             .iter()
