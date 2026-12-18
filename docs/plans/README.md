@@ -13,7 +13,7 @@ Finished rounds are in `done/`, superseded or historical documents in `obsolete/
 Finished tasks over listed tasks. A task with a smoke or evidence check still owed is not finished. Round 01 has no plan file and is not counted.
 
 ```
-All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  311/330
+All       🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  314/330
 
 Round 02  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  15/28
 Round 03  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  27/27

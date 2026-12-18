@@ -758,3 +758,53 @@ fn a_cloud_without_the_field_writes_nan() {
         assert!(points.iter().all(|p| extra_of(p).is_nan()), "cache {i}");
     }
 }
+
+#[test]
+fn an_extra_byte_of_a_converted_las_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut descriptor = [0u8; cirrus_core::source::las::EXTRA_BYTES_DESCRIPTOR_SIZE];
+    descriptor[2] = 9;
+    descriptor[4..14].copy_from_slice(b"curvature\0");
+    let mut builder = las::Builder::from((1, 4));
+    builder.point_format = las::point::Format::new(0).unwrap();
+    builder.point_format.extra_bytes = 4;
+    builder.vlrs.push(las::Vlr {
+        user_id: "LASF_Spec".into(),
+        record_id: 4,
+        description: String::new(),
+        data: descriptor.to_vec(),
+    });
+    let input = dir.path().join("in.las");
+    let mut writer = las::Writer::from_path(&input, builder.into_header().unwrap()).unwrap();
+    for i in 0..8u8 {
+        writer
+            .write_point(las::Point {
+                x: f64::from(i),
+                extra_bytes: (0.5 + f32::from(i)).to_le_bytes().to_vec(),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    writer.close().unwrap();
+    let output = dir.path().join("out.octree");
+    let options = ConvertOptions {
+        inputs: vec![input],
+        output: output.clone(),
+        spacing: None,
+        memory_budget: None,
+        threads: Some(1),
+        force: false,
+        normals: Default::default(),
+    };
+    convert(&options, &|_| {}, &cancel()).unwrap();
+
+    let mut c = cloud(Octree::open(&output).unwrap(), Vec::new());
+    c.fields = vec![Some(FieldSource::Extra("curvature".into()))];
+    let path = dir.path().join("back.las");
+    export(&[c], &path, &stored_options("curvature")).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len(), 8);
+    for p in &points {
+        assert_eq!(extra_of(p), 0.5 + p.x.round() as f32, "x {}", p.x);
+    }
+}

@@ -216,7 +216,7 @@ impl CirrusApp {
             .map(|(id, ..)| *id)
             .filter(|id| self.export_dialog.clouds.contains(id))
             .collect();
-        // ponytail: opens each field file every frame the dialog is open; cache the
+        // shortcut: opens each field file every frame the dialog is open; cache the
         // list by (clouds, fields) if a slow disk ever stalls the dialog.
         let list = self.field_list(&chosen_ids);
         // Ticks outlive a cloud's being unchosen; only a name no cloud has is dropped.

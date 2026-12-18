@@ -65,7 +65,7 @@ from the run field, the newer of the two.
 A field that cannot export is greyed with the reason: **not current**,
 **preview only** or **file missing**. LAS limits an attribute name to 32 bytes.
 A longer name is cut, and two names that become equal after the cut get " 2",
-" 3". Hover a row to see the name that is written.
+" 3". When a name was cut or numbered, hover its row to see the name that is written.
 
 The [processing report](#processing-report) lists each written field and where
 it came from (a run, or "stored in the cache"), and the fields skipped.
