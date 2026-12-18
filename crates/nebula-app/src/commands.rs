@@ -10,6 +10,26 @@ use crate::app::{Panel, Tool};
 use crate::handles::TransformMode;
 use crate::measurements::MeasureKind;
 
+/// The name of egui's `COMMAND` modifier on this platform. Every shortcut here
+/// binds `Modifiers::COMMAND`, which is Cmd on macOS and Ctrl elsewhere, so the
+/// label has to follow the platform too.
+pub const COMMAND_KEY: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
+/// `COMMAND_KEY` joined to a key, as a `&'static str`.
+macro_rules! command_key {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("Cmd ", $key)
+        } else {
+            concat!("Ctrl ", $key)
+        }
+    };
+}
+
 /// Menu index into `FILTERS`.
 pub type FilterKind = usize;
 
@@ -213,19 +233,19 @@ impl Command {
     /// The design-system spelling of the key, for menus and tooltips.
     pub fn shortcut_text(self) -> Option<&'static str> {
         Some(match self {
-            Self::OpenCloud => "Ctrl O",
-            Self::SaveScene => "Ctrl S",
-            Self::SaveSceneAs => "Ctrl Shift S",
-            Self::ExportLas => "Ctrl E",
-            Self::Quit => "Ctrl Q",
-            Self::CommandPalette => "Ctrl K",
-            Self::KeyboardShortcuts => "Ctrl /",
-            Self::Undo => "Ctrl Z",
-            Self::Redo => "Ctrl Y",
+            Self::OpenCloud => command_key!("O"),
+            Self::SaveScene => command_key!("S"),
+            Self::SaveSceneAs => command_key!("Shift S"),
+            Self::ExportLas => command_key!("E"),
+            Self::Quit => command_key!("Q"),
+            Self::CommandPalette => command_key!("K"),
+            Self::KeyboardShortcuts => command_key!("/"),
+            Self::Undo => command_key!("Z"),
+            Self::Redo => command_key!("Y"),
             Self::DeleteSelection => "Del",
             Self::AssignLastClass => "Enter",
-            Self::SelectAll => "Ctrl A",
-            Self::InvertSelection => "Ctrl I",
+            Self::SelectAll => command_key!("A"),
+            Self::InvertSelection => command_key!("I"),
             Self::ClearSelection | Self::Tool(Tool::Navigate) => "Esc",
             Self::FitSelected => "F",
             Self::FitAll => "Shift F",
@@ -717,7 +737,7 @@ mod tests {
     fn spelled(shortcut: KeyboardShortcut) -> String {
         let mut parts = Vec::new();
         if shortcut.modifiers.command {
-            parts.push("Ctrl");
+            parts.push(COMMAND_KEY);
         }
         if shortcut.modifiers.shift {
             parts.push("Shift");
@@ -744,8 +764,14 @@ mod tests {
             let shortcut = command.shortcut().unwrap();
             assert_eq!(command.shortcut_text(), Some(spelled(shortcut).as_str()));
         }
-        assert_eq!(Command::OpenCloud.shortcut_text(), Some("Ctrl O"));
-        assert_eq!(Command::SaveSceneAs.shortcut_text(), Some("Ctrl Shift S"));
+        assert_eq!(
+            Command::OpenCloud.shortcut_text(),
+            Some(format!("{COMMAND_KEY} O").as_str())
+        );
+        assert_eq!(
+            Command::SaveSceneAs.shortcut_text(),
+            Some(format!("{COMMAND_KEY} Shift S").as_str())
+        );
         assert_eq!(Command::FitAll.shortcut_text(), Some("Shift F"));
         assert_eq!(Command::DeleteSelection.shortcut_text(), Some("Del"));
         assert_eq!(Command::Tool(Tool::Navigate).shortcut(), None);
@@ -1020,7 +1046,10 @@ mod tests {
         assert_eq!(Command::ExportSection.label(), "Export section…");
         assert_eq!(Command::ExportOrtho.label(), "Export orthophoto…");
         assert_eq!(Command::ExportReport.label(), "Export processing report…");
-        assert_eq!(Command::ExportLas.shortcut_text(), Some("Ctrl E"));
+        assert_eq!(
+            Command::ExportLas.shortcut_text(),
+            Some(format!("{COMMAND_KEY} E").as_str())
+        );
         let file: Vec<Command> = MENUS[0]
             .items
             .iter()

@@ -99,14 +99,20 @@ impl NebulaApp {
                 ui.horizontal(|ui| {
                     undo = ui
                         .add_enabled(undo_state.is_ok(), egui::Button::new("Undo"))
-                        .on_hover_text("Undo the last step  Ctrl Z")
+                        .on_hover_text(format!(
+                            "Undo the last step  {}",
+                            Command::Undo.shortcut_text().unwrap_or_default()
+                        ))
                         .clicked();
                     invert = ui
                         .add_enabled(
                             invert_state.is_ok(),
                             egui::Button::new(format!("{} Invert", icons::SELECTION_INVERSE)),
                         )
-                        .on_hover_text("Invert  Ctrl I")
+                        .on_hover_text(format!(
+                            "Invert  {}",
+                            Command::InvertSelection.shortcut_text().unwrap_or_default()
+                        ))
                         .on_disabled_hover_text(invert_state.err().unwrap_or_default())
                         .clicked();
                 });

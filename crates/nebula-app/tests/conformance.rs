@@ -154,7 +154,12 @@ fn keyboard_map_is_bound_or_logged() {
     }
     assert!(keys.len() > 20, "keyboard table not parsed: {keys:?}");
     for key in keys {
-        let bound = commands.contains(&format!("\"{key}\""));
+        // `Ctrl X` rows are written as `command_key!("X")`, so that the label
+        // follows the platform; see `Command::shortcut_text`.
+        let bound = commands.contains(&format!("\"{key}\""))
+            || key
+                .strip_prefix("Ctrl ")
+                .is_some_and(|rest| commands.contains(&format!("command_key!(\"{rest}\")")));
         let logged = rows.iter().any(|row| {
             // Columns: "", ID, Plan, Board, Says, Does, Cause, Decision, Commit.
             row[4].contains(&format!("`{key}`")) && matches!(row[7], "defer" | "won't fix")

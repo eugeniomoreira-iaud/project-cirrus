@@ -249,8 +249,12 @@ impl NebulaApp {
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let state = self.command_state(Command::OpenCloud);
+                        let add = format!(
+                            "Add clouds  {}",
+                            Command::OpenCloud.shortcut_text().unwrap_or_default()
+                        );
                         let hint = match state {
-                            Ok(()) => "Add clouds  Ctrl O",
+                            Ok(()) => add.as_str(),
                             Err(reason) => reason,
                         };
                         if icon_button(ui, state.is_ok(), icons::PLUS, hint).clicked() {

@@ -294,7 +294,10 @@ impl NebulaApp {
                         .clicked();
                     undo = ui
                         .add_enabled(can_undo, egui::Button::new("Undo"))
-                        .on_hover_text("Undo the last drag or edit  Ctrl Z")
+                        .on_hover_text(format!(
+                            "Undo the last drag or edit  {}",
+                            Command::Undo.shortcut_text().unwrap_or_default()
+                        ))
                         .clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         apply = ui

@@ -531,6 +531,10 @@ Other rules:
 
 Board: Icons (Keyboard map).
 
+The table spells the Windows and Linux form. Every `Ctrl` row binds egui's
+`COMMAND` modifier, so macOS uses `Cmd` and the app labels it that way;
+`Command::shortcut_text` is the one place that spells it.
+
 | Command | Key |
 |---|---|
 | Command palette | Ctrl K |

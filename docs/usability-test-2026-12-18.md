@@ -34,8 +34,8 @@ Install from the DMG, first launch, welcome card, the Mac menu bar, About, Help 
 
 ### Findings
 
-- **Shortcut labels say `Ctrl` on macOS, but the bindings are `Cmd`.** The header badge reads `Ctrl K`, the command palette lists `Ctrl O`, `Ctrl S`, `Ctrl Shift S` and `Ctrl E`, and Help > Keyboard shortcuts lists `Ctrl O/S/Shift S/E/Q/Z/Y/A/I`. `Cmd-K` opens the palette; `Ctrl-K` does nothing. The labels need the platform modifier, and `Ctrl Q` in particular reads wrong next to the Mac menu bar's own `Cmd-Q`.
-- **Redo is advertised as `Ctrl Y`.** On macOS redo is `Cmd-Shift-Z`. Worth checking whether the binding as well as the label needs a platform case.
+- **Shortcut labels say `Ctrl` on macOS, but the bindings are `Cmd`.** The header badge reads `Ctrl K`, the command palette lists `Ctrl O`, `Ctrl S`, `Ctrl Shift S` and `Ctrl E`, and Help > Keyboard shortcuts lists `Ctrl O/S/Shift S/E/Q/Z/Y/A/I`. `Cmd-K` opens the palette; `Ctrl-K` does nothing. The labels need the platform modifier, and `Ctrl Q` in particular reads wrong next to the Mac menu bar's own `Cmd-Q`. Fixed after 0.6.5: `shortcut_text` spells the modifier per platform.
+- **Redo is advertised as `Ctrl Y`.** The label now reads `Cmd Y`, but on macOS redo is `Cmd-Shift-Z`. The binding itself still needs a platform case; not done.
 - **The View menu carries AppKit's window-tab items.** `Show Tab Bar` and `Show All Tabs` sit above the app's own entries. They come from the system unless window tabbing is disabled, and they do nothing useful in a single-window app.
 - **The default window is 800x632.** With all three docks open the viewport is about 440 px wide. Everything stays legible and the Export dialog still fits, but it is tight for a first run; the dev screenshots use 1600x1000.
 

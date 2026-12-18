@@ -351,6 +351,7 @@ fn result_row(
 mod tests {
     use super::super::tests::app_harness;
     use super::*;
+    use crate::commands::COMMAND_KEY;
     use eframe::egui::Key;
 
     fn entry(label: &str) -> PaletteEntry {
@@ -433,7 +434,7 @@ mod tests {
         let rgb = entries.iter().find(|e| e.label == "Color by RGB").unwrap();
         assert_eq!(rgb.place, "View");
         let undo = entries.iter().find(|e| e.label == "Undo").unwrap();
-        assert_eq!(undo.place, "Ctrl Z");
+        assert_eq!(undo.place, format!("{COMMAND_KEY} Z"));
     }
 
     #[test]
