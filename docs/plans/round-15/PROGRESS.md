@@ -1,9 +1,9 @@
 # Round 15 progress
 
 ```
-Round 15  🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  2/8
+Round 15  🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜  3/8
 
-Plan 1    🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  2/8
+Plan 1    🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜  3/8
 ```
 
 Updated 2026-12-18. Spec approved with all defaults; plan written. Waits only for rounds 13 and 14 to merge (the spec gate).
@@ -22,10 +22,10 @@ Plan: [plan-1-rebrand.md](plan-1-rebrand.md). Spec: [rebrand-to-nebula](../../sp
 - **Checks:** workspace builds; gate.
 - **Left:** nothing. Commit 50a6cad.
 
-### ⬜ Task 3: Rename the runtime strings
+### ✅ Task 3: Rename the runtime strings
 - **You get:** UI, reports, DXF layers, labels, env vars and the data folder say Nebula.
 - **Checks:** gate; ignored tests; snapshots reviewed.
-- **Left:** everything.
+- **Left:** nothing. Commit a399ff5.
 
 ### ⬜ Task 4: Packaging and CI
 - **You get:** installer, bundle and release assets named Nebula; upgrade removes old shortcuts and exe.
