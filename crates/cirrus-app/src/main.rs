@@ -22,6 +22,7 @@ fn report_startup_error(message: &str) {
 
 fn main() {
     env_logger::init();
+    cirrus_app::dev_log::migrate_legacy_data_dir();
     let launch = match cirrus_app::diagnostics::LaunchOptions::try_parse() {
         Ok(launch) => launch,
         Err(error) => {

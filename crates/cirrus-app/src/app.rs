@@ -1092,11 +1092,17 @@ impl CirrusApp {
                             .save_file()
                     }
                     DialogKind::OpenScene => rfd::FileDialog::new()
-                        .add_filter("Cirrus scene", &["cirrus-scene"])
+                        .add_filter(
+                            "Cirrus scene",
+                            &[
+                                crate::scene_file::SCENE_EXT,
+                                crate::scene_file::LEGACY_SCENE_EXT,
+                            ],
+                        )
                         .pick_file(),
                     DialogKind::SaveScene => rfd::FileDialog::new()
-                        .add_filter("Cirrus scene", &["cirrus-scene"])
-                        .set_file_name("scene.cirrus-scene")
+                        .add_filter("Cirrus scene", &[crate::scene_file::SCENE_EXT])
+                        .set_file_name(format!("scene.{}", crate::scene_file::SCENE_EXT))
                         .save_file(),
                     DialogKind::Relink { .. } => rfd::FileDialog::new()
                         .set_title("Locate the moved .octree folder")

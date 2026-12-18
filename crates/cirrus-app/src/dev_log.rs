@@ -35,9 +35,13 @@ impl DevLog {
     }
 }
 
-/// Per-user data folder: `%LOCALAPPDATA%\Cirrus`,
-/// `~/Library/Application Support/Cirrus` or `~/.local/share/Cirrus`.
+/// Per-user data folder: `%LOCALAPPDATA%\Nebula`,
+/// `~/Library/Application Support/Nebula` or `~/.local/share/Nebula`.
 pub(crate) fn data_dir() -> io::Result<PathBuf> {
+    data_dir_named("Nebula")
+}
+
+fn data_dir_named(name: &str) -> io::Result<PathBuf> {
     let var = |name| std::env::var_os(name).map(PathBuf::from);
     let base = if cfg!(windows) {
         var("LOCALAPPDATA")
@@ -46,8 +50,29 @@ pub(crate) fn data_dir() -> io::Result<PathBuf> {
     } else {
         var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
     };
-    base.map(|base| base.join("Cirrus"))
+    base.map(|base| base.join(name))
         .ok_or_else(|| io::Error::other("no per-user data folder"))
+}
+
+/// Renames the old data folder to the new one when only the old exists.
+pub fn migrate_data_dir(old: &Path, new: &Path) -> io::Result<()> {
+    if old.exists() && !new.exists() {
+        fs::rename(old, new)?;
+    }
+    Ok(())
+}
+
+/// Once at startup, before `layout.json` is read: `Cirrus` becomes `Nebula`.
+pub fn migrate_legacy_data_dir() {
+    if let (Ok(old), Ok(new)) = (data_dir_named("Cirrus"), data_dir()) {
+        if let Err(error) = migrate_data_dir(&old, &new) {
+            eprintln!(
+                "Cannot move {} to {}: {error}",
+                old.display(),
+                new.display()
+            );
+        }
+    }
 }
 
 pub fn log_dir() -> io::Result<PathBuf> {
@@ -173,5 +198,23 @@ mod tests {
         assert!(lines[1]["frame"]["interval_ms"].is_null(), "first frame");
         let interval = lines[2]["frame"]["interval_ms"].as_f64().unwrap();
         assert!((interval - 16.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn legacy_data_dir_moves_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, new) = (root.path().join("Cirrus"), root.path().join("Nebula"));
+        fs::create_dir_all(old.join("logs")).unwrap();
+        fs::write(old.join("layout.json"), "{}").unwrap();
+        migrate_data_dir(&old, &new).unwrap();
+        assert!(!old.exists());
+        assert_eq!(fs::read_to_string(new.join("layout.json")).unwrap(), "{}");
+        assert!(new.join("logs").is_dir());
+        // A new folder already there wins; the old one stays.
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("layout.json"), "old").unwrap();
+        migrate_data_dir(&old, &new).unwrap();
+        assert!(old.exists());
+        assert_eq!(fs::read_to_string(new.join("layout.json")).unwrap(), "{}");
     }
 }

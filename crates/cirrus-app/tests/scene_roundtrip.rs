@@ -810,3 +810,98 @@ fn a_saved_scene_keeps_the_class_and_the_assignment() {
     assert_eq!(layers[0].layer.members, members);
     assert_eq!(reopened.edits.effective(id, "r", &[0, 0, 0]), [70, 0, 70]);
 }
+
+/// A scene with `ids` as layers, saved to `path`; the layers are the only edits.
+fn save_layers(path: &Path, ids: &[u64]) {
+    let mut scene = new_scene();
+    scene.edits = EditStack::from_layers(
+        ids.iter()
+            .map(|&id| EditLayer {
+                cloud: 1,
+                layer: Layer {
+                    spec: LayerSpec {
+                        scene_clip: None,
+                        id,
+                        ops: vec![SelectOp::Add(plane())],
+                        target: 6,
+                        visible: vec![2],
+                        clip: None,
+                    },
+                    members: Members::default(),
+                    complete: true,
+                },
+                state: LayerState::Active,
+            })
+            .collect(),
+    );
+    let file = snapshot(
+        &scene,
+        &[],
+        EdlSettings::default(),
+        &Default::default(),
+        &Default::default(),
+    );
+    save_to(path, file).unwrap();
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+#[test]
+fn legacy_scene_loads_its_legacy_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("a.cirrus-scene");
+    save_layers(&old, &[1, 2]);
+    let file = open_from(&old).unwrap();
+    assert_eq!(file.layer_data.len(), 2);
+    assert!(file.layer_errors.is_empty(), "{:?}", file.layer_errors);
+}
+
+#[test]
+fn legacy_scene_saves_under_the_new_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("a.cirrus-scene");
+    save_layers(&old, &[1, 2]);
+    let old_scene = std::fs::read(&old).unwrap();
+    let old_edits = dir.path().join("a.cirrus-edits");
+    let old_files = names(&old_edits);
+
+    let file = open_from(&old).unwrap();
+    let new = dir.path().join("a.nebula-scene");
+    save_to(&new, file).unwrap();
+
+    assert_eq!(
+        names(&dir.path().join("a.nebula-edits")),
+        ["1.layer", "2.layer"]
+    );
+    let reopened = open_from(&new).unwrap();
+    assert_eq!(reopened.layer_data.len(), 2);
+    assert_eq!(std::fs::read(&old).unwrap(), old_scene);
+    assert_eq!(names(&old_edits), old_files);
+}
+
+#[test]
+fn legacy_edits_are_the_fallback_of_a_new_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    save_layers(&dir.path().join("a.cirrus-scene"), &[1, 2]);
+    let new = dir.path().join("a.nebula-scene");
+    save_layers(&new, &[1]);
+    // New edits win: breaking them shows up as an error.
+    std::fs::write(
+        dir.path().join("a.nebula-edits").join("1.layer"),
+        b"CIRLYR01 broken",
+    )
+    .unwrap();
+    assert_eq!(open_from(&new).unwrap().layer_errors.len(), 1);
+    // Without them the old folder answers.
+    std::fs::remove_dir_all(dir.path().join("a.nebula-edits")).unwrap();
+    let file = open_from(&new).unwrap();
+    assert_eq!(file.layer_data.len(), 1);
+    assert!(file.layer_errors.is_empty(), "{:?}", file.layer_errors);
+}

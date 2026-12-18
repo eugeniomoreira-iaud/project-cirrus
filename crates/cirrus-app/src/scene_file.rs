@@ -930,28 +930,48 @@ const GROUND_RASTER: &str = "ground.raster";
 
 /// Where `save_to` keeps the ground raster of the scene at `path`, if it is there.
 pub fn saved_ground_raster(path: &Path) -> Option<String> {
-    let raster = scene_dir(path)
-        .ok()?
-        .join(edits_folder(path))
-        .join(GROUND_RASTER);
+    let dir = scene_dir(path).ok()?;
+    let raster = existing_edits_folder(&dir, path).join(GROUND_RASTER);
     raster.is_file().then(|| portable(&raster))
 }
 
 /// The absolute path of cloud `id`'s part file in the scene at `path`, once saved.
 pub fn saved_part_file(path: &Path, id: u64) -> Option<String> {
-    let file = scene_dir(path)
-        .ok()?
-        .join(edits_folder(path))
-        .join(part_file_name(id));
+    let dir = scene_dir(path).ok()?;
+    let file = existing_edits_folder(&dir, path).join(part_file_name(id));
     file.is_file().then(|| portable(&file))
 }
 
-/// `site.cirrus-edits` for `site.cirrus-scene`.
+/// Scene and edits-folder extensions: the new ones are written, the legacy
+/// ones are read for good.
+pub const SCENE_EXT: &str = "nebula-scene";
+pub const LEGACY_SCENE_EXT: &str = "cirrus-scene";
+const EDITS_EXT: &str = "nebula-edits";
+const LEGACY_EDITS_EXT: &str = "cirrus-edits";
+
+/// `site.nebula-edits` for `site.nebula-scene`, `site.cirrus-edits` for
+/// `site.cirrus-scene`: the sidecar follows the scene's extension.
 fn edits_folder(scene: &Path) -> String {
     let stem = scene
         .file_stem()
         .map_or("scene".into(), |stem| stem.to_string_lossy());
-    format!("{stem}.cirrus-edits")
+    let legacy = scene.extension().is_some_and(|ext| ext == LEGACY_SCENE_EXT);
+    format!(
+        "{stem}.{}",
+        if legacy { LEGACY_EDITS_EXT } else { EDITS_EXT }
+    )
+}
+
+/// The edits folder to read in `dir`: a new scene without new edits falls
+/// back to the legacy folder of that name.
+fn existing_edits_folder(dir: &Path, scene: &Path) -> PathBuf {
+    let folder = dir.join(edits_folder(scene));
+    let legacy = folder.with_extension(LEGACY_EDITS_EXT);
+    if !folder.exists() && legacy.exists() {
+        legacy
+    } else {
+        folder
+    }
 }
 
 /// File worker: loads a scene and resolves its paths against its directory.
@@ -959,7 +979,7 @@ pub fn open_from(path: &Path) -> Result<SceneFileV1, String> {
     let mut file = load(path)?;
     let dir = scene_dir(path)?;
     relocate(&mut file, |stored| absolute_path(&dir, stored));
-    let folder = dir.join(edits_folder(path));
+    let folder = existing_edits_folder(&dir, path);
     for entry in std::mem::take(&mut file.layers) {
         match read_layer(&folder.join(&entry.file)) {
             Ok(layer) => {
