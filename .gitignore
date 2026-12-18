@@ -30,9 +30,9 @@ Thumbs.db
 .claude/worktrees/
 
 # egui_kittest failure artifacts
-crates/cirrus-app/tests/snapshots/*.new.png
-crates/cirrus-app/tests/snapshots/*.diff.png
-crates/cirrus-app/tests/snapshots/*.old.png
+crates/nebula-app/tests/snapshots/*.new.png
+crates/nebula-app/tests/snapshots/*.diff.png
+crates/nebula-app/tests/snapshots/*.old.png
 __pycache__/
 .shots/
 

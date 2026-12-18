@@ -56,8 +56,8 @@ Paths on the 256 grid. Strokes are 16 wide with round caps and joins; `dots` are
 
 As a second icon font, not as images. The rail, flyouts, menus and palette draw icons as text (`&str` constants through `icon_button` and `menu_command`), so a glyph in a font keeps the same anti-aliasing, size, baseline and text colour as Phosphor with no change to those painters. The egui SVG image loader would add `resvg` through `egui_extras`, rasterise each icon per size into a texture, need tinting to follow text colour, and need a separate image path in every painter.
 
-- Source: one SVG per glyph in `crates/cirrus-app/assets/icons/`, the paths above, 256 × 256.
-- Build, once and by hand: a short Python script in `scripts/` outlines the strokes (`picosvg`, which uses `skia-pathops`) and writes `crates/cirrus-app/assets/fonts/cirrus-icons.ttf` with `fontTools.fontBuilder`, units per em 256 and Phosphor's ascent and descent, glyphs at U+F000 to U+F005 (Private Use Area, above Phosphor 2.1's last code point U+EE82). The TTF is committed; the build needs no new crate and no `build.rs`.
+- Source: one SVG per glyph in `crates/nebula-app/assets/icons/`, the paths above, 256 × 256.
+- Build, once and by hand: a short Python script in `scripts/` outlines the strokes (`picosvg`, which uses `skia-pathops`) and writes `crates/nebula-app/assets/fonts/cirrus-icons.ttf` with `fontTools.fontBuilder`, units per em 256 and Phosphor's ascent and descent, glyphs at U+F000 to U+F005 (Private Use Area, above Phosphor 2.1's last code point U+EE82). The TTF is committed; the build needs no new crate and no `build.rs`.
 - Runtime: the TTF is added to `FontDefinitions` and pushed onto the same font families right after Phosphor, so it acts as a fallback for the six code points. `icons.rs` gains six constants (`SECTION = "\u{F000}"` and so on) beside the Phosphor re-exports.
 - License: the glyphs are the project's own. The one derived shape (`height-above-ground` from Phosphor `ARROW_LINE_UP`) is MIT; Phosphor's notice already ships with egui-phosphor.
 

@@ -1,6 +1,6 @@
 name: release
 
-# Push a tag `v<version>` matching crates/cirrus-app's version to publish
+# Push a tag `v<version>` matching crates/nebula-app's version to publish
 # unsigned installers to a GitHub Release. Asset names carry the Rust target
 # so a GitHub Releases updater can pick the right one.
 on:
@@ -21,18 +21,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check tag matches crate version
         run: |
-          pkgid=$(cargo pkgid -p cirrus-app)
+          pkgid=$(cargo pkgid -p nebula-app)
           version=${pkgid##*[#@]}
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked -p cirrus-app
+      - run: cargo build --release --locked -p nebula-app
       - name: Portable zip
         run: |
           mkdir -p dist
           cd target/release
-          7z a "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip" cirrus-app.exe ../../LICENSE ../../NOTICE ../../crates/cirrus-app/assets/fonts/OFL-*.txt ../../crates/cirrus-app/assets/fonts/LICENSE-*.txt
+          7z a "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip" nebula-app.exe ../../LICENSE ../../NOTICE ../../crates/nebula-app/assets/fonts/OFL-*.txt ../../crates/nebula-app/assets/fonts/LICENSE-*.txt
           7z l "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip"
       - name: Installer
         shell: pwsh
@@ -55,26 +55,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check tag matches crate version
         run: |
-          pkgid=$(cargo pkgid -p cirrus-app)
+          pkgid=$(cargo pkgid -p nebula-app)
           version=${pkgid##*[#@]}
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - run: cargo build --release --locked -p cirrus-app --target aarch64-apple-darwin
-      - run: cargo build --release --locked -p cirrus-app --target x86_64-apple-darwin
+      - run: cargo build --release --locked -p nebula-app --target aarch64-apple-darwin
+      - run: cargo build --release --locked -p nebula-app --target x86_64-apple-darwin
       - name: Universal app bundle and dmg
         run: |
           app=staging/Cirrus.app
           mkdir -p "$app/Contents/MacOS" dist
-          lipo -create -output "$app/Contents/MacOS/cirrus-app" \
-            target/aarch64-apple-darwin/release/cirrus-app \
-            target/x86_64-apple-darwin/release/cirrus-app
+          lipo -create -output "$app/Contents/MacOS/nebula-app" \
+            target/aarch64-apple-darwin/release/nebula-app \
+            target/x86_64-apple-darwin/release/nebula-app
           sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           # Ad-hoc signature only (no Developer ID): Apple Silicon refuses unsigned code.
           codesign --force --deep --sign - "$app"
-          cp LICENSE NOTICE crates/cirrus-app/assets/fonts/OFL-*.txt crates/cirrus-app/assets/fonts/LICENSE-*.txt staging/
+          cp LICENSE NOTICE crates/nebula-app/assets/fonts/OFL-*.txt crates/nebula-app/assets/fonts/LICENSE-*.txt staging/
           ln -s /Applications staging/Applications
           ls -l staging
           hdiutil create -volname Cirrus -srcfolder staging -format UDZO \

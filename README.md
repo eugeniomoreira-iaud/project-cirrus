@@ -20,8 +20,8 @@ documentation (HBIM), but nothing in the core is heritage-specific.
 
 ## Status
 
-Round 01 (`cirrus-core`: format, reader, converter, `cirrus-convert` CLI) is
-complete. Round 02 (desktop viewer: `cirrus-render`, `cirrus-app`) is near
+Round 01 (`nebula-core`: format, reader, converter, `nebula-convert` CLI) is
+complete. Round 02 (desktop viewer: `nebula-render`, `nebula-app`) is near
 complete: the viewer opens, converts and renders clouds with navigation, a view
 cube, eye-dome lighting, transform, clip, inspect and measure tools, undo/redo,
 and scene save/open. Acceptance evidence on real GPU hardware is pending; see
@@ -74,9 +74,9 @@ Cargo workspace:
 
 | Crate | Purpose |
 |---|---|
-| `cirrus-core` | On-disk octree format (Potree 2.0 compatible), memory-mapped reader, converter from LAS/LAZ, E57, PLY |
-| `cirrus-render` | wgpu renderer: LOD traversal, node streaming cache, eye-dome lighting, color modes |
-| `cirrus-app` | egui application: multi-cloud scene, navigation, segment, clip, measure, transform |
+| `nebula-core` | On-disk octree format (Potree 2.0 compatible), memory-mapped reader, converter from LAS/LAZ, E57, PLY |
+| `nebula-render` | wgpu renderer: LOD traversal, node streaming cache, eye-dome lighting, color modes |
+| `nebula-app` | egui application: multi-cloud scene, navigation, segment, clip, measure, transform |
 
 Specs live in `docs/specs/`, implementation plans in `docs/plans/`; finished rounds are under `done/`, superseded documents under `obsolete/`.
 Agent rules: [`AGENTS.md`](AGENTS.md).
@@ -107,11 +107,11 @@ workspace-wide minimum supported version.
 cargo build --locked --release
 ```
 
-The viewer executable is `target/release/cirrus-app.exe` (Windows release builds
+The viewer executable is `target/release/nebula-app.exe` (Windows release builds
 open no console window). Run it by double-clicking it, or with:
 
 ```
-cargo run --release -p cirrus-app
+cargo run --release -p nebula-app
 ```
 
 ## Installing a test build
@@ -120,7 +120,7 @@ Download an installer from the repository's GitHub Releases page:
 
 - Windows: `cirrus-<version>-x86_64-pc-windows-msvc-setup.exe` installs for the
   current user without administrator rights. The `.zip` holds a portable
-  `cirrus-app.exe`.
+  `nebula-app.exe`.
 - macOS (Apple Silicon and Intel): open `cirrus-<version>-universal-apple-darwin.dmg`
   and drag Cirrus into Applications.
 
@@ -171,4 +171,4 @@ If you use it in research or published work, please cite it (see
 
 ## Third-party fonts
 
-The app bundles Inter and JetBrains Mono (SIL Open Font License 1.1) and Roboto Slab (Apache License 2.0). Font files and their licence texts live in `crates/cirrus-app/assets/fonts/`. Fonts are static instances of the upstream variable fonts; Inter's private-use character mappings are removed.
+The app bundles Inter and JetBrains Mono (SIL Open Font License 1.1) and Roboto Slab (Apache License 2.0). Font files and their licence texts live in `crates/nebula-app/assets/fonts/`. Fonts are static instances of the upstream variable fonts; Inter's private-use character mappings are removed.

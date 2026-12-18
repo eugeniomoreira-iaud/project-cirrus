@@ -11,7 +11,7 @@ This file is readable without the artifact. Every rule below is written out in f
 - Do not edit a rule silently to match the app. If the app and this file disagree, add a row to [divergences.md](divergences.md).
 - The owner decides each row: `fix app`, `revise design`, `defer`, `won't fix`. Only a `revise design` decision edits this file, together with the affected artifact board.
 - The process is described in section 5 of the round 04 spec: [design-system-adoption-design.md](../specs/round-04/design-system-adoption-design.md).
-- The token tables in section 2 are mirrored by constants in `crates/cirrus-app/src/theme.rs`. A unit test keeps the two equal. Change both in the same commit.
+- The token tables in section 2 are mirrored by constants in `crates/nebula-app/src/theme.rs`. A unit test keeps the two equal. Change both in the same commit.
 
 Board names used in the section links: Main = 00 Overview, Workspace = 01, Selection = 02, Menus = 03, Icons = 04, Dialogs = 05, States = 06, Registration = 07, Nebula = 08 (brand), Tools = 09.
 
@@ -232,7 +232,7 @@ Group members and one-shot commands added by round 06 (icon rev 2, [tool-icons.m
 
 Panel icons (dock icon strip and Window menu): Scene `STACK`, Classes `SWATCHES`, Measures `CLIPBOARD_TEXT`, Inspector `SLIDERS_HORIZONTAL`, History `CLOCK_COUNTER_CLOCKWISE`, Charts `CHART_LINE`, Pairs `LIST_NUMBERS`, Fine align `MAGNET`; Results `LIST_CHECKS`. Strip toggle `CARET_DOUBLE_RIGHT` and `CARET_DOUBLE_LEFT`.
 
-Custom glyphs: the six glyphs above are drawn on Phosphor's 256 grid (16-unit stroke, round caps and joins, dots of radius 12) and ship as a second icon font, `crates/cirrus-app/assets/fonts/cirrus-icons.ttf` (family "Cirrus Icons", code points U+F000 to U+F005). `theme::font_definitions` adds it to the Proportional family right after Phosphor, so the constants in `crates/cirrus-app/src/icons.rs` (`pub use egui_phosphor::regular::*` plus the six) draw like any Phosphor glyph. Sources are `crates/cirrus-app/assets/icons/*.svg`; `scripts/build-icon-font.py` rebuilds the font by hand (`pip install picosvg fonttools`).
+Custom glyphs: the six glyphs above are drawn on Phosphor's 256 grid (16-unit stroke, round caps and joins, dots of radius 12) and ship as a second icon font, `crates/nebula-app/assets/fonts/cirrus-icons.ttf` (family "Cirrus Icons", code points U+F000 to U+F005). `theme::font_definitions` adds it to the Proportional family right after Phosphor, so the constants in `crates/nebula-app/src/icons.rs` (`pub use egui_phosphor::regular::*` plus the six) draw like any Phosphor glyph. Sources are `crates/nebula-app/assets/icons/*.svg`; `scripts/build-icon-font.py` rebuilds the font by hand (`pip install picosvg fonttools`).
 
 ### View
 
@@ -648,7 +648,7 @@ Notes:
 ### Mark in the app
 
 - Window and taskbar icon is the 64 px cut drawn at 256 px (the OS shows window icons at 16 to 32 px). The .ico carries a cut for each size: 16, 24, 32, 48, 64, 128, and the master at 256. Title bar and menu bar use the 32 px cut drawn at 32 px, shown at 16 logical px.
-- Assets live in `docs/design/brand/`: SVG at 512, 128, 64, 48, 32, 24, 16, plus `nebula.ico`. The app's PNGs are in `crates/cirrus-app/assets/`.
+- Assets live in `docs/design/brand/`: SVG at 512, 128, 64, 48, 32, 24, 16, plus `nebula.ico`. The app's PNGs are in `crates/nebula-app/assets/`.
 
 ## 15. Registration
 

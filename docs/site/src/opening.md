@@ -45,7 +45,7 @@ The **Advanced** section of the Open dialog has these settings:
   tool needs normals. Without it the cloud converts as before and renders flat.
 - **Recompute normals**: estimates them even when the source has normals.
 
-From the command line, `cirrus-convert --normals` estimates normals and
+From the command line, `nebula-convert --normals` estimates normals and
 `--recompute-normals` replaces the source's own. A cache converted without
 normals is converted again once when normals are requested.
 

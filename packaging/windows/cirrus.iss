@@ -13,7 +13,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\cirrus-app.exe
+UninstallDisplayIcon={app}\nebula-app.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -22,15 +22,15 @@ WizardStyle=modern
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "..\..\target\release\cirrus-app.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\nebula-app.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\crates\cirrus-app\assets\fonts\OFL-*.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\crates\cirrus-app\assets\fonts\LICENSE-*.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\crates\nebula-app\assets\fonts\OFL-*.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\crates\nebula-app\assets\fonts\LICENSE-*.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Cirrus"; Filename: "{app}\cirrus-app.exe"
-Name: "{autodesktop}\Cirrus"; Filename: "{app}\cirrus-app.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Cirrus"; Filename: "{app}\nebula-app.exe"
+Name: "{autodesktop}\Cirrus"; Filename: "{app}\nebula-app.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\cirrus-app.exe"; Description: "Launch Cirrus"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\nebula-app.exe"; Description: "Launch Cirrus"; Flags: nowait postinstall skipifsilent

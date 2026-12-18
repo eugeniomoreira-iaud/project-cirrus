@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/cirrus-core", "crates/cirrus-render", "crates/cirrus-app"]
+members = ["crates/nebula-core", "crates/nebula-render", "crates/nebula-app"]
 resolver = "2"
 
 [workspace.package]

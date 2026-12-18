@@ -9,7 +9,7 @@
     <key>CFBundleIdentifier</key>
     <string>io.github.eugeniomoreira-iaud.cirrus</string>
     <key>CFBundleExecutable</key>
-    <string>cirrus-app</string>
+    <string>nebula-app</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

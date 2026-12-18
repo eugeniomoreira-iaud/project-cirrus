@@ -16,7 +16,7 @@ Fetch or generate the external fixture, then run its ignored tests:
 
 ```powershell
 powershell -File scripts/fetch-potree-fixture.ps1
-cargo test -p cirrus-core --test potree_compat -- --ignored
+cargo test -p nebula-core --test potree_compat -- --ignored
 ```
 
 On Linux or macOS, use `./scripts/fetch-potree-fixture.sh` for the first command.
@@ -43,7 +43,7 @@ test does not record a viewer result.
 2. Convert a cloud and copy the directory into the viewer:
 
    ```bash
-   cargo run -p cirrus-core --bin cirrus-convert -- church.laz -o church.octree
+   cargo run -p nebula-core --bin nebula-convert -- church.laz -o church.octree
    cp -r church.octree /path/to/potree/pointclouds/
    ```
 
@@ -79,9 +79,9 @@ and manual peak-RSS observation. On a 32 GiB Windows machine, run from
 PowerShell:
 
 ```powershell
-cargo build --release -p cirrus-core
+cargo build --release -p nebula-core
 $inputs = Get-ChildItem D:/data/city/*.laz | ForEach-Object FullName
-& target/release/cirrus-convert.exe @inputs -o D:/data/city.octree --memory 19G --threads 8
+& target/release/nebula-convert.exe @inputs -o D:/data/city.octree --memory 19G --threads 8
 ```
 
 Record the input point total, wall time, throughput, peak RSS, and output size

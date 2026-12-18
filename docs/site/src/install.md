@@ -25,7 +25,7 @@ install it as below; your scenes and settings are kept.
 user and does not need administrator rights.
 
 **Portable zip.** Unzip the archive anywhere and double-click
-`cirrus-app.exe`. Nothing is installed.
+`nebula-app.exe`. Nothing is installed.
 
 The builds are not code-signed, so on first launch Windows SmartScreen may
 show "Windows protected your PC". Click **More info**, then **Run anyway**.
@@ -64,11 +64,11 @@ cd project-cirrus
 cargo build --locked --release
 ```
 
-The program is `target/release/cirrus-app` (`cirrus-app.exe` on Windows).
+The program is `target/release/nebula-app` (`nebula-app.exe` on Windows).
 Run it directly, or build and run in one step:
 
 ```
-cargo run --release -p cirrus-app
+cargo run --release -p nebula-app
 ```
 
 Always use a release build for real data. A debug build is many times slower.

@@ -1,0 +1,18 @@
+[package]
+name = "nebula-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.88"
+
+[dependencies]
+nebula-core = { path = "../nebula-core", default-features = false }
+glam.workspace = true
+bytemuck.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+png = "0.18"
+serde_json = "1"
+pollster = "0.4"
+tempfile.workspace = true

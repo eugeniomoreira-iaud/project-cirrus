@@ -1,0 +1,99 @@
+[package]
+name = "nebula-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+las = { version = "0.11", features = ["laz"] }
+e57 = "0.11"
+memmap2 = "0.9"
+serde.workspace = true
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+rayon = "1.10"
+log = "0.4"
+env_logger = { workspace = true, optional = true }
+clap = { version = "4.5", features = ["derive"], optional = true }
+indicatif = { version = "0.18", optional = true }
+sysinfo = "0.36"
+
+[features]
+# CLI-only deps; library users (nebula-render, nebula-app) disable default features.
+default = ["cli"]
+cli = ["dep:clap", "dep:indicatif", "dep:env_logger"]
+
+[dev-dependencies]
+proptest = "1.9"
+criterion = "0.7"
+tempfile.workspace = true
+
+[[bin]]
+name = "nebula-convert"
+path = "src/bin/nebula-convert.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "cli"
+required-features = ["cli"]
+
+[[bench]]
+name = "read_node"
+harness = false
+
+[[bench]]
+name = "hierarchy"
+harness = false
+
+[[bench]]
+name = "convert"
+harness = false
+
+[[bench]]
+name = "fit_lines"
+harness = false
+
+[[bench]]
+name = "slab_extract"
+harness = false
+
+[[bench]]
+name = "c2c"
+harness = false
+
+[[bench]]
+name = "m3c2"
+harness = false
+
+[[bench]]
+name = "ransac_planes"
+harness = false
+
+[[bench]]
+name = "plane_fit"
+harness = false
+
+[[bench]]
+name = "thin_overlaps"
+harness = false
+
+[[bench]]
+name = "export_las"
+harness = false
+
+[[bench]]
+name = "ground"
+harness = false
+
+[[bench]]
+name = "vegetation"
+harness = false
+
+[[bench]]
+name = "features"
+harness = false
+
+[[bench]]
+name = "clutter"
+harness = false

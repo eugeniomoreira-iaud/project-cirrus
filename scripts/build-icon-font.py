@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds crates/cirrus-app/assets/fonts/cirrus-icons.ttf from assets/icons/*.svg.
+"""Builds crates/nebula-app/assets/fonts/cirrus-icons.ttf from assets/icons/*.svg.
 
 One-off, by hand, from the repo root:
     pip install picosvg fonttools
@@ -18,8 +18,8 @@ from fontTools.svgLib.path import parse_path
 from picosvg.svg import SVG
 
 ROOT = Path(__file__).resolve().parent.parent
-ICONS = ROOT / "crates/cirrus-app/assets/icons"
-OUT = ROOT / "crates/cirrus-app/assets/fonts/cirrus-icons.ttf"
+ICONS = ROOT / "crates/nebula-app/assets/icons"
+OUT = ROOT / "crates/nebula-app/assets/fonts/cirrus-icons.ttf"
 NAMES = ["section", "normals", "height-above-ground", "cloud-distance", "m3c2", "level"]
 UPM, ASCENT, DESCENT = 256, 240, -16
 

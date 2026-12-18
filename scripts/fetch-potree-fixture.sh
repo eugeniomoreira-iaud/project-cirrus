@@ -47,4 +47,4 @@ fi
 echo "converting fixture with $exe"
 "$exe" "$laz" -o "$out"
 echo "fixture ready: $out"
-echo "run: cargo test -p cirrus-core --test potree_compat -- --ignored"
+echo "run: cargo test -p nebula-core --test potree_compat -- --ignored"

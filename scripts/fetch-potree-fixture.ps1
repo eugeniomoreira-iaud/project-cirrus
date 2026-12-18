@@ -51,4 +51,4 @@ if ($LASTEXITCODE -ne 0) {
     throw "PotreeConverter failed with exit code $LASTEXITCODE"
 }
 Write-Host "fixture ready: $out"
-Write-Host "run: cargo test -p cirrus-core --test potree_compat -- --ignored"
+Write-Host "run: cargo test -p nebula-core --test potree_compat -- --ignored"

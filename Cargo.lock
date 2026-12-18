@@ -820,71 +820,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cirrus-app"
-version = "0.5.0"
-dependencies = [
- "ash",
- "cirrus-core",
- "cirrus-render",
- "clap",
- "eframe",
- "egui-phosphor",
- "egui_dock",
- "egui_kittest",
- "egui_plot",
- "env_logger",
- "glam",
- "image",
- "las",
- "libc",
- "metal",
- "muda",
- "pollster",
- "rfd",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "wgpu",
- "windows 0.58.0",
-]
-
-[[package]]
-name = "cirrus-core"
-version = "0.5.0"
-dependencies = [
- "clap",
- "criterion",
- "e57",
- "env_logger",
- "indicatif",
- "las",
- "log",
- "memmap2",
- "proptest",
- "rayon",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "thiserror 2.0.20",
-]
-
-[[package]]
-name = "cirrus-render"
-version = "0.5.0"
-dependencies = [
- "bytemuck",
- "cirrus-core",
- "glam",
- "png",
- "pollster",
- "serde_json",
- "tempfile",
- "wgpu",
-]
-
-[[package]]
 name = "clap"
 version = "4.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2823,6 +2758,71 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "nebula-app"
+version = "0.5.0"
+dependencies = [
+ "ash",
+ "clap",
+ "eframe",
+ "egui-phosphor",
+ "egui_dock",
+ "egui_kittest",
+ "egui_plot",
+ "env_logger",
+ "glam",
+ "image",
+ "las",
+ "libc",
+ "metal",
+ "muda",
+ "nebula-core",
+ "nebula-render",
+ "pollster",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "wgpu",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "nebula-core"
+version = "0.5.0"
+dependencies = [
+ "clap",
+ "criterion",
+ "e57",
+ "env_logger",
+ "indicatif",
+ "las",
+ "log",
+ "memmap2",
+ "proptest",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "nebula-render"
+version = "0.5.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "nebula-core",
+ "png",
+ "pollster",
+ "serde_json",
+ "tempfile",
+ "wgpu",
 ]
 
 [[package]]

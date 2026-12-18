@@ -1,9 +1,9 @@
 # Benchmarks
 
-Criterion benchmarks for `cirrus-core`. Run them with:
+Criterion benchmarks for `nebula-core`. Run them with:
 
 ```
-cargo bench -p cirrus-core
+cargo bench -p nebula-core
 ```
 
 HTML reports land in `target/criterion/`. Numbers below are the criterion mean;

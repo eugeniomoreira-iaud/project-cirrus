@@ -2,7 +2,7 @@
 
 Run from the repo root:
     python -I docs/design/brand/make_brand.py
-Writes nebula-<size>.svg, nebula.ico, crates/cirrus-app/assets/icon-256.png and mark-16@2x.png.
+Writes nebula-<size>.svg, nebula.ico, crates/nebula-app/assets/icon-256.png and mark-16@2x.png.
 """
 
 import math
@@ -85,5 +85,5 @@ if __name__ == "__main__":
     imgs = [raster(dots(c), s) for s, c in ico]
     # Pillow drops sizes larger than the primary image, so save from the 256 one.
     imgs[-1].save(brand / "nebula.ico", format="ICO", sizes=[(s, s) for s, _ in ico], append_images=imgs[:-1])
-    raster(dots(64), 256).save(root / "crates" / "cirrus-app" / "assets" / "icon-256.png")
-    raster(dots(32), 32).save(root / "crates" / "cirrus-app" / "assets" / "mark-16@2x.png")
+    raster(dots(64), 256).save(root / "crates" / "nebula-app" / "assets" / "icon-256.png")
+    raster(dots(32), 32).save(root / "crates" / "nebula-app" / "assets" / "mark-16@2x.png")
