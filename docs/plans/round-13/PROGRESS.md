@@ -6,7 +6,7 @@ Round 13  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
 Plan 1    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
 ```
 
-Updated 2026-12-18. Spec and plan 1 are written, not started.
+Updated 2026-12-18. Spec approved and plan 1 written; implementing on branch r13-export-fields.
 
 ## Plan 1: Export stored fields
 

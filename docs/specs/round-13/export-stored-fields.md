@@ -1,6 +1,6 @@
 # Round 13: export the fields a cloud stores, and choose which fields to export
 
-Status: draft, 2026-12-18. Waiting for the owner's approval.
+Status: approved on 2026-12-18.
 
 ## Why
 

@@ -181,7 +181,7 @@ Export the fields a cloud stores, and choose which fields to export.
 
 | Status | Open | Recorded in |
 |---|---|---|
-| not started | Plan 1 (4 tasks) written; spec waits for approval | [PROGRESS](round-13/PROGRESS.md) |
+| partly | Plan 1 (4 tasks) written; spec approved | [PROGRESS](round-13/PROGRESS.md) |
 
 - Spec: [export stored fields](../specs/round-13/export-stored-fields.md)
 - Plan: [1 export stored fields](round-13/plan-1-export-fields.md)
