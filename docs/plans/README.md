@@ -26,7 +26,7 @@ Round 09  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  22/22
 Round 10  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  9/9
 Round 11  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩  4/4
 Round 12  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨  26/27
-Round 13  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
+Round 13  🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜  3/4
 ```
 
 ## Still open across rounds
@@ -181,7 +181,7 @@ Export the fields a cloud stores, and choose which fields to export.
 
 | Status | Open | Recorded in |
 |---|---|---|
-| partly | Plan 1 (4 tasks) written; spec approved | [PROGRESS](round-13/PROGRESS.md) |
+| partly | Plan 1: tasks 1 to 3 done; task 4 (docs and gate done, real-app check left) | [PROGRESS](round-13/PROGRESS.md) |
 
 - Spec: [export stored fields](../specs/round-13/export-stored-fields.md)
 - Plan: [1 export stored fields](round-13/plan-1-export-fields.md)

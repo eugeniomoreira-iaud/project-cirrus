@@ -30,8 +30,8 @@ Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-f
 - **Checks:** `cargo test -p cirrus-app export_dialog` 13 passed; gate green; export dialog snapshot re-recorded. Commit 6d9b74a.
 - **Left:** nothing.
 
-### ⬜ Task 4: Docs, gate and real app
+### 🔶 Task 4: Docs, gate and real app
 
 - **You get:** the manual updated; the real-app check done.
-- **Checks:** not run.
-- **Left:** everything.
+- **Checks:** docs written (export page, merge.md, files.md); fmt, clippy and `cargo test --workspace` green; `test -p cirrus-app -- --ignored --test-threads=1` 38 passed, 7 failed (snapshots of the Nebula logo mark, from uncommitted rename work, not this task). Commit pending.
+- **Left:** real-app check (merge two clouds, export, open the LAS, check fields in Display); the 7 ignored snapshots once the rename lands.

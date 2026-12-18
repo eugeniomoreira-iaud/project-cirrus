@@ -13,9 +13,8 @@ applied. The source files and the cache are not changed.
 4. Under **Format**, choose **LAS 1.4 PDRF 7 (RGB)** to keep colour, or
    **LAS 1.4 PDRF 6** without colour. Tick **LAZ (compressed)** for smaller
    files.
-   Leave **Include scalar fields** ticked to write the clouds' current
-   whole-cloud scalar fields as LAS extra bytes. It is greyed when the ticked
-   clouds have none.
+   Under **Scalar fields**, tick the fields to write as LAS extra bytes (see
+   [Scalar fields](#scalar-fields)).
 5. Under **Classes to include**, tick the classes to write. These are the same
    switches as the export icons in the Classes panel. Deleted layers are left
    out unless you tick them.
@@ -35,15 +34,41 @@ exists in the folder, choose another folder.
   transform (move, rotation, scale and registration) applied.
 - X, Y, Z, intensity, RGB (PDRF 7 only) and classification. Points without
   intensity or colour get 0. Normals are not exported.
-- With **Include scalar fields**, each field is an extra-bytes attribute (32-bit
-  float) named after the field. Points without a value, and clouds without a
-  field of that name in a merged file, carry NaN, declared as the no-data
-  value. Fields that are Not current, preview only, or whose file is missing
-  are skipped and listed under **Scalar fields** in the report.
+- Each ticked scalar field is an extra-bytes attribute (32-bit float) named
+  after the field; see [Scalar fields](#scalar-fields).
 - Deleted points, when you include them, carry the LAS **withheld** flag and
   the class they would have without the deletion.
 - Coordinates keep the precision of the cache, with an offset at the first
   cloud's origin. The report records the scale and offset.
+
+### Scalar fields
+
+The **Scalar fields** list shows one row per field of the clouds chosen under
+**Clouds**, with a checkbox. A field that is in only some of the clouds says
+"in 2 of 3 clouds"; points without a value, and the clouds without it, carry
+NaN, declared as the no-data value. **All** and **None** tick or clear every
+row. New fields start ticked; the ticks last for the session, and a name that
+no longer exists is dropped.
+
+The list joins two kinds of field, and you do not need to tell them apart:
+
+- **Run fields**: the whole-cloud scalar fields saved by a run, such as a
+  cloud-to-cloud distance.
+- **Stored fields**: the extra attributes kept inside the cache, such as the
+  **Source** field and the fields of a [merged](merge.md) cloud, or the extra
+  bytes of a LAS that was converted. Each value follows its point, in a part of
+  a cloud, in a cloud with a transform and in a cloud with deleted points.
+
+When both kinds have the same name, one field is written and its values come
+from the run field, the newer of the two.
+
+A field that cannot export is greyed with the reason: **not current**,
+**preview only** or **file missing**. LAS limits an attribute name to 32 bytes.
+A longer name is cut, and two names that become equal after the cut get " 2",
+" 3". Hover a row to see the name that is written.
+
+The [processing report](#processing-report) lists each written field and where
+it came from (a run, or "stored in the cache"), and the fields skipped.
 
 File names are the cloud name (one per cloud) or the scene name (merged),
 with `.las` or `.laz`.
