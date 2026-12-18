@@ -14,7 +14,7 @@ Every spec and plan, what is done and what is still open: [plans/README.md](plan
 | [design/design-system.md](design/design-system.md) | Canonical design system (wins over the artifact boards) |
 | [design/divergences.md](design/divergences.md) | Log of app-versus-design differences and owner rulings |
 | [design/tool-icons.md](design/tool-icons.md) | Tool icons revision 2 (implemented, round 06 plan 02) |
-| [design/brand/](design/brand/) | Ring mark SVGs, `cirrus.ico`, `make_brand.py` |
+| [design/brand/](design/brand/) | Nebula mark SVGs, `nebula.ico`, `make_brand.py` |
 
 ## Research and reference
 

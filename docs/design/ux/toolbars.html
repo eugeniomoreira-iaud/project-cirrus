@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toolbars</title>
+<style>.sc-placeholder{background:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 50%,transparent);border-radius:2px;box-sizing:border-box;overflow:hidden}@keyframes sc-shine{0%{background-position:100% 50%}100%{background-position:0% 50%}}html.sc-dc-streaming .sc-placeholder,html.sc-dc-streaming .sc-interp.sc-missing{position:relative;background:color-mix(in srgb,currentColor 5%,transparent);border-color:transparent}html.sc-dc-streaming .sc-placeholder::before,html.sc-dc-streaming .sc-interp.sc-missing::before{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(217,119,87,0) 25%,rgba(247,225,211,.95) 37%,rgba(217,119,87,0) 63%);background-size:400% 100%;animation:sc-shine 1.4s ease infinite}html.sc-dc-streaming .sc-placeholder:nth-child(n+9 of .sc-placeholder)::before,html.sc-dc-streaming .sc-interp.sc-missing:nth-child(n+9 of .sc-interp.sc-missing)::before{animation:none;background:color-mix(in srgb,currentColor 8%,transparent)}.sc-placeholder-error{padding:4px 8px;font:11px/1.4 ui-monospace,monospace;color:color-mix(in srgb,currentColor 70%,transparent);word-break:break-word}.sc-interp.sc-missing{display:inline-block;width:2em;height:1em;overflow:hidden;vertical-align:text-bottom;background:rgba(255,255,255,.3);border:1px solid rgba(0,0,0,.5);border-radius:2px;box-sizing:border-box;color:transparent;user-select:none}.sc-interp.sc-unresolved{font-family:ui-monospace,monospace;font-size:.85em;color:color-mix(in srgb,currentColor 50%,transparent);background:color-mix(in srgb,currentColor 10%,transparent);border-radius:3px;padding:0 3px}.sc-host.sc-has-error{position:relative}.sc-logic-error{position:absolute;top:8px;left:8px;z-index:2147483647;max-width:60ch;padding:6px 10px;background:#b00020;color:#fff;font:12px/1.4 ui-monospace,monospace;border-radius:4px;white-space:pre-wrap;pointer-events:none}@media print{@page{margin: 0.5cm;}figure,table{break-inside: avoid;}#dc-root,#dc-root > .sc-host{height: auto;}*,*::before,*::after{print-color-adjust: exact;-webkit-print-color-adjust: exact;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;animation-delay: -99s !important;animation-duration: .001s !important;animation-iteration-count: 1 !important;animation-fill-mode: both !important;animation-play-state: running !important;transition-duration: 0s !important;}}</style>
+<style>x-dc{display:none!important}</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Roboto+Slab:wght@700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" data-dc-tpl="1">
+<style data-dc-tpl="2">
+@font-face{font-family:Phosphor;src:url(assets/phosphor.ttf) format("truetype");font-display:block}
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:#1F2328;background:#F4F5F7}
+a{color:#1D4FB8}a:hover{color:#163C8C}
+.p{font-family:Phosphor;font-style:normal;font-weight:400;line-height:1;speak:never}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:10px;padding:1px 5px;border:1px solid #C9CED6;border-radius:4px;background:#fff;color:#4B535C;white-space:nowrap}
+.pan{background:#fff;border:1px solid #C9CED6;border-radius:10px;overflow:hidden;display:flex;flex-direction:column;font-size:12px}
+.cap{padding:12px 14px;font-family:'Roboto Slab',Georgia,serif;font-weight:700;font-size:15px;border-bottom:1px solid #E4E7EB}
+.note{padding:10px 14px;color:#3D444C;line-height:1.45;border-top:1px solid #E4E7EB;font-size:12px}
+.b,.r,.vb{width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#3D444C;display:inline-flex;align-items:center;justify-content:center;padding:0;cursor:default;flex:none;position:relative}
+.b .p{font-size:16px}.r .p{font-size:20px}.vb .p{font-size:16px}
+.b:hover,.r:hover{background:#EEF0F3}
+.on{background:#DCE7FD;color:#1D4FB8}
+.off{color:#8A939E}
+.plan{outline:1px dashed #8A939E;outline-offset:-3px}
+.gr::after{content:"";position:absolute;right:3px;bottom:3px;border-left:4px solid transparent;border-bottom:4px solid currentColor}
+.rail{width:48px;box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:2px;background:#fff;border-right:1px solid #E4E7EB}
+.hd{height:1px;background:#E4E7EB;margin:4px 0;flex:none}
+.vbar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:2px;padding:3px;background:#2E343B;border:1px solid #4B535C;border-radius:8px}
+.vb{color:#E4E7EB}.von{background:#3D444C;color:#8FB3FF}
+.menu{height:36px;box-sizing:border-box;display:flex;align-items:center;gap:16px;padding:0 12px;background:#fff;border-bottom:1px solid #E4E7EB;font-size:12px}
+.opt{height:40px;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:0 12px;background:#F4F5F7;border-bottom:1px solid #E4E7EB;font-size:12px}
+.stat{height:28px;box-sizing:border-box;display:flex;align-items:center;gap:16px;padding:0 12px;background:#fff;border-top:1px solid #E4E7EB;font-size:11px;color:#4B535C}
+.pop{background:#fff;border:1px solid #C9CED6;border-radius:8px;box-shadow:0 6px 20px rgba(31,35,40,.16);padding:6px;width:240px;font-size:12px;box-sizing:border-box}
+.mi{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:4px}
+.mi .p{font-size:16px;color:#3D444C}
+.dot{width:6px;height:6px;border-radius:50%;flex:none}
+.dot.s{background:#2F6FED}
+.cap6{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#4B535C;padding:8px 10px 4px}
+.ck{width:16px;font-family:Phosphor;color:#1D4FB8;font-size:14px}
+.tt{background:#1F2328;color:#fff;border-radius:6px;padding:6px 8px;font-size:12px;line-height:1.4;white-space:nowrap}
+.tt i{color:#C9CED6;font-style:normal}.tt u{color:#8A939E;text-decoration:none}
+.t{border-collapse:separate;border-spacing:0;width:100%;font-size:12px;background:#fff;border:1px solid #C9CED6;border-radius:8px;overflow:clip}
+.t th,.t td{text-align:left;padding:6px 12px;border-bottom:1px solid #E4E7EB;vertical-align:middle}
+.t thead th{background:#EEF0F3;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#4B535C}
+.ti{font-size:16px;color:#3D444C}
+.chip{font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid #C9CED6;white-space:nowrap}
+.chip.ok{color:#15803D;border-color:#15803D}.chip.q{color:#1D4FB8;border-color:#9DB8F5;background:#DCE7FD}.chip.pl{color:#4B535C;border-style:dashed}
+.n{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#6D28D9;color:#fff;font-size:11px;font-weight:700;flex:none}
+.dock{background:#fff;border-left:1px solid #E4E7EB;display:flex;flex-direction:column;box-sizing:border-box}
+.leaf{display:flex;flex-direction:column;border-bottom:1px solid #E4E7EB;min-height:0}
+.tabs{height:28px;box-sizing:border-box;display:flex;align-items:flex-end;gap:2px;padding:0 4px 0 6px;background:#F4F5F7;border-bottom:1px solid #E4E7EB;flex:none}
+.tab{height:27px;display:flex;align-items:center;gap:6px;padding:0 10px;color:#3D444C;font-size:12px;border-radius:4px 4px 0 0;white-space:nowrap}
+.tab.a{background:#fff;color:#1F2328;box-shadow:inset 0 -2px 0 #2F6FED}
+.tabs .sp{flex:1}
+.lb{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;color:#4B535C;align-self:center}
+.lb .p{font-size:14px}
+.body{padding:8px 10px;display:flex;flex-direction:column;gap:6px;font-size:12px;color:#3D444C}
+.row{display:flex;align-items:center;gap:8px;padding:3px 4px;border-radius:4px}
+.row.sel{background:#DCE7FD;color:#1F2328}
+.sw{width:10px;height:10px;border-radius:2px;flex:none}
+.mono{font-family:'JetBrains Mono',monospace;font-size:11px}
+.lc{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#4B535C}
+.fw{position:absolute;background:#fff;border:1px solid #C9CED6;border-radius:8px;box-shadow:0 6px 20px rgba(31,35,40,.16);overflow:hidden;display:flex;flex-direction:column}
+.strip{width:40px;box-sizing:border-box;background:#fff;border-left:1px solid #E4E7EB;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px}
+.strip .b .p{font-size:18px}
+.stage{background:#20252B;position:relative}
+.cg{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:16;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}.cg .d{fill:currentColor;stroke:none}
+</style>
+</head>
+<body>
+<div class="sc-host" data-sc-name="Toolbars"><div style="max-width: 1400px; margin: 0px auto; padding: 40px 32px 56px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px;">
+  <header style="display: flex; flex-direction: column; gap: 6px;">
+    <h1 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 30px;">Tools and panels</h1>
+    <p style="margin: 0px; font-size: 14px; color: rgb(61, 68, 76); max-width: 980px; line-height: 1.5;">Revision 2, Photoshop and Rhino style. The rail holds one button per group: it shows the group's last-used tool, a corner triangle marks a group, and hold or right-click opens a flyout. Panels are egui_dock tabs in one right dock: they split, tab, tear off into floating windows, collapse to their tab bar, and the dock folds to an icon strip. The command bar of revision 1 is gone. Dashed outlines mark members that arrive with a later round. Spec: docs/specs/round-06/toolbars.md. Icons follow tool icon set revision 2 (board 04, docs/design/tool-icons.md).</p>
+  </header>
+
+  <section class="pan">
+    <div class="cap">Window: grouped rail with the Measure flyout open, dock on the right, Charts floating</div>
+    <div style="display: flex; flex-direction: column; background: rgb(244, 245, 247);">
+      <div class="menu"><b>File</b><span>Edit</span><span>Select</span><span>View</span><span>Classes</span><span>Filters</span><span>Tools</span><span>Window</span><span>Help</span><span style="flex: 1 1 0%; text-align: center; color: rgb(75, 83, 92);">Abbey survey · 4 clouds</span><span class="kbd">Ctrl K</span></div>
+      <div class="opt"><span class="p" style="font-size: 16px;"></span><b>Area</b><span style="color: rgb(75, 83, 92);">Click points around the area; double-click closes it</span><span style="color: rgb(75, 83, 92);">Snap to</span><span class="kbd" style="font-family: Inter, sans-serif; font-size: 11px;">Nearest point</span></div>
+      <div style="display: flex; height: 600px; position: relative;">
+        <div class="rail">
+          <button class="r" aria-label="Navigate" title="Navigate  Esc"><span class="p" aria-hidden="true"></span></button>
+          <button class="r gr" aria-label="Lasso select" title="Lasso select  L"><span class="p" aria-hidden="true"></span></button>
+          <button class="r" aria-label="Clip box" title="Clip box  C"><span class="p" aria-hidden="true"></span></button>
+          <button class="r gr" aria-label="Move" title="Move  T"><span class="p" aria-hidden="true"></span></button>
+          <button class="r gr on" aria-label="Area" title="Area"><span class="p" aria-hidden="true"></span></button>
+          <button class="r gr" aria-label="Align by pairs" title="Align by pairs  R"><span class="p" aria-hidden="true"></span></button>
+          <span class="hd"></span>
+          <button class="r gr" aria-label="Statistical outlier removal…" title="Statistical outlier removal…"><span class="p" aria-hidden="true"></span></button>
+          <button class="r gr" aria-label="Assign last class" title="Assign last class  Enter"><span class="p" aria-hidden="true"></span></button>
+          <button class="r plan" aria-label="Cloud-to-cloud distance…" title="Cloud-to-cloud distance…"><span class="p" aria-hidden="true"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 84V172M100 112L128 84L156 112M100 144L128 172L156 144"></path><g class="d"><circle cx="48" cy="48" r="12"></circle><circle cx="101" cy="48" r="12"></circle><circle cx="155" cy="48" r="12"></circle><circle cx="208" cy="48" r="12"></circle><circle cx="48" cy="208" r="12"></circle><circle cx="101" cy="208" r="12"></circle><circle cx="155" cy="208" r="12"></circle><circle cx="208" cy="208" r="12"></circle></g></svg></span></button>
+          <button class="r gr" aria-label="Export LAS/LAZ…" title="Export LAS/LAZ…  Ctrl E"><span class="p" aria-hidden="true"></span></button>
+          <span style="flex: 1 1 0%;"></span>
+          <button class="r" aria-label="Preferences" title="Preferences  Ctrl ,"><span class="p" aria-hidden="true"></span></button>
+        </div>
+        <div class="stage" style="flex: 1 1 0%;">
+          <span style="position: absolute; left: 16px; top: 14px; color: rgb(201, 206, 214); font-size: 12px;">Viewport</span>
+          <div class="pop" style="position: absolute; left: 4px; top: 136px;">
+            <div class="mi"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Distance</span><span class="kbd">M</span></div>
+            <div class="mi"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Polyline</span></div>
+            <div class="mi" style="background: rgb(238, 240, 243);"><span class="dot s"></span><span class="p"></span><span style="flex: 1 1 0%;">Area</span></div>
+            <div class="mi"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Height</span></div>
+            <div class="mi plan"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Angle</span></div>
+            <div class="mi"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Inspect point</span><span class="kbd">I</span></div>
+          </div>
+          <div class="fw" style="right: 20px; top: 24px; width: 340px;">
+            <div class="tabs"><span class="tab a">Charts</span><span class="sp"></span><span class="lb"><span class="p"></span></span><span class="lb"><span class="p"></span></span></div>
+            <div class="body">
+              <span class="lc">Convergence</span>
+              <svg viewBox="0 0 300 110" role="img" aria-label="Convergence chart" style="width: 100%; height: 110px;"><line x1="24" y1="96" x2="296" y2="96" stroke="#C9CED6"></line><line x1="24" y1="6" x2="24" y2="96" stroke="#C9CED6"></line><polyline points="24,20 60,48 96,66 132,78 168,84 204,87 240,88 276,88" fill="none" stroke="#2F6FED" stroke-width="2"></polyline><line x1="24" y1="80" x2="296" y2="80" stroke="#8A939E" stroke-dasharray="4 3"></line></svg>
+            </div>
+          </div>
+          <div class="fw" style="right: 20px; top: 220px; width: 240px;">
+            <div class="tabs"><span class="tab a">Pairs</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div>
+          </div>
+          <div class="vbar"><button class="vb" aria-label="Fit selected" title="Fit selected  F"><span class="p" aria-hidden="true"></span></button><button class="vb" aria-label="Fit all" title="Fit all  Shift F"><span class="p" aria-hidden="true"></span></button><button class="vb von" aria-label="Perspective" title="Perspective  5"><span class="p" aria-hidden="true"></span></button><button class="vb" aria-label="Orthographic" title="Orthographic  5"><span class="p" aria-hidden="true"></span></button><button class="vb von" aria-label="Eye-dome lighting" title="Eye-dome lighting  E"><span class="p" aria-hidden="true"></span></button><button class="vb" aria-label="Display" title="Display"><span class="p" aria-hidden="true"></span></button></div>
+        </div>
+        <div class="dock" style="width: 320px;">
+          <div class="leaf" style="flex: 30 1 0px;">
+            <div class="tabs"><span class="tab a">Scene</span><span class="sp"></span><span class="lb"><span class="p"></span></span><span class="lb"><span class="p"></span></span></div>
+            <div class="body">
+              <div class="row sel"><span class="p"></span><span style="flex: 1 1 0%;">Nave TLS 01</span><span class="mono">412 M</span></div>
+              <div class="row"><span class="p"></span><span style="flex: 1 1 0%;">Nave TLS 02</span><span class="mono">398 M</span></div>
+              <div class="row"><span class="p"></span><span style="flex: 1 1 0%;">Cloister TLS 03</span><span class="mono">276 M</span></div>
+              <div class="row"><span class="p"></span><span style="flex: 1 1 0%;">Roof drone</span><span class="mono">88 M</span></div>
+            </div>
+          </div>
+          <div class="leaf" style="flex: 0 0 auto;">
+            <div class="tabs"><span class="tab a">Classes</span><span class="tab">Measures 3</span><span class="tab">Results</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div>
+          </div>
+          <div class="leaf" style="flex: 45 1 0px; border-bottom: 0px;">
+            <div class="tabs"><span class="tab a">Inspector</span><span class="tab">History</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div>
+            <div class="body">
+              <span class="lc">Nave TLS 01</span>
+              <div style="display: grid; grid-template-columns: 70px minmax(0px, 1fr); gap: 4px 8px;"><span>Points</span><span class="mono">412,880,114</span><span>Spacing</span><span class="mono">2.1 mm</span><span>Transform</span><span class="mono">x 12.400 y 3.120 z 0.000</span><span>Rotation</span><span class="mono">0.00° 0.00° 14.20°</span><span>Scale</span><span class="mono">1.0000</span></div>
+              <span class="lc" style="margin-top: 6px;">Clip box</span>
+              <span style="color: rgb(75, 83, 92);">Off</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="stat"><span>Area: 3 points · click to add, double-click to close</span><span class="mono">1.17 B pts</span><span>58 fps</span></div>
+    </div>
+    <div class="note" style="display: flex; gap: 24px; flex-wrap: wrap;">
+      <span><span class="n">C</span> Rail: one button per group. Tools: Navigate, Select, Clip, Transform, Measure, Register; below the divider, commands: Filters, Classify, Analyse (dashed: round 07), Export. Measure shows Area, its last-used member.</span>
+      <span><span class="n">D</span> Dock, 320 wide: Scene leaf; Classes, Measures and Results leaf collapsed to its tab bar; Inspector and History leaf. Charts floats over the viewport; Pairs floats collapsed.</span>
+      <span>No command bar: the options bar sits under the menu bar.</span>
+    </div>
+  </section>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0px, 1fr)); gap: 20px; align-items: start;">
+    <section class="pan">
+      <div class="cap">Group button</div>
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0px, 1fr)); gap: 12px; padding: 16px; text-align: center;">
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: center;"><button class="r" aria-label="Navigate"><span class="p"></span></button><span>Single</span><span style="color: rgb(75, 83, 92);">no triangle</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: center;"><button class="r gr" aria-label="Lasso select"><span class="p"></span></button><span>Group</span><span style="color: rgb(75, 83, 92);">INK_2 triangle</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: center;"><button class="r gr on" aria-label="Plane"><span class="p"></span></button><span>Active</span><span style="color: rgb(75, 83, 92);">SELECTED</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: center;"><button class="r gr off" aria-label="Align by pairs" disabled=""><span class="p"></span></button><span>Disabled</span><span style="color: rgb(75, 83, 92);">MUTED</span></div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px; padding: 0px 16px 16px;">
+        <div class="tt">Lasso select&nbsp;&nbsp;L<br><u>Hold or right-click for 1 more</u></div>
+        <div class="tt">Align by pairs&nbsp;&nbsp;R<br><i>Align by pairs needs two clouds</i><br><u>Hold or right-click for 2 more</u></div>
+      </div>
+      <div class="note">Click runs the shown member. Hold 300 ms, right-click, or click the 10 × 10 corner around the triangle to open the flyout. Triangle: 4 px legs, 3 px inset, the icon's colour. A disabled shown member still opens its flyout.</div>
+    </section>
+
+    <section class="pan">
+      <div class="cap">Flyout</div>
+      <div style="padding: 16px; display: flex; gap: 4px; align-items: flex-start; background: rgb(244, 245, 247);">
+        <div class="rail" style="border: 1px solid rgb(228, 231, 235); border-radius: 6px; padding: 4px;"><button class="r gr on" aria-label="Lasso select"><span class="p"></span></button></div>
+        <div class="pop" style="width: 230px;">
+          <div class="mi" style="background: rgb(238, 240, 243);"><span class="dot s"></span><span class="p"></span><span style="flex: 1 1 0%;">Lasso select</span><span class="kbd">L</span></div>
+          <div class="mi"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Plane</span><span class="kbd">P</span></div>
+        </div>
+      </div>
+      <div style="padding: 0px 16px 16px; display: flex; gap: 4px; align-items: flex-start; background: rgb(244, 245, 247);">
+        <div class="rail" style="border: 1px solid rgb(228, 231, 235); border-radius: 6px; padding: 4px;"><button class="r gr" aria-label="Export LAS/LAZ…"><span class="p"></span></button></div>
+        <div class="pop" style="width: 230px;">
+          <div class="mi"><span class="dot s"></span><span class="p"></span><span style="flex: 1 1 0%;">Export LAS/LAZ…</span><span class="kbd">Ctrl E</span></div>
+          <div class="mi"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Export processing report…</span></div>
+          <div class="mi plan"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Export orthophoto…</span></div>
+          <div class="mi plan"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Export section…</span></div>
+          <div class="mi plan"><span class="dot"></span><span class="p"></span><span style="flex: 1 1 0%;">Export E57…</span></div>
+        </div>
+      </div>
+      <div class="note">Opens right of the button, top-aligned, 4 px gap. Rows: dot for the shown member, icon 16, label, key. Clicking a row runs it and makes it shown. Esc or a click outside closes. Command groups work the same and never show selected.</div>
+    </section>
+
+    <section class="pan">
+      <div class="cap">Keys and cycling</div>
+      <div style="padding: 14px 16px; display: grid; grid-template-columns: auto minmax(0px, 1fr); gap: 8px 12px; align-items: center;">
+        <span class="kbd">L</span><span>Lasso select (own key selects that tool)</span>
+        <span class="kbd">Shift L</span><span>Next in Select: Lasso ↔ Plane</span>
+        <span class="kbd">Shift M</span><span>Distance → Polyline → Area → Height → Angle → Inspect point</span>
+        <span class="kbd">Shift T</span><span>Move → Rotate</span>
+        <span class="kbd">Shift C</span><span>Clip box ↔ Section</span>
+        <span class="kbd">R</span><span>Align by pairs</span>
+        <span class="kbd">Shift R</span><span>Next in Register: after Align by pairs it is Fine align, as today</span>
+      </div>
+      <div class="note">One rule: a tool's key selects it; Shift plus any key of its group selects the next member after the shown one, wrapping and skipping disabled members. Members without a key are reached by Shift cycling, the flyout, the Tools menu and the palette. Command groups have no cycling keys.</div>
+    </section>
+  </div>
+
+  <section class="pan">
+    <div class="cap">Panel states (egui_dock 0.18)</div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0px, 1fr)); gap: 20px; padding: 16px; background: rgb(244, 245, 247); align-items: start;">
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <b>Docked, tabbed and split</b>
+        <div class="dock" style="border: 1px solid rgb(201, 206, 214); border-radius: 6px; height: 260px; overflow: hidden;">
+          <div class="leaf" style="flex: 1 1 0px;">
+            <div class="tabs"><span class="tab a">Scene</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div>
+            <div class="body"><div class="row sel"><span class="p"></span><span>Nave TLS 01</span></div><div class="row"><span class="p"></span><span>Nave TLS 02</span></div></div>
+          </div>
+          <div class="leaf" style="flex: 1 1 0px; border-bottom: 0px;">
+            <div class="tabs"><span class="tab">Inspector</span><span class="tab a">History</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div>
+            <div class="body"><span class="mono">1  Start · 12 Dec 09:14</span><span class="mono">2  Pairs · 12 Dec 09:20 · RMS 4.1 mm</span><span class="mono" style="background: rgb(220, 231, 253); border-radius: 4px; padding: 2px 4px;">3  ICP · 12 Dec 09:22 · RMS 1.8 mm</span></div>
+          </div>
+        </div>
+        <span style="color: rgb(75, 83, 92);">Drag a tab to reorder, onto another leaf to join it, or onto a leaf edge to split. Drop hint: ACCENT at 20 %.</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <b>Leaf collapsed</b>
+        <div class="dock" style="border: 1px solid rgb(201, 206, 214); border-radius: 6px; height: 260px; overflow: hidden;">
+          <div class="leaf"><div class="tabs"><span class="tab a">Scene</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div></div>
+          <div class="leaf"><div class="tabs"><span class="tab a">Classes</span><span class="tab">Measures 3</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div></div>
+          <div class="leaf" style="flex: 1 1 0px; border-bottom: 0px;">
+            <div class="tabs"><span class="tab a">Inspector</span><span class="tab">History</span><span class="sp"></span><span class="lb"><span class="p"></span></span></div>
+            <div class="body"><span class="lc">Nave TLS 01</span><span>412,880,114 points</span></div>
+          </div>
+        </div>
+        <span style="color: rgb(75, 83, 92);">The leaf's caret folds it to its tab bar; the other leaves take the space. A click on a tab expands it.</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <b>Floating, open and collapsed</b>
+        <div class="stage" style="height: 260px; border-radius: 6px; overflow: hidden;">
+          <div class="fw" style="left: 14px; top: 14px; width: 200px;">
+            <div class="tabs"><span class="tab a">Measures 3</span><span class="sp"></span><span class="lb"><span class="p"></span></span><span class="lb"><span class="p"></span></span></div>
+            <div class="body"><span class="mono">#1 Distance 4.212 m</span><span class="mono">#2 Area 18.40 m²</span><span class="mono">#3 Height 7.050 m</span></div>
+          </div>
+          <div class="fw" style="left: 40px; top: 190px; width: 200px;">
+            <div class="tabs"><span class="tab a">Charts</span><span class="sp"></span><span class="lb"><span class="p"></span></span><span class="lb"><span class="p"></span></span></div>
+          </div>
+        </div>
+        <span style="color: rgb(75, 83, 92);">Drag a tab out of the dock to float it; drag it back to dock. A floating window collapses to its tab bar and keeps its place. Right-click a tab: Float, Close.</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <b>Dock as icon strip</b>
+        <div style="display: flex; height: 260px; border: 1px solid rgb(201, 206, 214); border-radius: 6px; overflow: hidden;">
+          <div class="stage" style="flex: 1 1 0%;">
+            <div class="pop" style="position: absolute; right: 6px; top: 8px; width: 170px; padding: 8px;">
+              <div class="lc" style="padding-bottom: 6px;">Classes</div>
+              <div class="row"><span class="sw" style="background: rgb(139, 90, 43);"></span><span>2 Ground</span></div>
+              <div class="row"><span class="sw" style="background: rgb(76, 154, 42);"></span><span>3 Low vegetation</span></div>
+              <div class="row"><span class="sw" style="background: rgb(194, 65, 12);"></span><span>6 Building</span></div>
+            </div>
+          </div>
+          <div class="strip">
+            <button class="b" aria-label="Expand panels"><span class="p" style="font-size: 16px;"></span></button>
+            <span class="hd" style="width: 24px;"></span>
+            <button class="b" aria-label="Scene"><span class="p"></span></button>
+            <span class="hd" style="width: 24px;"></span>
+            <button class="b on" aria-label="Classes"><span class="p"></span></button>
+            <button class="b" aria-label="Measures"><span class="p"></span></button>
+            <span class="hd" style="width: 24px;"></span>
+            <button class="b" aria-label="Inspector"><span class="p"></span></button>
+            <button class="b" aria-label="History"><span class="p"></span></button>
+          </div>
+        </div>
+        <span style="color: rgb(75, 83, 92);">The dock's double caret folds it to a 40 px strip, one icon per docked panel, rules between leaves. An icon opens its panel as a popover; Esc, a click outside or the icon closes it.</span>
+      </div>
+    </div>
+    <div class="note">Contextual panels: Pairs (Align by pairs) and Fine align appear with their tool and leave with it; they move, float and collapse but have no close button. Every other panel stays open while any tool is in use. Layout, floating positions, collapsed leaves, icon mode and each group's shown tool are saved per user in layout.json.</div>
+  </section>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0px, 1fr)); gap: 20px; align-items: start;">
+    <section class="pan">
+      <div class="cap">Window menu</div>
+      <div style="padding: 16px; background: rgb(244, 245, 247);">
+        <div class="pop" style="width: 260px;">
+          <div class="mi"><span class="ck"></span><span class="p"></span><span style="flex: 1 1 0%;">Scene</span></div>
+          <div class="mi"><span class="ck"></span><span class="p"></span><span style="flex: 1 1 0%;">Classes</span></div>
+          <div class="mi"><span class="ck"></span><span class="p"></span><span style="flex: 1 1 0%;">Measures</span></div>
+          <div class="mi plan"><span class="ck"></span><span class="p"></span><span style="flex: 1 1 0%;">Results</span></div>
+          <div class="mi"><span class="ck"></span><span class="p"></span><span style="flex: 1 1 0%;">Inspector</span></div>
+          <div class="mi"><span class="ck"></span><span class="p"></span><span style="flex: 1 1 0%;">History</span></div>
+          <div class="mi"><span class="ck"></span><span class="p"></span><span style="flex: 1 1 0%;">Charts</span></div>
+          <div style="height: 1px; background: rgb(228, 231, 235); margin: 4px 0px;"></div>
+          <div class="mi"><span class="ck"></span><span style="flex: 1 1 0%;">Collapse panels to icons</span></div>
+          <div style="height: 1px; background: rgb(228, 231, 235); margin: 4px 0px;"></div>
+          <div class="mi"><span class="ck"></span><span style="flex: 1 1 0%;">Reset layout</span></div>
+        </div>
+      </div>
+      <div class="note">New top-level menu between Tools and Help. A tick means the panel is open; ticking a closed one reopens it floating near the dock. Palette: "Show History panel", "Reset layout". Reset layout asks nothing and is not undoable.</div>
+    </section>
+    <section class="pan">
+      <div class="cap">Panels</div>
+      <div style="overflow-x: auto;">
+        <table class="t" style="border: 0px; border-radius: 0px;">
+          <thead><tr><th scope="col">Icon</th><th scope="col">Panel</th><th scope="col">Default place</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            <tr><td><span class="p ti"></span></td><td>Scene</td><td>Dock, top leaf</td><td><span class="chip ok">exists</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>Classes</td><td>Dock, middle leaf</td><td><span class="chip ok">exists</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>Measures</td><td>Dock, middle leaf</td><td><span class="chip ok">exists</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>Results</td><td>Dock, middle leaf</td><td><span class="chip pl">planned 06</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>Inspector</td><td>Dock, bottom leaf</td><td><span class="chip ok">exists</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>History</td><td>Dock, bottom leaf</td><td><span class="chip q">queued (split)</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>Charts</td><td>Floating, 560 wide</td><td><span class="chip ok">exists</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>Pairs (contextual)</td><td>Floating, viewport top-left</td><td><span class="chip q">queued (split)</span></td></tr>
+            <tr><td><span class="p ti"></span></td><td>Fine align (contextual)</td><td>Dock, bottom leaf, active</td><td><span class="chip q">queued (split)</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <section style="display: flex; flex-direction: column; gap: 12px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 20px;">Every group and member</h2>
+    <div style="overflow-x: auto;">
+      <table class="t">
+        <thead><tr><th scope="col">Group</th><th scope="col">Icon</th><th scope="col">Member (tooltip name)</th><th scope="col">Key</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          <tr><td>Navigate</td><td><span class="p ti"></span></td><td>Navigate (click-select of clouds)</td><td><span class="kbd">Esc</span></td><td><span class="chip ok">exists</span> <span class="chip q">click-select queued</span></td></tr>
+          <tr><td>Select</td><td><span class="p ti"></span></td><td>Lasso select</td><td><span class="kbd">L</span></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Select</td><td><span class="p ti"></span></td><td>Plane</td><td><span class="kbd">P</span></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Clip</td><td><span class="p ti"></span></td><td>Clip box</td><td><span class="kbd">C</span></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Clip</td><td><span class="p ti"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 88H80M104 88H152M176 88H224M48 88V184M24 160L48 184L72 160M208 88V184M184 160L208 184L232 160"></path></svg></span></td><td>Section</td><td><span class="kbd">S</span></td><td><span class="chip pl">planned 06</span></td></tr>
+          <tr><td>Transform</td><td><span class="p ti"></span></td><td>Move</td><td><span class="kbd">T</span></td><td><span class="chip ok">exists</span> <span class="chip q">arrows queued</span></td></tr>
+          <tr><td>Transform</td><td><span class="p ti"></span></td><td>Rotate</td><td></td><td><span class="chip q">queued (handles)</span></td></tr>
+          <tr><td>Transform</td><td><span class="p ti"></span></td><td>Scale</td><td></td><td><span class="chip pl">proposed</span></td></tr>
+          <tr><td>Measure</td><td><span class="p ti"></span></td><td>Distance</td><td><span class="kbd">M</span></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Measure</td><td><span class="p ti"></span></td><td>Polyline</td><td></td><td><span class="chip pl">planned 06</span></td></tr>
+          <tr><td>Measure</td><td><span class="p ti"></span></td><td>Area</td><td></td><td><span class="chip pl">planned 06</span></td></tr>
+          <tr><td>Measure</td><td><span class="p ti"></span></td><td>Height</td><td></td><td><span class="chip pl">planned 06</span></td></tr>
+          <tr><td>Measure</td><td><span class="p ti"></span></td><td>Angle</td><td></td><td><span class="chip pl">proposed (06)</span></td></tr>
+          <tr><td>Measure</td><td><span class="p ti"></span></td><td>Inspect point</td><td><span class="kbd">I</span></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Register</td><td><span class="p ti"></span></td><td>Align by pairs</td><td><span class="kbd">R</span></td><td><span class="chip q">queued (split)</span></td></tr>
+          <tr><td>Register</td><td><span class="p ti"></span></td><td>Fine align (ICP)</td><td><span class="kbd">Shift R</span> cycles</td><td><span class="chip q">queued (split)</span></td></tr>
+          <tr><td>Register</td><td><span class="p ti"></span></td><td>Georeference</td><td></td><td><span class="chip pl">planned 06</span></td></tr>
+          <tr><td>Filters</td><td><span class="p ti"></span></td><td>Statistical outlier removal…</td><td></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Filters</td><td><span class="p ti"></span></td><td>Radius outlier removal…</td><td></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Filters</td><td><span class="p ti"></span></td><td>Small-cluster removal…</td><td></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Filters</td><td><span class="p ti"></span></td><td>Subsample…</td><td></td><td><span class="chip pl">planned 07</span></td></tr>
+          <tr><td>Filters</td><td><span class="p ti"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 192Q128 128 224 192M128 160V64M104 88L128 64L152 88M80 168L57 100M45 125L57 100L82 113M176 168L199 100M174 113L199 100L211 125"></path></svg></span></td><td>Compute normals…</td><td></td><td><span class="chip pl">planned 07</span></td></tr>
+          <tr><td>Filters</td><td><span class="p ti"></span></td><td>Thin overlaps…</td><td></td><td><span class="chip pl">planned 07</span></td></tr>
+          <tr><td>Classify</td><td><span class="p ti"></span></td><td>Assign last class</td><td><span class="kbd">Enter</span></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Classify</td><td><span class="p ti"></span></td><td>Restore all deleted</td><td></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Classify</td><td><span class="p ti"></span></td><td>Ground (cloth simulation)…</td><td></td><td><span class="chip pl">planned 08</span></td></tr>
+          <tr><td>Classify</td><td><span class="p ti"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 184V48M80 96L128 48L176 96M40 184H216M88 184L64 216M144 184L120 216M200 184L176 216"></path></svg></span></td><td>Height above ground…</td><td></td><td><span class="chip pl">planned 08</span></td></tr>
+          <tr><td>Classify</td><td><span class="p ti"></span></td><td>Vegetation…</td><td></td><td><span class="chip pl">planned 08</span></td></tr>
+          <tr><td>Classify</td><td><span class="p ti"></span></td><td>Segment walls, floors, roofs…</td><td></td><td><span class="chip pl">planned 08</span></td></tr>
+          <tr><td>Analyse</td><td><span class="p ti"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 84V172M100 112L128 84L156 112M100 144L128 172L156 144"></path><g class="d"><circle cx="48" cy="48" r="12"></circle><circle cx="101" cy="48" r="12"></circle><circle cx="155" cy="48" r="12"></circle><circle cx="208" cy="48" r="12"></circle><circle cx="48" cy="208" r="12"></circle><circle cx="101" cy="208" r="12"></circle><circle cx="155" cy="208" r="12"></circle><circle cx="208" cy="208" r="12"></circle></g></svg></span></td><td>Cloud-to-cloud distance…</td><td></td><td><span class="chip pl">planned 07</span></td></tr>
+          <tr><td>Analyse</td><td><span class="p ti"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><rect x="96" y="76" width="64" height="104" rx="32"></rect><path d="M128 100V156"></path><g class="d"><circle cx="48" cy="48" r="12"></circle><circle cx="101" cy="48" r="12"></circle><circle cx="155" cy="48" r="12"></circle><circle cx="208" cy="48" r="12"></circle><circle cx="48" cy="208" r="12"></circle><circle cx="101" cy="208" r="12"></circle><circle cx="155" cy="208" r="12"></circle><circle cx="208" cy="208" r="12"></circle></g></svg></span></td><td>M3C2 distance…</td><td></td><td><span class="chip pl">planned 07</span></td></tr>
+          <tr><td>Analyse</td><td><span class="p ti"></span></td><td>Detect planes…</td><td></td><td><span class="chip pl">planned 07</span></td></tr>
+          <tr><td>Analyse</td><td><span class="p ti"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><rect x="24" y="88" width="208" height="80" rx="16"></rect><path d="M100 108V148M156 108V148"></path><circle cx="128" cy="128" r="12"></circle></svg></span></td><td>Flatness and verticality</td><td></td><td><span class="chip pl">planned 07</span></td></tr>
+          <tr><td>Analyse</td><td><span class="p ti"></span></td><td>Contours…</td><td></td><td><span class="chip pl">planned 08</span></td></tr>
+          <tr><td>Analyse</td><td><span class="p ti"></span></td><td>Compare epochs…</td><td></td><td><span class="chip pl">planned 09</span></td></tr>
+          <tr><td>Export</td><td><span class="p ti"></span></td><td>Export LAS/LAZ…</td><td><span class="kbd">Ctrl E</span></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Export</td><td><span class="p ti"></span></td><td>Export processing report…</td><td></td><td><span class="chip ok">exists</span></td></tr>
+          <tr><td>Export</td><td><span class="p ti"></span></td><td>Export orthophoto…</td><td></td><td><span class="chip pl">planned 06</span></td></tr>
+          <tr><td>Export</td><td><span class="p ti"></span></td><td>Export section…</td><td></td><td><span class="chip pl">planned 06</span></td></tr>
+          <tr><td>Export</td><td><span class="p ti"></span></td><td>Export E57…</td><td></td><td><span class="chip pl">planned 09</span></td></tr>
+          <tr><td>View bar</td><td><span class="p ti"></span></td><td>Fit selected</td><td><span class="kbd">F</span></td><td><span class="chip ok">exists, button new</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section></div></div>
+</body>
+</html>

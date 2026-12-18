@@ -174,6 +174,7 @@ Column values:
 | D-154 | 09 | Vegetation filter (plan 02) | Defaults are scatter over 0.15 and planarity under 0.7. | Chosen from the `vegetation_calibration_sweep` on synthetic scenes: 0.15 and 0.7 give precision and recall of 97 % and keep wall points under 1 %. The synthetic trees are cleaner than real foliage, so on real scans clutter may lower precision and sparse crowns may fall under scatter 0.15; lower it in the dialog. | behaviour | defer | |
 | D-155 | 09 | Vegetation filter (plan 02) | The filter runs at 5 M candidate points per second. | It runs at 2.1 M candidate points per second on the 10 M bench (5.4 M points per second in total, 64 threads); the target is missed about 2.3 times. Reaching it needs a redesign: a first margin from the local spacing, a k-d tree reused across filters and a cheaper nearest-neighbour search. A 2 B-point project takes about 6 min of vegetation instead of under 3; the reference laptop has not been measured. | performance | defer | |
 | D-156 | 09 | Segment planes (design-system sections 7 and 10) | The design labels geometry from the whole cloud's occupancy and keeps labels with the scene. | Labels come from the run's own planes by tilt and stacking (wall over 80°, roof 10–80° or nothing above, ceiling 1.8 m over the level below). They live in the dialog, are recomputed on each open and are not saved; relabelling is by combo box. | behaviour | revise design (agent, owner to confirm) | |
+| D-157 | 10 | Brand (design-system section 14) | The product is named Nebula, and the wordmark, About label, data folder, file filters and generated report text use that name. | The app window, menu bar wordmark, About label, data folder, file filters and report text still carry the name used before the rebrand; the mark, icons and `NEBULA_BLUE` token are updated. Crate names and file extensions change with the project rename. | missing feature | fix app | |
 
 ## Plan 03 rulings
 
@@ -309,7 +310,7 @@ Plan 01 and 02 items (owner ran these on 2026-12-11; findings pending):
 - Measure, lasso, plane, clip box and pivot overlay colours on real data against the design-system section 2 and 9 colours.
 - Warning and error rows are visible on white.
 - Icons are crisp at 150 %.
-- Window title-bar icon and taskbar icon show the ring mark.
+- Window title-bar icon and taskbar icon show the mark.
 
 Plan 03, needs a person at the mouse:
 

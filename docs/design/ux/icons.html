@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Icon system and controls</title>
+<style>.sc-placeholder{background:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 50%,transparent);border-radius:2px;box-sizing:border-box;overflow:hidden}@keyframes sc-shine{0%{background-position:100% 50%}100%{background-position:0% 50%}}html.sc-dc-streaming .sc-placeholder,html.sc-dc-streaming .sc-interp.sc-missing{position:relative;background:color-mix(in srgb,currentColor 5%,transparent);border-color:transparent}html.sc-dc-streaming .sc-placeholder::before,html.sc-dc-streaming .sc-interp.sc-missing::before{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(217,119,87,0) 25%,rgba(247,225,211,.95) 37%,rgba(217,119,87,0) 63%);background-size:400% 100%;animation:sc-shine 1.4s ease infinite}html.sc-dc-streaming .sc-placeholder:nth-child(n+9 of .sc-placeholder)::before,html.sc-dc-streaming .sc-interp.sc-missing:nth-child(n+9 of .sc-interp.sc-missing)::before{animation:none;background:color-mix(in srgb,currentColor 8%,transparent)}.sc-placeholder-error{padding:4px 8px;font:11px/1.4 ui-monospace,monospace;color:color-mix(in srgb,currentColor 70%,transparent);word-break:break-word}.sc-interp.sc-missing{display:inline-block;width:2em;height:1em;overflow:hidden;vertical-align:text-bottom;background:rgba(255,255,255,.3);border:1px solid rgba(0,0,0,.5);border-radius:2px;box-sizing:border-box;color:transparent;user-select:none}.sc-interp.sc-unresolved{font-family:ui-monospace,monospace;font-size:.85em;color:color-mix(in srgb,currentColor 50%,transparent);background:color-mix(in srgb,currentColor 10%,transparent);border-radius:3px;padding:0 3px}.sc-host.sc-has-error{position:relative}.sc-logic-error{position:absolute;top:8px;left:8px;z-index:2147483647;max-width:60ch;padding:6px 10px;background:#b00020;color:#fff;font:12px/1.4 ui-monospace,monospace;border-radius:4px;white-space:pre-wrap;pointer-events:none}@media print{@page{margin: 0.5cm;}figure,table{break-inside: avoid;}#dc-root,#dc-root > .sc-host{height: auto;}*,*::before,*::after{print-color-adjust: exact;-webkit-print-color-adjust: exact;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;animation-delay: -99s !important;animation-duration: .001s !important;animation-iteration-count: 1 !important;animation-fill-mode: both !important;animation-play-state: running !important;transition-duration: 0s !important;}}</style>
+<style>x-dc{display:none!important}</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Roboto+Slab:wght@700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" data-dc-tpl="1">
+<style data-dc-tpl="2">
+@font-face{font-family:Phosphor;src:url(assets/phosphor.ttf) format("truetype");font-display:block}
+.p{font-family:Phosphor;font-style:normal;font-weight:400;line-height:1}
+.cg{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:16;stroke-linecap:round;stroke-linejoin:round;display:block}
+.cg .d{fill:currentColor;stroke:none}
+.gl{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;font-size:24px;border-radius:6px}
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:#1F2328;background:#F4F5F7}
+a{color:#1D4FB8}a:hover{color:#163C8C}
+.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:10px;padding:1px 5px;border:1px solid #C9CED6;border-radius:4px;background:#fff;color:#4B535C;white-space:nowrap}
+.card{background:#fff;border:1px solid #C9CED6;border-radius:8px}
+.tb{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:6px;background:transparent;color:#3D444C;padding:0}
+.ph{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#4B535C}
+</style>
+</head>
+<body>
+<div class="sc-host" data-sc-name="Icons"><div style="max-width: 1400px; margin: 0px auto; padding: 40px 32px 56px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px;">
+  <header style="display: flex; flex-direction: column; gap: 6px;">
+    <h1 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 30px; letter-spacing: -0.01em;">Icon system and controls</h1>
+    <p style="margin: 0px; font-size: 14px; color: rgb(61, 68, 76); max-width: 900px; line-height: 1.5;">One outline family: 24 px grid, 1.6 px stroke, round caps and joins, no fills, colour from text. Drawn at 16 px in chrome and 20 px on the tool rail. Every icon-only button carries a tooltip with its name and key. Tool icons never change meaning between rail, menu and palette.</p>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 12px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 18px;">Tool icons rev 2 · <span class="sc-interp">16</span> changed, <span class="sc-interp">6</span> custom</h2>
+    <p style="margin: 0px; font-size: 13px; color: rgb(61, 68, 76); max-width: 980px; line-height: 1.5;">The rail, flyouts and menus draw Phosphor regular from the icon font. Revision 2 swaps an icon only where it read as something else to a surveyor or architect, prefers another Phosphor glyph, and draws a custom glyph on Phosphor's 256 grid (16 stroke, round caps and joins, dots r 12) only where no Phosphor, Lucide, Tabler or Material Symbols glyph fits. Point-cloud commands share one motif: rows of dots stand for clouds. Old on the left, new on the right. Spec: docs/design/tool-icons.md.</p>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0px, 1fr)); gap: 8px;">
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Plane</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Select</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">POLYGON</span> → <span class="sc-interp">PARALLELOGRAM</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">A plane seen in perspective. The node polygon read as a polygon lasso.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Clip box</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Clip</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">BOUNDING_BOX</span> → <span class="sc-interp">CUBE_TRANSPARENT</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">A 3D box, not a 2D frame with handles (the Figma bounding box).</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            
+            <span class="gl" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 88H80M104 88H152M176 88H224M48 88V184M24 160L48 184L72 160M208 88V184M184 160L208 184L232 160"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Section</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Clip</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">KNIFE</span> → <span class="sc-interp">section</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">The architect's section mark: cut line with view arrows. A kitchen knife said cut, not profile.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Custom, Phosphor grid · Nebula · after the drawing section mark</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Polyline</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Measure</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">PATH</span> → <span class="sc-interp">LINE_SEGMENTS</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Straight legs with vertices, as picked. PATH read as a route.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Area</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Measure</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">RECTANGLE_DASHED</span> → <span class="sc-interp">POLYGON</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Picked vertices closing a shape. The dashed rectangle read as marquee select.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Height</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Measure</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">ARROW_LINE_UP</span> → <span class="sc-interp">ARROWS_VERTICAL</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">A vertical dimension, both ways. The old arrow read as move to top.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Fine align (ICP)</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Register</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">INTERSECT</span> → <span class="sc-interp">MAGNET</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Pulls the moving cloud onto the reference; same glyph as the Fine align panel, one metaphor.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Georeference</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Register</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">GLOBE_HEMISPHERE_WEST</span> → <span class="sc-interp">MAP_PIN_AREA</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">A control point on the ground. The globe read as web or language.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            
+            <span class="gl" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 192Q128 128 224 192M128 160V64M104 88L128 64L152 88M80 168L57 100M45 125L57 100L82 113M176 168L199 100M174 113L199 100L211 125"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Compute normals…</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Filters</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">ARROW_FAT_UP</span> → <span class="sc-interp">normals</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Arrows standing off a surface. The fat arrow read as upload.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Custom, Phosphor grid · Nebula</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Thin overlaps…</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Filters</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">STACK_SIMPLE</span> → <span class="sc-interp">INTERSECT</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Two scans and their overlap lens, freed by Fine align.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            
+            <span class="gl" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 184V48M80 96L128 48L176 96M40 184H216M88 184L64 216M144 184L120 216M200 184L176 216"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Height above ground…</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Classify</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">ARROWS_DOWN_UP</span> → <span class="sc-interp">height-above-ground</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Rise from a hatched ground line. The old pair read as sort.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Custom, Phosphor grid · Nebula · ARROW_LINE_UP mirrored (MIT)</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            
+            <span class="gl" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 84V172M100 112L128 84L156 112M100 144L128 172L156 144"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span>
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Cloud-to-cloud distance…</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Analyse</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">GIT_DIFF</span> → <span class="sc-interp">cloud-distance</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Two clouds as dot rows and the gap between them. GIT_DIFF read as version control.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Custom, Phosphor grid · Nebula · dots from DOTS_NINE (MIT)</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            
+            <span class="gl" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 76a32 32 0 0 1 32 32v40a32 32 0 0 1-64 0v-40a32 32 0 0 1 32-32zM128 100V156"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span>
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">M3C2 distance…</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Analyse</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">ARROWS_VERTICAL</span> → <span class="sc-interp">m3c2</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">The same two clouds with the M3C2 projection cylinder; ARROWS_VERTICAL now means Height.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Custom, Phosphor grid · Nebula · dots from DOTS_NINE (MIT)</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Detect planes…</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Analyse</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">SQUARES_FOUR</span> → <span class="sc-interp">STACK_SIMPLE</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">Parallel planes. Four squares read as an app grid.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            
+            <span class="gl" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M40 88H216a16 16 0 0 1 16 16v48a16 16 0 0 1-16 16H40a16 16 0 0 1-16-16v-48a16 16 0 0 1 16-16zM100 108V148M156 108V148M116 128a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Flatness and verticality</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Analyse</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">LINE_VERTICAL</span> → <span class="sc-interp">level</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">The tool a builder checks level and plumb with. A bare line read as a divider.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Custom, Phosphor grid · Nebula · spirit level</span></span>
+        </div>
+      
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="gl p" aria-hidden="true" style="color: rgb(138, 147, 158); background: rgb(244, 245, 247);"><span class="sc-interp"></span></span>
+            <span style="color: rgb(138, 147, 158);">→</span>
+            <span class="gl p" aria-hidden="true" style="color: rgb(29, 79, 184); background: rgb(220, 231, 253);"><span class="sc-interp"></span></span>
+            
+            <span style="display: flex; flex-direction: column; line-height: 1.3;"><b><span class="sc-interp">Export section…</span></b><span style="color: rgb(75, 83, 92);"><span class="sc-interp">Export</span></span></span>
+          </div>
+          <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">LINE_SEGMENTS</span> → <span class="sc-interp">BLUEPRINT</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.4;"><span class="sc-interp">A section leaves as a drawing; LINE_SEGMENTS now means Polyline.</span></span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px;"><span class="sc-interp">Phosphor regular · MIT</span></span>
+        </div>
+      
+    </div>
+    <div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+      <span class="ph">Custom glyphs on the 256 grid, shipped in nebula-icons.ttf</span>
+      <div style="display: grid; grid-template-columns: repeat(6, minmax(0px, 1fr)); gap: 12px;">
+        
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;">
+            <span style="width: 96px; height: 96px; font-size: 96px; color: rgb(31, 35, 40); background-image: linear-gradient(rgb(228, 231, 235) 1px, transparent 1px), linear-gradient(90deg, rgb(228, 231, 235) 1px, transparent 1px); background-size: 6px 6px; border: 1px solid rgb(201, 206, 214);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 88H80M104 88H152M176 88H224M48 88V184M24 160L48 184L72 160M208 88V184M184 160L208 184L232 160"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; gap: 10px; align-items: center; color: rgb(61, 68, 76);"><span style="font-size: 20px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 88H80M104 88H152M176 88H224M48 88V184M24 160L48 184L72 160M208 88V184M184 160L208 184L232 160"></path><path class="d" d=""></path></svg></span><span style="font-size: 16px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 88H80M104 88H152M176 88H224M48 88V184M24 160L48 184L72 160M208 88V184M184 160L208 184L232 160"></path><path class="d" d=""></path></svg></span></span>
+            <span class="mono" style="font-size: 10px;"><span class="sc-interp">section</span> · <span class="sc-interp">U+F000</span></span>
+            <span style="font-size: 12px; color: rgb(61, 68, 76);"><span class="sc-interp">Section</span></span>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;">
+            <span style="width: 96px; height: 96px; font-size: 96px; color: rgb(31, 35, 40); background-image: linear-gradient(rgb(228, 231, 235) 1px, transparent 1px), linear-gradient(90deg, rgb(228, 231, 235) 1px, transparent 1px); background-size: 6px 6px; border: 1px solid rgb(201, 206, 214);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 192Q128 128 224 192M128 160V64M104 88L128 64L152 88M80 168L57 100M45 125L57 100L82 113M176 168L199 100M174 113L199 100L211 125"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; gap: 10px; align-items: center; color: rgb(61, 68, 76);"><span style="font-size: 20px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 192Q128 128 224 192M128 160V64M104 88L128 64L152 88M80 168L57 100M45 125L57 100L82 113M176 168L199 100M174 113L199 100L211 125"></path><path class="d" d=""></path></svg></span><span style="font-size: 16px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M32 192Q128 128 224 192M128 160V64M104 88L128 64L152 88M80 168L57 100M45 125L57 100L82 113M176 168L199 100M174 113L199 100L211 125"></path><path class="d" d=""></path></svg></span></span>
+            <span class="mono" style="font-size: 10px;"><span class="sc-interp">normals</span> · <span class="sc-interp">U+F001</span></span>
+            <span style="font-size: 12px; color: rgb(61, 68, 76);"><span class="sc-interp">Compute normals</span></span>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;">
+            <span style="width: 96px; height: 96px; font-size: 96px; color: rgb(31, 35, 40); background-image: linear-gradient(rgb(228, 231, 235) 1px, transparent 1px), linear-gradient(90deg, rgb(228, 231, 235) 1px, transparent 1px); background-size: 6px 6px; border: 1px solid rgb(201, 206, 214);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 184V48M80 96L128 48L176 96M40 184H216M88 184L64 216M144 184L120 216M200 184L176 216"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; gap: 10px; align-items: center; color: rgb(61, 68, 76);"><span style="font-size: 20px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 184V48M80 96L128 48L176 96M40 184H216M88 184L64 216M144 184L120 216M200 184L176 216"></path><path class="d" d=""></path></svg></span><span style="font-size: 16px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 184V48M80 96L128 48L176 96M40 184H216M88 184L64 216M144 184L120 216M200 184L176 216"></path><path class="d" d=""></path></svg></span></span>
+            <span class="mono" style="font-size: 10px;"><span class="sc-interp">height-above-ground</span> · <span class="sc-interp">U+F002</span></span>
+            <span style="font-size: 12px; color: rgb(61, 68, 76);"><span class="sc-interp">Height above ground</span></span>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;">
+            <span style="width: 96px; height: 96px; font-size: 96px; color: rgb(31, 35, 40); background-image: linear-gradient(rgb(228, 231, 235) 1px, transparent 1px), linear-gradient(90deg, rgb(228, 231, 235) 1px, transparent 1px); background-size: 6px 6px; border: 1px solid rgb(201, 206, 214);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 84V172M100 112L128 84L156 112M100 144L128 172L156 144"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span>
+            <span style="display: flex; gap: 10px; align-items: center; color: rgb(61, 68, 76);"><span style="font-size: 20px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 84V172M100 112L128 84L156 112M100 144L128 172L156 144"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span><span style="font-size: 16px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 84V172M100 112L128 84L156 112M100 144L128 172L156 144"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span></span>
+            <span class="mono" style="font-size: 10px;"><span class="sc-interp">cloud-distance</span> · <span class="sc-interp">U+F003</span></span>
+            <span style="font-size: 12px; color: rgb(61, 68, 76);"><span class="sc-interp">Cloud-to-cloud distance</span></span>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;">
+            <span style="width: 96px; height: 96px; font-size: 96px; color: rgb(31, 35, 40); background-image: linear-gradient(rgb(228, 231, 235) 1px, transparent 1px), linear-gradient(90deg, rgb(228, 231, 235) 1px, transparent 1px); background-size: 6px 6px; border: 1px solid rgb(201, 206, 214);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 76a32 32 0 0 1 32 32v40a32 32 0 0 1-64 0v-40a32 32 0 0 1 32-32zM128 100V156"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span>
+            <span style="display: flex; gap: 10px; align-items: center; color: rgb(61, 68, 76);"><span style="font-size: 20px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 76a32 32 0 0 1 32 32v40a32 32 0 0 1-64 0v-40a32 32 0 0 1 32-32zM128 100V156"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span><span style="font-size: 16px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M128 76a32 32 0 0 1 32 32v40a32 32 0 0 1-64 0v-40a32 32 0 0 1 32-32zM128 100V156"></path><path class="d" d="M36 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 48a12 12 0 1 0 24 0a12 12 0 1 0-24 0M36 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M89 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M143 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0M196 208a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path></svg></span></span>
+            <span class="mono" style="font-size: 10px;"><span class="sc-interp">m3c2</span> · <span class="sc-interp">U+F004</span></span>
+            <span style="font-size: 12px; color: rgb(61, 68, 76);"><span class="sc-interp">M3C2 distance</span></span>
+          </div>
+        
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;">
+            <span style="width: 96px; height: 96px; font-size: 96px; color: rgb(31, 35, 40); background-image: linear-gradient(rgb(228, 231, 235) 1px, transparent 1px), linear-gradient(90deg, rgb(228, 231, 235) 1px, transparent 1px); background-size: 6px 6px; border: 1px solid rgb(201, 206, 214);"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M40 88H216a16 16 0 0 1 16 16v48a16 16 0 0 1-16 16H40a16 16 0 0 1-16-16v-48a16 16 0 0 1 16-16zM100 108V148M156 108V148M116 128a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path><path class="d" d=""></path></svg></span>
+            <span style="display: flex; gap: 10px; align-items: center; color: rgb(61, 68, 76);"><span style="font-size: 20px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M40 88H216a16 16 0 0 1 16 16v48a16 16 0 0 1-16 16H40a16 16 0 0 1-16-16v-48a16 16 0 0 1 16-16zM100 108V148M156 108V148M116 128a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path><path class="d" d=""></path></svg></span><span style="font-size: 16px;"><svg class="cg" viewBox="0 0 256 256" aria-hidden="true"><path d="M40 88H216a16 16 0 0 1 16 16v48a16 16 0 0 1-16 16H40a16 16 0 0 1-16-16v-48a16 16 0 0 1 16-16zM100 108V148M156 108V148M116 128a12 12 0 1 0 24 0a12 12 0 1 0-24 0"></path><path class="d" d=""></path></svg></span></span>
+            <span class="mono" style="font-size: 10px;"><span class="sc-interp">level</span> · <span class="sc-interp">U+F005</span></span>
+            <span style="font-size: 12px; color: rgb(61, 68, 76);"><span class="sc-interp">Flatness and verticality</span></span>
+          </div>
+        
+      </div>
+      <p style="margin: 0px; font-size: 12px; color: rgb(75, 83, 92); line-height: 1.5;">Kept, they already read right: <span class="sc-interp">Navigate HAND, Lasso LASSO, Move ARROWS_OUT_CARDINAL, Rotate ARROW_CLOCKWISE, Scale RESIZE, Distance RULER, Angle ANGLE, Inspect point INFO, Align by pairs CROSSHAIR, Statistical outlier removal FUNNEL, Radius outlier removal CIRCLE_DASHED, Small-cluster removal CIRCLES_THREE, Subsample DOTS_NINE, Assign last class TAG, Restore all deleted ARROW_COUNTER_CLOCKWISE, Ground MOUNTAINS, Vegetation TREE, Segment BUILDINGS, Contours WAVES, Compare epochs CALENDAR, Export LAS/LAZ EXPORT, report FILE_TEXT, orthophoto IMAGE_SQUARE, E57 FILE_ARROW_UP</span>.</p>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 18px;">Icon set · <span class="sc-interp">40</span> glyphs</h2>
+    
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <span class="ph"><span class="sc-interp">Tools</span></span>
+        <div style="display: grid; grid-template-columns: repeat(8, minmax(0px, 1fr)); gap: 8px;">
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v7.5c0 4-2.5 6.5-6 6.5-2.5 0-4-1.2-5.3-3.4L3.4 13a1.5 1.5 0 0 1 2.6-1.5L8 14"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Navigate</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">nav</span></span>
+              <span class="kbd"><span class="sc-interp">Esc</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Lasso</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">lasso</span></span>
+              <span class="kbd"><span class="sc-interp">L</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 16l5-7h13l-5 7zM8 9V5M16 9V5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Plane</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">plane</span></span>
+              <span class="kbd"><span class="sc-interp">P</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Transform</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">move</span></span>
+              <span class="kbd"><span class="sc-interp">T</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M4 7.5l8-4 8 4v9l-8 4-8-4zM4 7.5l8 4 8-4M12 11.5v9"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Clip box</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">box</span></span>
+              <span class="kbd"><span class="sc-interp">C</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 17L17 3l4 4L7 21zM7.5 12.5l2 2M10.5 9.5l2 2M13.5 6.5l2 2"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Measure</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">ruler</span></span>
+              <span class="kbd"><span class="sc-interp">M</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5M12 8h.01"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Inspect</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">info</span></span>
+              <span class="kbd"><span class="sc-interp">I</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M7 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6M17 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6M9.5 9.5l5 5M17 4v6M14 7h6"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Register</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">reg</span></span>
+              <span class="kbd"><span class="sc-interp">R</span></span>
+            </div>
+          
+        </div>
+      </div>
+    
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <span class="ph"><span class="sc-interp">View</span></span>
+        <div style="display: grid; grid-template-columns: repeat(8, minmax(0px, 1fr)); gap: 8px;">
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Fit</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">fit</span></span>
+              <span class="kbd"><span class="sc-interp">F</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 5l18-2v18L3 19zM3 12h18"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Perspective</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">cube</span></span>
+              <span class="kbd"><span class="sc-interp">5 toggles</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M4 4h16v16H4zM4 12h16M12 4v16"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Orthographic</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">ortho</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 3v18M12 7.5h7M12 12h9M12 16.5h7"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Eye-dome light</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">edl</span></span>
+              <span class="kbd"><span class="sc-interp">E</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3a9 9 0 1 0 0 18c1.3 0 2-.9 2-2s-1-1.8-.3-2.7c.8-1 2.7-.3 4.4-.6C20 15.4 21 13.8 21 12c0-5-4-9-9-9zM7.5 11.5h.01M10 7.5h.01M15 7.5h.01"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Color by</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">palette</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Visible</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">eye</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 3l18 18M10.6 5.6c.5-.1.9-.1 1.4-.1 6.4 0 10 6.5 10 6.5a17 17 0 0 1-2.7 3.4M6.6 6.7C3.7 8.4 2 12 2 12s3.6 6.5 10 6.5c1.5 0 2.8-.4 4-.9"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Hidden</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">eyeoff</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2v5M12 17v5M2 12h5M17 12h5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Pivot</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">pivot</span></span>
+              
+            </div>
+          
+        </div>
+      </div>
+    
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <span class="ph"><span class="sc-interp">Selection and classes</span></span>
+        <div style="display: grid; grid-template-columns: repeat(8, minmax(0px, 1fr)); gap: 8px;">
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Select points</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">target</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M4 4h16v16H4zM4 20L20 4"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Invert</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">invert</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl I</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 5v14M5 12h14"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Add</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">plus</span></span>
+              <span class="kbd"><span class="sc-interp">Shift</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M5 12h14"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Subtract</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">minus</span></span>
+              <span class="kbd"><span class="sc-interp">Alt</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 12.5V3h9.5l8.5 8.5-9.5 9.5zM7.5 7.5h.01"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Class</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">tag</span></span>
+              <span class="kbd"><span class="sc-interp">Enter</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M4 7h16M9 7V4h6v3M6 7l1 13.5h10L18 7M10 11v6M14 11v6"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Delete</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">trash</span></span>
+              <span class="kbd"><span class="sc-interp">Del</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 3.5v5h5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Restore</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">restore</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 4.5h18l-7 8.5v6l-4 2v-8z"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Filter</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">filter</span></span>
+              
+            </div>
+          
+        </div>
+      </div>
+    
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <span class="ph"><span class="sc-interp">Files and data</span></span>
+        <div style="display: grid; grid-template-columns: repeat(8, minmax(0px, 1fr)); gap: 8px;">
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 6.5h6l2 2h10V19H3z"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Open</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">open</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl O</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M5 3.5h11l3 3V20.5H5zM8.5 3.5v4h6v-4M8.5 13.5h7v7h-7z"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Save</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">save</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl S</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3v12M7 10l5 5 5-5M4 15v5.5h16V15"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Convert / import</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">import</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 15V3M7 8l5-5 5 5M4 15v5.5h16V15"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Export / include</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">export</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl E</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 16.5l9 5 9-5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Layers</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">layers</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M9 15l-2 2a3 3 0 0 1-4.2-4.2L5 10.8M15 9l2-2a3 3 0 0 1 4.2 4.2L19 13.2M8 3v3M3 8h3M16 21v-3M21 16h-3"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Missing source</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">unlink</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Report / log</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">log</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M8 8h12v12H8zM4 16V4h12"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Copy</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">copy</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl C</span></span>
+            </div>
+          
+        </div>
+      </div>
+    
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <span class="ph"><span class="sc-interp">Edit and system</span></span>
+        <div style="display: grid; grid-template-columns: repeat(8, minmax(0px, 1fr)); gap: 8px;">
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Undo</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">undo</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl Z</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Redo</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">redo</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl Y</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M11 18a7 7 0 1 0 0-14a7 7 0 1 0 0 14M21 21l-5-5"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Commands</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">search</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl K</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Preferences</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">gear</span></span>
+              <span class="kbd"><span class="sc-interp">Ctrl ,</span></span>
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M3 12h4l3-8 4 16 3-8h4"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Activity</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">activity</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Performance</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">gauge</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3.5l9.5 17h-19zM12 10v5M12 18h.01"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Warning</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">warn</span></span>
+              
+            </div>
+          
+            <div class="card" style="padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 1.6;"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M9.5 9.2a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.5M12 16.8h.01"></path></svg>
+              <span style="font-size: 12px; font-weight: 500;"><span class="sc-interp">Help</span></span>
+              <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">help</span></span>
+              
+            </div>
+          
+        </div>
+      </div>
+    
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0px, 1fr)); gap: 20px; align-items: start;">
+    <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+      <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Grid and sizes</h2>
+      <div style="display: flex; align-items: flex-end; gap: 24px;">
+        <div style="width: 96px; height: 96px; background-image: linear-gradient(rgb(228, 231, 235) 1px, transparent 1px), linear-gradient(90deg, rgb(228, 231, 235) 1px, transparent 1px); background-size: 4px 4px; border: 1px solid rgb(201, 206, 214); display: flex; align-items: center; justify-content: center; position: relative;"><div style="position: absolute; inset: 8px; border: 1px dashed rgb(157, 184, 245);"></div><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 96px; height: 96px; fill: none; stroke: rgb(31, 35, 40); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: rgb(31, 35, 40); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg><span class="mono" style="font-size: 10px;">20 rail</span></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; fill: none; stroke: rgb(31, 35, 40); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg><span class="mono" style="font-size: 10px;">16 chrome</span></div>
+      </div>
+      <ul style="margin: 0px; padding-left: 18px; font-size: 13px; line-height: 1.6; color: rgb(61, 68, 76);"><li>Live area 20 × 20 inside 2 px padding.</li><li>Hit target at least 32 × 32 in chrome, 44 × 44 for touch.</li></ul>
+    </div>
+
+    <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+      <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Button states</h2>
+      <div style="display: grid; grid-template-columns: repeat(5, minmax(0px, 1fr)); gap: 8px; text-align: center; font-size: 11px; color: rgb(75, 83, 92);">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;"><button class="tb" aria-label="Lasso, default"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg></button>Default</div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;"><button class="tb" aria-label="Lasso, hover" style="background: rgb(238, 240, 243);"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg></button>Hover</div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;"><button class="tb" aria-label="Lasso, active" style="background: rgb(220, 231, 253); color: rgb(29, 79, 184);"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg></button>Active tool</div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;"><button class="tb" aria-label="Lasso, focus" style="box-shadow: rgb(255, 255, 255) 0px 0px 0px 2px, rgb(47, 111, 237) 0px 0px 0px 4px;"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg></button>Focus</div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;"><button class="tb" aria-label="Lasso, disabled" disabled="" style="color: rgb(138, 147, 158);"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px;"><path d="M8 17c-3.5-1.5-5-4.5-3-7.5S11 5 15 5.5s6 3.5 4 6.5-7 4-11 3.5M8 15.5l-1.5 5.5"></path></svg></button>Disabled</div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; background: rgb(31, 35, 40); color: rgb(255, 255, 255); border-radius: 6px; padding: 6px 10px; font-size: 12px; align-self: flex-start;">Lasso select <span class="kbd" style="background: rgb(61, 68, 76); color: rgb(255, 255, 255); border-color: rgb(75, 83, 92);">L</span></div>
+      <p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(61, 68, 76);">Disabled buttons keep their tooltip and add the reason: “Select a cloud first”.</p>
+    </div>
+
+    <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+      <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Colour roles</h2>
+      <div style="display: grid; grid-template-columns: 28px minmax(0px, 1fr); gap: 10px; align-items: center; font-size: 13px;">
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(47, 111, 237);"></span><span><b>Point blue</b> · focus ring, progress fill, handles. Primary button: Accent text #1D4FB8 fill. Active tool: Selected #DCE7FD fill with Accent text icon</span>
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(22, 60, 140);"></span><span><b>Nebula blue</b> · app icon tile only</span>
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(251, 146, 60);"></span><span><b>Selection</b> · pending points, lasso outline</span>
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(185, 28, 28);"></span><span><b>Destructive</b> · delete, remove</span>
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(180, 83, 9);"></span><span><b>Warning</b> · missing source, stale cache</span>
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(32, 37, 43);"></span><span><b>Viewport</b> · neutral dark, keeps scan colour true</span>
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(250, 204, 21);"></span><span><b>Measure</b> · measure lines and picks, viewport only</span>
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: rgb(143, 179, 255);"></span><span><b>Sky</b> · handles and accent text on the dark viewport</span>
+      </div>
+      <p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(61, 68, 76);">Purple numbered circles on these boards are annotations, never UI. Selection orange and accent blue differ in lightness as well as hue, so they stay distinct for colour-blind users and on RGB scans.</p>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0px, 1fr)); gap: 20px; align-items: start;">
+    <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+      <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Shape and space</h2>
+      <div style="display: flex; gap: 10px; align-items: flex-end;"><span style="width: 36px; height: 24px; border: 1px solid rgb(138, 147, 158); border-radius: 4px;"></span><span style="width: 36px; height: 24px; border: 1px solid rgb(138, 147, 158); border-radius: 6px;"></span><span style="width: 36px; height: 24px; border: 1px solid rgb(138, 147, 158); border-radius: 8px;"></span><span style="width: 36px; height: 24px; border: 1px solid rgb(138, 147, 158); border-radius: 10px;"></span></div>
+      <span><b>Radius</b> 4 fields, chips, keys, menu items · 6 buttons, tool buttons · 8 menus, popovers, cards · 10 dialogs</span>
+      <span><b>Spacing</b> 4-px grid: 4 · 8 · 12 · 16 · 24 · 32</span>
+      <span><b>Elevation</b> menus and popovers one shadow, dialogs a deeper one plus a dimmed backdrop</span>
+      <span><b>Chrome sizes</b> menu bar 36 · options bar 40 · rail 48 · status line 28 · panels 260 / 280</span>
+    </div>
+    <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+      <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Type scale</h2>
+      <span class="ph">11 · label caps, 600</span>
+      <span style="font-size: 12px;">12 · chrome: menus, panels, fields</span>
+      <span style="font-size: 13px;">13 · body and help text</span>
+      <span style="font-size: 14px; font-weight: 600;">14 · dialog title, 600</span>
+      <span style="font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 18px;">18 · Roboto Slab, identity only</span>
+      <span class="mono" style="font-size: 12px;">12 · JetBrains Mono, numbers and coordinates</span>
+    </div>
+    <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+      <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Status, never colour alone</h2>
+      <span style="display: inline-flex; align-items: center; gap: 6px; color: rgb(21, 128, 61); font-weight: 600;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M8 12.5l3 3 5-6"></path></svg>OK · circle and tick</span>
+      <span style="display: inline-flex; align-items: center; gap: 6px; color: rgb(180, 83, 9); font-weight: 600;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M12 3.5l9.5 17h-19zM12 10v5M12 18h.01"></path></svg>Slow · triangle</span>
+      <span style="display: inline-flex; align-items: center; gap: 6px; color: rgb(185, 28, 28); font-weight: 600;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM9 9l6 6M15 9l-6 6"></path></svg>Memory low · octagon</span>
+      <span style="color: rgb(61, 68, 76); line-height: 1.5;">Transform axes add the letters X, Y, Z to red, green, blue. Registration pairs add numbers to their colours.</span>
+    </div>
+  </section>
+
+  <section class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Colour tokens</h2>
+    <p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(61, 68, 76); max-width: 960px;">Every colour on these boards comes from this list. UI tokens carry meaning; data colours (classes, scalar ramps, scan RGB) belong to the cloud and never style chrome. Text tokens meet 4.5:1 on white; #8A939E and lighter are for borders, icons and disabled text only.</p>
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0px, 1fr)); gap: 20px;">
+      
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <span class="ph"><span class="sc-interp">Neutrals</span></span>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(31, 35, 40); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Ink</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#1F2328</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">primary text</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(61, 68, 76); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Ink 2</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#3D444C</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">body text, icons</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(75, 83, 92); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Ink 3</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#4B535C</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">secondary text</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(138, 147, 158); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Muted</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#8A939E</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">borders, disabled</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(201, 206, 214); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Line</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#C9CED6</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">control borders</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(228, 231, 235); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Divider</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#E4E7EB</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">rules, cards</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(238, 240, 243); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Hover</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#EEF0F3</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">hover fill</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(244, 245, 247); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Canvas</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#F4F5F7</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">page background</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(255, 255, 255); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Surface</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#FFFFFF</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">panels, menus, dialogs, fields</span></span></span>
+            </div>
+          
+        </div>
+      
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <span class="ph"><span class="sc-interp">Accent</span></span>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(47, 111, 237); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Point blue</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#2F6FED</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">focus ring, progress, handles</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(29, 79, 184); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Accent text</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#1D4FB8</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">links, primary button, selected text</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(220, 231, 253); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Selected</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#DCE7FD</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">selected fill</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(157, 184, 245); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Selected line</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#9DB8F5</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">selected border</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(143, 179, 255); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Sky</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#8FB3FF</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">accent on dark viewport</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(22, 60, 140); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Nebula blue</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#163C8C</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">app icon tile only</span></span></span>
+            </div>
+          
+        </div>
+      
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <span class="ph"><span class="sc-interp">Status</span></span>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(21, 128, 61); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">OK</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#15803D</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">success, ready</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(180, 83, 9); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Warning</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#B45309</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">slow, stale, missing</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(255, 251, 235); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Warning fill</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#FFFBEB</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">warning banner</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(185, 28, 28); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Error</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#B91C1C</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">failure, destructive</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(254, 242, 242); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Error fill</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#FEF2F2</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">error banner</span></span></span>
+            </div>
+          
+        </div>
+      
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <span class="ph"><span class="sc-interp">Viewport overlays</span></span>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(32, 37, 43); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Viewport</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#20252B</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">neutral dark background</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(251, 146, 60); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Pending</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#FB923C</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">pending selection, lasso</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(253, 186, 116); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Guide</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#FDBA74</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">snap and alignment guides</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(250, 204, 21); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Measure</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#FACC15</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">measure lines, picks</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(248, 113, 113); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Axis X Y Z</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#F87171</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">with #4ADE80, #60A5FA and letters</span></span></span>
+            </div>
+          
+        </div>
+      
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <span class="ph"><span class="sc-interp">Data and annotation</span></span>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(77, 124, 15); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Pair 1</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#4D7C0F</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">registration pair, numbered</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(219, 39, 119); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Pair 2</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#DB2777</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">registration pair, numbered</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(15, 118, 110); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Pair 3</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#0F766E</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">registration pair, numbered</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(161, 98, 7); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Classes</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#A16207</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">ASPRS class swatches, user-editable</span></span></span>
+            </div>
+          
+            <div style="display: grid; grid-template-columns: 24px minmax(0px, 1fr); gap: 8px; align-items: center; font-size: 12px;">
+              <span style="width: 24px; height: 24px; border-radius: 5px; background: rgb(109, 40, 217); box-shadow: rgba(31, 35, 40, 0.12) 0px 0px 0px 1px inset;"></span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3;"><span><b><span class="sc-interp">Annotation</span></b> <span class="mono" style="font-size: 10px; color: rgb(75, 83, 92);"><span class="sc-interp">#6D28D9</span></span></span><span style="color: rgb(75, 83, 92);"><span class="sc-interp">board callouts, never UI</span></span></span>
+            </div>
+          
+        </div>
+      
+    </div>
+  </section>
+
+  <section class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 12px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Performance indicator</h2>
+    <p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(61, 68, 76);">Sits after the point count in the status line. Shape, colour and word change together, so the state reads without colour. Click opens the Performance popover, which links to Preferences › Performance.</p>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0px, 1fr)); gap: 12px; font-size: 13px;">
+      
+        <div style="display: flex; flex-direction: column; gap: 6px; border: 1px solid rgb(228, 231, 235); border-radius: 6px; padding: 12px;">
+          <span style="display: inline-flex; align-items: center; gap: 6px; color: rgb(21, 128, 61); font-weight: 600;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M8 12.5l3 3 5-6"></path></svg><span class="sc-interp">OK</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.5;"><span class="sc-interp">Frame time under budget, cache has room.</span></span>
+        </div>
+      
+        <div style="display: flex; flex-direction: column; gap: 6px; border: 1px solid rgb(228, 231, 235); border-radius: 6px; padding: 12px;">
+          <span style="display: inline-flex; align-items: center; gap: 6px; color: rgb(180, 83, 9); font-weight: 600;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M12 3.5l9.5 17h-19zM12 10v5M12 18h.01"></path></svg><span class="sc-interp">Slow</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.5;"><span class="sc-interp">Frame time over budget for 2 s. Point budget drops first.</span></span>
+        </div>
+      
+        <div style="display: flex; flex-direction: column; gap: 6px; border: 1px solid rgb(228, 231, 235); border-radius: 6px; padding: 12px;">
+          <span style="display: inline-flex; align-items: center; gap: 6px; color: rgb(185, 28, 28); font-weight: 600;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM9 9l6 6M15 9l-6 6"></path></svg><span class="sc-interp">Memory low</span></span>
+          <span style="color: rgb(61, 68, 76); line-height: 1.5;"><span class="sc-interp">Cache cannot hold the visible set. Detail stays coarse until memory frees.</span></span>
+        </div>
+      
+    </div>
+  </section>
+
+  <section class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 12px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 16px;">Keyboard map</h2>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0px, 1fr)); gap: 6px 28px; font-size: 13px;">
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Command palette</span></span><span class="kbd"><span class="sc-interp">Ctrl K</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Open cloud</span></span><span class="kbd"><span class="sc-interp">Ctrl O</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Save scene</span></span><span class="kbd"><span class="sc-interp">Ctrl S</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Save as</span></span><span class="kbd"><span class="sc-interp">Ctrl Shift S</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Export LAS/LAZ</span></span><span class="kbd"><span class="sc-interp">Ctrl E</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Undo</span></span><span class="kbd"><span class="sc-interp">Ctrl Z</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Redo</span></span><span class="kbd"><span class="sc-interp">Ctrl Y</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Preferences</span></span><span class="kbd"><span class="sc-interp">Ctrl ,</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Navigate / cancel</span></span><span class="kbd"><span class="sc-interp">Esc</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Lasso</span></span><span class="kbd"><span class="sc-interp">L</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Plane</span></span><span class="kbd"><span class="sc-interp">P</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Transform</span></span><span class="kbd"><span class="sc-interp">T</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Clip box</span></span><span class="kbd"><span class="sc-interp">C</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Measure</span></span><span class="kbd"><span class="sc-interp">M</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Inspect</span></span><span class="kbd"><span class="sc-interp">I</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Register</span></span><span class="kbd"><span class="sc-interp">R</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Fit selected</span></span><span class="kbd"><span class="sc-interp">F</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Fit all</span></span><span class="kbd"><span class="sc-interp">Shift F</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Front / side / top</span></span><span class="kbd"><span class="sc-interp">1 3 7</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Perspective / ortho</span></span><span class="kbd"><span class="sc-interp">5</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Eye-dome lighting</span></span><span class="kbd"><span class="sc-interp">E</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Invert selection</span></span><span class="kbd"><span class="sc-interp">Ctrl I</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Delete selection</span></span><span class="kbd"><span class="sc-interp">Del</span></span></div>
+      
+        <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0px; border-bottom: 1px solid rgb(238, 240, 243);"><span><span class="sc-interp">Assign last class</span></span><span class="kbd"><span class="sc-interp">Enter</span></span></div>
+      
+    </div>
+    <p style="margin: 0px; font-size: 12px; color: rgb(75, 83, 92);">Single-letter keys are ignored while a text field has focus. Ctrl / opens this sheet in the app. Every key here is bound in the app or listed as an open divergence.</p>
+  </section></div></div>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nebula redesign overview</title>
+<style>.sc-placeholder{background:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 50%,transparent);border-radius:2px;box-sizing:border-box;overflow:hidden}@keyframes sc-shine{0%{background-position:100% 50%}100%{background-position:0% 50%}}html.sc-dc-streaming .sc-placeholder,html.sc-dc-streaming .sc-interp.sc-missing{position:relative;background:color-mix(in srgb,currentColor 5%,transparent);border-color:transparent}html.sc-dc-streaming .sc-placeholder::before,html.sc-dc-streaming .sc-interp.sc-missing::before{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(217,119,87,0) 25%,rgba(247,225,211,.95) 37%,rgba(217,119,87,0) 63%);background-size:400% 100%;animation:sc-shine 1.4s ease infinite}html.sc-dc-streaming .sc-placeholder:nth-child(n+9 of .sc-placeholder)::before,html.sc-dc-streaming .sc-interp.sc-missing:nth-child(n+9 of .sc-interp.sc-missing)::before{animation:none;background:color-mix(in srgb,currentColor 8%,transparent)}.sc-placeholder-error{padding:4px 8px;font:11px/1.4 ui-monospace,monospace;color:color-mix(in srgb,currentColor 70%,transparent);word-break:break-word}.sc-interp.sc-missing{display:inline-block;width:2em;height:1em;overflow:hidden;vertical-align:text-bottom;background:rgba(255,255,255,.3);border:1px solid rgba(0,0,0,.5);border-radius:2px;box-sizing:border-box;color:transparent;user-select:none}.sc-interp.sc-unresolved{font-family:ui-monospace,monospace;font-size:.85em;color:color-mix(in srgb,currentColor 50%,transparent);background:color-mix(in srgb,currentColor 10%,transparent);border-radius:3px;padding:0 3px}.sc-host.sc-has-error{position:relative}.sc-logic-error{position:absolute;top:8px;left:8px;z-index:2147483647;max-width:60ch;padding:6px 10px;background:#b00020;color:#fff;font:12px/1.4 ui-monospace,monospace;border-radius:4px;white-space:pre-wrap;pointer-events:none}@media print{@page{margin: 0.5cm;}figure,table{break-inside: avoid;}#dc-root,#dc-root > .sc-host{height: auto;}*,*::before,*::after{print-color-adjust: exact;-webkit-print-color-adjust: exact;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;animation-delay: -99s !important;animation-duration: .001s !important;animation-iteration-count: 1 !important;animation-fill-mode: both !important;animation-play-state: running !important;transition-duration: 0s !important;}}</style>
+<style>x-dc{display:none!important}</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Roboto+Slab:wght@700&amp;display=swap" data-dc-tpl="1">
+<style data-dc-tpl="2">
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:#1F2328;background:#F4F5F7}
+a{color:#1D4FB8}a:hover{color:#163C8C}
+.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.t{border-collapse:separate;border-spacing:0;overflow:clip;width:100%;font-size:13px;background:#fff;border:1px solid #C9CED6;border-radius:8px}
+.t th,.t td{text-align:left;padding:10px 14px;border-bottom:1px solid #E4E7EB;vertical-align:top}
+.t thead th{background:#EEF0F3;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#4B535C}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.zone{border:1.5px dashed #8A939E;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#3D444C;background:#fff;gap:6px}
+.n{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#6D28D9;color:#fff;font-size:11px;font-weight:700;flex:none}
+</style>
+</head>
+<body>
+<div class="sc-host" data-sc-name="Main"><div style="max-width: 1360px; margin: 0px auto; padding: 56px 40px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 48px;">
+  <header style="display: flex; flex-direction: column; gap: 12px;">
+    <div style="display: flex; align-items: center; gap: 12px; color: rgb(75, 83, 92); font-size: 13px;"><img src="assets/nebula-32.svg" alt="" style="width: 36px; height: 36px; flex: 0 0 auto;"><span style="font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 26px; color: rgb(31, 35, 40); line-height: 1;">nebula</span><span style="margin-left: 8px;">UX redesign · wireframes v1 · December 2026</span></div>
+    <h1 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em;">Nebula: UX and visual identity</h1>
+    <p style="margin: 0px; max-width: 820px; font-size: 16px; line-height: 1.55; color: rgb(61, 68, 76);">Desktop viewer and cleaning tool for multi-billion-point heritage scans (LAS, LAZ, E57, PLY). These boards cover the whole window, every menu, the icon system, dialogs and states — for what ships today (round 03), what lands next (filters, LAS/LAZ export) and registration. Wireframes and visual identity live together: the cloud mark and Roboto Slab wordmark (board 08) set the app’s accent colour and heading type. Chrome stays grey and low fidelity; purple numbered callouts are annotations, not UI.</p>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 16px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 22px;">Nine rules every screen follows</h2>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0px, 1fr)); gap: 16px;">
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">1</span><h3 style="margin: 0px; font-size: 16px;">Select first, act second</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Any tool or filter builds a pending selection. Delete, Assign, New class act on it from one floating bar. Nothing commits on mouse-up.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">2</span><h3 style="margin: 0px; font-size: 16px;">One home per control</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Each setting lives in exactly one panel or popover; menus and shortcuts only point to it. Today EDL lives in three places and color mode in two.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">3</span><h3 style="margin: 0px; font-size: 16px;">Context, not greyed-out fields</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">A tool options bar under the menu shows the active tool’s settings. Transform and Clip values stay editable in the Inspector at all times.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">4</span><h3 style="margin: 0px; font-size: 16px;">Never silent</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Every refused action says why in the status line (“Plane needs 3 points not in a line”). Errors become toasts with a fix action, not a stuck status bar.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">5</span><h3 style="margin: 0px; font-size: 16px;">Honest progress</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Cached, counting and computing read differently. Counting passes show an indeterminate bar; “≥ N selected — refining” keeps its lower bound.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">6</span><h3 style="margin: 0px; font-size: 16px;">Keyboard parity</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Every command sits in a menu with its shortcut shown, and in the Ctrl+K command palette. Tooltips name the shortcut too.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">7</span><h3 style="margin: 0px; font-size: 16px;">Light chrome around dark data</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Chrome is grey and light. The viewport is neutral dark so scan colour stays true.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">8</span><h3 style="margin: 0px; font-size: 16px;">Status is never colour alone</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Each status has its own shape and word.</p></div>
+      <div style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 8px;"><span class="n">9</span><h3 style="margin: 0px; font-size: 16px;">Data colours stay in the cloud</h3><p style="margin: 0px; font-size: 13px; line-height: 1.5; color: rgb(75, 83, 92);">Classes, scalar ramps and scan RGB belong to the cloud and never style chrome.</p></div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start;">
+    <div style="flex: 999 1 640px; min-width: 0px; display: flex; flex-direction: column; gap: 16px;">
+      <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 22px;">Window anatomy</h2>
+      <div style="background: rgb(228, 231, 235); border: 1px solid rgb(138, 147, 158); border-radius: 10px; padding: 10px; display: grid; grid-template-columns: 48px minmax(0px, 1fr) 300px; grid-template-rows: 34px 38px 380px 28px; gap: 6px;">
+        <div class="zone" style="grid-column: 1 / 4;"><span class="n">A</span>Menu bar · Window menu · scene name · Ctrl+K</div>
+        <div class="zone" style="grid-column: 1 / 4;"><span class="n">B</span>Tool options bar (active tool’s settings)</div>
+        <div class="zone" style="flex-direction: column; text-align: center;"><span class="n">C</span>Tool groups<span style="font-weight: 400; font-size: 10px; color: rgb(75, 83, 92);">▸ flyouts</span></div>
+        <div class="zone" style="background: rgb(31, 35, 40); color: rgb(228, 231, 235); border-color: rgb(75, 83, 92); flex-direction: column; gap: 10px;"><span class="n">E</span>Viewport<span style="font-weight: 400; font-size: 11px; color: rgb(138, 147, 158);">view cube · view bar · selection bar · inspect card</span></div>
+        <div class="zone" style="flex-direction: column; gap: 6px; padding: 6px; align-items: stretch; justify-content: flex-start;"><span style="display: flex; gap: 6px; align-items: center;"><span class="n">D</span>Dock</span><span style="border: 1px dashed rgb(201, 206, 214); border-radius: 4px; padding: 10px 6px; font-weight: 400;">Scene</span><span style="border: 1px dashed rgb(201, 206, 214); border-radius: 4px; padding: 10px 6px; font-weight: 400;">Classes · Measures · Results</span><span style="flex: 1 1 0%; border: 1px dashed rgb(201, 206, 214); border-radius: 4px; padding: 10px 6px; font-weight: 400;">Inspector · History</span></div>
+        <div class="zone" style="grid-column: 1 / 4;"><span class="n">G</span>Status line · activity · performance</div>
+      </div>
+    </div>
+    <ol style="flex: 1 1 380px; margin: 44px 0px 0px; padding: 0px; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.5;">
+      <li style="display: flex; gap: 10px;"><span class="n">A</span><span><b>Menu bar.</b> File, Edit, Select, View, Classes, Filters, Tools, Window, Help. Undo/redo and save move into it; the scene name with • when unsaved.</span></li>
+      <li style="display: flex; gap: 10px;"><span class="n">B</span><span><b>Tool options bar.</b> Lasso mode and tolerance, plane points, measure snapping, transform space. Empty for Navigate except orbit and speed.</span></li>
+      <li style="display: flex; gap: 10px;"><span class="n">C</span><span><b>Tool rail.</b> One button per group, Photoshop style: Navigate, Select, Clip, Transform, Measure, Register, then below a divider Filters, Classify, Analyse, Export. A corner triangle marks a group; hold or right-click opens its flyout; Shift plus a tool key cycles the group. Board 10.</span></li>
+      <li style="display: flex; gap: 10px;"><span class="n">D</span><span><b>Dock.</b> One right column of tabbed, split panels: Scene, Classes, Measures, Results, Inspector, History. Tabs tear off to floating windows (Charts, Pairs), leaves collapse to their tab bar, the column collapses to an icon strip. Window menu reopens panels and resets the layout. Board 10.</span></li>
+      <li style="display: flex; gap: 10px;"><span class="n">E</span><span><b>Viewport.</b> Floating view bar holds view-only toggles and the Display popover (color mode, point size, EDL).</span></li>
+      <li style="display: flex; gap: 10px;"><span class="n">G</span><span><b>Status line.</b> Last message, activity popover (jobs), performance popover (tier, budget, memory).</span></li>
+    </ol>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 16px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 22px;">Where each control moves</h2>
+    <div style="overflow-x: auto;">
+      <table class="t">
+        <thead><tr><th scope="col" style="width: 22%;">Control</th><th scope="col" style="width: 34%;">Today</th><th scope="col" style="width: 44%;">New home</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Color mode</th><td>View pill palette and Properties › Display</td><td>View bar › Display popover; edits the selected cloud</td></tr>
+          <tr><th scope="row">EDL on/off and strength</th><td>Pill, Properties › Display, key E</td><td>View bar toggle (E); strength and radius in Display popover</td></tr>
+          <tr><th scope="row">Performance tier, point budget</th><td>Properties › Display</td><td>Status line › Performance popover; defaults in Preferences</td></tr>
+          <tr><th scope="row">Conversion memory, threads</th><td>Properties › Conversion</td><td>Open dialog › Advanced; defaults in Preferences</td></tr>
+          <tr><th scope="row">Transform, Clip box values</th><td>Properties, greyed unless that tool is active</td><td>Inspector, always editable; the tool only adds the gizmo</td></tr>
+          <tr><th scope="row">Lasso and Plane tolerance</th><td>Properties › Lasso/Plane section</td><td>Tool options bar</td></tr>
+          <tr><th scope="row">Measurements list</th><td>Properties › Measurements</td><td>Left panel › Measures tab</td></tr>
+          <tr><th scope="row">Conversion and edit jobs</th><td>Scene rows and status bar</td><td>Inline row progress plus Activity popover</td></tr>
+          <tr><th scope="row">Undo, redo, save</th><td>Title-bar icons</td><td>Edit and File menus, shortcuts, unsaved dot on the name</td></tr>
+          <tr><th scope="row">Debug mode, log folder</th><td>Status bar checkbox and icon</td><td>Help › Diagnostics</td></tr>
+          <tr><th scope="row">Noise filters</th><td>Filters menu (branch feat/filters)</td><td>Filters menu; results arrive as a pending selection</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 16px;">
+    <h2 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 22px;">Boards</h2>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0px, 1fr)); gap: 12px; font-size: 13px;">
+      <a href="Workspace.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>01 · Workspace</b><span style="color: rgb(75, 83, 92);">Main window, navigating a loaded scene</span></a>
+      <a href="Selection.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>02 · Selection</b><span style="color: rgb(75, 83, 92);">Lasso, selection bar, class tree</span></a>
+      <a href="Menus.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>03 · Menus</b><span style="color: rgb(75, 83, 92);">Every menu, context menus, palette</span></a>
+      <a href="Icons.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>04 · Icons &amp; controls</b><span style="color: rgb(75, 83, 92);">Icon set, states, shortcuts</span></a>
+      <a href="Dialogs.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>05 · Dialogs</b><span style="color: rgb(75, 83, 92);">Open, filter, export, preferences</span></a>
+      <a href="States.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>06 · States</b><span style="color: rgb(75, 83, 92);">Welcome, converting, relink, errors</span></a>
+      <a href="Registration.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>07 · Registration</b><span style="color: rgb(75, 83, 92);">Align scans by point pairs, refine</span></a>
+      <a href="Tools.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>09 · Tool states</b><span style="color: rgb(75, 83, 92);">Measure, clip, transform, plane, display</span></a>
+      <a href="Toolbars.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>10 · Toolbars</b><span style="color: rgb(75, 83, 92);">Grouped rail, flyouts, dock and floating panels</span></a>
+      <a href="Nebula.dc.html" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 16px; text-decoration: none; display: flex; flex-direction: column; gap: 4px;"><b>08 · Brand</b><span style="color: rgb(75, 83, 92);">Cloud mark, optical sizes, Roboto Slab 700</span></a>
+    </div>
+  </section></div></div>
+</body>
+</html>

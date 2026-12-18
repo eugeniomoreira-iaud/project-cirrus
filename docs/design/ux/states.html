@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Empty, progress and error states</title>
+<style>.sc-placeholder{background:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 50%,transparent);border-radius:2px;box-sizing:border-box;overflow:hidden}@keyframes sc-shine{0%{background-position:100% 50%}100%{background-position:0% 50%}}html.sc-dc-streaming .sc-placeholder,html.sc-dc-streaming .sc-interp.sc-missing{position:relative;background:color-mix(in srgb,currentColor 5%,transparent);border-color:transparent}html.sc-dc-streaming .sc-placeholder::before,html.sc-dc-streaming .sc-interp.sc-missing::before{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(217,119,87,0) 25%,rgba(247,225,211,.95) 37%,rgba(217,119,87,0) 63%);background-size:400% 100%;animation:sc-shine 1.4s ease infinite}html.sc-dc-streaming .sc-placeholder:nth-child(n+9 of .sc-placeholder)::before,html.sc-dc-streaming .sc-interp.sc-missing:nth-child(n+9 of .sc-interp.sc-missing)::before{animation:none;background:color-mix(in srgb,currentColor 8%,transparent)}.sc-placeholder-error{padding:4px 8px;font:11px/1.4 ui-monospace,monospace;color:color-mix(in srgb,currentColor 70%,transparent);word-break:break-word}.sc-interp.sc-missing{display:inline-block;width:2em;height:1em;overflow:hidden;vertical-align:text-bottom;background:rgba(255,255,255,.3);border:1px solid rgba(0,0,0,.5);border-radius:2px;box-sizing:border-box;color:transparent;user-select:none}.sc-interp.sc-unresolved{font-family:ui-monospace,monospace;font-size:.85em;color:color-mix(in srgb,currentColor 50%,transparent);background:color-mix(in srgb,currentColor 10%,transparent);border-radius:3px;padding:0 3px}.sc-host.sc-has-error{position:relative}.sc-logic-error{position:absolute;top:8px;left:8px;z-index:2147483647;max-width:60ch;padding:6px 10px;background:#b00020;color:#fff;font:12px/1.4 ui-monospace,monospace;border-radius:4px;white-space:pre-wrap;pointer-events:none}@media print{@page{margin: 0.5cm;}figure,table{break-inside: avoid;}#dc-root,#dc-root > .sc-host{height: auto;}*,*::before,*::after{print-color-adjust: exact;-webkit-print-color-adjust: exact;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;animation-delay: -99s !important;animation-duration: .001s !important;animation-iteration-count: 1 !important;animation-fill-mode: both !important;animation-play-state: running !important;transition-duration: 0s !important;}}</style>
+<style>x-dc{display:none!important}</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Roboto+Slab:wght@700&amp;display=swap" data-dc-tpl="1">
+<style data-dc-tpl="2">
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:#1F2328;background:#F4F5F7}
+a{color:#1D4FB8}a:hover{color:#163C8C}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.cell{display:flex;flex-direction:column;gap:10px}
+.cap{font-size:14px;font-weight:600}
+.vp{background:#20252B;border-radius:10px;height:340px;position:relative;overflow:hidden;font-size:12px}
+.pop{background:#fff;border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,.35);font-size:12px}
+.pc{background-image:radial-gradient(#8A939E 1px,transparent 1.5px);background-size:5px 5px}
+.gr{background-image:radial-gradient(#4B535C 1px,transparent 1.4px);background-size:9px 7px}
+.btn{font:inherit;font-size:12px;padding:7px 14px;border-radius:6px;border:1px solid #C9CED6;background:#fff;color:#1F2328}
+.pri{background:#1D4FB8;border-color:#1D4FB8;color:#fff}
+.r{display:flex;align-items:center;gap:8px}
+.ph{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#4B535C}
+</style>
+</head>
+<body>
+<div class="sc-host" data-sc-name="States"><div style="max-width: 1400px; margin: 0px auto; padding: 40px 32px 56px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; flex-direction: column; gap: 6px;">
+    <h1 style="margin: 0px; font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 30px; letter-spacing: -0.01em;">Empty, progress and error states</h1>
+    <p style="margin: 0px; font-size: 14px; color: rgb(61, 68, 76); max-width: 900px; line-height: 1.5;">Each state tells the user what is happening, what it costs and what to do next. Long work never blocks the window.</p>
+  </header>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0px, 1fr)); gap: 24px;">
+
+    <div class="cell">
+      <span class="cap">Welcome · empty scene</span>
+      <div class="vp" style="display: flex; align-items: center; justify-content: center;">
+        <div style="width: 78%; border: 1.5px dashed rgb(75, 83, 92); border-radius: 10px; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; color: rgb(228, 231, 235); text-align: center;">
+          <div style="display: flex; align-items: center; gap: 10px;"><img src="assets/nebula-32.svg" alt="" style="width: 40px; height: 40px; flex: 0 0 auto;"><span style="font-family: &quot;Roboto Slab&quot;, Georgia, serif; font-weight: 700; font-size: 28px; color: rgb(255, 255, 255); line-height: 1;">nebula</span></div>
+          <b style="font-size: 14px;">Drop scans here</b>
+          <span style="color: rgb(138, 147, 158);">LAS, LAZ, E57, PLY or a converted .octree folder</span>
+          <div class="r"><button class="btn pri">Open cloud…</button><button class="btn">Open scene…</button></div>
+          <div style="display: flex; flex-direction: column; gap: 4px; align-self: stretch; text-align: left; border-top: 1px solid rgb(75, 83, 92); padding-top: 10px; margin-top: 4px;"><span class="ph" style="color: rgb(138, 147, 158);">Recent scenes</span><a href="#" style="color: rgb(143, 179, 255);">TJA_survey · 5 clouds · yesterday</a><a href="#" style="color: rgb(143, 179, 255);">Capela_norte · 2 clouds · 3 Dec</a></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <span class="cap">First conversion · coarse draw early</span>
+      <div class="vp">
+        <div class="pc" style="position: absolute; left: 18%; width: 64%; top: 18%; height: 56%; opacity: 0.45; background-size: 11px 11px; clip-path: polygon(0px 100%, 0px 50%, 12% 50%, 12% 32%, 22% 20%, 32% 32%, 32% 50%, 58% 50%, 58% 12%, 63% 0px, 68% 12%, 68% 50%, 100% 50%, 100% 100%);"></div>
+        <div class="pop" style="position: absolute; left: 16px; right: 16px; bottom: 16px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+          <div class="r"><b style="flex: 1 1 0%;">TJA_tower_scan_14 · building cache</b><button class="btn" aria-label="Cancel opening" title="Cancel opening" style="padding: 7px; display: flex;"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
+          <div style="height: 6px; background: rgb(228, 231, 235); border-radius: 3px;"><div style="width: 38%; height: 6px; background: rgb(47, 111, 237); border-radius: 3px;"></div></div>
+          <div class="r" style="color: rgb(61, 68, 76); gap: 14px;"><span style="color: rgb(21, 128, 61);">✓ Read 2.8 GB</span><span style="color: rgb(29, 79, 184);">● Sorting · 38%</span><span>○ Index</span><span class="mono" style="flex: 1 1 0%; text-align: right;">≈ 3 min</span></div>
+          <span style="color: rgb(75, 83, 92);">Preview shows a coarse sample. Detail fills in when the cache is ready.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <span class="cap">Missing source · relink</span>
+      <div class="vp" style="background: rgb(255, 255, 255); border: 1px solid rgb(201, 206, 214); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px;">
+        <div class="r" style="background: rgb(255, 251, 235); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 10px; align-items: flex-start; color: rgb(180, 83, 9);">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px;"><path d="M9 15l-2 2a3 3 0 0 1-4.2-4.2L5 10.8M15 9l2-2a3 3 0 0 1 4.2 4.2L19 13.2M8 3v3M3 8h3M16 21v-3M21 16h-3"></path></svg>
+          <div style="display: flex; flex-direction: column; gap: 6px; flex: 1 1 0%;"><b title="D:\scans\survey_2019.octree">survey_2019 was moved or renamed</b><span>Relink its .octree folder to keep its edits and measurements.</span><div class="r"><button class="btn pri" style="padding: 5px 10px;">Relink…</button><button class="btn" style="padding: 5px 10px;">Remove from scene</button></div></div>
+        </div>
+        <div class="r" style="background: rgb(255, 251, 235); border: 1px solid rgb(201, 206, 214); border-radius: 8px; padding: 10px; align-items: flex-start; color: rgb(180, 83, 9);">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px;"><path d="M12 3.5l9.5 17h-19zM12 10v5M12 18h.01"></path></svg>
+          <div style="display: flex; flex-direction: column; gap: 6px; flex: 1 1 0%;"><b>TJA_nave_scan_02 source changed</b><span>The file is newer than its cache (12 Dec 10:41). Showing the old cache.</span><div class="r"><button class="btn" style="padding: 5px 10px;">Rebuild cache</button><button class="btn" style="padding: 5px 10px;">Keep old</button></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <span class="cap">Toasts and status-line reasons</span>
+      <div class="vp" style="padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; justify-content: flex-end;">
+        <div class="pop r" style="padding: 10px 12px;"><span style="flex: 1 1 0%;">Deleted 1,284,330 points into “Lasso #4”.</span><a href="#">Undo</a></div>
+        <div class="pop r" style="padding: 10px 12px; align-items: flex-start; border-left: 0px; background: rgb(254, 242, 242); color: rgb(185, 28, 28);"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="color: rgb(185, 28, 28); margin-top: 1px;"><path d="M12 3.5l9.5 17h-19zM12 10v5M12 18h.01"></path></svg><span style="flex: 1 1 0%;">Can’t write the cache to D:\scans (read-only).</span><a href="#">Choose folder…</a></div>
+        <div style="background: rgb(244, 245, 247); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: rgb(61, 68, 76);">
+          <span class="ph">Status line, never silent</span>
+          <span>Plane needs 3 points that are not on one line.</span>
+          <span>Lasso needs at least 3 corners. Drag further.</span>
+          <span>Select a cloud first to transform it.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <span class="cap">Activity popover · status line</span>
+      <div class="vp" style="display: flex; align-items: flex-end; justify-content: center; padding: 14px; box-sizing: border-box;">
+        <div class="pop" style="width: 100%; padding: 6px; display: flex; flex-direction: column;">
+          <div class="r" style="padding: 6px 8px;"><span class="ph" style="flex: 1 1 0%;">Activity</span><a href="#" style="font-size: 11px;">Clear finished</a></div>
+          <div style="padding: 8px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgb(238, 240, 243);"><div class="r"><span style="flex: 1 1 0%;">Converting TJA_tower_scan_14</span><span class="mono">62%</span></div><div style="height: 4px; background: rgb(228, 231, 235); border-radius: 2px;"><div style="width: 62%; height: 4px; background: rgb(47, 111, 237); border-radius: 2px;"></div></div></div>
+          <div style="padding: 8px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgb(238, 240, 243);"><div class="r"><span style="flex: 1 1 0%;">SOR filter · counting neighbours</span><span style="color: rgb(75, 83, 92);">no estimate yet</span></div><div style="height: 4px; background: rgb(228, 231, 235); border-radius: 2px; overflow: hidden;"><div style="width: 30%; height: 4px; background: rgb(143, 179, 255); border-radius: 2px; margin-left: 40%;"></div></div></div>
+          <div class="r" style="padding: 8px; border-top: 1px solid rgb(238, 240, 243);"><span style="color: rgb(21, 128, 61);">✓</span><span style="flex: 1 1 0%;">SOR filter · from cache</span><span style="color: rgb(75, 83, 92);">instant</span></div>
+          <div class="r" style="padding: 8px; border-top: 1px solid rgb(238, 240, 243);"><span style="color: rgb(21, 128, 61);">✓</span><span style="flex: 1 1 0%;">Exported 4 files</span><a href="#">Show</a></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <span class="cap">Performance popover · status line</span>
+      <div class="vp" style="display: flex; align-items: flex-end; justify-content: center; padding: 14px; box-sizing: border-box;">
+        <div class="pop" style="width: 100%; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
+          <div class="r"><span class="ph" style="flex: 1 1 0%;">Performance</span><span style="background: rgb(220, 231, 253); color: rgb(29, 79, 184); border-radius: 4px; padding: 2px 6px; font-weight: 600;">Auto · High</span></div>
+          <div style="display: flex; flex-direction: column; gap: 4px;"><div class="r"><span style="flex: 1 1 0%;">Points drawn</span><span class="mono">1.84 M of 2 M</span></div><div style="height: 6px; background: rgb(228, 231, 235); border-radius: 3px;"><div style="width: 92%; height: 6px; background: rgb(47, 111, 237); border-radius: 3px;"></div></div></div>
+          <div style="display: flex; flex-direction: column; gap: 4px;"><div class="r"><span style="flex: 1 1 0%;">GPU memory</span><span class="mono">1.1 of 3.6 GB</span></div><div style="height: 6px; background: rgb(228, 231, 235); border-radius: 3px;"><div style="width: 31%; height: 6px; background: rgb(47, 111, 237); border-radius: 3px;"></div></div></div>
+          <div class="r"><span style="flex: 1 1 0%;">Frame time p95</span><span class="mono">17 ms · 58 fps</span></div>
+          <div class="r" style="color: rgb(75, 83, 92);"><span style="flex: 1 1 0%;">Moving: detail lowered to keep 30 fps</span></div>
+          <div class="r"><select style="font-style: inherit; font-variant: inherit; font-weight: inherit; font-stretch: inherit; line-height: inherit; font-family: inherit; font-optical-sizing: inherit; font-size-adjust: inherit; font-kerning: inherit; font-feature-settings: inherit; font-variation-settings: inherit; font-language-override: inherit; font-size: 12px; border: 1px solid rgb(201, 206, 214); border-radius: 4px; padding: 4px; flex: 1 1 0%;"><option>Auto (High)</option><option>High</option><option>Medium</option><option>Low</option></select><a href="#">Open Preferences</a></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell" style="grid-column: span 3;">
+      <span class="cap">Measure and inspect in the viewport</span>
+      <div class="vp" style="height: 300px;">
+        <div class="gr" style="position: absolute; left: -10%; right: -10%; bottom: 0px; height: 34%; opacity: 0.7;"></div>
+        <div class="pc" style="position: absolute; left: 22%; width: 56%; top: 10%; height: 70%; clip-path: polygon(0px 100%, 0px 50%, 12% 50%, 12% 32%, 22% 20%, 32% 32%, 32% 50%, 58% 50%, 58% 12%, 63% 0px, 68% 12%, 68% 50%, 100% 50%, 100% 100%);"></div>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0px; width: 100%; height: 100%;"><path d="M30 78 L54 44" stroke="#8FB3FF" stroke-width="2" vector-effect="non-scaling-stroke"></path></svg>
+        <span style="position: absolute; left: 30%; top: 78%; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: rgb(143, 179, 255);"></span>
+        <span style="position: absolute; left: 54%; top: 44%; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: rgb(143, 179, 255);"></span>
+        <div class="pop" style="position: absolute; left: 43%; top: 52%; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; background: rgb(32, 37, 43); color: rgb(255, 255, 255); border: 1px solid rgb(75, 83, 92); box-shadow: none;"><b class="mono">#3 · 8.412 m</b><span class="mono" style="color: rgb(228, 231, 235); font-size: 11px;">Δx 4.10 · Δy 0.22 · Δz 7.34</span><span style="color: rgb(228, 231, 235); font-size: 11px;">± 4 mm at this zoom · zoom in to refine</span></div>
+        <div class="pop" style="position: absolute; right: 16px; top: 16px; width: 240px; padding: 12px; display: flex; flex-direction: column; gap: 6px;">
+          <div class="r"><b style="flex: 1 1 0%;">Point</b><button aria-label="Pin card" style="border: 0px; background: none; font: inherit; color: rgb(29, 79, 184);">Pin</button></div>
+          <div class="mono" style="display: grid; grid-template-columns: 90px minmax(0px, 1fr); gap: 4px;"><span style="color: rgb(75, 83, 92);">X Y Z</span><span>19.12 10.80 6.41</span><span style="color: rgb(75, 83, 92);">RGB</span><span>182 171 150</span><span style="color: rgb(75, 83, 92);">Intensity</span><span>0.63</span><span style="color: rgb(75, 83, 92);">Class</span><span>6 Building</span><span style="color: rgb(75, 83, 92);">Cloud</span><span>nave_scan_01</span><span style="color: rgb(75, 83, 92);">Normal</span><span>0.03 0.12 0.99</span></div>
+          <span class="mono" style="color: rgb(75, 83, 92); font-size: 11px;">Node r0 record 7</span>
+          <span style="color: rgb(75, 83, 92); font-size: 11px; line-height: 1.4;">Picks use the loaded detail, not a full-resolution search.</span>
+        </div>
+      </div>
+    </div>
+
+  </div></div></div>
+</body>
+</html>

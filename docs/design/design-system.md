@@ -1,4 +1,4 @@
-# Cirrus design system
+# Nebula design system
 
 Status: Canonical. Wins over the artifact boards when they disagree.
 
@@ -13,7 +13,7 @@ This file is readable without the artifact. Every rule below is written out in f
 - The process is described in section 5 of the round 04 spec: [design-system-adoption-design.md](../specs/round-04/design-system-adoption-design.md).
 - The token tables in section 2 are mirrored by constants in `crates/cirrus-app/src/theme.rs`. A unit test keeps the two equal. Change both in the same commit.
 
-Board names used in the section links: Main = 00 Overview, Workspace = 01, Selection = 02, Menus = 03, Icons = 04, Dialogs = 05, States = 06, Registration = 07, Curl = 08 (brand), Tools = 09.
+Board names used in the section links: Main = 00 Overview, Workspace = 01, Selection = 02, Menus = 03, Icons = 04, Dialogs = 05, States = 06, Registration = 07, Nebula = 08 (brand), Tools = 09.
 
 ## 1. Principles
 
@@ -65,7 +65,7 @@ Boards were revised to these tokens (D-018).
 | `SELECTED` | #DCE7FD | Selected fill: active tool button, selected row. |
 | `SELECTED_LINE` | #9DB8F5 | Selected border. |
 | `SKY` | #8FB3FF | Accent on the dark viewport: handles, clip box edges, pivot, links on dark, highlighted measure. |
-| `CIRRUS_BLUE` | #163C8C | App icon tile only. |
+| `NEBULA_BLUE` | #163C8C | App icon tile only. |
 
 ### Status
 
@@ -114,7 +114,7 @@ Documented, not code tokens. They never style chrome.
 
 ## 3. Type
 
-Board: Icons (Type scale), Curl (Type).
+Board: Icons (Type scale), Nebula (Type).
 
 | Size | Family and weight | Use |
 |---|---|---|
@@ -375,7 +375,7 @@ Rules:
 | Analyse | Cloud-to-cloud distance… (icon `CLOUD_DISTANCE`; disabled with the hover "Open two clouds first"). M3C2 distance… (icon `M3C2`, same enabling rule). Flatness and verticality (icon `LEVEL`; no dialog; runs on the pending selection; disabled with the hover "Select points first", "Wait for the selection to finish" or "A plane fit is running"). Detect planes… (icon `POLYGON`; dialog; disabled with the hover "Select a cloud first", "Select points on <cloud> first", "Wait for the selection to finish", "Set a clip box first" or "A plane detection is running"). Segment planes… (icon `BUILDINGS`; dialog; disabled with the hover "Detect planes first"). Find clutter… (icon `BROOM`; dialog; disabled with the hover "Run Detect planes first", "Select a cloud first", "A clutter search is running", "Wait for running edits" or "Planes are not current: run Detect planes again"). Later operations join it. |
 | Tools | Every tool member in rail group order, a separator between groups: Navigate (Esc) · Lasso (L), Plane (P) · Clip box (C), Section (S) · Transform (T), Move, Rotate · Measure (M), Inspect (I) · Align by pairs (R), Fine align (ICP), Georeference. |
 | Window | One check row per closable panel with its icon (Scene, Classes, Measures, Boxes, Inspector, History, Charts, Results) · Collapse panels to icons · Reset layout. |
-| Help | Command palette (Ctrl K) · Keyboard shortcuts (Ctrl /) · Filters guide · Diagnostics ▸ · Check for updates… · About Cirrus |
+| Help | Command palette (Ctrl K) · Keyboard shortcuts (Ctrl /) · Filters guide · Diagnostics ▸ · Check for updates… · About Nebula |
 
 Context menus (right-click without drag):
 
@@ -577,52 +577,49 @@ Rules:
 
 ## 14. Brand
 
-Board: Curl (08 Brand: ring mark and wordmark).
+Board: Nebula brand board (artifact).
 
 ### Mark construction
 
-- The mark is a complete ring of white points on a rounded `CIRRUS_BLUE` tile (tile 100 units, radius 22).
-- Ring is centred on the tile. Points spread evenly by the golden-angle rule (2.39996 rad per point), largest mid-stroke, smaller at both edges (feather).
-- Cloud sector: centred at 45° above the horizontal to the right (top right), ±60° wide. Inside it, points drift outward and shrink. The effect fades smoothly to zero at the sector edges (cosine weight).
-- Loose points: a few extra points float beyond the ring in the sector (the "vapour").
-- Optical sizes: each size has its own parameters. The master is never scaled down.
-- Below 64 px the ring switches from scattered points to neat rows, with fewer and larger points and a gentler drift, so it stays a ring.
+- The mark is a cloud of white dots on a rounded `NEBULA_BLUE` tile (tile 100 units, radius 22). It has no outline.
+- Two soft lobes lie on one diagonal axis, 45° above the horizontal to the right (top right to bottom left), meeting at a bright waist. A faint halo surrounds both. The shape follows the bipolar planetary nebulae.
+- Dot radius and opacity follow the local density `d` (0 to 1): dense gas is large and opaque, thin gas small and faint. The edge dissolves into loose dots.
+- Three stars are fixed and fully opaque: one on the waist, one at each lobe tip.
+- Optical sizes: each size has its own cut. The master is never scaled down.
+- At 32 px and below the cut has fewer dots, larger dots and larger stars. The two lobes and the waist are lost there; the mark reads as a lit diagonal mass.
 
 ### Optical-size parameters
 
-Units are a 100-unit tile. `R` is the ring outer radius, `inner` the inner radius as a fraction of `R`. "Rows" layouts place points in concentric rows (`gap` is the point spacing along a row). Drift, point size and `shrink` are at the board defaults (drift 1, density 1, sector -45°).
+Units are a 100-unit tile. "Dots" is the target number of gas dots; the stars are drawn on top. `k` scales the dot radius. Star scale multiplies the star radii.
 
-| Size | Layout | R | inner | Points | Point size (dot) | Drift | Shrink | Extra loose points |
-|---|---|---|---|---|---|---|---|---|
-| 512 and up (master) | scatter | 33 | 0.62 | 520 | 1.9 | 11 | 0.5 | 34 |
-| 128 | scatter | 32 | 0.60 | 330 | 2.4 | 10 | 0.45 | 22 |
-| 64 | scatter | 31 | 0.58 | 170 | 3.3 | 10 | 0.4 | 12 |
-| 48 | 3 rows (gap 8.4) | 30 | 0.60 | rows | 3.1 | 11 | 0.35 | 7 |
-| 32 | 2 rows (gap 10.5) | 29 | 0.66 | rows | 4.2 | 9 | 0.3 | 4 |
-| 24 | 1 row (gap 11) | 28 | 0.70 | rows | 5.4 | 8 | 0.25 | 3 |
-| 16 | 1 row (gap 14.5) | 27 | 0.70 | rows | 6.6 | 7 | 0.15 | 2 |
+| Size | Dots | `k` | Star scale |
+|---|---|---|---|
+| 512 and up (master) | 900 | 1.0 | 1.0 |
+| 128 | 600 | 1.0 | 1.0 |
+| 64 | 330 | 1.0 | 1.0 |
+| 48 | 200 | 1.0 | 1.0 |
+| 32 | 110 | 1.9 | 1.4 |
+| 24 | 60 | 1.9 | 1.4 |
+| 16 | 34 | 1.9 | 1.4 |
 
-Generator (copied from the board's `ring(p, drift, sectorRad, density)`; the artifact is not needed to rebuild the mark):
+Generator (`docs/design/brand/make_brand.py` is the reference; the SVGs it writes are the canonical output):
 
-- Defaults: `drift` 1, `density` 1, `sectorDeg` −45, so `sectorRad = sectorDeg · π / 180` (screen y points down, so −45° is top right). `HALF = π / 3`. Tile is 100 × 100, centre (50, 50).
-- Rounding: every output `x`, `y` and `r` is `round(v · 100) / 100` (2 decimals).
-- Hash: `rnd(i) = frac(sin(i · 12.9898 + 4.1) · 43758.5453)`, where `frac(v) = v − floor(v)`.
-- Sector weight: `d = a − sectorRad`, wrapped with `d = atan2(sin d, cos d)`; `w(a) = 0.5 + 0.5 · cos(π · d / HALF)` if `|d| < HALF`, else 0.
-- `R = p.R`, `inner = p.inner · R`.
-- `place(r, a, u, i)`: `w = w(a)`, `rr = rnd(i)`; `r2 = r + drift · p.drift · w · (rr · 1.1 − 0.15)`; `feather = 1` if the layout is rows, else `1 − |2u − 1|`; `rad = p.dot · (rows ? 1 : 0.55 + 0.6 · feather) · (1 − p.shrink · w · rr)`; emit a point at `(50 + r2 · cos a, 50 + r2 · sin a)` with radius `rad`.
-- Rows layout (`p.rows` set): for `k = 0 .. rows − 1`: `r = (inner + R) / 2` if `rows = 1`, else `inner + (k / (rows − 1)) · (R − inner)`. `n = max(6, round((2π r / p.gap) · density))`. For `j = 0 .. n − 1`: `place(r, (j + k · 0.5) / n · 2π, 0.5, k · 97 + j)`. The 1-row cuts (24 and 16 px) therefore sit at the mid radius `(inner · R + R) / 2`.
-- Scatter layout (`p.rows` unset): `N = round(p.n · density)`. For `i = 0 .. N − 1`: `r = R · sqrt((i + 0.5) / N)`; skip the point if `r < inner`; else `place(r, i · 2.39996, (r − inner) / (R − inner), i)`. The Points column is the target `N`, not the drawn count: the skipped inner points are not drawn.
-- Loose points (the vapour), for `j = 0 .. p.extra − 1`: `a = sectorRad + (rnd(j + 500) − 0.5) · HALF · 1.2`; `r = R + 1 + rnd(j + 700) · drift · p.drift · 0.9`; emit a point at `(50 + r · cos a, 50 + r · sin a)` with radius `p.dot · (0.35 + 0.3 · rnd(j + 900))`.
-- Output order: ring points first, loose points last. Fill is `#FFFFFF` on the `CIRRUS_BLUE` tile (rect 100 × 100, `rx` 22).
+- Tile is 100 × 100, `rx` 22, fill `#163C8C`. Dots are `#FFFFFF` with `fill-opacity`. Every output `x`, `y`, `r` and opacity is rounded to 2 decimals.
+- Gaussian `g(x, y, cx, cy, sx, sy, rot)`: `u = (x − cx)·cos rot + (y − cy)·sin rot`, `v = −(x − cx)·sin rot + (y − cy)·cos rot`, value `exp(−½((u/sx)² + (v/sy)²))`.
+- Density: `0.9·g(38, 62, 13, 8, −0.8) + 0.9·g(62, 38, 13, 8, −0.8) + 1.2·g(50, 50, 5, 5, 0) + 0.35·g(50, 50, 24, 20, −0.8)`, capped at 1.
+- Sampling: Mersenne Twister seeded 7 (Python `random.Random(7)`). Repeat until `Dots` are accepted, or `400 × Dots` tries: draw `x` and `y` uniform on 12 to 88; `d` = density; draw the acceptance roll `u` in [0, 1); accept if `u < d^1.2` and `d > 0.03`. On accept draw the size jitter `j` in [0, 1).
+- Accepted dot: radius `k · (0.7 + 1.5·d^0.6) · (0.8 + 0.4·j)`, opacity `0.3 + 0.7·d^0.7`.
+- Stars: `(50, 50)` radius 3.0, `(30, 70)` and `(70, 30)` radius 1.3, each times the star scale, opacity 1.
+- Output order: gas dots first, stars last.
 
 Notes:
 
-- Generate SVG and PNG assets from these numbers with the dev-time script (plan 01 task 5). Do not redraw by hand.
-- A scaled-down master blurs into a grey disc and the sector turns to noise. Use the tuned cut for each size.
+- Generate SVG, PNG and ICO assets with the script. Do not redraw by hand.
+- A scaled-down master blurs into a grey patch. Use the tuned cut for each size.
 
 ### Wordmark
 
-- The name is "cirrus", lower case, set in Roboto Slab Bold (700).
+- The name is "nebula", lower case, set in Roboto Slab Bold (700).
 - Tracking −0.01 em.
 - Colour: `INK` on light backgrounds, `SURFACE` on dark. One-colour only.
 - The wordmark is identity only: window title bar, welcome card, About window, board titles. In the app it is set at 18 px.
@@ -634,14 +631,14 @@ Notes:
 - Horizontal: mark left, wordmark right, vertically centred.
 - Stacked: mark above wordmark, centred.
 - Wordmark alone.
-- On dark: the mark keeps its `CIRRUS_BLUE` tile or uses `ACCENT` for the tile; wordmark in `SURFACE`.
-- Clear space: the board defines none. Interim rule: keep at least one point-ring stroke width (the tile radius ÷ 4) clear on every side. Confirm with the owner before shipping a marketing asset.
+- On dark: the mark keeps its `NEBULA_BLUE` tile or uses `ACCENT` for the tile; wordmark in `SURFACE`.
+- Clear space: keep at least a quarter of the tile radius clear on every side. Not yet tested on the ragged cloud edge. Confirm with the owner before shipping a marketing asset.
 
 ### Brand colours
 
 | Colour | Hex | Role |
 |---|---|---|
-| Cirrus blue (`CIRRUS_BLUE`) | #163C8C | Icon tile. App icon only. |
+| Nebula blue (`NEBULA_BLUE`) | #163C8C | Icon tile. App icon only. |
 | Point blue (`ACCENT`) | #2F6FED | App accent. Focus ring, progress fill, on-canvas handles. Icon tile on dark. |
 | Deep point (`ACCENT_TEXT`) | #1D4FB8 | Accent text and links on light backgrounds. |
 | Sky (`SKY`) | #8FB3FF | Accent on the dark viewport. |
@@ -650,8 +647,8 @@ Notes:
 
 ### Mark in the app
 
-- Window and taskbar icon is the 32 px cut drawn at 256 px (the OS shows window icons at 16 to 32 px); the .ico carries each size's own cut. Title bar and menu bar use the 16 px cut.
-- Assets live in `docs/design/brand/`: SVG at 512, 128, 64, 48, 32, 24, 16, plus PNG and ICO.
+- Window and taskbar icon is the 64 px cut drawn at 256 px (the OS shows window icons at 16 to 32 px). The .ico carries a cut for each size: 16, 24, 32, 48, 64, 128, and the master at 256. Title bar and menu bar use the 32 px cut drawn at 32 px, shown at 16 logical px.
+- Assets live in `docs/design/brand/`: SVG at 512, 128, 64, 48, 32, 24, 16, plus `nebula.ico`. The app's PNGs are in `crates/cirrus-app/assets/`.
 
 ## 15. Registration
 

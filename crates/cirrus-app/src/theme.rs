@@ -18,7 +18,7 @@ pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0x1D, 0x4F, 0xB8);
 pub const SELECTED: Color32 = Color32::from_rgb(0xDC, 0xE7, 0xFD);
 pub const SELECTED_LINE: Color32 = Color32::from_rgb(0x9D, 0xB8, 0xF5);
 pub const SKY: Color32 = Color32::from_rgb(0x8F, 0xB3, 0xFF);
-pub const CIRRUS_BLUE: Color32 = Color32::from_rgb(0x16, 0x3C, 0x8C);
+pub const NEBULA_BLUE: Color32 = Color32::from_rgb(0x16, 0x3C, 0x8C);
 pub const OK: Color32 = Color32::from_rgb(0x15, 0x80, 0x3D);
 pub const WARNING: Color32 = Color32::from_rgb(0xB4, 0x53, 0x09);
 pub const WARNING_FILL: Color32 = Color32::from_rgb(0xFF, 0xFB, 0xEB);
@@ -81,7 +81,7 @@ pub const TOKENS: &[(&str, Color32)] = &[
     ("SELECTED", SELECTED),
     ("SELECTED_LINE", SELECTED_LINE),
     ("SKY", SKY),
-    ("CIRRUS_BLUE", CIRRUS_BLUE),
+    ("NEBULA_BLUE", NEBULA_BLUE),
     ("OK", OK),
     ("WARNING", WARNING),
     ("WARNING_FILL", WARNING_FILL),
@@ -393,13 +393,13 @@ pub fn with_mono_numbers<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -
     result
 }
 
-/// The 16 px ring cut drawn at 32 px, decoded once and cached in `ctx`.
+/// The 32 px cut drawn at 32 px, decoded once and cached in `ctx`.
 pub fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let id = egui::Id::new("cirrus_mark");
     if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
         return texture;
     }
-    let png = image::load_from_memory(include_bytes!("../assets/ring-16@2x.png"))
+    let png = image::load_from_memory(include_bytes!("../assets/mark-16@2x.png"))
         .expect("bundled mark decodes")
         .to_rgba8();
     let size = [png.width() as usize, png.height() as usize];
