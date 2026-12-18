@@ -10,7 +10,7 @@ Open cloud, orbit, command palette, Detect planes (59), Find clutter (380 object
 
 Open:
 
-- **Scene dock dead while maximized** (0.6.2). The Scene eye toggle and the Measures tab ignore clicks; they work once the window is restored. Menu bar still works. Cause unknown. Follow-up on 0.6.3: with the window maximized, the left rail and the menu bar respond but nothing right of about x=1050 does (dock, view cube, Search commands). The injected clicks land exactly where intended (checked with the cursor position in physical pixels), and the app uses default eframe window options with no scale override. Only seen with injected mouse input on a 132% DPI display; not reported with a real mouse. Treated as a likely input-injection artifact, not an app bug; recheck with a real mouse on a maximized window.
+- **Scene dock dead while maximized** (0.6.2). Not a Nebula bug. On 0.6.4 a debug build logged the pointer position egui receives: it stopped updating past about x=1320 on a 1920-wide screen. `WindowFromPoint` returned `nebula-app` up to x=1371 and the Claude desktop app from x=1380 on: a transparent topmost window at x 1372 to 1908 sat over the right side of the screen and took the clicks. A restored window sits left of it, which is why restoring seemed to fix the dock. No code change.
 - **Export size estimate low.** Dialog said up to 1.1 GB; the files total 3.2 GB. Fixed after 0.6.3: the estimate now adds 4 bytes per ticked scalar field.
 - **Open-cloud picker cannot pick an `.octree` folder.** A native dialog cannot pick a file or a folder. Fixed after 0.6.3: the welcome card now has an Open .octree folder… button (File > Open .octree folder always worked).
 - **Align by pairs opened unexpectedly** once. Not reproduced; no cause found.
