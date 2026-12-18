@@ -24,7 +24,7 @@ only this**, **Rename…**, **Recolour…** and **Remove class**. You can remove
 only a class you created, that no edit uses and no cloud contains.
 
 To see classes in the viewport, set the colour mode to **Classification**
-(View > Color by, or the Display menu on the view bar).
+(View > Color by), or **Class** in the Display menu on the view bar.
 
 Clouds converted by an older version of Nebula have no classification. Use
 **Rebuild cache** on the cloud (right-click in the Scene panel) to import it

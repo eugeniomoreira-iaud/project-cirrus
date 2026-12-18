@@ -24,7 +24,7 @@ Single-letter keys do nothing while the cursor is in a text field.
 | Command | Key |
 |---|---|
 | Undo | Ctrl Z |
-| Redo | Ctrl Y or Ctrl Shift Z (also Command Shift Z on macOS) |
+| Redo | Ctrl Y or Ctrl Shift Z |
 | Delete selection | Del or Backspace |
 | Assign last class | Enter |
 | Select all | Ctrl A |
@@ -57,6 +57,8 @@ Single-letter keys do nothing while the cursor is in a text field.
 | Inspect | I | Shift I |
 | Align by pairs | R | Shift R |
 | Fine align (ICP) | none; Shift R from Align by pairs | Shift R |
+| Georeference | none; Shift R from Fine align | Shift R |
+| Render | none | |
 
 ## Help
 

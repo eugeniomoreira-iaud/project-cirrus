@@ -40,7 +40,8 @@ The dark bar at the bottom centre of the viewport has, from left to right:
 - **Eye-dome lighting** (E), a shading effect that brings out edges and depth
   in clouds without normals;
 - **Display**: the colour mode (RGB, Intensity, Class, Elevation, Uniform,
-  Scalar), the point size and adaptive point size.
+  Scalar), the point size and adaptive point size. The View menu's **Color
+  by** list calls Class "Classification".
 
 ![Display with Scalar](images/display_scalar.png)
 
@@ -52,9 +53,10 @@ beyond the range, or with no value, draw grey. **Ramp** picks the colours:
 Blue-red (the default), Grey, Viridis or Rainbow. Tick **Hide outside range**
 to stop drawing the points beyond the range and those with no value; hidden
 points cannot be picked either. A legend at the viewport's
-bottom left shows the field name, the colour ramp, the range with its unit and
-"grey: no value or beyond the range" (or "hidden: …" while hiding), and "Not current: Scan 3 moved since" when
-a cloud has moved since the field was computed. The ramp and Hide outside range
+bottom left shows the field name, the colour ramp and the range with its unit.
+It also reads "grey: no value or beyond the range" (or "hidden: …" while
+hiding), and "Not current: Scan 3 moved since" when a cloud has moved since
+the field was computed. The ramp and Hide outside range
 are saved with the scene and with saved views, and rendered stills and videos
 follow them.
 

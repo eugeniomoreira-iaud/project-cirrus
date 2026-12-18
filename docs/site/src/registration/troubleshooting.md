@@ -90,7 +90,7 @@ before applying.
 |---|---|
 | Align by pairs needs two clouds | Open a second cloud |
 | No displayed point there. | Click on drawn points; zoom in |
-| Pick on A or B. | Click on one of the two clouds in the session |
+| Pick on *target* or *moving*. (the two cloud names) | Click on one of those two clouds |
 | *name* is still loading | Wait for the cloud to finish loading, then Run |
 | The selection is the registration region | Del is blocked in Fine align so the region is not deleted by accident |
 | Registration ended: *name* was closed. | A session cloud was removed from the scene |

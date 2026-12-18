@@ -22,14 +22,14 @@ use **Open cloud…** or **Open scene…**.
 
 | Menu | Contents |
 |---|---|
-| File | Open cloud…, Open .octree folder…, Open scene…, Save scene, Save scene as…, Export LAS/LAZ…, Export section…, Export orthophoto…, Export processing report…, Quit |
-| Edit | Undo, Redo, Delete selection, Assign last class, Assign to (a list of classes), New class from selection…, Reset transform, Reset clip box |
+| File | Open cloud…, Open .octree folder…, Open scene…, Save scene, Save scene as…, Export LAS/LAZ…, Export section…, Export orthophoto…, Export processing report…, Export contours…, Render still…, Render path…, Quit |
+| Edit | Undo, Redo, Delete selection, Clone, Merge clouds…, Assign last class, Assign to (a list of classes), New class from selection…, Thin overlaps…, Reset transform, Reset clip box |
 | Select | Select all, Invert selection, Clear (these act on points) |
 | View | Fit selected, Fit all, Front, Side and Top view, Perspective / orthographic, Color by (RGB, Intensity, Classification, Elevation, Uniform), Eye-dome lighting |
-| Classes | New class…, Restore all deleted |
+| Classes | New class…, Split by class…, Restore all deleted |
 | Analyse | Cloud-to-cloud distance…, M3C2 distance…, Flatness and verticality, Detect planes…, Segment planes…, Find clutter…, Geometric features… |
-| Filters | Statistical, radius and small-cluster outlier filters |
-| Tools | Navigate, Lasso select, Plane, Clip box, Transform, Move, Rotate, Measure, Inspect, Align by pairs, Fine align (ICP), Georeference |
+| Filters | Statistical, Radius, Small-cluster, Ground (cloth simulation), Height above ground, Vegetation |
+| Tools | Navigate, Lasso select, Plane, Clip box, Section, Transform, Move, Rotate, Measure, Distance, Polyline, Area, Height, Inspect, Align by pairs, Fine align (ICP), Georeference, Render |
 | Window | One row per panel, Collapse panels to icons, Reset layout |
 | Help | Command palette, Keyboard shortcuts, Filters guide…, Check for updates…, Diagnostics |
 
@@ -51,21 +51,23 @@ The title in the middle shows the scene name and the number of clouds. A dot
 
 ![The grouped tool rail](images/rail_groups.png)
 
-The rail has one button per group of related tools. The first six groups hold
-tools that stay active until you pick another; after a divider, the last three
-run a single command.
+The rail has ten buttons, one per group of related tools. Six groups hold
+tools that stay active until you pick another: Navigate, Select, Clip,
+Transform, Measure and Register. Filters, Classify and Export run a single
+command. Render, the last group, is a tool again.
 
 | Group | Members | Key |
 |---|---|---|
 | Navigate | Navigate | Esc |
 | Select | Lasso select, Plane | L, P |
-| Clip | Clip box | C |
+| Clip | Clip box, Section | C, S |
 | Transform | Move, Rotate | T |
 | Measure | Distance, Polyline, Area, Height, Inspect | M, I |
 | Register | Align by pairs, Fine align (ICP), Georeference | R |
-| Filters | Statistical, radius and small-cluster outlier removal | |
+| Filters | Statistical, radius and small-cluster outlier removal (Ground, Height above ground and Vegetation are in the Filters menu only) | |
 | Classify | Assign last class, Restore all deleted | Enter |
 | Export | Export LAS/LAZ…, Export section…, Export orthophoto…, Export processing report… | Ctrl E |
+| Render | Render (the camera icon; see [Render](tools/render.md)) | |
 
 A small triangle in a button's corner means the group has more than one
 member. The button shows the member you used last, and a plain click runs it.
@@ -78,8 +80,9 @@ the button shows.
 ![The Measure group's flyout](images/rail_flyout_measure.png)
 
 **Shift cycling.** Hold Shift and press a group's key to run the next member
-of that group: Shift L or Shift P for Select, Shift T for Transform, Shift M
-or Shift I for Measure (Distance, Polyline, Area, Height, Inspect), Shift R for Register.
+of that group: Shift L or Shift P for Select, Shift C or Shift S for Clip,
+Shift T for Transform, Shift M or Shift I for Measure (Distance, Polyline,
+Area, Height, Inspect), Shift R for Register.
 
 Hover a button to see its name and key. A greyed button explains why it is
 unavailable, for example "Select one cloud first".
@@ -97,14 +100,20 @@ The dock on the right holds these panels:
 | Scene | The list of clouds: visibility, selection, the cloud menu |
 | Classes | Point classes and deleted layers |
 | Measures | Distance, polyline, area and height measurements |
+| Boxes | Saved clip boxes: tick one to clip with it |
 | Inspector | The selected cloud: info, transform, clip box, registration |
 | History | The selected cloud's transform history |
+| Results | What you have produced: registrations, analyses, sections and more (see [Results](results.md)) |
 | Charts | Registration charts (floating, opens from Fine align) |
+| Look | The look of rendered stills (Render tool) |
+| Views | Saved views and camera paths (Render tool) |
 
-By default the dock is one column: Scene at the top, Classes and Measures
-sharing a tabbed area in the middle, Inspector and History sharing one at the
-bottom. Two more panels appear only while their tool is in use: **Pairs**
-(Align by pairs) and **Fine align**.
+By default the dock is one column: Scene at the top, Classes, Measures and
+Boxes sharing a tabbed area in the middle, Inspector, History and Results
+sharing one at the bottom. More panels appear only while their tool is in use:
+**Pairs** (Align by pairs), **Fine align**, **Control points** (Georeference),
+and **Look** and **Views** (Render). Window > Results brings back a closed
+Results tab.
 
 - Drag a tab to move it into another area. Drag the dock's left edge to
   resize it.

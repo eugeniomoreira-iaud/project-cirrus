@@ -148,11 +148,13 @@ my-report/
   parameters.csv
   sampling.csv
   iterations.csv
+  passes.csv
   summary.csv
   histogram.csv
 ```
 
 Charts and CSV files appear only when they apply: a registration without
 refinement has no convergence, overlap, sampling or iteration files, and the
-scale chart needs an estimated scale. Chart numbers follow the charts present.
+scale chart needs an estimated scale. Chart numbers follow the charts present. `passes.csv` is written in Automatic
+mode only.
 See [Registration report](registration/report.md).

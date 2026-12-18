@@ -81,10 +81,10 @@ the app moves its data folder to the new name on first start.
 
 ## Debug mode and logs
 
-If you need to report a problem, turn on **Debug mode** (Help > Diagnostics,
+If you need to report a problem, turn on **Debug mode** (Help > Diagnostics > **Debug mode**,
 or the switch in the status bar). Nebula then records a usage log for each
 session: the app version, system details, events and frame timings. The
-setting is remembered. **Open log folder** shows the files:
+setting is remembered. Help > Diagnostics > **Open log folder** shows the files:
 
 - Windows: `%LOCALAPPDATA%\Nebula\logs`
 - macOS: `~/Library/Application Support/Nebula/logs`
