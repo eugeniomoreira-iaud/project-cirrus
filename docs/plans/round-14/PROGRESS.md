@@ -1,12 +1,12 @@
 # Round 14 progress
 
 ```
-Round 14  🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  2/5
+Round 14  🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  3/5
 
-Plan 1    🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  2/5
+Plan 1    🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  3/5
 ```
 
-Updated 2026-12-18. Spec approved and plan 1 written; tasks 1 and 2 done on branch r14-clutter-finder.
+Updated 2026-12-18. Spec approved and plan 1 written; tasks 1 to 3 done on branch r14-clutter-finder.
 
 ## Plan 1: Clutter finder
 
@@ -25,11 +25,11 @@ Plan: [plan-1-clutter-finder.md](plan-1-clutter-finder.md). Spec: [clutter-finde
 - **Checks:** `test -p cirrus-app clutter_job` 6 passed, `the_open_job_filters_still_skip_reserved_keys` passed; gate green (fmt, clippy, `test --workspace`). Commit f3c94f2.
 - **Left:** nothing.
 
-### ⬜ Task 3: The command and the dialog
+### ✅ Task 3: The command and the dialog
 
 - **You get:** **Analyse > Find clutter…** with the plane list and Find.
-- **Checks:** not run.
-- **Left:** everything.
+- **Checks:** `test -p cirrus-app clutter` 13 passed (7 new dialog tests), `test -p cirrus-app commands` passed; gate green (fmt, clippy, `test --workspace`). Commit 04e3ed0.
+- **Left:** nothing. The finished run's objects are dropped for now; Task 4 keeps them for Assign.
 
 ### ⬜ Task 4: Review the objects and assign them
 
