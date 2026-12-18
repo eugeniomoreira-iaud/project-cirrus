@@ -176,6 +176,18 @@ impl Members {
         kept
     }
 
+    /// Adds every member of `other` (same numbering) to this set.
+    pub fn extend(&mut self, other: &Members) {
+        for (name, entry) in &other.nodes {
+            let mut indices: Vec<u32> = self
+                .get(name)
+                .map(|held| held.iter().collect())
+                .unwrap_or_default();
+            indices.extend(entry.stored.borrow().iter());
+            self.insert(name, entry.points, indices);
+        }
+    }
+
     /// Inserts a decoded entry as read from a layer file.
     pub(crate) fn insert_entry(&mut self, node: String, entry: NodeEntry) {
         self.nodes.insert(node, entry);

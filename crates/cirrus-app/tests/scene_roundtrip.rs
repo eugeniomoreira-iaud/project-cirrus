@@ -759,3 +759,54 @@ fn a_merged_cloud_keeps_its_fields_through_save_and_reopen() {
     let stored = reopened.field_choices(&reopened.clouds[0]).len();
     assert_eq!(stored, 2);
 }
+
+#[test]
+fn a_saved_scene_keeps_the_class_and_the_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("clouds")).unwrap();
+    let mut manager = OpenManager::new();
+    let mut scene = new_scene();
+    scene
+        .add_cloud(convert(
+            &mut manager,
+            dir.path(),
+            "a",
+            &[[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        ))
+        .unwrap();
+    let (key, id) = (scene.clouds[0].key, scene.clouds[0].persistent_cloud_id);
+    scene.classes.add_class("Clutter", 70, [9, 8, 7]).unwrap();
+    let mut members = Members::default();
+    members.insert("r", 3, vec![0, 2]);
+    let layer = scene
+        .add_class_assignment(key, 70, members.clone())
+        .expect("the cloud is open");
+    // One undo step that disables the layer and redoes it.
+    assert!(scene.history.can_undo());
+    assert_eq!(scene.edits.effective(id, "r", &[0, 0, 0]), [70, 0, 70]);
+    assert!(scene.undo());
+    assert!(!scene.history.can_undo());
+    assert_eq!(scene.edits.effective(id, "r", &[0, 0, 0]), [0, 0, 0]);
+    assert!(scene.redo());
+    let path = dir.path().join("site.cirrus-scene");
+    let file = snapshot(
+        &scene,
+        &[],
+        EdlSettings::default(),
+        &Default::default(),
+        &Default::default(),
+    );
+    save_to(&path, file).unwrap();
+
+    let reopened = scene_from_file(&open_from(&path).unwrap());
+    let clutter = reopened.classes.entries().find(|e| e.name == "Clutter");
+    let clutter = clutter.unwrap();
+    assert_eq!((clutter.index, clutter.color), (70, [9, 8, 7]));
+    let layers = reopened.edits.layers();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].layer.spec.id, layer);
+    assert_eq!(layers[0].layer.spec.target, 70);
+    assert!(layers[0].layer.complete && layers[0].layer.spec.ops.is_empty());
+    assert_eq!(layers[0].layer.members, members);
+    assert_eq!(reopened.edits.effective(id, "r", &[0, 0, 0]), [70, 0, 70]);
+}

@@ -3601,8 +3601,8 @@ impl eframe::App for CirrusApp {
             }
         };
         guides.extend(
-            self.plane_guides()
-                .into_iter()
+            (self.plane_guides().into_iter())
+                .chain(self.object_guides())
                 .flat_map(|(.., lines)| lines),
         );
         let draw_contours = self.prepare_contours();

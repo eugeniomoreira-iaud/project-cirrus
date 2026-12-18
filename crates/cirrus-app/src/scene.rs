@@ -1519,6 +1519,43 @@ impl Scene {
         ids
     }
 
+    /// Gives `members` of cloud `key` to the existing class `class` as one
+    /// undo step. The layer has no ops: it is complete and never runs
+    /// again. Returns its ID, or `None` when the cloud is gone.
+    pub fn add_class_assignment(
+        &mut self,
+        key: CloudKey,
+        class: u32,
+        members: Members,
+    ) -> Option<u64> {
+        self.commit_preview();
+        let cloud = self.clouds.iter().find(|cloud| cloud.key == key)?;
+        let cloud = cloud.persistent_cloud_id;
+        let id = self.edits.next_id();
+        let nodes = members.nodes().map(str::to_owned).collect();
+        self.pending_reloads.push((key, nodes));
+        self.edits.add(EditLayer {
+            cloud,
+            layer: Layer {
+                spec: LayerSpec {
+                    id,
+                    ops: Vec::new(),
+                    target: class,
+                    visible: Vec::new(),
+                    clip: None,
+                    scene_clip: None,
+                },
+                members,
+                complete: true,
+            },
+            state: LayerState::Active,
+        });
+        self.history
+            .push(EditCommand::AddLayer { key, layer_id: id });
+        self.mark_dirty();
+        Some(id)
+    }
+
     /// Drops the pending selection, with no undo step.
     pub fn clear_selection(&mut self) {
         if let Some(id) = self.selection {

@@ -100,10 +100,13 @@ pub fn planes_current(run: &AnalysisRun, cloud: &CloudState) -> bool {
     let Some((params, _, _)) = planes_job::parts(run) else {
         return false;
     };
+    placed(cloud, &params.local_to_world)
+}
+
+/// Whether the cloud's local-to-world matrix is still `at`.
+pub fn placed(cloud: &CloudState, at: &[[f64; 4]; 4]) -> bool {
     let now = crate::export::local_to_world(&cloud.view.transform, cloud.metadata.offset);
-    params
-        .local_to_world
-        .iter()
+    at.iter()
         .flatten()
         .zip(now.iter().flatten())
         .all(|(a, b)| (a - b).abs() <= 1e-9)
@@ -320,85 +323,10 @@ mod tests {
     use std::sync::Arc;
 
     use cirrus_core::field::FieldFile;
-    use cirrus_core::plane::Plane;
-    use cirrus_core::planes::{DetectedPlane, PlaneParams};
     use glam::DVec3;
 
     use super::*;
-    use crate::planes_job::{PlanesParams, PlanesSummary};
-    use crate::test_support::{analysis_run, lattice_cloud};
-
-    /// Points of the box `lo` to `hi` on a 0.05 m lattice.
-    fn block(lo: [f64; 3], hi: [f64; 3]) -> Vec<[f64; 3]> {
-        let n = |k: usize| ((hi[k] - lo[k]) / 0.05).round() as usize + 1;
-        let mut points = Vec::new();
-        for i in 0..n(0) {
-            for j in 0..n(1) {
-                for k in 0..n(2) {
-                    let at = |a: usize, s: usize| lo[a] + s as f64 * 0.05;
-                    points.push([at(0, i), at(1, j), at(2, k)]);
-                }
-            }
-        }
-        points
-    }
-
-    /// A 2 m square floor (1681 points), a box of 245 points and one of 75
-    /// standing on it, 0.4 m apart.
-    fn room() -> Vec<[f64; 3]> {
-        let mut points = block([0.0, 0.0, 0.0], [2.0, 2.0, 0.0]);
-        points.extend(block([0.8, 0.8, 0.05], [1.1, 1.1, 0.25]));
-        points.extend(block([1.5, 0.2, 0.05], [1.7, 0.4, 0.15]));
-        points
-    }
-
-    fn plane(
-        centre: [f64; 3],
-        normal: [f64; 3],
-        axes: [[f64; 3]; 2],
-        half: [f64; 2],
-    ) -> DetectedPlane {
-        DetectedPlane {
-            plane: Plane {
-                centre,
-                normal,
-                axes,
-                ..Plane::default()
-            },
-            hull: Vec::new(),
-            box_centre: centre,
-            half: [half[0], half[1], 0.0],
-            area: 4.0 * half[0] * half[1],
-        }
-    }
-
-    /// A Planes run with the floor (0) and a wall at x = 2 (1).
-    fn planes_run(side: &C2cSide) -> AnalysisRun {
-        let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-        let params = PlanesParams {
-            cloud: 1,
-            params: PlaneParams::default(),
-            coverage: Coverage::VisiblePart,
-            eye: [0.0; 3],
-            local_to_world: side.local_to_world,
-        };
-        let summary = PlanesSummary {
-            planes: vec![
-                plane([1.0, 1.0, 0.0], z, [x, y], [1.0, 1.0]),
-                plane([2.0, 1.0, 1.0], x, [y, z], [1.0, 1.0]),
-            ],
-            ..Default::default()
-        };
-        AnalysisRun {
-            id: 3,
-            created: 0,
-            kind: planes_job::KIND.to_owned(),
-            title: format!("Planes · {} · Visible part", side.name),
-            metric: "2 found".to_owned(),
-            params: serde_json::to_value(params).unwrap(),
-            summary: serde_json::to_value(summary).unwrap(),
-        }
-    }
+    use crate::test_support::{analysis_run, lattice_cloud, room, room_planes_run as planes_run};
 
     fn work(dir: &Path) -> (ClutterWork, AnalysisRun) {
         let (cloud, octree) = lattice_cloud(dir, 1, &room());

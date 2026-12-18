@@ -224,6 +224,20 @@ fn subtract_keeps_points_the_other_lacks() {
     assert_eq!(make(&[2, 5]).subtract(&other), expected);
 }
 
+#[test]
+fn extend_adds_the_members_of_other() {
+    let make = |r: &[u32], r0: &[u32]| {
+        let mut members = Members::default();
+        members.insert("r", 8, r.to_vec());
+        members.insert("r0", 4, r0.to_vec());
+        members
+    };
+    let mut held = make(&[1, 2], &[]);
+    held.extend(&make(&[2, 7], &[3]));
+    assert_eq!(held, make(&[1, 2, 7], &[3]));
+    assert_eq!(held.point_count(), 4);
+}
+
 fn full_points(octree: &Octree, name: &str) -> u32 {
     nodes(octree)
         .into_iter()
