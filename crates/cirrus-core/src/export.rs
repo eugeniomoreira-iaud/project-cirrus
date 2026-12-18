@@ -65,14 +65,20 @@ fn las_error(error: las::Error) -> Error {
     Error::Invalid(format!("LAS write failed: {error}"))
 }
 
-/// `text` cut to at most 32 bytes on a char boundary, NUL padded.
-fn padded_32(text: &str) -> [u8; 32] {
-    let end = (0..=32.min(text.len()))
+/// `text` cut to at most `max` bytes on a char boundary.
+pub fn cut_bytes(text: &str, max: usize) -> &str {
+    let end = (0..=max.min(text.len()))
         .rev()
         .find(|&i| text.is_char_boundary(i))
         .unwrap_or(0);
+    &text[..end]
+}
+
+/// `text` cut to at most 32 bytes on a char boundary, NUL padded.
+fn padded_32(text: &str) -> [u8; 32] {
+    let cut = cut_bytes(text, 32);
     let mut out = [0; 32];
-    out[..end].copy_from_slice(&text.as_bytes()[..end]);
+    out[..cut.len()].copy_from_slice(cut.as_bytes());
     out
 }
 

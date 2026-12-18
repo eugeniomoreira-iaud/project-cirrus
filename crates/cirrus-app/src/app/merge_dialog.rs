@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use cirrus_core::export::FieldSource;
 use cirrus_core::Octree;
 use cirrus_render::CloudKey;
 use eframe::egui;
@@ -205,7 +206,9 @@ impl CirrusApp {
         let per_cloud: Vec<Vec<String>> = sources
             .iter()
             .map(|source| {
-                let analysis = source.fields.iter().map(|field| field.0.clone());
+                let analysis = (source.fields.iter())
+                    .filter(|field| matches!(field.2, FieldSource::File(_)))
+                    .map(|field| field.0.clone());
                 let stored = (self.scene.clouds.iter())
                     .find(|cloud| cloud.persistent_cloud_id == source.id)
                     .into_iter()

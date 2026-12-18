@@ -44,9 +44,9 @@
 - `pub enum FieldSource { File(PathBuf), Extra(String) }` and `ExportCloud.fields: Vec<Option<FieldSource>>`.
 - `write_cloud` reads `Extra(name)` from `data.extras` (no `compact`); a missing name or a length mismatch writes NaN.
 
-- [ ] Failing tests: `a_stored_field_is_written_as_an_extra_byte`, `a_stored_field_follows_its_point_in_a_part`, `a_stored_field_of_a_cloud_with_a_transform_and_deleted_points`, `a_cloud_without_the_field_writes_nan`, `a_file_field_still_works` (the existing tests, moved to `FieldSource::File`)
-- [ ] Run `'test -p cirrus-core --test export_las'`: FAIL, then implement: PASS
-- [ ] Commit `feat: export a field stored in the cache`
+- [x] Failing tests: `a_stored_field_is_written_as_an_extra_byte`, `a_stored_field_follows_its_point_in_a_part`, `a_stored_field_of_a_cloud_with_a_transform_and_deleted_points`, `a_cloud_without_the_field_writes_nan`, `a_file_field_still_works` (the existing tests, moved to `FieldSource::File`)
+- [x] Run `'test -p cirrus-core --test export_las'`: FAIL, then implement: PASS
+- [x] Commit `feat: export a field stored in the cache`
 
 ### Task 2: The app lists stored fields and names them
 
@@ -58,9 +58,9 @@
 - `cloud_fields` returns stored fields with description "stored in the cache".
 - The report's Scalar fields section names the source of each field.
 
-- [ ] Failing tests: `stored_fields_join_the_run_fields`, `a_run_field_wins_over_a_stored_field_of_the_same_name`, `long_names_are_cut_and_made_unique`, `the_report_names_where_a_field_came_from`, `a_merged_cloud_exports_its_source_and_fields` (end to end: merge two clouds with `merge_clouds`, export through `ExportJob`, read the LAS back with the `las` crate)
-- [ ] Run `'test -p cirrus-app export'`: FAIL, then implement: PASS
-- [ ] Commit `feat: export lists a cache's stored fields`
+- [x] Failing tests: `stored_fields_join_the_run_fields`, `a_run_field_wins_over_a_stored_field_of_the_same_name`, `long_names_are_cut_and_made_unique`, `the_report_names_where_a_field_came_from`, `a_merged_cloud_exports_its_source_and_fields` (end to end: merge two clouds with `merge_clouds`, export through `ExportJob`, read the LAS back with the `las` crate)
+- [x] Run `'test -p cirrus-app export'`: FAIL, then implement: PASS
+- [x] Commit `feat: export lists a cache's stored fields`
 
 ### Task 3: The Scalar fields list in the dialog
 

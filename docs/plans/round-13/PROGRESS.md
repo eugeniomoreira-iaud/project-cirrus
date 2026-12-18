@@ -1,9 +1,9 @@
 # Round 13 progress
 
 ```
-Round 13  🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/4
+Round 13  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  2/4
 
-Plan 1    🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/4
+Plan 1    🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  2/4
 ```
 
 Updated 2026-12-18. Spec approved and plan 1 written; implementing on branch r13-export-fields.
@@ -18,11 +18,11 @@ Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-f
 - **Checks:** `cargo test -p cirrus-core --test export_las` 21 passed; gate green. Commit 62d7550.
 - **Left:** nothing.
 
-### ⬜ Task 2: The app lists stored fields and names them
+### ✅ Task 2: The app lists stored fields and names them
 
-- **You get:** export sources carry stored fields; names are cut and numbered.
-- **Checks:** not run.
-- **Left:** everything.
+- **You get:** export sources carry stored fields; names are cut and numbered; the report names where each field came from.
+- **Checks:** `cargo test -p cirrus-app export` passed; gate green. Commit feat: export lists a cache's stored fields.
+- **Left:** nothing.
 
 ### ⬜ Task 3: The Scalar fields list in the dialog
 

@@ -3,17 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
-use cirrus_core::export::{ExportField, ExportOptions};
+use cirrus_core::export::{ExportField, ExportOptions, FieldSource};
 use cirrus_core::field::FieldFile;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::dialogs::{modal, DialogChoice, Footer};
 use super::{CirrusApp, DialogKind, JobStatus, EXPORT_JOB};
-use crate::analysis::{stale_text, Coverage, FieldRecord};
+use crate::analysis::{stale_text, stored_fields, Coverage, FieldRecord};
 use crate::classes::ClassEntry;
 use crate::export::{
-    export_conflict, file_paths, report, ExportEvent, ExportJob, ExportRequest, ExportSource,
+    export_conflict, export_names, file_paths, report, ExportEvent, ExportJob, ExportRequest,
+    ExportSource,
 };
 use crate::registration::DRAFT;
 use crate::scene::{color_availability, Scene};
@@ -171,13 +172,16 @@ impl CirrusApp {
                 size_text(points, dialog.rgb)
             )
         };
-        let has_fields = chosen.iter().any(|(id, ..)| {
-            self.scene
-                .analysis
-                .fields
-                .iter()
-                .any(|record| record.on(*id) && field_skip(&self.scene, record, *id).is_none())
-        });
+        let has_fields =
+            chosen.iter().any(|(id, ..)| {
+                let run =
+                    self.scene.analysis.fields.iter().any(|record| {
+                        record.on(*id) && field_skip(&self.scene, record, *id).is_none()
+                    });
+                let stored = (self.scene.clouds.iter())
+                    .any(|c| c.persistent_cloud_id == *id && !stored_fields(c).is_empty());
+                run || stored
+            });
         let primary = format!("Export {}", files_text(files));
         let classes: Vec<ClassEntry> = self.scene.classes.entries().cloned().collect();
         let header = format!("Clouds · {} of {}", chosen.len(), listed.len());
@@ -313,13 +317,14 @@ impl CirrusApp {
             .collect()
     }
 
-    /// (usable fields, skipped lines) of cloud `id`; a field is
-    /// (name, run title, path), oldest first.
+    /// (usable fields, skipped lines) of cloud `id`; a field is (name, run title or
+    /// "stored in the cache", source): run fields oldest first, then stored fields
+    /// whose name no run field has.
     pub(super) fn cloud_fields(
         &self,
         id: u64,
         cloud: &str,
-    ) -> (Vec<(String, String, PathBuf)>, Vec<String>) {
+    ) -> (Vec<(String, String, FieldSource)>, Vec<String>) {
         let (mut usable, mut skipped) = (Vec::new(), Vec::new());
         for record in self.scene.analysis.fields.iter().filter(|r| r.on(id)) {
             let reason = field_skip(&self.scene, record, id).or_else(|| {
@@ -337,8 +342,19 @@ impl CirrusApp {
                         .iter()
                         .find(|run| run.id == record.run)
                         .map_or_else(|| record.name.clone(), |run| run.title.clone());
-                    usable.push((record.name.clone(), title, PathBuf::from(&record.path)));
+                    let path = PathBuf::from(&record.path);
+                    usable.push((record.name.clone(), title, FieldSource::File(path)));
                 }
+            }
+        }
+        let stored = (self.scene.clouds.iter())
+            .find(|c| c.persistent_cloud_id == id)
+            .into_iter()
+            .flat_map(stored_fields);
+        for (_, name, _) in stored {
+            if !usable.iter().any(|field| field.0 == name) {
+                let source = FieldSource::Extra(name.clone());
+                usable.push((name, "stored in the cache".to_owned(), source));
             }
         }
         (usable, skipped)
@@ -356,20 +372,22 @@ impl CirrusApp {
         } else {
             sources.iter().map(|source| source.name.clone()).collect()
         };
-        let (mut fields, mut skipped) = (Vec::<ExportField>::new(), Vec::new());
+        // (scene name, description) of each written field.
+        let (mut listed, mut skipped) = (Vec::<(String, String)>::new(), Vec::new());
         if dialog.fields {
             for source in &sources {
                 for (name, title, _) in &source.fields {
-                    if !fields.iter().any(|field| field.name == *name) {
-                        fields.push(ExportField {
-                            name: name.clone(),
-                            description: title.clone(),
-                        });
+                    if !listed.iter().any(|field| field.0 == *name) {
+                        listed.push((name.clone(), title.clone()));
                     }
                 }
                 skipped.extend(self.cloud_fields(source.id, &source.name).1);
             }
         }
+        let field_names: Vec<String> = listed.iter().map(|field| field.0.clone()).collect();
+        let fields = (export_names(&field_names).into_iter().zip(listed))
+            .map(|(name, (_, description))| ExportField { name, description })
+            .collect();
         let request = ExportRequest {
             files: file_paths(&folder, &names, dialog.laz),
             options: ExportOptions {
@@ -384,6 +402,7 @@ impl CirrusApp {
                 laz: dialog.laz,
                 fields,
             },
+            field_names,
             skipped,
             report: dialog.report,
             classes: self.scene.classes.clone(),
@@ -543,6 +562,71 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
+    use crate::app::tests::app_harness;
+    use crate::test_support::{analysis_run, field_record, write_field, write_test_tree};
+    use cirrus_core::format::metadata::{Attribute, AttributeType};
+
+    /// Cloud 1 stores `Roughness` and `Test field`; a run's field `Test field`
+    /// (run title "Test · Cloud 1") sits on it when `with_run`.
+    fn stored_scene(
+        with_run: bool,
+    ) -> (egui_kittest::Harness<'static, CirrusApp>, tempfile::TempDir) {
+        let mut harness = app_harness();
+        let dir = tempfile::tempdir().unwrap();
+        let app = harness.state_mut();
+        app.scene = crate::scene::tests::two_cloud_scene();
+        for name in ["Roughness", "Test field"] {
+            let attribute = Attribute::new(name, AttributeType::Float, 1);
+            app.scene.clouds[0].metadata.attributes.push(attribute);
+        }
+        if with_run {
+            write_test_tree(&dir.path().join("tree"), None, 0);
+            let octree = cirrus_core::Octree::open(&dir.path().join("tree")).unwrap();
+            let mut record = field_record(dir.path(), 1, &app.scene.clouds[0], 0);
+            record.run = 1;
+            write_field(&record, &octree, |_, _| 1.0);
+            app.scene.analysis.runs.push(analysis_run(1, 0));
+            app.scene.analysis.fields.push(record);
+        }
+        (harness, dir)
+    }
+
+    #[test]
+    fn stored_fields_join_the_run_fields() {
+        let (harness, _dir) = stored_scene(false);
+        let (fields, skipped) = harness.state().cloud_fields(1, "cloud 1");
+        let described = |name: &str| fields.iter().find(|f| f.0 == name).unwrap().clone();
+        assert!(skipped.is_empty());
+        assert_eq!(fields.len(), 2);
+        assert_eq!(
+            described("Roughness"),
+            (
+                "Roughness".to_owned(),
+                "stored in the cache".to_owned(),
+                FieldSource::Extra("Roughness".to_owned())
+            )
+        );
+        // The other cloud stores nothing.
+        assert!(harness.state().cloud_fields(2, "cloud 2").0.is_empty());
+    }
+
+    #[test]
+    fn a_run_field_wins_over_a_stored_field_of_the_same_name() {
+        let (harness, _dir) = stored_scene(true);
+        let (fields, _) = harness.state().cloud_fields(1, "cloud 1");
+        let path = PathBuf::from(&harness.state().scene.analysis.fields[0].path);
+        let names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
+        // Run fields first, then the stored one the run does not have.
+        assert_eq!(names, ["Test field", "Roughness"]);
+        assert_eq!(
+            fields[0],
+            (
+                "Test field".to_owned(),
+                "Test · Cloud 1".to_owned(),
+                FieldSource::File(path)
+            )
+        );
+    }
 
     #[test]
     fn include_scalar_fields_checkbox() {
