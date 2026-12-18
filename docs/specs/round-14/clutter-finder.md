@@ -1,6 +1,6 @@
 # Round 14: find clutter in a room scan
 
-Status: draft, 2026-12-18. Waiting for the owner's approval.
+Status: draft, 2026-12-18. Open questions answered; waiting for the owner's approval.
 
 ## Why
 
@@ -124,10 +124,7 @@ clip boxes are not searched, as in Detect planes. Points already assigned to
    Clutter, because a handful of isolated points is as likely a scan artefact
    as furniture.
 
-## Open questions for the owner
+## Settled with the owner
 
-- The class name **Clutter**, or **Furniture**? "Clutter" is accurate for
-  people and boxes too.
-- Should a second command, **Select clutter**, select without assigning, so
-  the user can delete directly? The assignment plus Delete already does it;
-  this spec leaves it out.
+- The class is called **Clutter**.
+- There is no **Select clutter** command; Assign followed by Delete does it.
