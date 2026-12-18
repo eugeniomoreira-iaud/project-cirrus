@@ -1,7 +1,7 @@
 # Install
 
 Download Nebula from the
-[Releases page](https://github.com/eugeniomoreira-iaud/project-cirrus/releases)
+[Releases page](https://github.com/eugeniomoreira-iaud/project-nebula/releases)
 of the project repository. Each release has three files:
 
 | File | For |
@@ -59,8 +59,8 @@ repository pins the Rust version in `rust-toolchain.toml`, and rustup installs
 it on the first build.
 
 ```
-git clone https://github.com/eugeniomoreira-iaud/project-cirrus.git
-cd project-cirrus
+git clone https://github.com/eugeniomoreira-iaud/project-nebula.git
+cd project-nebula
 cargo build --locked --release
 ```
 

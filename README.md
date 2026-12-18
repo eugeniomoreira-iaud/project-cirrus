@@ -13,7 +13,7 @@ dataset never has to fit in RAM or VRAM. Rust core, egui + wgpu interface.
 2. **Open** huge files in milliseconds after a one-time conversion.
 3. **Process** with every core and the GPU: subsample, normals, distances, registration.
 
-Documentation: <https://eugeniomoreira-iaud.github.io/project-cirrus/>
+Documentation: <https://eugeniomoreira-iaud.github.io/project-nebula/>
 
 Domain focus: terrestrial laser scanning and photogrammetry for heritage
 documentation (HBIM), but nothing in the core is heritage-specific.

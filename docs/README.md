@@ -1,6 +1,6 @@
 # Nebula documentation index
 
-- **User manual:** [site/src](site/src/SUMMARY.md), published at <https://eugeniomoreira-iaud.github.io/project-cirrus/>. [desktop-viewer.md](desktop-viewer.md) points there.
+- **User manual:** [site/src](site/src/SUMMARY.md), published at <https://eugeniomoreira-iaud.github.io/project-nebula/>. [desktop-viewer.md](desktop-viewer.md) points there.
 - **Repository rules** (plans, specs, progress, gate): [AGENTS.md](../AGENTS.md), sections 7 and 8. Specs live in `specs/round-NN/`, plans in `plans/round-NN/`, one `PROGRESS.md` per round.
 
 ## Specs, plans and status

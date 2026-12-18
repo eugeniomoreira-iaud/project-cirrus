@@ -1,7 +1,7 @@
 # Nebula desktop viewer
 
 This guide moved to the user manual. Read it at
-<https://eugeniomoreira-iaud.github.io/project-cirrus/> or in the repository
+<https://eugeniomoreira-iaud.github.io/project-nebula/> or in the repository
 under [site/src](site/src/SUMMARY.md):
 
 - [Install](site/src/install.md) and [Interface tour](site/src/interface.md)

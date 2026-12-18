@@ -13,10 +13,10 @@ three complete workflows.
 ## Licence and citation
 
 Nebula is free software under the
-[Apache License 2.0](https://github.com/eugeniomoreira-iaud/project-cirrus/blob/main/LICENSE).
+[Apache License 2.0](https://github.com/eugeniomoreira-iaud/project-nebula/blob/main/LICENSE).
 If you redistribute it, keep its `NOTICE` file. If you use it in research or
 published work, please cite it as described in
-[CITATION.cff](https://github.com/eugeniomoreira-iaud/project-cirrus/blob/main/CITATION.cff).
+[CITATION.cff](https://github.com/eugeniomoreira-iaud/project-nebula/blob/main/CITATION.cff).
 
 ## How Nebula handles large clouds
 
