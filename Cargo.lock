@@ -2762,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-app"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ash",
  "clap",
@@ -2792,7 +2792,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "criterion",
@@ -2813,7 +2813,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-render"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "glam",
