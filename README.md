@@ -58,10 +58,15 @@ nine more per-point features over a radius and keeps each as a scalar field.
 Scalar fields gain colour ramps and Hide outside range. Progress:
 [`docs/plans/done/round-11/PROGRESS.md`](docs/plans/done/round-11/PROGRESS.md).
 
-Known limits in v0.4.0: the macOS checks
+Round 12 adds Split, Clone and Merge for v0.5.0: Split by class, by scalar
+range and by source turn a cloud into parts; Merge writes two or more clouds
+into one new cache that keeps every field and a Source field. Progress:
+[`docs/plans/round-12/PROGRESS.md`](docs/plans/round-12/PROGRESS.md).
+
+Known limits in v0.5.0: the macOS checks
 ([checklist](docs/release/v0.3.0-mac-checklist.md), sections 2 to 5) are not
 done; vegetation classification runs below its speed target, and ground
-classification does on clouds near 1 M points; installers are not code-signed.
+classification does on clouds near 1 M points; Merge and Split by source were tested headless only, not yet by hand in the app; installers are not code-signed.
 
 ## Architecture
 
