@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use cirrus_core::convert::ConvertReport;
-use cirrus_core::export::ExportCloud;
+use cirrus_core::export::{ExportCloud, FieldSource};
 use cirrus_core::merge::{merge_clouds, MergeOptions};
 use cirrus_core::source::MergeInput;
 use cirrus_core::{CancelToken, Error};
@@ -72,7 +72,11 @@ pub fn merge_inputs(request: &MergeRequest, layers: &[EditLayer]) -> Vec<MergeIn
             fields: source
                 .fields
                 .iter()
-                .map(|(name, _, path)| (name.clone(), path.clone()))
+                .filter_map(|(name, _, field)| match field {
+                    FieldSource::File(path) => Some((name.clone(), path.clone())),
+                    // The cache's own fields travel with the merge.
+                    FieldSource::Extra(_) => None,
+                })
                 .collect(),
         })
         .collect()

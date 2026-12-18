@@ -12,7 +12,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use cirrus_core::edits::{filter_info, Citation, ClassIndex, FilterInfo, LayerKind, SelectOp};
-use cirrus_core::export::{export_las, ExportCloud, ExportOptions, ExportSummary};
+use cirrus_core::export::{
+    cut_bytes, export_las, ExportCloud, ExportOptions, ExportSummary, FieldSource,
+};
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::{CancelToken, Error, Octree};
 use cirrus_render::Transform;
@@ -35,14 +37,36 @@ pub struct ExportSource {
     pub offset: [f64; 3],
     /// The registration record's `source_line`, when the transform is still its result.
     pub registration: Option<String>,
-    /// (field name, run title, path) of current whole-cloud fields, oldest first.
-    pub fields: Vec<(String, String, PathBuf)>,
+    /// (field name, description, source): current whole-cloud run fields, oldest
+    /// first, then the cache's stored fields. The description is the run title or
+    /// "stored in the cache".
+    pub fields: Vec<(String, String, FieldSource)>,
+}
+
+/// The names `fields` get in a LAS file: cut to 32 bytes, and numbered " 2", " 3"
+/// when two become equal.
+pub fn export_names(fields: &[String]) -> Vec<String> {
+    let mut written: Vec<String> = Vec::new();
+    for field in fields {
+        let mut name = cut_bytes(field, 32).to_owned();
+        for number in 2.. {
+            if !written.contains(&name) {
+                break;
+            }
+            let suffix = format!(" {number}");
+            name = format!("{}{suffix}", cut_bytes(field, 32 - suffix.len()));
+        }
+        written.push(name);
+    }
+    written
 }
 
 /// An exported LAS/LAZ file the report describes.
 pub struct ExportFile<'a> {
     pub path: &'a Path,
     pub options: &'a ExportOptions,
+    /// The scene's names of `options.fields`, in order.
+    pub field_names: &'a [String],
     pub summary: &'a ExportSummary,
     /// `{field} — {cloud}: {reason}` for each field left out.
     pub skipped: &'a [String],
@@ -121,6 +145,7 @@ fn export_section(
     let ExportFile {
         path,
         options,
+        field_names,
         summary,
         skipped,
     } = file;
@@ -157,11 +182,14 @@ fn export_section(
     out.push('\n');
     if !options.fields.is_empty() || !skipped.is_empty() {
         out.push_str("## Scalar fields\n\n");
-        for field in &options.fields {
-            let clouds: Vec<&str> = sources
+        for (field, scene_name) in options.fields.iter().zip(*field_names) {
+            // `cloud (run title)` or `cloud (stored in the cache)`.
+            let clouds: Vec<String> = sources
                 .iter()
-                .filter(|source| source.fields.iter().any(|(name, ..)| *name == field.name))
-                .map(|source| source.name.as_str())
+                .filter_map(|source| {
+                    let (_, origin, _) = source.fields.iter().rev().find(|f| f.0 == *scene_name)?;
+                    Some(format!("{} ({origin})", source.name))
+                })
                 .collect();
             let _ = write!(out, "- {}", field.name);
             if !clouds.is_empty() {
@@ -392,6 +420,8 @@ pub struct ExportRequest {
     /// One file per source, or one file that takes every source.
     pub files: Vec<PathBuf>,
     pub options: ExportOptions,
+    /// The scene's names of `options.fields`, in order; those are the written names.
+    pub field_names: Vec<String>,
     /// `{field} — {cloud}: {reason}` for each field left out of the export.
     pub skipped: Vec<String>,
     /// Write `{file}.report.md` next to each file.
@@ -500,16 +530,15 @@ fn run(
                 local_to_world: local_to_world(&source.transform, source.offset),
                 // The newest field of each name.
                 fields: request
-                    .options
-                    .fields
+                    .field_names
                     .iter()
-                    .map(|field| {
+                    .map(|wanted| {
                         source
                             .fields
                             .iter()
                             .rev()
-                            .find(|(name, ..)| *name == field.name)
-                            .map(|(.., path)| path.clone())
+                            .find(|(name, ..)| name == wanted)
+                            .map(|(.., field)| field.clone())
                     })
                     .collect(),
             })
@@ -550,6 +579,7 @@ fn run(
                 Some(ExportFile {
                     path: file,
                     options: &request.options,
+                    field_names: &request.field_names,
                     summary: &summary,
                     skipped: &skipped,
                 }),
@@ -874,6 +904,7 @@ mod tests {
         let file = ExportFile {
             path: &path,
             options: &options,
+            field_names: &["C2C to Scan 1".to_owned()],
             summary: &summary,
             skipped: &skipped,
         };
@@ -902,6 +933,7 @@ mod tests {
         let file = ExportFile {
             path: &path,
             options: &options,
+            field_names: &[],
             summary: &summary,
             skipped: &[],
         };
@@ -1031,6 +1063,7 @@ mod tests {
                 laz: false,
                 fields: Vec::new(),
             },
+            field_names: Vec::new(),
             skipped: Vec::new(),
             report: true,
             classes: classes(),
@@ -1265,5 +1298,178 @@ mod tests {
         let events = drain(&mut job, Duration::from_secs(10));
         assert_eq!(events.last(), Some(&ExportEvent::Cancelled));
         assert!(folder_is_empty(out.path()));
+    }
+
+    fn named(name: &str, origin: &str, source: FieldSource) -> (String, String, FieldSource) {
+        (name.to_owned(), origin.to_owned(), source)
+    }
+
+    #[test]
+    fn long_names_are_cut_and_made_unique() {
+        let names =
+            |list: &[&str]| export_names(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(names(&["a", "b", "a"]), ["a", "b", "a 2"]);
+        let long = "x".repeat(40);
+        assert_eq!(
+            names(&[&long, &format!("{long}y"), &long]),
+            [
+                "x".repeat(32),
+                format!("{} 2", "x".repeat(30)),
+                format!("{} 3", "x".repeat(30))
+            ]
+        );
+        // The cut never splits a character: 11 of 3 bytes is 33 bytes.
+        let wide = "€".repeat(11);
+        let written = names(&[&wide, &wide]);
+        assert_eq!(written[0], "€".repeat(10));
+        assert_eq!(written[1], format!("{} 2", "€".repeat(10)));
+        assert!(written.iter().all(|name| name.len() <= 32));
+    }
+
+    #[test]
+    fn the_report_names_where_a_field_came_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = source(dir.path());
+        run.fields = vec![named(
+            "f",
+            "C2C run",
+            FieldSource::File(PathBuf::from("f.field")),
+        )];
+        let mut stored = run.clone();
+        stored.name = "Other".to_owned();
+        stored.fields = vec![named(
+            "f",
+            "stored in the cache",
+            FieldSource::Extra("f".into()),
+        )];
+        let options = ExportOptions {
+            classes: vec![2],
+            rgb: false,
+            laz: false,
+            fields: vec![cirrus_core::export::ExportField {
+                name: "f".to_owned(),
+                description: String::new(),
+            }],
+        };
+        let summary = ExportSummary {
+            points: 1,
+            scale: [0.001; 3],
+            offset: [0.0; 3],
+        };
+        let path = dir.path().join("scan.las");
+        let file = ExportFile {
+            path: &path,
+            options: &options,
+            field_names: &["f".to_owned()],
+            summary: &summary,
+            skipped: &[],
+        };
+        let text = report("Site", &[&run, &stored], &[], &classes(), Some(file));
+        assert!(text.contains("- f — Scan (C2C run), Other (stored in the cache)\n"));
+    }
+
+    /// A merged cache of two clouds whose field `f` is 1.5 in the first and 2.5
+    /// in the second; the second lies 100 m east.
+    #[test]
+    fn a_merged_cloud_exports_its_source_and_fields() {
+        use crate::test_support::{field_record, lattice_cloud, write_field};
+        use cirrus_core::merge::{merge_clouds, MergeOptions};
+        use cirrus_core::source::MergeInput;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut inputs = Vec::new();
+        for (id, east, value) in [(1, 0.0, 1.5_f32), (2, 100.0, 2.5)] {
+            let points = [[east, 0.0, 0.0], [east + 1.0, 0.0, 0.0], [east, 1.0, 0.0]];
+            let (cloud, octree) = lattice_cloud(dir.path(), id, &points);
+            let record = field_record(dir.path(), id, &cloud, 0);
+            write_field(&record, &octree, |_, _| value);
+            let offset = octree.metadata().offset;
+            let mut to_world = local_to_world(&Transform::identity(DVec3::ZERO), [0.0; 3]);
+            to_world[3] = [offset[0], offset[1], offset[2], 1.0];
+            inputs.push(MergeInput {
+                name: cloud.name.clone(),
+                cloud: ExportCloud {
+                    octree,
+                    layers: Vec::new(),
+                    local_to_world: to_world,
+                    fields: Vec::new(),
+                },
+                fields: vec![("f".to_owned(), PathBuf::from(&record.path))],
+            });
+        }
+        let merged = dir.path().join("merged.octree");
+        let options = MergeOptions {
+            name: "merged".into(),
+            output: merged.clone(),
+            source_field: true,
+            memory_budget: None,
+            threads: Some(1),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        merge_clouds(inputs, &options, &|_| {}, &cancel).unwrap();
+
+        let octree = Octree::open(&merged).unwrap();
+        let mut merged_source = source(dir.path());
+        merged_source.offset = octree.metadata().offset;
+        merged_source.octree = Arc::new(octree);
+        merged_source.fields = ["f", "Source"]
+            .map(|name| named(name, "stored in the cache", FieldSource::Extra(name.into())))
+            .to_vec();
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("merged.las");
+        let mut request = request(vec![merged_source], vec![file.clone()], vec![0]);
+        request.field_names = vec!["f".to_owned(), "Source".to_owned()];
+        request.options.fields = request
+            .field_names
+            .iter()
+            .map(|name| cirrus_core::export::ExportField {
+                name: name.clone(),
+                description: "stored in the cache".to_owned(),
+            })
+            .collect();
+        let mut job = ExportJob::start(request, EditStack::default(), || {}).unwrap();
+        let events = drain(&mut job, Duration::from_secs(10));
+        assert_eq!(
+            events.last(),
+            Some(&ExportEvent::Finished {
+                points: 6,
+                files: 1
+            })
+        );
+
+        let mut reader = las::Reader::from_path(&file).unwrap();
+        let vlr = reader
+            .header()
+            .vlrs()
+            .iter()
+            .find(|vlr| vlr.record_id == 4)
+            .unwrap()
+            .clone();
+        let name = |i: usize| {
+            let raw = &vlr.data[i * 192 + 4..i * 192 + 36];
+            String::from_utf8_lossy(raw)
+                .trim_end_matches('\0')
+                .to_owned()
+        };
+        assert_eq!([name(0), name(1)], ["f", "Source"]);
+        let points: Vec<las::Point> = reader
+            .read_all()
+            .unwrap()
+            .points()
+            .map(|p| p.unwrap())
+            .collect();
+        assert_eq!(points.len(), 6);
+        for point in points.iter() {
+            let value =
+                |at: usize| f32::from_le_bytes(point.extra_bytes[at..at + 4].try_into().unwrap());
+            let (field, from) = if point.x < 50.0 {
+                (1.5, 0.0)
+            } else {
+                (2.5, 1.0)
+            };
+            assert_eq!((value(0), value(4)), (field, from), "x {}", point.x);
+        }
+        let text = std::fs::read_to_string(report_path(&file)).unwrap();
+        assert!(text.contains("- f — Scan (stored in the cache)\n"));
     }
 }

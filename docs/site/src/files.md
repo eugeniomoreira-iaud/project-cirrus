@@ -29,9 +29,9 @@ cache: that fails with "*path* is a merged cloud with no source file. Export it
 first." The cache is protected whether or not it is open in the scene.
 
 Its extra attributes, such as a **Source** field, are stored in the cache and
-show in Display > Scalar. They live only there: exporting the cloud to LAS or
-LAZ keeps position, colour, intensity and class, and does not carry the stored
-fields. Keep the merged `.octree` folder.
+show in Display > Scalar. Exporting the cloud to LAS or LAZ writes the ones you
+tick under **Scalar fields** in the [Export](tools/export.md#scalar-fields)
+dialog. Keep the merged `.octree` folder.
 
 ## Scene file (`.cirrus-scene`)
 

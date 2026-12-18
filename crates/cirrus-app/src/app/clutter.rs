@@ -1021,6 +1021,7 @@ mod tests {
                 laz: false,
                 fields: Vec::new(),
             },
+            field_names: Vec::new(),
             skipped: Vec::new(),
             report: false,
             classes: app.scene.classes.clone(),

@@ -6,7 +6,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use cirrus_core::export::{export_las, ExportCloud, ExportField, ExportOptions};
+use cirrus_core::export::{export_las, ExportCloud, ExportField, ExportOptions, FieldSource};
 use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
 use common::synth::{octree, offset_pair};
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
@@ -53,7 +53,7 @@ fn bench(c: &mut Criterion) {
             [0.0, 0.0, 1.0, 0.0],
             [o[0], o[1], o[2], 1.0],
         ],
-        fields: vec![Some(field)],
+        fields: vec![Some(FieldSource::File(field))],
     }];
     let options = ExportOptions {
         classes: (0..=255).collect(),
