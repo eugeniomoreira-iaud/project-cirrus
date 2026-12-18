@@ -1,9 +1,9 @@
 # Round 15 progress
 
 ```
-Round 15  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/8
+Round 15  🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜  1/8
 
-Plan 1    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/8
+Plan 1    🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜  1/8
 ```
 
 Updated 2026-12-18. Spec approved with all defaults; plan written. Waits only for rounds 13 and 14 to merge (the spec gate).
@@ -12,10 +12,10 @@ Updated 2026-12-18. Spec approved with all defaults; plan written. Waits only fo
 
 Plan: [plan-1-rebrand.md](plan-1-rebrand.md). Spec: [rebrand-to-nebula](../../specs/round-15/rebrand-to-nebula.md).
 
-### ⬜ Task 1: Old files and data keep working
+### ✅ Task 1: Old files and data keep working
 - **You get:** old scenes, edits and data folder open under the new code.
 - **Checks:** legacy-name tests; gate.
-- **Left:** everything.
+- **Left:** nothing. Commit 56d9562.
 
 ### ⬜ Task 2: Rename the crates and paths
 - **You get:** `nebula-core`, `nebula-render`, `nebula-app`, `nebula-convert`.
