@@ -1,0 +1,24 @@
+# Usability test, 2026-12-18
+
+Real-app walkthrough on Windows. Builds: 0.6.0 (main walkthrough), 0.6.2 (re-checks). Data: slam001 (19 M points), slam003.
+
+## Covered
+
+Open cloud, orbit, command palette, Detect planes (59), Find clutter (380 objects; footer fix confirmed in 0.6.2), Export dialog, Clean (statistical outlier), Clip box (save, scene save, reopen: box kept), Classify Ground, Geometric features, visualization modes, point budget, Merge (33.3 M points), Export LAS (counts match).
+
+## Findings
+
+Open:
+
+- **Scene dock dead while maximized** (0.6.2). The Scene eye toggle and the Measures tab ignore clicks; they work once the window is restored. Menu bar still works. Cause unknown.
+- **Export size estimate low.** Dialog says up to 1.1 GB; the files total 3.2 GB.
+- **Open-cloud picker cannot pick an `.octree` folder.** File > Open .octree folder works.
+- **Align by pairs opened unexpectedly** once.
+- **Performance popover.** Auto, High and Medium behaviour is unclear.
+- **Merge size estimate low.** 667 MB estimated, 795 MB on disk.
+
+Not applicable: Purge is not a feature (Delete moves points to a Deleted layer; Restore all deleted exists).
+
+## Not done
+
+Restore all deleted was not exercised. No test scope was set, so the list above is what was run.
