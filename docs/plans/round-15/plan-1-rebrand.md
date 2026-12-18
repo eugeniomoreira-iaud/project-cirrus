@@ -120,13 +120,13 @@
 
 These steps change things outside git. Do not do them without the owner's yes in chat.
 
-- [ ] **Step 1: Check the name.** The chosen repo name is free under `eugeniomoreira-iaud`. GitHub Pages path will be `/<repo>/`.
-- [ ] **Step 2: Merge and push first.** Fast-forward `main` with Tasks 1 to 6 and push, so history is under the old URL and the redirect carries it.
-- [ ] **Step 3: Rename the repo** in GitHub settings. Confirm the old URL redirects (`gh repo view` on the old name).
-- [ ] **Step 4: Update the remote.** `git remote set-url origin https://github.com/eugeniomoreira-iaud/<repo>.git`; `git fetch`.
-- [ ] **Step 5: Update the repo URLs** in `update.rs` (one constant), `README.md`, `NOTICE`, `CITATION.cff`, `docs/site/book.toml`, then the gate. Commit `chore: point links at the renamed repository`.
-- [ ] **Step 6: Pages.** Push a docs change if needed so `docs.yml` rebuilds; open the new Pages URL.
-- [ ] **Step 7: Local folder.** Close other sessions. Rename `C:\Users\eugenio\dev\project-cirrus` to match the repo. Move the Claude project memory folder `C:\Users\eugenio\.claude\projects\C--Users-eugenio-dev-project-cirrus` to the new path's key, or the memory and session history stop loading. Recreate or remove stale worktrees (`git worktree prune`).
+- [x] **Step 1: Check the name.** The chosen repo name is free under `eugeniomoreira-iaud`. GitHub Pages path will be `/<repo>/`.
+- [x] **Step 2: Merge and push first.** Fast-forward `main` with Tasks 1 to 6 and push, so history is under the old URL and the redirect carries it.
+- [x] **Step 3: Rename the repo** in GitHub settings. Confirm the old URL redirects (`gh repo view` on the old name).
+- [x] **Step 4: Update the remote.** `git remote set-url origin https://github.com/eugeniomoreira-iaud/<repo>.git`; `git fetch`.
+- [x] **Step 5: Update the repo URLs** in `update.rs` (one constant), `README.md`, `NOTICE`, `CITATION.cff`, `docs/site/book.toml`, then the gate. Commit `chore: point links at the renamed repository`.
+- [x] **Step 6: Pages.** Push a docs change if needed so `docs.yml` rebuilds; open the new Pages URL.
+- [x] **Step 7: Local folder.** Close other sessions. Rename `C:\Users\eugenio\dev\project-cirrus` to match the repo. Move the Claude project memory folder `C:\Users\eugenio\.claude\projects\C--Users-eugenio-dev-project-cirrus` to the new path's key, or the memory and session history stop loading. Recreate or remove stale worktrees (`git worktree prune`).
 
 ### Task 8: Release and real-app check
 

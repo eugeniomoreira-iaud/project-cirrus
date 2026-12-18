@@ -1,12 +1,12 @@
 # Round 15 progress
 
 ```
-Round 15  🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  6/8
+Round 15  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  7/8
 
-Plan 1    🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  6/8
+Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜  7/8
 ```
 
-Updated 2026-12-18. Spec approved with all defaults; plan written. Waits only for rounds 13 and 14 to merge (the spec gate).
+Updated 2026-12-18. Hosting done: the repository, remote, Pages and local folder are renamed. v0.6.5 is released and the macOS install is checked on a real Mac; only the Windows upgrade check is left.
 
 ## Plan 1: Rebrand to Nebula
 
@@ -42,12 +42,12 @@ Plan: [plan-1-rebrand.md](plan-1-rebrand.md). Spec: [rebrand-to-nebula](../../sp
 - **Checks:** `git grep -i cirrus` against the allowlist.
 - **Left:** nothing; old name stays only in the allowlist plus repo URLs and history acceptance docs until Task 7. Commit ebbd6ca.
 
-### ⬜ Task 7: Hosting
+### ✅ Task 7: Hosting
 - **You get:** repo, remote, Pages and local folder renamed.
-- **Checks:** old URL redirects; Pages loads.
-- **Left:** everything. Needs the owner's yes.
+- **Checks:** `gh api repos/eugeniomoreira-iaud/project-cirrus` redirects to `project-nebula`; Pages returns 200 at https://eugeniomoreira-iaud.github.io/project-nebula/.
+- **Left:** nothing. Done outside git, so there is no commit. The repository is `project-nebula`, the remote and the local folder `~/Developer/project-nebula`; the Claude project memory folder moved with it. The `07-clip-box-drafts` worktree needed its gitdir pointers rewritten by hand, because `git worktree repair` does not follow a renamed parent folder.
 
-### ⬜ Task 8: Release and real-app check
-- **You get:** v0.6.0 and a verified upgrade from 0.5.0.
+### 🔶 Task 8: Release and real-app check
+- **You get:** a release under the new name and a verified upgrade from 0.5.0.
 - **Checks:** upgrade check; whole-window screenshot.
-- **Left:** everything. Needs a connected desktop.
+- **Left:** the Windows upgrade check from an installed v0.5.0. macOS is done: v0.6.5 released, `nebula-0.6.5-universal-apple-darwin.dmg` installed to `/Applications/Nebula.app` (bundle id `io.github.eugeniomoreira-iaud.nebula`, version 0.6.5), and the real-app check renders the 400 k-point terrain fixture at `.shots/install-check.png` with the Nebula wordmark and the migrated data folder. The old `/Applications/Cirrus.app` is still installed; the macOS build has no uninstall step, so remove it by hand.
