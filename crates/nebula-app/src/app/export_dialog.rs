@@ -86,10 +86,12 @@ fn files_text(count: usize) -> String {
     format!("{count} file{}", if count == 1 { "" } else { "s" })
 }
 
-/// An upper bound for the size of a LAS file of `points`: `45 MB`, `1.2 GB`.
-fn size_text(points: u64, rgb: bool) -> String {
-    // Point formats 7 and 6 take 36 and 30 bytes per point.
-    bytes_text(points as f64 * if rgb { 36.0 } else { 30.0 })
+/// An upper bound for the size of a LAS file of `points` with `fields` scalar
+/// fields: `45 MB`, `1.2 GB`.
+fn size_text(points: u64, rgb: bool, fields: usize) -> String {
+    // Point formats 7 and 6 take 36 and 30 bytes per point, plus one f32 per field.
+    let record = if rgb { 36 } else { 30 } + 4 * fields;
+    bytes_text(points as f64 * record as f64)
 }
 
 /// `45 MB`, `1.2 GB`.
@@ -261,13 +263,16 @@ impl NebulaApp {
             taken.as_deref().map_or(Ok(()), Err)
         };
         let points: u64 = chosen.iter().map(|cloud| cloud.2).sum();
+        let ticked = (list.usable.iter())
+            .filter(|field| dialog.fields.contains(&field.0))
+            .count();
         let note = if dialog.laz {
             files_text(files)
         } else {
             format!(
                 "{} · up to {}",
                 files_text(files),
-                size_text(points, dialog.rgb)
+                size_text(points, dialog.rgb, ticked)
             )
         };
         let primary = format!("Export {}", files_text(files));
@@ -677,6 +682,14 @@ mod tests {
     use crate::app::tests::app_harness;
     use crate::test_support::{analysis_run, field_record, write_field, write_test_tree};
     use nebula_core::format::metadata::{Attribute, AttributeType};
+
+    #[test]
+    fn the_size_estimate_counts_each_ticked_field() {
+        let mib = 1u64 << 20;
+        assert_eq!(size_text(mib, false, 0), "30 MB");
+        assert_eq!(size_text(mib, true, 0), "36 MB");
+        assert_eq!(size_text(mib, true, 15), "96 MB");
+    }
 
     /// Cloud 1 stores `Roughness` and `Test field`; a run's field `Test field`
     /// (run title "Test · Cloud 1") sits on it when `with_run`.

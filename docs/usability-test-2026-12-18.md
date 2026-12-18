@@ -11,11 +11,12 @@ Open cloud, orbit, command palette, Detect planes (59), Find clutter (380 object
 Open:
 
 - **Scene dock dead while maximized** (0.6.2). The Scene eye toggle and the Measures tab ignore clicks; they work once the window is restored. Menu bar still works. Cause unknown.
-- **Export size estimate low.** Dialog says up to 1.1 GB; the files total 3.2 GB.
-- **Open-cloud picker cannot pick an `.octree` folder.** File > Open .octree folder works.
-- **Align by pairs opened unexpectedly** once.
+- **Export size estimate low.** Dialog said up to 1.1 GB; the files total 3.2 GB. Fixed after 0.6.3: the estimate now adds 4 bytes per ticked scalar field.
+- **Open-cloud picker cannot pick an `.octree` folder.** A native dialog cannot pick a file or a folder. Fixed after 0.6.3: the welcome card now has an Open .octree folder… button (File > Open .octree folder always worked).
+- **Align by pairs opened unexpectedly** once. Not reproduced; no cause found.
+- **Apply in Align by pairs and Fine align left the command open** (reported after the test). Fixed in 0.6.3: Apply returns to Navigate.
 - **Performance popover.** Auto, High and Medium behaviour is unclear.
-- **Merge size estimate low.** 667 MB estimated, 795 MB on disk.
+- **Merge size estimate low.** 667 MB estimated, 795 MB on disk. Fixed in 0.6.3: the estimate counts the Source field.
 
 Not applicable: Purge is not a feature (Delete moves points to a Deleted layer).
 

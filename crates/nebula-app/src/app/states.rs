@@ -163,7 +163,7 @@ impl NebulaApp {
             );
         });
         ui.vertical_centered(|ui| {
-            for command in [Command::OpenCloud, Command::OpenScene] {
+            for command in [Command::OpenCloud, Command::OpenOctree, Command::OpenScene] {
                 let state = self.command_state(command);
                 let response = ui
                     .add_enabled(state.is_ok(), egui::Button::new(command.label()))
