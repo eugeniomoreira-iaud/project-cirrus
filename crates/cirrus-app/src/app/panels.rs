@@ -863,7 +863,11 @@ impl CirrusApp {
     pub(super) fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let mut cancel = None;
         // The export and the refine have their own status line and popover row.
-        for (job, status) in self.jobs.iter().filter(|(job, _)| **job < super::MERGE_JOB) {
+        for (job, status) in self
+            .jobs
+            .iter()
+            .filter(|(job, _)| **job < super::CLUTTER_JOB)
+        {
             ui.add(egui::Label::new(&status.name).truncate())
                 .on_hover_text(&status.message);
             ui.horizontal(|ui| {

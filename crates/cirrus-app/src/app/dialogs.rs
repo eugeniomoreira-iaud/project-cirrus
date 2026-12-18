@@ -875,6 +875,41 @@ mod tests {
         assert_eq!(harness.state().jobs[&job].message, "Cancelling export");
     }
 
+    /// The scene panel and the first-conversion card list opening jobs only.
+    #[test]
+    fn the_open_job_filters_still_skip_reserved_keys() {
+        let status = |name: &str| crate::app::JobStatus {
+            name: name.to_owned(),
+            fraction: None,
+            message: "Working".to_owned(),
+        };
+        let reserved = [
+            (super::super::CLUTTER_JOB, "Find clutter"),
+            (super::super::MERGE_JOB, "Merge clouds"),
+            (super::super::EXPORT_JOB, "Export LAS"),
+        ];
+        let (mut harness, _trees) = export_harness();
+        for (job, name) in reserved {
+            harness.state_mut().jobs.insert(job, status(name));
+        }
+        harness.run();
+        assert!(harness
+            .query_by_label("Opening · no estimate yet")
+            .is_none());
+        let mut harness = app_harness();
+        harness.state_mut().startup_error = None;
+        for (job, name) in reserved {
+            harness.state_mut().jobs.insert(job, status(name));
+        }
+        harness.run();
+        assert!(harness.query_by_label("Find clutter · opening").is_none());
+        assert!(harness.query_by_label("Merge clouds · opening").is_none());
+        // An opening job, below them all, is still listed.
+        harness.state_mut().jobs.insert(1, status("north.laz"));
+        harness.run_steps(2);
+        harness.get_by_label("north.laz · opening");
+    }
+
     #[test]
     fn report_command_writes_markdown() {
         let (mut harness, _trees) = export_harness();

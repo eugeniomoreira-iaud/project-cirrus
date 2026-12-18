@@ -320,6 +320,7 @@ impl CirrusApp {
                                         crate::planes_job::KIND,
                                         crate::thin_job::KIND,
                                         crate::features_job::KIND,
+                                        crate::clutter_job::KIND,
                                     ]
                                     .contains(&r.kind.as_str())
                                 });

@@ -97,8 +97,10 @@ const THIN_JOB: u64 = u64::MAX - 8;
 const VEGETATION_JOB: u64 = u64::MAX - 9;
 /// The running geometric features job's key in `jobs`.
 const FEATURES_JOB: u64 = u64::MAX - 10;
-/// The running merge's key in `jobs`; the lowest reserved key.
+/// The running merge's key in `jobs`.
 const MERGE_JOB: u64 = u64::MAX - 11;
+/// The running clutter finder's key in `jobs`; the lowest reserved key.
+const CLUTTER_JOB: u64 = u64::MAX - 12;
 /// The running ground job's key in `jobs`.
 const GROUND_JOB: u64 = u64::MAX - 5;
 

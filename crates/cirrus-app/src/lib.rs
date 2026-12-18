@@ -4,6 +4,7 @@ pub mod c2c_job;
 pub mod classes;
 pub mod clip_handles;
 pub mod cloud_tree;
+pub mod clutter_job;
 pub mod commands;
 pub mod dev_log;
 pub mod diagnostics;

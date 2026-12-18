@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::convert::CancelToken;
 use crate::edits::filter::Eligible;
@@ -16,7 +17,7 @@ use crate::planes::DetectedPlane;
 use crate::register::linalg::transform_point;
 use crate::{Error, Octree, Result};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClutterParams {
     /// m: how far a point may sit from a plane and still be that plane.
     pub tolerance: f64,
