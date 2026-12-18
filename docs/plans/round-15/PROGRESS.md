@@ -1,9 +1,9 @@
 # Round 15 progress
 
 ```
-Round 15  🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  4/8
+Round 15  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  5/8
 
-Plan 1    🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜  4/8
+Plan 1    🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  5/8
 ```
 
 Updated 2026-12-18. Spec approved with all defaults; plan written. Waits only for rounds 13 and 14 to merge (the spec gate).
@@ -32,10 +32,10 @@ Plan: [plan-1-rebrand.md](plan-1-rebrand.md). Spec: [rebrand-to-nebula](../../sp
 - **Checks:** workflow parses; first tag run.
 - **Left:** nothing; first tag run checks the workflow and installer. Commit f3f3120.
 
-### ⬜ Task 5: Repo files and live docs
+### ✅ Task 5: Repo files and live docs
 - **You get:** README, NOTICE, CITATION, AGENTS, docs site and design docs renamed.
-- **Checks:** `mdbook build`; grep.
-- **Left:** everything.
+- **Checks:** grep; `mdbook build` left to CI (mdBook not installed locally).
+- **Left:** nothing; repo URLs stay until Task 7; doc screenshots re-captured in Task 8. Commit b1de337.
 
 ### ⬜ Task 6: Final sweep
 - **You get:** the old name only where the allowlist says.
