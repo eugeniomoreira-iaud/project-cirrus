@@ -2,7 +2,7 @@ use std::io::{Result, Write};
 
 use super::Segment;
 
-const LAYERS: [(&str, u8); 2] = [("CIRRUS_POINTS", 8), ("CIRRUS_LINES", 1)];
+const LAYERS: [(&str, u8); 2] = [("NEBULA_POINTS", 8), ("NEBULA_LINES", 1)];
 
 /// Comments, HEADER, TABLES/LAYER and the ENTITIES opener.
 fn write_head(out: &mut dyn Write, comments: &[String], layers: &[(&str, u8)]) -> Result<()> {
@@ -112,11 +112,11 @@ mod tests {
         const GOLDEN: &str =
             "999\nSection 1\n0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n\
 0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2\n\
-0\nLAYER\n2\nCIRRUS_POINTS\n70\n0\n62\n8\n6\nCONTINUOUS\n\
-0\nLAYER\n2\nCIRRUS_LINES\n70\n0\n62\n1\n6\nCONTINUOUS\n\
+0\nLAYER\n2\nNEBULA_POINTS\n70\n0\n62\n8\n6\nCONTINUOUS\n\
+0\nLAYER\n2\nNEBULA_LINES\n70\n0\n62\n1\n6\nCONTINUOUS\n\
 0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
-0\nPOINT\n8\nCIRRUS_POINTS\n10\n1.0000\n20\n2.0000\n30\n0.0000\n\
-0\nLINE\n8\nCIRRUS_LINES\n10\n0.0000\n20\n0.0000\n30\n0.0000\n11\n3.0000\n21\n4.0000\n31\n0.0000\n\
+0\nPOINT\n8\nNEBULA_POINTS\n10\n1.0000\n20\n2.0000\n30\n0.0000\n\
+0\nLINE\n8\nNEBULA_LINES\n10\n0.0000\n20\n0.0000\n30\n0.0000\n11\n3.0000\n21\n4.0000\n31\n0.0000\n\
 0\nENDSEC\n0\nEOF\n";
         let got = render(
             &["Section 1".into()],

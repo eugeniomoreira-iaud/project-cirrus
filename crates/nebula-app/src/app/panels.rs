@@ -2535,9 +2535,9 @@ pub(super) fn progress_bar(ui: &mut egui::Ui, fraction: Option<f32>) {
         .rect_filled(fill, theme::PROGRESS_RADIUS, color);
 }
 
-/// The mark and the "Cirrus" wordmark; `centered` pads the row to centre it.
+/// The mark and the "nebula" wordmark; `centered` pads the row to centre it.
 pub(super) fn lockup(ui: &mut egui::Ui, icon: f32, centered: bool) {
-    let word = egui::RichText::new("Cirrus")
+    let word = egui::RichText::new("nebula")
         .family(egui::FontFamily::Name(theme::SLAB.into()))
         .size(theme::WORDMARK_TEXT)
         .color(theme::INK);
@@ -2548,7 +2548,7 @@ pub(super) fn lockup(ui: &mut egui::Ui, icon: f32, centered: bool) {
         );
         let text = ui
             .painter()
-            .layout_no_wrap("Cirrus".to_owned(), font, theme::INK);
+            .layout_no_wrap("nebula".to_owned(), font, theme::INK);
         let width = icon + ui.spacing().item_spacing.x + text.size().x;
         ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
     }
@@ -3100,8 +3100,8 @@ mod tests {
 
     #[test]
     fn menu_bar_never_overlaps_at_small_widths() {
-        // 800 is the default launch width; 640 leaves no room for the search icon.
-        for (width, needs_search) in [(800.0, true), (640.0, false)] {
+        // 800 is the default launch width; 660 leaves no room for the search icon.
+        for (width, needs_search) in [(800.0, true), (660.0, false)] {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(width, 630.0))
                 .with_theme(egui::Theme::Light)

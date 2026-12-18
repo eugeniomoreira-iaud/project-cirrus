@@ -15,7 +15,7 @@ fn report_startup_error(message: &str) {
     }
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("Cirrus")
+        .set_title("Nebula")
         .set_description(message)
         .show();
 }
@@ -41,18 +41,18 @@ fn main() {
     }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: viewport.with_title("Cirrus").with_icon(
+        viewport: viewport.with_title("Nebula").with_icon(
             eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
                 .expect("bundled icon is a valid PNG"),
         ),
         ..Default::default()
     };
     if let Err(error) = eframe::run_native(
-        "Cirrus",
+        "Nebula",
         options,
         Box::new(|cc| Ok(Box::new(nebula_app::app::NebulaApp::launch(cc, launch)))),
     ) {
-        report_startup_error(&format!("Cirrus could not start: {error}"));
+        report_startup_error(&format!("Nebula could not start: {error}"));
         std::process::exit(1);
     }
 }

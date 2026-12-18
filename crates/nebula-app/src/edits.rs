@@ -745,7 +745,7 @@ impl EditJobs {
         #[cfg(test)]
         let hold = Arc::clone(&self.hold);
         std::thread::Builder::new()
-            .name(format!("cirrus-edit-{}", pass.spec.id))
+            .name(format!("nebula-edit-{}", pass.spec.id))
             .spawn(move || {
                 #[cfg(test)]
                 let _held = rest.then(|| hold.read());

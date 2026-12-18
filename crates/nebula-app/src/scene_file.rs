@@ -716,7 +716,7 @@ fn check_transform(at: &str, transform: &TransformDto) -> Result<(), String> {
 
 fn unsupported_version(version: u64) -> String {
     format!(
-        "Scene format version {version} is not supported; this Cirrus reads versions 1 to {SCENE_VERSION}"
+        "Scene format version {version} is not supported; this Nebula reads versions 1 to {SCENE_VERSION}"
     )
 }
 

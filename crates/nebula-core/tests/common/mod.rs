@@ -132,15 +132,15 @@ fn write_las_impl(path: &Path, pts: &[TestPoint], compressed: bool) {
 }
 
 pub fn write_e57(path: &Path, pts: &[TestPoint], pose: Option<Transform>) {
-    let mut writer = E57Writer::from_file(path, "cirrus-test-file").expect("open e57 writer");
-    write_e57_scan(&mut writer, pts, pose, "cirrus-test-scan-0");
+    let mut writer = E57Writer::from_file(path, "nebula-test-file").expect("open e57 writer");
+    write_e57_scan(&mut writer, pts, pose, "nebula-test-scan-0");
     writer.finalize().expect("finalize e57 file");
 }
 
 pub fn write_e57_two_scans(path: &Path, a: &[TestPoint], b: &[TestPoint]) {
-    let mut writer = E57Writer::from_file(path, "cirrus-test-file").expect("open e57 writer");
-    write_e57_scan(&mut writer, a, None, "cirrus-test-scan-0");
-    write_e57_scan(&mut writer, b, None, "cirrus-test-scan-1");
+    let mut writer = E57Writer::from_file(path, "nebula-test-file").expect("open e57 writer");
+    write_e57_scan(&mut writer, a, None, "nebula-test-scan-0");
+    write_e57_scan(&mut writer, b, None, "nebula-test-scan-1");
     writer.finalize().expect("finalize e57 file");
 }
 

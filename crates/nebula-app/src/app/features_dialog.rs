@@ -120,7 +120,7 @@ impl NebulaApp {
     }
 
     pub(super) fn start_features(&mut self, ctx: &egui::Context, mut work: FeatWork) {
-        let dir = std::env::temp_dir().join("cirrus-fields");
+        let dir = std::env::temp_dir().join("nebula-fields");
         if let Err(error) = std::fs::create_dir_all(&dir) {
             self.transient_error = Some(format!("Geometric features failed: {error}"));
             return;

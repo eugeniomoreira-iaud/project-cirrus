@@ -662,7 +662,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = room_harness(dir.path());
         harness.state_mut().ortho_dialog.file =
-            Some(std::path::PathBuf::from("C:/Cirrus/plan.png"));
+            Some(std::path::PathBuf::from("C:/Nebula/plan.png"));
         open(&mut harness);
         harness.snapshot_options(
             "export_ortho_dialog",

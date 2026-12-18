@@ -10,7 +10,7 @@ pub fn read_rgba(
     let wgpu::Extent3d { width, height, .. } = texture.size();
     let row = (width * 4).div_ceil(256) * 256;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("cirrus rgba readback"),
+        label: Some("nebula rgba readback"),
         size: u64::from(row) * u64::from(height),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,

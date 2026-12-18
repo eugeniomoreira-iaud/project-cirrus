@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn missing_ffmpeg_reports_the_command() {
         let dir = tempfile::tempdir().unwrap();
-        let video = make_video("cirrus-no-such-ffmpeg", dir.path(), 30, "walk");
+        let video = make_video("nebula-no-such-ffmpeg", dir.path(), 30, "walk");
         let Video::Missing(command) = &video else {
             panic!("expected Missing");
         };

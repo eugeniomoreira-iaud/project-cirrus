@@ -229,7 +229,7 @@ impl NebulaApp {
     }
 
     pub(super) fn start_clutter(&mut self, ctx: &egui::Context, mut work: ClutterWork) {
-        let dir = std::env::temp_dir().join("cirrus-fields");
+        let dir = std::env::temp_dir().join("nebula-fields");
         if let Err(error) = std::fs::create_dir_all(&dir) {
             self.transient_error = Some(format!("Clutter search failed: {error}"));
             return;

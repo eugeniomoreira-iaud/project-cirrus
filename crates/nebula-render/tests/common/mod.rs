@@ -294,7 +294,7 @@ pub fn real_device() -> Result<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue), S
     .map_err(|error| format!("no compatible wgpu adapter: {error}"))?;
     let info = adapter.get_info();
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("cirrus gpu test device"),
+        label: Some("nebula gpu test device"),
         ..Default::default()
     }))
     .map_err(|error| format!("cannot request wgpu device: {error}"))?;

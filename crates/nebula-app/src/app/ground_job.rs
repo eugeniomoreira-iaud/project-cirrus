@@ -39,7 +39,7 @@ impl NebulaApp {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
         let path = std::env::temp_dir()
-            .join("cirrus-fields")
+            .join("nebula-fields")
             .join(format!("ground-{ms}.raster"));
         let input = JobInput {
             octree,

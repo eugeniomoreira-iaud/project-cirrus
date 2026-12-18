@@ -445,7 +445,7 @@ mod tests {
                 "convert::cache::tests::repeated_proxy_range_worker",
                 "--ignored",
             ])
-            .env("CIRRUS_TEST_REPEATED_PROXY_CACHE", &output)
+            .env("NEBULA_TEST_REPEATED_PROXY_CACHE", &output)
             .spawn()
             .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     #[ignore]
     fn repeated_proxy_range_worker() {
-        let Some(output) = std::env::var_os("CIRRUS_TEST_REPEATED_PROXY_CACHE") else {
+        let Some(output) = std::env::var_os("NEBULA_TEST_REPEATED_PROXY_CACHE") else {
             return;
         };
         assert!(!cache_is_valid(Path::new(&output)));

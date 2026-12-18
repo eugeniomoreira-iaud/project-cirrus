@@ -70,7 +70,7 @@ impl Harness {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cirrus picking test frame"),
+                label: Some("nebula picking test frame"),
             });
         self.engine
             .prepare_frame(&self.device, &self.queue, &mut encoder);

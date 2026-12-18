@@ -599,7 +599,7 @@ mod tests {
     #[test]
     fn open_is_repeatable() {
         let launch =
-            super::LaunchOptions::try_parse_from(["cirrus", "--open", "a", "--open", "b"]).unwrap();
+            super::LaunchOptions::try_parse_from(["nebula", "--open", "a", "--open", "b"]).unwrap();
         assert_eq!(
             launch.open,
             [std::path::PathBuf::from("a"), std::path::PathBuf::from("b")]

@@ -73,7 +73,7 @@ impl Harness {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cirrus EDL test frame"),
+                label: Some("nebula EDL test frame"),
             });
         self.engine
             .prepare_frame(&self.device, &self.queue, &mut encoder);
@@ -104,7 +104,7 @@ impl Harness {
         };
         let texture = self.engine.color_view().ok_or("no color target")?.texture();
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cirrus EDL test readback"),
+            label: Some("nebula EDL test readback"),
             size: u64::from(SIZE * SIZE * 4),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -112,7 +112,7 @@ impl Harness {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cirrus EDL test readback"),
+                label: Some("nebula EDL test readback"),
             });
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),

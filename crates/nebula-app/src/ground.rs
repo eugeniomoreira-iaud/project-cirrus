@@ -131,7 +131,7 @@ pub fn write_contours(
     crs: Option<u32>,
 ) -> Result<(), String> {
     let mut comments = vec![
-        format!("Cirrus {}", env!("CARGO_PKG_VERSION")),
+        format!("Nebula {}", env!("CARGO_PKG_VERSION")),
         format!("Ground model: {}", model.cloud_name),
         "units: metres".to_owned(),
     ];
@@ -157,7 +157,7 @@ pub fn write_contours(
     write_polylines_dxf(
         &mut out,
         &comments,
-        &[("CIRRUS_CONTOURS", 8), ("CIRRUS_CONTOURS_INDEX", 7)],
+        &[("NEBULA_CONTOURS", 8), ("NEBULA_CONTOURS_INDEX", 7)],
         &polylines,
     )
     .map_err(|e| e.to_string())?;
@@ -666,7 +666,7 @@ pub(crate) mod tests {
         let c = world_contours(&m, &t);
         write_contours(&path, &m, &c, Some(25829)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("CIRRUS_CONTOURS_INDEX") && text.contains("CIRRUS_CONTOURS\n"));
+        assert!(text.contains("NEBULA_CONTOURS_INDEX") && text.contains("NEBULA_CONTOURS\n"));
         let at = |s: &str| text.find(s).unwrap();
         assert!(at("Ground model: Scan 1") < at("CRS: EPSG:25829"));
         assert!(at("CRS: EPSG:25829") < at("units: metres"));

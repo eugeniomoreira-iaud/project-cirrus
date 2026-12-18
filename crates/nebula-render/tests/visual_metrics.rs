@@ -1,9 +1,9 @@
 //! Offscreen quality and speed metrics on a real octree.
 //!
-//! `CIRRUS_VISUAL_OCTREE=<dir.octree> cargo test -p nebula-render --release \
+//! `NEBULA_VISUAL_OCTREE=<dir.octree> cargo test -p nebula-render --release \
 //!   --test visual_metrics -- --ignored --nocapture`
 //!
-//! Writes PNG captures and `visual_metrics.json` to `CIRRUS_VISUAL_OUT`
+//! Writes PNG captures and `visual_metrics.json` to `NEBULA_VISUAL_OUT`
 //! (default `target/perf-report`). Numbers are wall time on the UI-thread
 //! path: prepare, submit and a blocking wait for the GPU.
 
@@ -297,14 +297,14 @@ fn orbit(rig: &mut Rig, cap: u64) -> Value {
 }
 
 #[test]
-#[ignore = "requires a real graphics adapter and CIRRUS_VISUAL_OCTREE"]
+#[ignore = "requires a real graphics adapter and NEBULA_VISUAL_OCTREE"]
 fn visual_metrics() -> Result<(), String> {
-    let Ok(octree_path) = std::env::var("CIRRUS_VISUAL_OCTREE") else {
-        eprintln!("CIRRUS_VISUAL_OCTREE not set; skipping");
+    let Ok(octree_path) = std::env::var("NEBULA_VISUAL_OCTREE") else {
+        eprintln!("NEBULA_VISUAL_OCTREE not set; skipping");
         return Ok(());
     };
     let out = PathBuf::from(
-        std::env::var("CIRRUS_VISUAL_OUT").unwrap_or_else(|_| "../../target/perf-report".into()),
+        std::env::var("NEBULA_VISUAL_OUT").unwrap_or_else(|_| "../../target/perf-report".into()),
     );
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let (info, device, queue) = common::real_device()?;

@@ -270,7 +270,7 @@ pub fn run(
                 };
                 let lines: &[Segment] = if export.lines { &section.lines } else { &[] };
                 let mut comments = vec![
-                    format!("Cirrus {}", env!("CARGO_PKG_VERSION")),
+                    format!("Nebula {}", env!("CARGO_PKG_VERSION")),
                     format!("Section: {}", section.name),
                     format!("Frame: {}", section.frame_text()),
                     "units: metres".to_owned(),

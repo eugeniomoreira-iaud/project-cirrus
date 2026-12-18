@@ -31,7 +31,7 @@ impl DevLog {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        Self::create(&dir.join(format!("cirrus-{millis}.jsonl")))
+        Self::create(&dir.join(format!("nebula-{millis}.jsonl")))
     }
 }
 

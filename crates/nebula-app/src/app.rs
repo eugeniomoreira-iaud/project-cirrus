@@ -620,7 +620,7 @@ impl NebulaApp {
         );
         let limits = performance.tier().limits(memory);
         let startup_error = cc.wgpu_render_state.is_none().then(|| {
-            "Cirrus could not initialize the wgpu renderer. Check graphics drivers and restart."
+            "Nebula could not initialize the wgpu renderer. Check graphics drivers and restart."
                 .to_owned()
         });
         crate::theme::install(&cc.egui_ctx);
@@ -1065,12 +1065,12 @@ impl NebulaApp {
             _ => String::new(),
         };
         let spawn = std::thread::Builder::new()
-            .name("cirrus-file-picker".to_owned())
+            .name("nebula-file-picker".to_owned())
             .spawn(move || {
                 let selected = match &kind {
                     DialogKind::File => rfd::FileDialog::new()
                         .add_filter(
-                            "Point clouds and Cirrus metadata",
+                            "Point clouds and Nebula metadata",
                             &["las", "laz", "e57", "ply", "json"],
                         )
                         .pick_file(),
@@ -1087,13 +1087,13 @@ impl NebulaApp {
                             }
                         };
                         rfd::FileDialog::new()
-                            .add_filter("Cirrus octree", &["octree"])
+                            .add_filter("Nebula octree", &["octree"])
                             .set_file_name(file_name)
                             .save_file()
                     }
                     DialogKind::OpenScene => rfd::FileDialog::new()
                         .add_filter(
-                            "Cirrus scene",
+                            "Nebula scene",
                             &[
                                 crate::scene_file::SCENE_EXT,
                                 crate::scene_file::LEGACY_SCENE_EXT,
@@ -1101,7 +1101,7 @@ impl NebulaApp {
                         )
                         .pick_file(),
                     DialogKind::SaveScene => rfd::FileDialog::new()
-                        .add_filter("Cirrus scene", &[crate::scene_file::SCENE_EXT])
+                        .add_filter("Nebula scene", &[crate::scene_file::SCENE_EXT])
                         .set_file_name(format!("scene.{}", crate::scene_file::SCENE_EXT))
                         .save_file(),
                     DialogKind::Relink { .. } => rfd::FileDialog::new()
@@ -4677,7 +4677,7 @@ mod tests {
         harness.run();
         let name = "n".repeat(60);
         harness.state_mut().scene_path =
-            Some(std::path::PathBuf::from(format!("{name}.cirrus-scene")));
+            Some(std::path::PathBuf::from(format!("{name}.nebula-scene")));
         harness.run();
         harness.snapshot("long_names");
     }
@@ -4688,7 +4688,7 @@ mod tests {
         let mut harness = app_harness();
         let name = "n".repeat(60);
         harness.state_mut().scene_path =
-            Some(std::path::PathBuf::from(format!("{name}.cirrus-scene")));
+            Some(std::path::PathBuf::from(format!("{name}.nebula-scene")));
         harness.run();
         let rect = harness.get_by_label_contains("nnnn").rect();
         assert!(rect.width() <= 360.0, "title is {} wide", rect.width());

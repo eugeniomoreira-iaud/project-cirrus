@@ -995,7 +995,7 @@ pub fn report(record: &RegistrationRecord) -> OperationReport {
                 time % 3600 / 60
             ),
         ),
-        ("Software", format!("Cirrus {}", record.software)),
+        ("Software", format!("Nebula {}", record.software)),
         (
             "Record",
             if record.id == DRAFT {

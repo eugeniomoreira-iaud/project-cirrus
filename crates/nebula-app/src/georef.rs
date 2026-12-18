@@ -295,7 +295,7 @@ pub fn report(record: &GeorefRecord, crs: Option<u32>) -> OperationReport {
             "Date".to_owned(),
             format!("{} UTC", utc_date_time(record.created)),
         ),
-        ("Software".to_owned(), format!("Cirrus {}", record.software)),
+        ("Software".to_owned(), format!("Nebula {}", record.software)),
     ];
     metadata.extend(crs_row(crs));
     metadata.extend([

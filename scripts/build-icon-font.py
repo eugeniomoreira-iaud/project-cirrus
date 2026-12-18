@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds crates/nebula-app/assets/fonts/cirrus-icons.ttf from assets/icons/*.svg.
+"""Builds crates/nebula-app/assets/fonts/nebula-icons.ttf from assets/icons/*.svg.
 
 One-off, by hand, from the repo root:
     pip install picosvg fonttools
@@ -19,7 +19,7 @@ from picosvg.svg import SVG
 
 ROOT = Path(__file__).resolve().parent.parent
 ICONS = ROOT / "crates/nebula-app/assets/icons"
-OUT = ROOT / "crates/nebula-app/assets/fonts/cirrus-icons.ttf"
+OUT = ROOT / "crates/nebula-app/assets/fonts/nebula-icons.ttf"
 NAMES = ["section", "normals", "height-above-ground", "cloud-distance", "m3c2", "level"]
 UPM, ASCENT, DESCENT = 256, 240, -16
 
@@ -45,7 +45,7 @@ fb.setupCharacterMap(cmap)
 fb.setupGlyf(glyphs)
 fb.setupHorizontalMetrics({n: (UPM, 0) for n in glyph_order})
 fb.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT)
-fb.setupNameTable({"familyName": "Cirrus Icons", "styleName": "Regular"})
+fb.setupNameTable({"familyName": "Nebula Icons", "styleName": "Regular"})
 fb.setupOS2(sTypoAscender=ASCENT, sTypoDescender=DESCENT, usWinAscent=ASCENT, usWinDescent=-DESCENT)
 fb.setupPost()
 OUT.parent.mkdir(parents=True, exist_ok=True)

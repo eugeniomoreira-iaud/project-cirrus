@@ -82,7 +82,7 @@ impl QualityState {
     ) -> Self {
         let solid = mode == LookMode::Solid;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("cirrus quality"),
+            label: Some("nebula quality"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("../points.wgsl"),
@@ -117,7 +117,7 @@ impl QualityState {
             })]
         };
         let points = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cirrus quality points"),
+            label: Some("nebula quality points"),
             layout: Some(
                 &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: None,
@@ -163,7 +163,7 @@ impl QualityState {
         });
         let shadow = solid.then(|| {
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("cirrus quality shadow"),
+                label: Some("nebula quality shadow"),
                 layout: Some(
                     &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                         label: None,
@@ -204,7 +204,7 @@ impl QualityState {
                 cache: None,
             });
             let map = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("cirrus quality shadow map"),
+                label: Some("nebula quality shadow map"),
                 size: wgpu::Extent3d {
                     width: shadow_size,
                     height: shadow_size,
@@ -258,11 +258,11 @@ impl QualityState {
             });
         }
         let combine_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("cirrus quality combine layout"),
+            label: Some("nebula quality combine layout"),
             entries: &combine_entries,
         });
         let finish_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("cirrus quality finish layout"),
+            label: Some("nebula quality finish layout"),
             entries: &[params_entry, texture_entry(7)],
         });
         let full_screen = |label, layout: &wgpu::BindGroupLayout, fragment, format| {
@@ -295,7 +295,7 @@ impl QualityState {
             })
         };
         let combine = full_screen(
-            "cirrus quality combine",
+            "nebula quality combine",
             &combine_layout,
             if solid {
                 "fragment_shade"
@@ -305,7 +305,7 @@ impl QualityState {
             MEAN,
         );
         let finish = full_screen(
-            "cirrus quality finish",
+            "nebula quality finish",
             &finish_layout,
             "fragment_finish",
             OUTPUT,
@@ -334,35 +334,35 @@ impl QualityState {
             let far_depth = wgpu::Color { r: 1.0, ..clear };
             (
                 vec![
-                    (view(texture("cirrus quality colour", COLOUR, read)), clear),
+                    (view(texture("nebula quality colour", COLOUR, read)), clear),
                     (
                         view(texture(
-                            "cirrus quality normal",
+                            "nebula quality normal",
                             NORMAL,
                             read | wgpu::TextureUsages::COPY_SRC,
                         )),
                         clear,
                     ),
                     (
-                        view(texture("cirrus quality depth", DEPTH, read)),
+                        view(texture("nebula quality depth", DEPTH, read)),
                         far_depth,
                     ),
                 ],
                 Some(view(texture(
-                    "cirrus quality depth test",
+                    "nebula quality depth test",
                     wgpu::TextureFormat::Depth32Float,
                     wgpu::TextureUsages::empty(),
                 ))),
             )
         } else {
             (
-                vec![(view(texture("cirrus quality sum", SUM, read)), clear)],
+                vec![(view(texture("nebula quality sum", SUM, read)), clear)],
                 None,
             )
         };
-        let means = [0, 1].map(|_| view(texture("cirrus quality mean", MEAN, read)));
+        let means = [0, 1].map(|_| view(texture("nebula quality mean", MEAN, read)));
         let output = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cirrus quality output"),
+            label: Some("nebula quality output"),
             size: wgpu::Extent3d {
                 width: size[0],
                 height: size[1],
@@ -384,7 +384,7 @@ impl QualityState {
             ..Default::default()
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cirrus quality parameters"),
+            label: Some("nebula quality parameters"),
             size: PARAMS_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -605,7 +605,7 @@ impl QualityState {
         if let (Some((pipeline, map)), Some(_)) = (&self.shadow, sun_matrix) {
             queue.write_buffer(&self.shadow_uniforms, 0, &shadow_bytes);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cirrus quality shadow pass"),
+                label: Some("nebula quality shadow pass"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: map,
@@ -636,7 +636,7 @@ impl QualityState {
                 .map(|(view, clear)| attachment(view, *clear))
                 .collect::<Vec<_>>();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cirrus quality point pass"),
+                label: Some("nebula quality point pass"),
                 color_attachments: &color_attachments,
                 depth_stencil_attachment: self.depth_test.as_ref().map(|view| {
                     wgpu::RenderPassDepthStencilAttachment {
@@ -671,7 +671,7 @@ impl QualityState {
         }
         let target = if accumulated == 0 { 0 } else { 1 - self.front };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("cirrus quality combine pass"),
+            label: Some("nebula quality combine pass"),
             color_attachments: &[attachment(&self.means[target], wgpu::Color::TRANSPARENT)],
             depth_stencil_attachment: None,
             timestamp_writes: None,
@@ -698,7 +698,7 @@ impl QualityState {
             bytemuck::bytes_of(&f32::from(u8::from(transparent))),
         );
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("cirrus quality finish pass"),
+            label: Some("nebula quality finish pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &self.output_view,
                 resolve_target: None,
@@ -725,7 +725,7 @@ impl QualityState {
         transparent: bool,
     ) -> Result<RenderedImage, String> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus quality finish"),
+            label: Some("nebula quality finish"),
         });
         self.encode_finish(queue, &mut encoder, transparent);
         read_back(device, queue, encoder, &self.output)
@@ -802,7 +802,7 @@ fn read_back(
     let padded =
         row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("cirrus quality readback"),
+        label: Some("nebula quality readback"),
         size: u64::from(padded) * u64::from(height),
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,

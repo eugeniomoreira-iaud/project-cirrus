@@ -63,7 +63,7 @@ impl NebulaApp {
         let ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
-        let dir = std::env::temp_dir().join("cirrus-fields");
+        let dir = std::env::temp_dir().join("nebula-fields");
         Ok(FlatWork {
             params: FlatParams {
                 cloud: id,

@@ -282,7 +282,7 @@ pub fn report(
     file: Option<ExportFile>,
 ) -> String {
     let mut out = format!(
-        "# Processing report — {title}\n\nWritten by Cirrus {}. Source point data is never modified.\n\n",
+        "# Processing report — {title}\n\nWritten by Nebula {}. Source point data is never modified.\n\n",
         env!("CARGO_PKG_VERSION")
     );
     if let Some(file) = &file {

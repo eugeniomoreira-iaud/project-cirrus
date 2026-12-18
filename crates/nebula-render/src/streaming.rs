@@ -187,7 +187,7 @@ impl WorkerSystem {
             let worker_overlays = overlays.clone();
             handles.push(
                 thread::Builder::new()
-                    .name(format!("cirrus-read-{index}"))
+                    .name(format!("nebula-read-{index}"))
                     .spawn(move || {
                         read_worker(
                             receiver,
@@ -216,7 +216,7 @@ impl WorkerSystem {
         let hierarchy_selection_gate = Arc::clone(&selection_gate);
         handles.push(
             thread::Builder::new()
-                .name("cirrus-hierarchy".to_string())
+                .name("nebula-hierarchy".to_string())
                 .spawn(move || {
                     hierarchy_worker(HierarchyWorkerInputs {
                         control_rx,

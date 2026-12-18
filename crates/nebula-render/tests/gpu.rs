@@ -78,7 +78,7 @@ fn real_adapter_initializes_and_resizes_private_viewport_targets() -> Result<(),
     let camera = Camera::fit(Aabb::new([-1.0; 3], [1.0; 3]), 1.0);
     engine.set_view(camera.clone(), [64, 64], Vec::new());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("cirrus gpu test encoder"),
+        label: Some("nebula gpu test encoder"),
     });
     engine.prepare_frame(&device, &queue, &mut encoder);
     queue.submit([encoder.finish()]);
@@ -90,7 +90,7 @@ fn real_adapter_initializes_and_resizes_private_viewport_targets() -> Result<(),
 
     engine.set_view(camera, [32, 48], Vec::new());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("cirrus gpu resize encoder"),
+        label: Some("nebula gpu resize encoder"),
     });
     engine.prepare_frame(&device, &queue, &mut encoder);
     assert!(engine.viewport_revision() > first_revision);
@@ -106,7 +106,7 @@ fn real_adapter_initializes_and_resizes_private_viewport_targets() -> Result<(),
         .map_err(|error| error.to_string())?;
     assert!(engine.stats().pending_uploads > 0);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("cirrus bounded resize cleanup encoder"),
+        label: Some("nebula bounded resize cleanup encoder"),
     });
     engine.prepare_frame(&device, &queue, &mut encoder);
     queue.submit([encoder.finish()]);
@@ -148,7 +148,7 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus real engine frame"),
+            label: Some("nebula real engine frame"),
         });
         engine.prepare_frame(&device, &queue, &mut encoder);
         queue.submit([encoder.finish()]);
@@ -172,7 +172,7 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
     );
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("cirrus stable real engine frame"),
+        label: Some("nebula stable real engine frame"),
     });
     engine.prepare_frame(&device, &queue, &mut encoder);
     queue.submit([encoder.finish()]);
@@ -204,7 +204,7 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
     let mut errors = Vec::new();
     while errors.is_empty() {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus tight budget frame"),
+            label: Some("nebula tight budget frame"),
         });
         tight.prepare_frame(&device, &queue, &mut encoder);
         queue.submit([encoder.finish()]);
@@ -229,7 +229,7 @@ fn real_engine_streams_uploads_draws_and_reaches_idle() -> Result<(), String> {
     assert!(errors[0].contains("GPU budget"), "{}", errors[0]);
     for _ in 0..3 {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus repeated tight budget frame"),
+            label: Some("nebula repeated tight budget frame"),
         });
         tight.prepare_frame(&device, &queue, &mut encoder);
         queue.submit([encoder.finish()]);
@@ -273,7 +273,7 @@ fn draw_cap_changes_leave_selection_and_residency_alone() -> Result<(), String> 
     );
     let frame = |engine: &mut ViewerEngine| -> Result<_, String> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus draw cap frame"),
+            label: Some("nebula draw cap frame"),
         });
         engine.prepare_frame(&device, &queue, &mut encoder);
         queue.submit([encoder.finish()]);
@@ -852,7 +852,7 @@ fn refinement_loads_past_the_roots_when_the_budget_holds_the_whole_tree() -> Res
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus refinement frame"),
+            label: Some("nebula refinement frame"),
         });
         engine.prepare_frame(&device, &queue, &mut encoder);
         queue.submit([encoder.finish()]);

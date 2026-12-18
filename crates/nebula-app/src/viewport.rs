@@ -416,7 +416,7 @@ pub fn show(
                 render_state
                     .device
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("cirrus viewport encoder"),
+                        label: Some("nebula viewport encoder"),
                     });
             engine.prepare_frame(&render_state.device, &render_state.queue, &mut encoder);
             render_state.queue.submit([encoder.finish()]);
@@ -435,7 +435,7 @@ pub fn show(
                     let (device, queue) = (&render_state.device, &render_state.queue);
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("cirrus preview encoder"),
+                            label: Some("nebula preview encoder"),
                         });
                     // min(setting, 2048): every shadow map setting is at least 2048 (R77).
                     let result = engine

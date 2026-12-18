@@ -566,7 +566,7 @@ mod tests {
     fn export_writes_the_history_csv() {
         let mut harness = harness();
         translate(&mut harness, DVec3::X, StepSource::Transform);
-        let path = std::env::temp_dir().join("cirrus-history-test.csv");
+        let path = std::env::temp_dir().join("nebula-history-test.csv");
         harness.state_mut().save_transform_history(2, &path);
         let text = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_file(&path);

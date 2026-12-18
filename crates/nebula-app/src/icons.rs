@@ -1,4 +1,4 @@
-//! Icon constants: Phosphor regular plus the six custom glyphs of `cirrus-icons.ttf`
+//! Icon constants: Phosphor regular plus the six custom glyphs of `nebula-icons.ttf`
 //! (built by `scripts/build-icon-font.py`, see docs/design/tool-icons.md).
 
 pub use egui_phosphor::regular::*;

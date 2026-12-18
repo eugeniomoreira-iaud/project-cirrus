@@ -507,11 +507,11 @@ impl GpuState {
         limits: RenderLimits,
     ) -> Result<Self, String> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("cirrus point splats"),
+            label: Some("nebula point splats"),
             source: wgpu::ShaderSource::Wgsl(include_str!("points.wgsl").into()),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("cirrus point uniform layout"),
+            label: Some("nebula point uniform layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -536,7 +536,7 @@ impl GpuState {
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("cirrus point pipeline layout"),
+            label: Some("nebula point pipeline layout"),
             bind_group_layouts: &[&uniform_layout],
             push_constant_ranges: &[],
         });
@@ -585,12 +585,12 @@ impl GpuState {
             })
         };
         let pipeline = create_pipeline(
-            "cirrus point pipeline",
+            "nebula point pipeline",
             "fragment_main",
             &[target(wgpu::TextureFormat::Rgba8UnormSrgb)],
         );
         let pick_pipeline = create_pipeline(
-            "cirrus pick pipeline",
+            "nebula pick pipeline",
             "fragment_pick",
             &[
                 target(wgpu::TextureFormat::Rg32Uint),
@@ -598,7 +598,7 @@ impl GpuState {
             ],
         );
         let edl_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("cirrus eye-dome lighting"),
+            label: Some("nebula eye-dome lighting"),
             source: wgpu::ShaderSource::Wgsl(include_str!("edl.wgsl").into()),
         });
         let edl_texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
@@ -612,7 +612,7 @@ impl GpuState {
             count: None,
         };
         let edl_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("cirrus EDL layout"),
+            label: Some("nebula EDL layout"),
             entries: &[
                 edl_texture(0, wgpu::TextureSampleType::Float { filterable: false }),
                 edl_texture(1, wgpu::TextureSampleType::Depth),
@@ -629,10 +629,10 @@ impl GpuState {
             ],
         });
         let edl_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cirrus EDL pipeline"),
+            label: Some("nebula EDL pipeline"),
             layout: Some(
                 &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("cirrus EDL pipeline layout"),
+                    label: Some("nebula EDL pipeline layout"),
                     bind_group_layouts: &[&edl_layout],
                     push_constant_ranges: &[],
                 }),
@@ -666,7 +666,7 @@ impl GpuState {
         let uniform_buffer = create_uniform_buffer(device, uniform_stride);
         let palette = [pack_class_style(DEFAULT_CLASS_STYLE); 256].concat();
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cirrus class palette"),
+            label: Some("nebula class palette"),
             size: PALETTE_BYTES,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: true,
@@ -753,7 +753,7 @@ impl GpuState {
         let bytes = (self.palette.len() * 4) as u64;
         if bytes > self.palette_buffer.size() {
             self.palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("cirrus class palette"),
+                label: Some("nebula class palette"),
                 size: bytes,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
@@ -964,7 +964,7 @@ impl GpuState {
             let end = start + records;
             let packed = pack_node_range(&upload.decoded.data, start, end);
             let staging = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("cirrus point staging"),
+                label: Some("nebula point staging"),
                 size: bytes,
                 usage: wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: true,
@@ -1132,7 +1132,7 @@ impl GpuState {
                 return;
             };
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("cirrus resident points"),
+                label: Some("nebula resident points"),
                 size: bytes,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
@@ -1231,7 +1231,7 @@ impl GpuState {
             depth_or_array_layers: 1,
         };
         let color = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cirrus viewport color"),
+            label: Some("nebula viewport color"),
             size: extent,
             mip_level_count: 1,
             sample_count: 1,
@@ -1243,17 +1243,17 @@ impl GpuState {
             view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
         });
         let render_view = color.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("cirrus viewport sRGB render view"),
+            label: Some("nebula viewport sRGB render view"),
             format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
             ..Default::default()
         });
         let sample_view = color.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("cirrus viewport non-sRGB sample view"),
+            label: Some("nebula viewport non-sRGB sample view"),
             format: Some(wgpu::TextureFormat::Rgba8Unorm),
             ..Default::default()
         });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cirrus viewport depth"),
+            label: Some("nebula viewport depth"),
             size: extent,
             mip_level_count: 1,
             sample_count: 1,
@@ -1265,7 +1265,7 @@ impl GpuState {
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         let edl = self.edl.enabled.then(|| {
             let color = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("cirrus EDL input color"),
+                label: Some("nebula EDL input color"),
                 size: extent,
                 mip_level_count: 1,
                 sample_count: 1,
@@ -1277,13 +1277,13 @@ impl GpuState {
             });
             let view = color.create_view(&wgpu::TextureViewDescriptor::default());
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("cirrus EDL uniforms"),
+                label: Some("nebula EDL uniforms"),
                 size: EDL_UNIFORM_BYTES,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("cirrus EDL bind group"),
+                label: Some("nebula EDL bind group"),
                 layout: &self.edl_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
@@ -1420,7 +1420,7 @@ impl GpuState {
                         .copy_from_slice(bytemuck::bytes_of(&uniform));
                 }
                 let staging = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("cirrus uniform staging"),
+                    label: Some("nebula uniform staging"),
                     size: total,
                     usage: wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: true,
@@ -1454,7 +1454,7 @@ impl GpuState {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("cirrus viewport pass"),
+            label: Some("nebula viewport pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: targets
                     .edl
@@ -1562,7 +1562,7 @@ impl GpuState {
         ];
         queue.write_buffer(&edl.uniforms, 0, bytemuck::cast_slice(&uniforms));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("cirrus EDL pass"),
+            label: Some("nebula EDL pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &targets.render_view,
                 resolve_target: None,
@@ -1754,19 +1754,19 @@ impl GpuState {
             })
         };
         let readable = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-        let ids = target("cirrus pick ids", wgpu::TextureFormat::Rg32Uint, readable);
+        let ids = target("nebula pick ids", wgpu::TextureFormat::Rg32Uint, readable);
         let depths = target(
-            "cirrus pick depths",
+            "nebula pick depths",
             wgpu::TextureFormat::R32Float,
             readable,
         );
         let depth = target(
-            "cirrus pick depth test",
+            "nebula pick depth test",
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cirrus pick uniforms"),
+            label: Some("nebula pick uniforms"),
             size: uniform_bytes,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: true,
@@ -1783,7 +1783,7 @@ impl GpuState {
             &self.palette_buffer,
         );
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cirrus pick readback"),
+            label: Some("nebula pick readback"),
             size: PICK_READBACK_BYTES,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -1804,7 +1804,7 @@ impl GpuState {
                 })
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cirrus pick pass"),
+                label: Some("nebula pick pass"),
                 color_attachments: &[
                     attachment(
                         &ids_view,
@@ -2153,7 +2153,7 @@ impl Uniforms {
 
 pub(crate) fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("cirrus point uniforms"),
+        label: Some("nebula point uniforms"),
         size,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
@@ -2167,7 +2167,7 @@ pub(crate) fn create_uniform_bind_group(
     palette: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("cirrus point uniforms"),
+        label: Some("nebula point uniforms"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -2844,7 +2844,7 @@ mod tests {
         .map_err(|error| format!("no compatible wgpu adapter: {error}"))?;
         let info = adapter.get_info();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("cirrus private GPU test device"),
+            label: Some("nebula private GPU test device"),
             ..Default::default()
         }))
         .map_err(|error| format!("cannot request wgpu device: {error}"))?;
@@ -2902,7 +2902,7 @@ mod tests {
         mut encoder: wgpu::CommandEncoder,
     ) -> Result<Vec<u8>, String> {
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cirrus visual test readback"),
+            label: Some("nebula visual test readback"),
             size: 64 * 64 * 4,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -2982,7 +2982,7 @@ mod tests {
         state.enqueue(vec![decoded]);
         state.ensure_targets(device, [64, 64]);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus visual test encoder"),
+            label: Some("nebula visual test encoder"),
         });
         let mut frame_budget = super::FrameUploadBudget::new();
         let upload = state.upload_frame(device, &mut encoder, &cpu, &mut frame_budget, 0);
@@ -3148,7 +3148,7 @@ mod tests {
         let camera = test_camera(Projection::Orthographic);
         let draws = [DrawNode { key, count: 1 }];
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus resident setup"),
+            label: Some("nebula resident setup"),
         });
         let mut frame_budget = super::FrameUploadBudget::new();
         state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);
@@ -3179,7 +3179,7 @@ mod tests {
         );
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("cirrus resident last draw"),
+            label: Some("nebula resident last draw"),
         });
         let mut frame_budget = super::FrameUploadBudget::new();
         state.render(
@@ -3224,7 +3224,7 @@ mod tests {
         for width in 65..74 {
             state.ensure_targets(&device, [width, 64]);
             let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cirrus deterministic completion batch"),
+                label: Some("nebula deterministic completion batch"),
             });
             queue.submit([encoder.finish()]);
             state.after_submit(&queue);
@@ -3261,7 +3261,7 @@ mod tests {
         let settle = |state: &mut GpuState| -> Result<(), String> {
             for _ in 0..16 {
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("cirrus share upload"),
+                    label: Some("nebula share upload"),
                 });
                 let mut frame_budget = super::FrameUploadBudget::scaled(25);
                 state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);
@@ -3359,7 +3359,7 @@ mod tests {
                     limits.gpu_bytes - state.gpu_bytes()
                 );
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("cirrus full budget upload"),
+                    label: Some("nebula full budget upload"),
                 });
                 let mut frame_budget = super::FrameUploadBudget::scaled(25);
                 state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);
@@ -3423,7 +3423,7 @@ mod tests {
         loop {
             frames += 1;
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cirrus multi-frame upload"),
+                label: Some("nebula multi-frame upload"),
             });
             let mut frame_budget = super::FrameUploadBudget::new();
             state.upload_frame(&device, &mut encoder, &cpu, &mut frame_budget, 0);

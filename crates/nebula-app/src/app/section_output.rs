@@ -629,7 +629,7 @@ mod tests {
         app.scene
             .add_sections(vec![section.clone(), section], false);
         let ids: Vec<u64> = app.scene.sections.iter().map(|s| s.id).collect();
-        app.section_export.folder = Some(std::path::PathBuf::from("C:/Cirrus/sections"));
+        app.section_export.folder = Some(std::path::PathBuf::from("C:/Nebula/sections"));
         app.open_export_section(ids);
         harness.run();
         harness.snapshot_options(

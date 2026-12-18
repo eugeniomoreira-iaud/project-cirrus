@@ -144,7 +144,7 @@ impl NebulaApp {
         };
         let loss = match action {
             Proceed::Close => {
-                "If you don’t save, your changes to this scene are lost when Cirrus closes."
+                "If you don’t save, your changes to this scene are lost when Nebula closes."
             }
             Proceed::OpenScene | Proceed::ReplaceScene => {
                 "If you don’t save, your changes to this scene are lost when the other scene opens."

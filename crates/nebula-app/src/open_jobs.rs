@@ -494,7 +494,7 @@ impl OpenManager {
         let worker_live_keys = Arc::clone(&live_keys);
         let worker_leases = Arc::clone(&leases);
         let spawn = std::thread::Builder::new()
-            .name("cirrus-open-worker".to_owned())
+            .name("nebula-open-worker".to_owned())
             .spawn(move || {
                 worker_loop(
                     request_receiver,
@@ -1007,7 +1007,7 @@ impl OpenManager {
     pub fn shutdown(&mut self) -> ShutdownReport {
         if !self.shutting_down {
             self.shutting_down = true;
-            self.worker_error = Some("Cirrus is closing; no new clouds can be opened".to_owned());
+            self.worker_error = Some("Nebula is closing; no new clouds can be opened".to_owned());
             self.request_sender = None;
             self.failed.clear();
             let jobs = self.jobs.keys().copied().collect::<Vec<_>>();
@@ -1084,7 +1084,7 @@ impl<T: Send + 'static> FileJob<T> {
     ) -> Result<Self, String> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let handle = std::thread::Builder::new()
-            .name("cirrus-file-job".to_owned())
+            .name("nebula-file-job".to_owned())
             .spawn(move || {
                 let _ = sender.send(work());
                 wake();

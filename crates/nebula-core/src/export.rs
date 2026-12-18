@@ -198,7 +198,7 @@ fn write_part(
     if !options.fields.is_empty() {
         builder.vlrs.push(extra_bytes_vlr(&options.fields));
     }
-    builder.generating_software = format!("Cirrus {}", env!("CARGO_PKG_VERSION"));
+    builder.generating_software = format!("Nebula {}", env!("CARGO_PKG_VERSION"));
     let transform = |axis: usize| las::Transform {
         scale: scale[axis],
         offset: offset[axis],

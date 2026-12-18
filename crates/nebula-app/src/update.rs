@@ -4,8 +4,8 @@ use std::sync::mpsc::{channel, Receiver};
 
 use eframe::egui;
 
-const LATEST: &str =
-    "https://api.github.com/repos/eugeniomoreira-iaud/project-cirrus/releases/latest";
+/// GitHub `owner/name`; changes with the repo rename (round 15 Task 7).
+const REPO: &str = "eugeniomoreira-iaud/project-cirrus";
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Answer {
@@ -68,7 +68,14 @@ impl UpdateCheck {
 /// `curl` ships with Windows and macOS, so no HTTP crate is needed.
 fn fetch() -> Result<String, String> {
     let mut curl = std::process::Command::new("curl");
-    curl.args(["-fsSL", "--max-time", "10", "-A", "cirrus", LATEST]);
+    curl.args([
+        "-fsSL",
+        "--max-time",
+        "10",
+        "-A",
+        "nebula",
+        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+    ]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -97,15 +104,15 @@ fn read(json: &str, current: &str) -> Result<Answer, String> {
     // Only ever link to this repository, whatever the reply says.
     let url = release["html_url"]
         .as_str()
-        .filter(|url| url.starts_with("https://github.com/eugeniomoreira-iaud/project-cirrus/"));
+        .filter(|url| url.starts_with(&format!("https://github.com/{REPO}/")));
     Ok(if newer {
         Answer {
-            text: format!("Cirrus {tag} is available. You have v{current}."),
+            text: format!("Nebula {tag} is available. You have v{current}."),
             url: url.map(str::to_owned),
         }
     } else {
         Answer {
-            text: format!("Cirrus v{current} is up to date."),
+            text: format!("Nebula v{current} is up to date."),
             url: None,
         }
     })
@@ -117,7 +124,7 @@ mod tests {
 
     fn reply(tag: &str) -> String {
         format!(
-            r#"{{"tag_name":"{tag}","html_url":"https://github.com/eugeniomoreira-iaud/project-cirrus/releases/tag/{tag}"}}"#
+            r#"{{"tag_name":"{tag}","html_url":"https://github.com/{REPO}/releases/tag/{tag}"}}"#
         )
     }
 

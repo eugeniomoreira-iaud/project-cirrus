@@ -395,7 +395,7 @@ pub fn with_mono_numbers<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -
 
 /// The 32 px cut drawn at 32 px, decoded once and cached in `ctx`.
 pub fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
-    let id = egui::Id::new("cirrus_mark");
+    let id = egui::Id::new("nebula_mark");
     if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
         return texture;
     }
@@ -404,7 +404,7 @@ pub fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
         .to_rgba8();
     let size = [png.width() as usize, png.height() as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, png.as_raw());
-    let texture = ctx.load_texture("cirrus_mark", image, egui::TextureOptions::LINEAR);
+    let texture = ctx.load_texture("nebula_mark", image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
     texture
 }
@@ -466,9 +466,9 @@ fn font_definitions() -> egui::FontDefinitions {
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     // Custom tool glyphs (U+F000..F005), a fallback right after phosphor.
     fonts.font_data.insert(
-        "cirrus-icons".to_owned(),
+        "nebula-icons".to_owned(),
         std::sync::Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/cirrus-icons.ttf"
+            "../assets/fonts/nebula-icons.ttf"
         ))),
     );
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
@@ -476,7 +476,7 @@ fn font_definitions() -> egui::FontDefinitions {
         .iter()
         .position(|n| n == "phosphor")
         .map_or(proportional.len(), |i| i + 1);
-    proportional.insert(after_phosphor, "cirrus-icons".to_owned());
+    proportional.insert(after_phosphor, "nebula-icons".to_owned());
     let semibold: Vec<String> = std::iter::once("inter-semibold".to_owned())
         .chain(fonts.families[&FontFamily::Proportional].iter().cloned())
         .collect();

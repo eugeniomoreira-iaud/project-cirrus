@@ -157,7 +157,7 @@ impl NebulaApp {
             };
             (Some((loaded(compared_key), loaded(reference_key))), None)
         } else {
-            let dir = std::env::temp_dir().join("cirrus-fields");
+            let dir = std::env::temp_dir().join("nebula-fields");
             let ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64);

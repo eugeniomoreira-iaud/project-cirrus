@@ -140,7 +140,7 @@ pub fn color_supported(mode: ColorMode, has_rgb: bool, has_intensity: bool) -> b
     match mode {
         ColorMode::Rgb => has_rgb,
         ColorMode::Intensity => has_intensity,
-        // Classes assigned or deleted in Cirrus show on any cloud; points the
+        // Classes assigned or deleted in Nebula show on any cloud; points the
         // source never classified show as class 0.
         ColorMode::Elevation | ColorMode::Uniform(_) | ColorMode::Classification => true,
         // Display-only: never stored in a cloud's view.
@@ -2920,7 +2920,7 @@ pub(crate) mod tests {
         assert!(color_supported(ColorMode::Intensity, false, true));
         assert!(color_supported(ColorMode::Elevation, false, false));
         assert!(color_supported(ColorMode::Uniform([0.5; 3]), false, false));
-        // Without a source classification the classes assigned in Cirrus show.
+        // Without a source classification the classes assigned in Nebula show.
         assert!(color_supported(ColorMode::Classification, false, false));
     }
 

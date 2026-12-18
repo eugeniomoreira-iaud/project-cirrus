@@ -41,22 +41,22 @@ pub(crate) struct NativeMenuBar {
 impl NativeMenuBar {
     pub(crate) fn new(ctx: &egui::Context, model: &[MenuModel]) -> muda::Result<Self> {
         let menu = Menu::new();
-        let app = Submenu::new("Cirrus", true);
+        let app = Submenu::new("Nebula", true);
         let about = AboutMetadata {
-            name: Some("Cirrus".into()),
+            name: Some("Nebula".into()),
             version: Some(env!("CARGO_PKG_VERSION").into()),
             ..Default::default()
         };
         let quit = MenuItem::with_id(
             "app/quit",
-            "Quit Cirrus",
+            "Quit Nebula",
             true,
             Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
         );
         app.append_items(&[
-            &PredefinedMenuItem::about(Some("About Cirrus"), Some(about)),
+            &PredefinedMenuItem::about(Some("About Nebula"), Some(about)),
             &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::hide(Some("Hide Cirrus")),
+            &PredefinedMenuItem::hide(Some("Hide Nebula")),
             &PredefinedMenuItem::hide_others(None),
             &PredefinedMenuItem::show_all(None),
             &PredefinedMenuItem::separator(),
