@@ -1,12 +1,12 @@
 # Round 14 progress
 
 ```
-Round 14  🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  3/5
+Round 14  🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  4/5
 
-Plan 1    🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜  3/5
+Plan 1    🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜  4/5
 ```
 
-Updated 2026-12-18. Spec approved and plan 1 written; tasks 1 to 3 done on branch r14-clutter-finder.
+Updated 2026-12-18. Spec approved and plan 1 written; tasks 1 to 4 done on branch r14-clutter-finder.
 
 ## Plan 1: Clutter finder
 
@@ -29,13 +29,13 @@ Plan: [plan-1-clutter-finder.md](plan-1-clutter-finder.md). Spec: [clutter-finde
 
 - **You get:** **Analyse > Find clutter…** with the plane list and Find.
 - **Checks:** `test -p cirrus-app clutter` 13 passed (7 new dialog tests), `test -p cirrus-app commands` passed; gate green (fmt, clippy, `test --workspace`). Commit 04e3ed0.
-- **Left:** nothing. The finished run's objects are dropped for now; Task 4 keeps them for Assign.
+- **Left:** nothing.
 
-### ⬜ Task 4: Review the objects and assign them
+### ✅ Task 4: Review the objects and assign them
 
 - **You get:** the object list, outlines and Assign to **Clutter**.
-- **Checks:** not run.
-- **Left:** everything.
+- **Checks:** `test -p cirrus-app clutter` 25 passed (12 new), `test -p cirrus-app --test scene_roundtrip` 6 passed; gate green (fmt, clippy, `test --workspace`). Commit 71cbf43.
+- **Left:** nothing. A result is refused when the cloud moved, closed or was edited since the search.
 
 ### ⬜ Task 5: Docs, gate and real app
 
