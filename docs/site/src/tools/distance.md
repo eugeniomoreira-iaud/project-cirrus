@@ -41,7 +41,7 @@ normals in <reference>)`.
 ## Results, Charts and report
 
 A finished run adds a row "C2C · Scan 3 to Scan 1" to Results with its RMS as
-metric. **Show chart** opens [Charts](registration/charts.md) with a
+metric. **Show chart** opens [Charts](../registration/charts.md) with a
 histogram of 64 bins over ±cutoff. The legend gives RMS, median, p95 and mean;
 two markers show the tolerance and the share inside it. Median and p95 are
 accurate to cutoff/4096 (24 µm at 0.10 m).
