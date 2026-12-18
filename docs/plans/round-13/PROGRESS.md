@@ -1,9 +1,9 @@
 # Round 13 progress
 
 ```
-Round 13  🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  2/4
+Round 13  🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜  3/4
 
-Plan 1    🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜  2/4
+Plan 1    🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜  3/4
 ```
 
 Updated 2026-12-18. Spec approved and plan 1 written; implementing on branch r13-export-fields.
@@ -24,11 +24,11 @@ Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-f
 - **Checks:** `cargo test -p cirrus-app export` passed; gate green. Commit 76c906a.
 - **Left:** nothing.
 
-### ⬜ Task 3: The Scalar fields list in the dialog
+### ✅ Task 3: The Scalar fields list in the dialog
 
-- **You get:** the Export dialog lists the fields with a checkbox each.
-- **Checks:** not run.
-- **Left:** everything.
+- **You get:** the Export dialog lists the fields with a checkbox each, All and None, "in 2 of 3 clouds" notes and greyed fields that cannot export; only ticked fields are written.
+- **Checks:** `cargo test -p cirrus-app export_dialog` 13 passed; gate green; export dialog snapshot re-recorded. Commit pending.
+- **Left:** nothing.
 
 ### ⬜ Task 4: Docs, gate and real app
 

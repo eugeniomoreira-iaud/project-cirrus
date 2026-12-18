@@ -180,7 +180,11 @@ impl CirrusApp {
         let mut colourless = Vec::new();
         let mut emptied = Vec::new();
         for source in &sources {
-            left_out.extend(self.cloud_fields(source.id, &source.name).1);
+            let skipped = self.cloud_fields(source.id).1;
+            left_out.extend(
+                (skipped.into_iter())
+                    .map(|(name, reason)| format!("{name} — {}: {reason}", source.name)),
+            );
             let cloud = self
                 .scene
                 .clouds

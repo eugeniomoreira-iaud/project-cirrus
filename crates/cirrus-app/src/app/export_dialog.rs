@@ -1,6 +1,7 @@
 //! The Export LAS/LAZ dialog (design-system section 10), the export job's
 //! events and the report commands.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cirrus_core::export::{ExportField, ExportOptions, FieldSource};
@@ -31,8 +32,10 @@ pub(super) struct ExportDialog {
     /// Point format 7 (RGB) instead of 6.
     pub rgb: bool,
     pub laz: bool,
-    /// Write the clouds' current whole-cloud scalar fields as extra bytes.
-    pub fields: bool,
+    /// Scene names of the scalar fields to write as extra bytes.
+    pub fields: BTreeSet<String>,
+    /// Names the Scalar fields list has shown; a new one starts ticked.
+    pub seen: BTreeSet<String>,
     pub report: bool,
     pub folder: Option<PathBuf>,
 }
@@ -45,7 +48,8 @@ impl Default for ExportDialog {
             merged: false,
             rgb: false,
             laz: false,
-            fields: true,
+            fields: BTreeSet::new(),
+            seen: BTreeSet::new(),
             report: true,
             folder: None,
         }
@@ -53,6 +57,19 @@ impl Default for ExportDialog {
 }
 
 impl ExportDialog {
+    /// Ticks the names it has not listed before and forgets the ones in `names`
+    /// no more.
+    fn sync_fields<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        let names: BTreeSet<&str> = names.into_iter().collect();
+        self.fields.retain(|name| names.contains(name.as_str()));
+        self.seen.retain(|name| names.contains(name.as_str()));
+        for name in names {
+            if self.seen.insert(name.to_owned()) {
+                self.fields.insert(name.to_owned());
+            }
+        }
+    }
+
     /// Opens with the visible clouds checked and RGB on when any has colour;
     /// the folder is `default_folder` until one is chosen.
     pub fn open(&mut self, scene: &Scene, default_folder: Option<PathBuf>) {
@@ -96,9 +113,78 @@ fn field_skip(scene: &Scene, record: &FieldRecord, id: u64) -> Option<&'static s
     }
 }
 
-fn fields_checkbox(ui: &mut egui::Ui, on: &mut bool, available: bool) {
-    ui.add_enabled(available, egui::Checkbox::new(on, "Include scalar fields"))
-        .on_disabled_hover_text("No current whole-cloud scalar fields");
+type CloudFields = (
+    Vec<(String, String, FieldSource)>,
+    Vec<(String, &'static str)>,
+);
+
+/// The fields of the chosen clouds.
+#[derive(Default)]
+struct FieldList {
+    /// (name, how many chosen clouds have it), in order of first appearance.
+    usable: Vec<(String, usize)>,
+    /// (name, reason) of the fields no chosen cloud can export.
+    skipped: Vec<(String, &'static str)>,
+}
+
+fn muted(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(theme::COUNT_TEXT)
+        .color(theme::INK_3)
+}
+
+/// The Scalar fields list: a checkbox per field, `total` clouds chosen.
+fn fields_list(ui: &mut egui::Ui, fields: &mut BTreeSet<String>, list: &FieldList, total: usize) {
+    ui.label(theme::label_caps("Scalar fields"));
+    if list.usable.is_empty() && list.skipped.is_empty() {
+        ui.label(muted("No scalar fields"));
+        return;
+    }
+    ui.horizontal(|ui| {
+        if ui.button("All").clicked() {
+            fields.extend(list.usable.iter().map(|field| field.0.clone()));
+        }
+        if ui.button("None").clicked() {
+            fields.clear();
+        }
+    });
+    let ticked: Vec<String> = (list.usable.iter())
+        .filter(|field| fields.contains(&field.0))
+        .map(|field| field.0.clone())
+        .collect();
+    let written = export_names(&ticked);
+    egui::ScrollArea::vertical()
+        .id_salt("export_fields")
+        .max_height(theme::OPEN_LIST_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (name, clouds) in &list.usable {
+                ui.horizontal(|ui| {
+                    let mut on = fields.contains(name);
+                    let response = ui.checkbox(&mut on, name);
+                    if response.changed() {
+                        if on {
+                            fields.insert(name.clone());
+                        } else {
+                            fields.remove(name);
+                        }
+                    }
+                    if *clouds < total {
+                        ui.label(muted(format!("in {clouds} of {total} clouds")));
+                    }
+                    let cut = ticked.iter().position(|t| t == name);
+                    if let Some(at) = cut.filter(|at| written[*at] != *name) {
+                        response.on_hover_text(format!("Written as {}", written[at]));
+                    }
+                });
+            }
+            for (name, reason) in &list.skipped {
+                ui.horizontal(|ui| {
+                    ui.add_enabled(false, egui::Checkbox::new(&mut false, name));
+                    ui.label(muted(*reason));
+                });
+            }
+        });
 }
 
 fn swatch(ui: &mut egui::Ui, [r, g, b]: [u8; 3]) {
@@ -126,6 +212,15 @@ impl CirrusApp {
                 )
             })
             .collect();
+        let chosen_ids: Vec<u64> = (listed.iter())
+            .map(|(id, ..)| *id)
+            .filter(|id| self.export_dialog.clouds.contains(id))
+            .collect();
+        // ponytail: opens each field file every frame the dialog is open; cache the
+        // list by (clouds, fields) if a slow disk ever stalls the dialog.
+        let list = self.field_list(&chosen_ids);
+        self.export_dialog
+            .sync_fields(list.usable.iter().map(|field| field.0.as_str()));
         let dialog = &self.export_dialog;
         let chosen: Vec<&(u64, String, u64)> = listed
             .iter()
@@ -172,16 +267,6 @@ impl CirrusApp {
                 size_text(points, dialog.rgb)
             )
         };
-        let has_fields =
-            chosen.iter().any(|(id, ..)| {
-                let run =
-                    self.scene.analysis.fields.iter().any(|record| {
-                        record.on(*id) && field_skip(&self.scene, record, *id).is_none()
-                    });
-                let stored = (self.scene.clouds.iter())
-                    .any(|c| c.persistent_cloud_id == *id && !stored_fields(c).is_empty());
-                run || stored
-            });
         let primary = format!("Export {}", files_text(files));
         let classes: Vec<ClassEntry> = self.scene.classes.entries().cloned().collect();
         let header = format!("Clouds · {} of {}", chosen.len(), listed.len());
@@ -223,7 +308,7 @@ impl CirrusApp {
                 ui.radio_value(&mut dialog.rgb, true, "LAS 1.4 PDRF 7 (RGB)");
                 ui.radio_value(&mut dialog.rgb, false, "LAS 1.4 PDRF 6");
                 ui.checkbox(&mut dialog.laz, "LAZ (compressed)");
-                fields_checkbox(ui, &mut dialog.fields, has_fields);
+                fields_list(ui, &mut dialog.fields, &list, chosen.len());
                 ui.label(theme::label_caps("Classes to include"));
                 egui::ScrollArea::vertical()
                     .max_height(theme::OPEN_LIST_HEIGHT)
@@ -304,7 +389,7 @@ impl CirrusApp {
                     identity: cloud.source_identity.clone(),
                     transform: cloud.view.transform,
                     offset: cloud.metadata.offset,
-                    fields: self.cloud_fields(cloud.persistent_cloud_id, &cloud.name).0,
+                    fields: self.cloud_fields(cloud.persistent_cloud_id).0,
                     registration: self
                         .scene
                         .registrations
@@ -317,14 +402,33 @@ impl CirrusApp {
             .collect()
     }
 
-    /// (usable fields, skipped lines) of cloud `id`; a field is (name, run title or
-    /// "stored in the cache", source): run fields oldest first, then stored fields
-    /// whose name no run field has.
-    pub(super) fn cloud_fields(
-        &self,
-        id: u64,
-        cloud: &str,
-    ) -> (Vec<(String, String, FieldSource)>, Vec<String>) {
+    /// The Scalar fields of the clouds `chosen` (IDs).
+    fn field_list(&self, chosen: &[u64]) -> FieldList {
+        let mut list = FieldList::default();
+        let mut skipped = Vec::new();
+        for id in chosen {
+            let (usable, left_out) = self.cloud_fields(*id);
+            for (field, ..) in usable {
+                match list.usable.iter_mut().find(|known| known.0 == field) {
+                    Some(known) => known.1 += 1,
+                    None => list.usable.push((field, 1)),
+                }
+            }
+            skipped.extend(left_out);
+        }
+        for (name, reason) in skipped {
+            let known = |field: &(String, _)| field.0 == name;
+            if !list.usable.iter().any(known) && !list.skipped.iter().any(|f| f.0 == name) {
+                list.skipped.push((name, reason));
+            }
+        }
+        list
+    }
+
+    /// (usable fields, skipped (name, reason)) of cloud `id`; a field is (name, run
+    /// title or "stored in the cache", source): run fields oldest first, then
+    /// stored fields whose name no run field has.
+    pub(super) fn cloud_fields(&self, id: u64) -> CloudFields {
         let (mut usable, mut skipped) = (Vec::new(), Vec::new());
         for record in self.scene.analysis.fields.iter().filter(|r| r.on(id)) {
             let reason = field_skip(&self.scene, record, id).or_else(|| {
@@ -333,7 +437,7 @@ impl CirrusApp {
                     .then_some("file missing")
             });
             match reason {
-                Some(reason) => skipped.push(format!("{} — {cloud}: {reason}", record.name)),
+                Some(reason) => skipped.push((record.name.clone(), reason)),
                 None => {
                     let title = self
                         .scene
@@ -374,15 +478,18 @@ impl CirrusApp {
         };
         // (scene name, description) of each written field.
         let (mut listed, mut skipped) = (Vec::<(String, String)>::new(), Vec::new());
-        if dialog.fields {
-            for source in &sources {
-                for (name, title, _) in &source.fields {
-                    if !listed.iter().any(|field| field.0 == *name) {
-                        listed.push((name.clone(), title.clone()));
-                    }
+        for source in &sources {
+            for (name, title, _) in &source.fields {
+                if dialog.fields.contains(name) && !listed.iter().any(|field| field.0 == *name) {
+                    listed.push((name.clone(), title.clone()));
                 }
-                skipped.extend(self.cloud_fields(source.id, &source.name).1);
             }
+            let left_out = self.cloud_fields(source.id).1;
+            skipped.extend(
+                (left_out.into_iter())
+                    .filter(|(name, _)| dialog.fields.contains(name))
+                    .map(|(name, reason)| format!("{name} — {}: {reason}", source.name)),
+            );
         }
         let field_names: Vec<String> = listed.iter().map(|field| field.0.clone()).collect();
         let fields = (export_names(&field_names).into_iter().zip(listed))
@@ -594,7 +701,7 @@ mod tests {
     #[test]
     fn stored_fields_join_the_run_fields() {
         let (harness, _dir) = stored_scene(false);
-        let (fields, skipped) = harness.state().cloud_fields(1, "cloud 1");
+        let (fields, skipped) = harness.state().cloud_fields(1);
         let described = |name: &str| fields.iter().find(|f| f.0 == name).unwrap().clone();
         assert!(skipped.is_empty());
         assert_eq!(fields.len(), 2);
@@ -607,13 +714,13 @@ mod tests {
             )
         );
         // The other cloud stores nothing.
-        assert!(harness.state().cloud_fields(2, "cloud 2").0.is_empty());
+        assert!(harness.state().cloud_fields(2).0.is_empty());
     }
 
     #[test]
     fn a_run_field_wins_over_a_stored_field_of_the_same_name() {
         let (harness, _dir) = stored_scene(true);
-        let (fields, _) = harness.state().cloud_fields(1, "cloud 1");
+        let (fields, _) = harness.state().cloud_fields(1);
         let path = PathBuf::from(&harness.state().scene.analysis.fields[0].path);
         let names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
         // Run fields first, then the stored one the run does not have.
@@ -628,25 +735,167 @@ mod tests {
         );
     }
 
+    type Harness = egui_kittest::Harness<'static, CirrusApp>;
+
+    /// `stored_scene` with an octree per cloud, the classes to export and the
+    /// Export dialog open.
+    fn dialog_scene(with_run: bool) -> (Harness, tempfile::TempDir) {
+        let (mut harness, dir) = stored_scene(with_run);
+        let app = harness.state_mut();
+        app.startup_error = None;
+        let mut histogram = vec![0; 256];
+        histogram[0] = 1;
+        app.scene.classes.register_histogram(&histogram);
+        for (index, cloud) in app.scene.clouds.iter().enumerate() {
+            let path = dir.path().join(format!("export{index}"));
+            write_test_tree(&path, None, 0);
+            let octree = cirrus_core::Octree::open(&path).unwrap();
+            app.octrees.insert(cloud.key, std::sync::Arc::new(octree));
+        }
+        app.export_dialog.open(&app.scene, None);
+        harness.run();
+        (harness, dir)
+    }
+
+    /// Exports the dialog's clouds into a new folder.
+    fn run_export(harness: &mut Harness) -> tempfile::TempDir {
+        let folder = tempfile::tempdir().unwrap();
+        harness.state_mut().export_dialog.folder = Some(folder.path().to_path_buf());
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        while harness.state().jobs.contains_key(&EXPORT_JOB) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "export did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            harness.step();
+        }
+        folder
+    }
+
+    /// (written field names, extra bytes per point) of `cloud 1.las` in `folder`.
+    fn written_fields(folder: &Path) -> (Vec<String>, u16) {
+        let reader = las::Reader::from_path(folder.join("cloud 1.las")).unwrap();
+        let header = reader.header();
+        let vlr = header.vlrs().iter().find(|vlr| vlr.record_id == 4);
+        let names = vlr.map_or_else(Vec::new, |vlr| {
+            (vlr.data.chunks(192))
+                .map(|record| {
+                    String::from_utf8_lossy(&record[4..36])
+                        .trim_end_matches('\0')
+                        .to_owned()
+                })
+                .collect()
+        });
+        (names, header.point_format().extra_bytes)
+    }
+
+    fn ticked(harness: &Harness) -> Vec<String> {
+        harness
+            .state()
+            .export_dialog
+            .fields
+            .iter()
+            .cloned()
+            .collect()
+    }
+
     #[test]
-    fn include_scalar_fields_checkbox() {
-        let mut on = ExportDialog::default().fields;
-        assert!(on, "on by default");
-        let mut harness = egui_kittest::Harness::new_ui(|ui| fields_checkbox(ui, &mut on, false));
+    fn the_list_shows_every_field_of_the_chosen_clouds() {
+        let (harness, _dir) = dialog_scene(false);
+        harness.get_by_label("SCALAR FIELDS");
+        harness.get_by_label("Roughness");
+        harness.get_by_label("Test field");
+        assert_eq!(ticked(&harness), ["Roughness", "Test field"]);
+    }
+
+    #[test]
+    fn no_scalar_fields_says_so() {
+        let (mut harness, _dir) = dialog_scene(false);
+        harness.state_mut().scene.clouds[0]
+            .metadata
+            .attributes
+            .clear();
+        harness.run();
+        harness.get_by_label("No scalar fields");
+        assert!(harness.query_by_label("All").is_none());
+    }
+
+    #[test]
+    fn a_field_in_some_clouds_says_so() {
+        let (harness, _dir) = dialog_scene(false);
+        // Only cloud 1 stores them.
+        assert_eq!(harness.query_all_by_label("in 1 of 2 clouds").count(), 2);
+    }
+
+    #[test]
+    fn all_and_none_set_every_tick() {
+        let (mut harness, _dir) = dialog_scene(false);
+        harness.get_by_label("None").click();
+        harness.run();
+        assert!(ticked(&harness).is_empty());
+        harness.get_by_label("Roughness").click();
+        harness.run();
+        assert_eq!(ticked(&harness), ["Roughness"]);
+        harness.get_by_label("All").click();
+        harness.run();
+        assert_eq!(ticked(&harness), ["Roughness", "Test field"]);
+    }
+
+    #[test]
+    fn a_new_field_is_ticked_and_an_unticked_one_stays_off() {
+        let mut dialog = ExportDialog::default();
+        dialog.sync_fields(["a", "b"]);
+        dialog.fields.remove("a");
+        dialog.sync_fields(["a", "b", "c"]);
+        assert_eq!(
+            dialog.fields,
+            BTreeSet::from(["b".to_owned(), "c".to_owned()])
+        );
+        // A name that no longer exists is dropped.
+        dialog.sync_fields(["b"]);
+        assert_eq!(dialog.fields, BTreeSet::from(["b".to_owned()]));
+    }
+
+    #[test]
+    fn an_unticked_field_is_not_exported() {
+        let (mut harness, _dir) = dialog_scene(false);
+        harness.get_by_label("Roughness").click();
+        harness.run();
+        let folder = run_export(&mut harness);
+        assert_eq!(
+            written_fields(folder.path()),
+            (vec!["Test field".to_owned()], 4)
+        );
+    }
+
+    #[test]
+    fn no_fields_means_no_extra_bytes() {
+        let (mut harness, _dir) = dialog_scene(false);
+        harness.get_by_label("None").click();
+        harness.run();
+        let folder = run_export(&mut harness);
+        assert_eq!(written_fields(folder.path()), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn a_skipped_field_is_greyed_with_its_reason() {
+        let (mut harness, _dir) = dialog_scene(true);
+        let record = &mut harness.state_mut().scene.analysis.fields[0];
+        record.name = "Partial".to_owned();
+        record.coverage = Coverage::VisiblePart;
         harness.run();
         assert!(harness
-            .get_by_label("Include scalar fields")
+            .get_by_label("Partial")
             .accesskit_node()
             .is_disabled());
-        harness.get_by_label("Include scalar fields").hover();
-        harness.run();
-        harness.get_by_label("No current whole-cloud scalar fields");
-        drop(harness);
-
-        let mut harness = egui_kittest::Harness::new_ui(|ui| fields_checkbox(ui, &mut on, true));
-        harness.run();
+        harness.get_by_label("preview only");
+        assert!(!harness.state().export_dialog.fields.contains("Partial"));
         assert!(!harness
-            .get_by_label("Include scalar fields")
+            .get_by_label("Roughness")
             .accesskit_node()
             .is_disabled());
     }

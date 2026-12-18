@@ -958,6 +958,14 @@ mod tests {
     fn snapshot_export_dialog() {
         let (mut harness, _trees) = export_harness();
         harness.state_mut().export_dialog.folder = Some("C:/exports".into());
+        for name in ["Roughness", "Density"] {
+            use cirrus_core::format::metadata::{Attribute, AttributeType};
+            let attribute = Attribute::new(name, AttributeType::Float, 1);
+            harness.state_mut().scene.clouds[0]
+                .metadata
+                .attributes
+                .push(attribute);
+        }
         open_export(&mut harness);
         harness.snapshot_options(
             "export_dialog",

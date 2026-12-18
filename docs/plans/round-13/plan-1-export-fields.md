@@ -70,9 +70,9 @@
 - `ExportDialog.fields: BTreeSet<String>` (ticked) and `seen: BTreeSet<String>`; `fields_checkbox` is replaced by `fields_list` with a row per field, **All** and **None**, "in 2 of 3 clouds" notes, greyed skipped fields with their reason, and the written name in the tooltip when it was cut or numbered.
 - `start_export` writes only the ticked names.
 
-- [ ] Failing tests: `the_list_shows_every_field_of_the_chosen_clouds`, `all_and_none_set_every_tick`, `an_unticked_field_is_not_exported`, `a_new_field_is_ticked_and_an_unticked_one_stays_off`, `no_fields_means_no_extra_bytes` (reads the LAS header), `a_field_in_some_clouds_says_so`, `a_skipped_field_is_greyed_with_its_reason`; re-record the export dialog snapshot (`UPDATE_SNAPSHOTS=1`)
-- [ ] Run `'test -p cirrus-app export_dialog'`: FAIL, then implement: PASS
-- [ ] Commit `feat: choose the scalar fields to export`
+- [x] Failing tests: `the_list_shows_every_field_of_the_chosen_clouds`, `all_and_none_set_every_tick`, `an_unticked_field_is_not_exported`, `a_new_field_is_ticked_and_an_unticked_one_stays_off`, `no_fields_means_no_extra_bytes` (reads the LAS header), `a_field_in_some_clouds_says_so`, `a_skipped_field_is_greyed_with_its_reason`; re-record the export dialog snapshot (`UPDATE_SNAPSHOTS=1`)
+- [x] Run `'test -p cirrus-app export_dialog'`: FAIL, then implement: PASS
+- [x] Commit `feat: choose the scalar fields to export`
 
 ### Task 4: Docs, gate and real app
 
