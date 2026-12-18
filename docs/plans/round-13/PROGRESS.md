@@ -27,7 +27,7 @@ Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-f
 ### ✅ Task 3: The Scalar fields list in the dialog
 
 - **You get:** the Export dialog lists the fields with a checkbox each, All and None, "in 2 of 3 clouds" notes and greyed fields that cannot export; only ticked fields are written.
-- **Checks:** `cargo test -p cirrus-app export_dialog` 13 passed; gate green; export dialog snapshot re-recorded. Commit pending.
+- **Checks:** `cargo test -p cirrus-app export_dialog` 13 passed; gate green; export dialog snapshot re-recorded. Commit 6d9b74a.
 - **Left:** nothing.
 
 ### ⬜ Task 4: Docs, gate and real app
