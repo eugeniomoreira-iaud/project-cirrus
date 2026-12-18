@@ -1,6 +1,6 @@
 # Round 14: find clutter in a room scan
 
-Status: draft, 2026-12-18. Open questions answered; waiting for the owner's approval.
+Status: approved on 2026-12-18.
 
 ## Why
 
@@ -91,7 +91,7 @@ clip boxes are not searched, as in Detect planes. Points already assigned to
 - The result is a committed layer with members (a class assignment) plus a
   field file; it is not a re-run operation, so later edits do not re-run it.
 - A cloud that moved since the Planes run is refused with "Planes are not
-  current: run Detect planes again", as the other plane tools do.
+  current: run Detect planes again" (new check: the run's `local_to_world` against the cloud's now).
 - Nothing is written next to the cloud except the **Object** field file, which
   the field list already handles.
 - Speed target, to be measured and recorded: the plane test and the grouping
@@ -106,7 +106,7 @@ clip boxes are not searched, as in Detect planes. Points already assigned to
   the wall's points near it stay structure.
 - Unticking a plane in **Structure planes** makes the points of that plane
   candidates; unticking an object keeps it out of the assignment.
-- Ctrl Z undoes the assignment and the field in one step; redo restores them.
+- Ctrl Z undoes the assignment in one step; redo restores it. The **Object** field belongs to the run, as every analysis field does, and stays until the run is removed.
 - Unticking **Clutter** in **Export LAS/LAZ** leaves exactly those points out.
 - Cancel mid-run changes nothing.
 - A saved scene keeps the class, the assignment and the field.
