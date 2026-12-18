@@ -1,22 +1,23 @@
 # Round 14 progress
 
 ```
-Round 14  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/5
+Round 14  🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/5
 
-Plan 1    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/5
+Plan 1    🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/5
 ```
 
-Updated 2026-12-18. Spec approved and plan 1 written; not started.
+Updated 2026-12-18. Spec approved and plan 1 written; task 1 done on branch r14-clutter-finder.
 
 ## Plan 1: Clutter finder
 
 Plan: [plan-1-clutter-finder.md](plan-1-clutter-finder.md). Spec: [clutter-finder](../../specs/round-14/clutter-finder.md).
 
-### ⬜ Task 1: The core finder
+### ✅ Task 1: The core finder
 
 - **You get:** `clutter::find_clutter`, with a speed measure.
-- **Checks:** not run.
-- **Left:** everything.
+- **Checks:** `cargo test -p cirrus-core --test clutter` 10 passed; core gate green (fmt, clippy, `test -p cirrus-core`).
+- **Speed:** `cargo bench -p cirrus-core --bench clutter`, room with one table-top object: 1 M points 2.43 ms (415 M points/s), 10 M points 22.3 ms (452 M points/s). Target 20 M points/s at 10 M: met. The objects are few (37 k candidates in 10 M), so this is mostly the plane test; a cluttered scan costs more in the grouping.
+- **Left:** nothing.
 
 ### ⬜ Task 2: The job, the run and the field
 

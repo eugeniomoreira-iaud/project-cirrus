@@ -93,3 +93,7 @@ harness = false
 [[bench]]
 name = "features"
 harness = false
+
+[[bench]]
+name = "clutter"
+harness = false
