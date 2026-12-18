@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use cirrus_core::edits::{filter_info, Citation, ClassIndex, FilterInfo, LayerKind, SelectOp};
-use cirrus_core::export::{export_las, ExportCloud, ExportOptions, ExportSummary};
+use cirrus_core::export::{export_las, ExportCloud, ExportOptions, ExportSummary, FieldSource};
 use cirrus_core::format::metadata::SourceFingerprint;
 use cirrus_core::{CancelToken, Error, Octree};
 use cirrus_render::Transform;
@@ -509,7 +509,7 @@ fn run(
                             .iter()
                             .rev()
                             .find(|(name, ..)| *name == field.name)
-                            .map(|(.., path)| path.clone())
+                            .map(|(.., path)| FieldSource::File(path.clone()))
                     })
                     .collect(),
             })

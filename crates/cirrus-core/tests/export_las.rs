@@ -8,8 +8,12 @@ use std::sync::{Arc, Mutex};
 
 use cirrus_core::convert::{convert, ConvertOptions};
 use cirrus_core::edits::{Layer, LayerSpec, Members};
-use cirrus_core::export::{export_las, ExportCloud, ExportOptions};
+use cirrus_core::export::{export_las, ExportCloud, ExportField, ExportOptions, FieldSource};
+use cirrus_core::field::{FieldHeader, FieldWriter};
+use cirrus_core::merge::{merge_clouds, MergeOptions};
+use cirrus_core::source::MergeInput;
 use cirrus_core::{Aabb, CancelToken, Error, NodeId, Octree};
+use common::synth::{ground_scene, octree as synth_octree};
 use common::{random_cloud, write_las, TestPoint};
 
 fn cancel() -> CancelToken {
@@ -522,8 +526,7 @@ fn field_nodes_follow_export_order() {
 
 #[test]
 fn scalar_fields_round_trip_bit_exact() {
-    use cirrus_core::export::ExportField;
-    use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
+    use cirrus_core::field::field_nodes;
     use cirrus_core::source::las::parse_extra_bytes_vlr;
 
     let (dir, a) = multi_node(11);
@@ -562,7 +565,7 @@ fn scalar_fields_round_trip_bit_exact() {
     writer.finish().unwrap();
     let a_points = expected.len();
     let mut cloud_a = cloud(a, vec![root_layer(1, 2, root, 5..10)]);
-    cloud_a.fields = vec![Some(path)];
+    cloud_a.fields = vec![Some(FieldSource::File(path))];
     let cloud_b = cloud(b, Vec::new());
     let b_points = cloud_b.octree.metadata().points as usize;
     expected.extend(std::iter::repeat_n(f32::NAN.to_bits(), b_points));
@@ -600,5 +603,158 @@ fn scalar_fields_round_trip_bit_exact() {
             .map(|p| u32::from_le_bytes(p.extra_bytes[..4].try_into().unwrap()))
             .collect();
         assert_eq!(got, expected, "laz = {laz}");
+    }
+}
+
+/// A field file of `octree` holding each point's own global x.
+fn x_field(path: &Path, octree: &Octree) {
+    let header = FieldHeader {
+        name: "f".into(),
+        unit: String::new(),
+    };
+    let mut writer = FieldWriter::create(path, &header, octree).unwrap();
+    // The traversal `field_nodes` follows.
+    let mut stack = vec![octree.root()];
+    while let Some(id) = stack.pop() {
+        stack.extend(octree.try_children(id).unwrap().into_iter().rev());
+        if octree.node(id).num_points > 0 {
+            let x: Vec<f32> = octree
+                .read_positions(id)
+                .unwrap()
+                .into_iter()
+                .map(|q| octree.quantizer().dequantize_global(q)[0] as f32)
+                .collect();
+            writer.write(&octree.node_name(id), 0, &x).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+}
+
+/// A merged cache of two scenes whose extra attribute `f` is each point's global x.
+fn stored_x() -> (tempfile::TempDir, std::path::PathBuf) {
+    let out = tempfile::tempdir().unwrap();
+    let inputs = [1, 2].map(|seed| {
+        let (dir, octree) = synth_octree(&ground_scene(20_000, seed), 1.0);
+        let field = dir.path().join("f.field");
+        x_field(&field, &octree);
+        let to_world = translate(octree.metadata().offset);
+        let input = MergeInput {
+            name: format!("scene {seed}"),
+            cloud: ExportCloud {
+                octree: Arc::new(octree),
+                layers: Vec::new(),
+                local_to_world: to_world,
+                fields: Vec::new(),
+            },
+            fields: vec![("f".to_string(), field)],
+        };
+        (dir, input)
+    });
+    let options = MergeOptions {
+        name: "merged".into(),
+        output: out.path().join("merged.octree"),
+        source_field: false,
+        memory_budget: None,
+        threads: Some(2),
+    };
+    let (_dirs, inputs): (Vec<_>, Vec<_>) = inputs.into_iter().unzip();
+    merge_clouds(inputs, &options, &|_| {}, &cancel()).unwrap();
+    (out, options.output)
+}
+
+fn stored_options(name: &str) -> ExportOptions {
+    ExportOptions {
+        fields: vec![ExportField {
+            name: name.into(),
+            description: String::new(),
+        }],
+        ..all_classes(false, false)
+    }
+}
+
+fn extra_of(point: &las::Point) -> f32 {
+    f32::from_le_bytes(point.extra_bytes[..4].try_into().unwrap())
+}
+
+/// Every written point carries its own x, `shift` metres east of where it was stored.
+fn assert_follows(points: &[las::Point], shift: f64) {
+    assert!(!points.is_empty());
+    for (i, p) in points.iter().enumerate() {
+        let want = f64::from(extra_of(p)) + shift;
+        assert!((p.x - want).abs() < 0.01, "point {i}: {} vs {want}", p.x);
+    }
+}
+
+#[test]
+fn a_stored_field_is_written_as_an_extra_byte() {
+    let (dir, cache) = stored_x();
+    let octree = Octree::open(&cache).unwrap();
+    assert!(nodes_in_order(&octree).len() > 1);
+    let total = octree.metadata().points;
+    let mut c = cloud(octree, Vec::new());
+    c.fields = vec![Some(FieldSource::Extra("f".into()))];
+    let path = dir.path().join("out.las");
+    export(&[c], &path, &stored_options("f")).unwrap();
+    let (header, points) = read_points(&path);
+    assert_eq!(header.point_format().extra_bytes, 4);
+    assert_eq!(points.len() as u64, total);
+    assert_follows(&points, 0.0);
+}
+
+#[test]
+fn a_stored_field_follows_its_point_in_a_part() {
+    let (dir, cache) = stored_x();
+    let full = Octree::open(&cache).unwrap();
+    let mut mask = Members::default();
+    for id in nodes_in_order(&full) {
+        let count = full.node(id).num_points;
+        mask.insert(&full.node_name(id), count, (1..count).step_by(2).collect());
+    }
+    let kept = mask.point_count();
+    assert!(kept > 0 && kept < full.metadata().points);
+    let mut part = Octree::open(&cache).unwrap();
+    part.apply_mask(Arc::new(mask)).unwrap();
+    let mut c = cloud(part, Vec::new());
+    c.fields = vec![Some(FieldSource::Extra("f".into()))];
+    let path = dir.path().join("part.las");
+    export(&[c], &path, &stored_options("f")).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len() as u64, kept);
+    assert_follows(&points, 0.0);
+}
+
+#[test]
+fn a_stored_field_of_a_cloud_with_a_transform_and_deleted_points() {
+    let (dir, cache) = stored_x();
+    let octree = Octree::open(&cache).unwrap();
+    let root = octree.node(octree.root()).num_points;
+    assert!(root >= 10);
+    let total = octree.metadata().points;
+    let o = octree.metadata().offset;
+    let mut c = cloud(octree, vec![root_layer(1, 256, root, 0..10)]);
+    c.local_to_world = translate([o[0] + 100.0, o[1] + 200.0, o[2] + 5.0]);
+    c.fields = vec![Some(FieldSource::Extra("f".into()))];
+    let path = dir.path().join("out.las");
+    export(&[c], &path, &stored_options("f")).unwrap();
+    let (_, points) = read_points(&path);
+    assert_eq!(points.len() as u64, total - 10);
+    assert_follows(&points, 100.0);
+}
+
+#[test]
+fn a_cloud_without_the_field_writes_nan() {
+    let (dir, cache) = stored_x();
+    // Another name in a cache that has extras, then a cache with none.
+    let other = Octree::open(&cache).unwrap();
+    let (_plain_dir, plain) = fixture(&random_cloud(2_000, 13, cube(10.0)), 1.0);
+    for (i, octree) in [other, plain].into_iter().enumerate() {
+        let total = octree.metadata().points;
+        let mut c = cloud(octree, Vec::new());
+        c.fields = vec![Some(FieldSource::Extra("g".into()))];
+        let path = dir.path().join(format!("out{i}.las"));
+        export(&[c], &path, &stored_options("g")).unwrap();
+        let (_, points) = read_points(&path);
+        assert_eq!(points.len() as u64, total);
+        assert!(points.iter().all(|p| extra_of(p).is_nan()), "cache {i}");
     }
 }

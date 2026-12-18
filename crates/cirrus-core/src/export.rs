@@ -26,7 +26,16 @@ pub struct ExportCloud {
     /// is taken from the length of the matching column.
     pub local_to_world: [[f64; 4]; 4],
     /// One per `ExportOptions::fields`; None writes NaN.
-    pub fields: Vec<Option<PathBuf>>,
+    pub fields: Vec<Option<FieldSource>>,
+}
+
+/// Where a cloud's values for one exported field come from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldSource {
+    /// A `.field` file of the cloud's cache.
+    File(PathBuf),
+    /// The extra attribute of this name stored in the cloud's cache.
+    Extra(String),
 }
 
 /// A scalar field written as a float extra byte.
@@ -255,7 +264,9 @@ fn write_cloud(
     // An unreadable file writes NaN, like a missing node; the app checks files first.
     let files: Vec<Option<FieldFile>> = (0..options.fields.len())
         .map(|i| {
-            let path = cloud.fields.get(i)?.as_ref()?;
+            let FieldSource::File(path) = cloud.fields.get(i)?.as_ref()? else {
+                return None;
+            };
             FieldFile::open(path).ok()
         })
         .collect();
@@ -290,10 +301,17 @@ fn write_cloud(
             .iter()
             .any(|class| *class >= 256 && wanted.contains(class))
             .then(|| merge_classes(&base, &name, &keeping));
-        let values: Vec<Option<Vec<f32>>> = files
-            .iter()
-            .map(|file| {
-                let read = octree.compact(&name, file.as_ref()?.values(&name).ok()??);
+        let values: Vec<Option<Vec<f32>>> = (0..options.fields.len())
+            .map(|i| {
+                let read = match cloud.fields.get(i)?.as_ref()? {
+                    FieldSource::File(_) => {
+                        octree.compact(&name, files[i].as_ref()?.values(&name).ok()??)
+                    }
+                    // Already reduced to the part's points by `read_node`.
+                    FieldSource::Extra(extra) => {
+                        data.extras.iter().find(|(n, _)| n == extra)?.1.clone()
+                    }
+                };
                 (read.len() == positions.len()).then_some(read)
             })
             .collect();

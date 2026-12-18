@@ -1,9 +1,9 @@
 # Round 13 progress
 
 ```
-Round 13  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
+Round 13  🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/4
 
-Plan 1    ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜  0/4
+Plan 1    🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜  1/4
 ```
 
 Updated 2026-12-18. Spec approved and plan 1 written; implementing on branch r13-export-fields.
@@ -12,11 +12,11 @@ Updated 2026-12-18. Spec approved and plan 1 written; implementing on branch r13
 
 Plan: [plan-1-export-fields.md](plan-1-export-fields.md). Spec: [export-stored-fields](../../specs/round-13/export-stored-fields.md).
 
-### ⬜ Task 1: Core reads a stored field
+### ✅ Task 1: Core reads a stored field
 
 - **You get:** `export_las` can write a field stored in the cache.
-- **Checks:** not run.
-- **Left:** everything.
+- **Checks:** `cargo test -p cirrus-core --test export_las` 21 passed; gate green.
+- **Left:** nothing.
 
 ### ⬜ Task 2: The app lists stored fields and names them
 
