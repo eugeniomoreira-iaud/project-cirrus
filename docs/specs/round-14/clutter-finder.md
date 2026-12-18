@@ -55,9 +55,8 @@ listed, each is outlined in the viewport by its box, ticked ones solid and
 unticked ones dashed.
 
 **Assign** gives the points of the ticked objects to the class **Clutter**
-(created when missing, a class of that name is reused, case ignored) and
-writes the object number into a scalar field **Object** (NaN for every other
-point). It is one undo step. The status line reads `Assigned 14 objects
+(created when missing, a class of that name is reused, case ignored). It is
+one undo step. The status line reads `Assigned 14 objects
 (212 k points) to Clutter.`.
 
 **Export report…** writes the parameters, the planes used, the objects (points,
@@ -123,6 +122,11 @@ clip boxes are not searched, as in Detect planes. Points already assigned to
 5. Noise (objects under Min points) is left alone rather than put in
    Clutter, because a handful of isolated points is as likely a scan artefact
    as furniture.
+
+6. The **Object** field is written when Find finishes, for every object (ticked or
+   not), not when Assign runs. The search already reads every point, and the
+   field then stays valid when the user changes the ticks; Assign only moves
+   points between classes. Ctrl Z therefore leaves the field alone.
 
 ## Settled with the owner
 

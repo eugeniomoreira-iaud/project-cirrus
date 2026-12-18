@@ -50,7 +50,7 @@ changes nothing.
 4. An object with fewer than *Min points* points is noise and keeps its class.
 
 Points of hidden classes, points in a deletion class and points outside the
-clip boxes are not searched. Points already in Clutter are searched again.
+cloud's or the scene's clip box are not searched. Points already in Clutter are searched again.
 The search reads the cloud node by node and keeps only the candidates, so
 memory depends on the clutter, not on the size of the cloud.
 
@@ -77,8 +77,10 @@ room: a column, a beam, a radiator are off the planes but are structure.
 
 ## The Object field
 
-Assign also writes a scalar field **Object**: the object number (1, 2, …, by
-size) for each assigned point and no value for every other point. Colour the
+**Find** writes a scalar field **Object**: the object number (1, 2, …, by
+size) for the points of every object found, ticked or not, and no value for
+every other point. Assign does not change it, so unticking an object does not
+remove its number. Colour the
 cloud by it in the Display popover to see the objects. The field belongs to the
 run, like every analysis field: it is saved with the scene, stays until you
 remove the run, and **Ctrl Z does not remove it**.

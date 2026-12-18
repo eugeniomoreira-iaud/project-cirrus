@@ -218,6 +218,12 @@ impl CirrusApp {
             clip: (cloud.view.clip)
                 .filter(|clip| clip.active)
                 .map(|clip| clip.cloud_clip()),
+            scene_clip: (self.scene.scene_clip.filter(|clip| clip.active)).map(|clip| {
+                clip.frame(
+                    (cloud.view.transform)
+                        .local_to_world_matrix(DVec3::from_array(cloud.metadata.offset)),
+                )
+            }),
             path: Default::default(),
         })
     }
@@ -310,13 +316,14 @@ impl CirrusApp {
     /// Why Assign cannot run now, if it cannot.
     pub(super) fn clutter_assign_state(&self) -> Result<(), &'static str> {
         let found = (self.clutter_dialog.found.as_ref()).ok_or("Find clutter first")?;
+        self.clutter_stale(found.cloud, &found.at, found.edits)?;
         if found.assigned {
             return Err("Already assigned");
         }
         if !found.ticked.contains(&true) {
             return Err("Tick at least one object");
         }
-        self.clutter_stale(found.cloud, &found.at, found.edits)
+        Ok(())
     }
 
     /// The class Clutter: the one of that name (case ignored), else a new one.
@@ -363,8 +370,10 @@ impl CirrusApp {
         };
         self.scene.add_class_assignment(key, class, members);
         self.apply_reloads();
+        let edits = self.scene.edits.changes();
         if let Some(found) = self.clutter_dialog.found.as_mut() {
             found.assigned = true;
+            found.edits = edits;
         }
         self.edit_tool.message = Some(format!(
             "Assigned {objects} object{} ({} points) to {CLASS}.",
@@ -531,35 +540,35 @@ impl CirrusApp {
                         for (index, text) in &dialog.rows {
                             ui.checkbox(&mut dialog.ticked[*index], text);
                         }
-                        if let Some(found) = dialog.found.as_mut() {
-                            ui.add_space(theme::DIALOG_PADDING.into());
-                            ui.label(theme::label_caps("Objects"));
-                            egui::ScrollArea::vertical()
-                                .id_salt("clutter_objects")
-                                .max_height(220.0)
-                                .show(ui, |ui| {
-                                    for (i, row) in found.rows.iter().enumerate() {
-                                        ui.horizontal(|ui| {
-                                            ui.checkbox(&mut found.ticked[i], CLASS);
-                                            let text = format!(
-                                                "Object {} · {} points · {:.2} m",
-                                                i + 1,
-                                                format_count(row.points),
-                                                row.height
-                                            );
-                                            let label = egui::Button::new(text).frame(false);
-                                            if ui.add(label).clicked() {
-                                                frame = Some(i);
-                                            }
-                                        });
+                    });
+                if let Some(found) = dialog.found.as_mut() {
+                    ui.add_space(theme::DIALOG_PADDING.into());
+                    ui.label(theme::label_caps("Objects"));
+                    egui::ScrollArea::vertical()
+                        .id_salt("clutter_objects")
+                        .max_height(220.0)
+                        .show(ui, |ui| {
+                            for (i, row) in found.rows.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut found.ticked[i], CLASS);
+                                    let text = format!(
+                                        "Object {} · {} points · {:.2} m",
+                                        i + 1,
+                                        format_count(row.points),
+                                        row.height
+                                    );
+                                    let label = egui::Button::new(text).frame(false);
+                                    if ui.add(label).clicked() {
+                                        frame = Some(i);
                                     }
                                 });
-                            assign = ui
-                                .add_enabled(assign_state.is_ok(), egui::Button::new("Assign"))
-                                .on_disabled_hover_text(assign_state.err().unwrap_or_default())
-                                .clicked();
-                        }
-                    });
+                            }
+                        });
+                    assign = ui
+                        .add_enabled(assign_state.is_ok(), egui::Button::new("Assign"))
+                        .on_disabled_hover_text(assign_state.err().unwrap_or_default())
+                        .clicked();
+                }
                 ui.add_space(theme::DIALOG_PADDING.into());
                 if let Some(fraction) = progress {
                     ui.horizontal(|ui| {
@@ -1179,6 +1188,36 @@ mod tests {
         // The cloud is gone.
         app.scene.clouds.clear();
         assert!(app.clutter_assign_state().is_err());
+    }
+
+    #[test]
+    fn the_scene_clip_box_limits_the_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = roomed(dir.path());
+        // Keeps the box of 245 points; the one of 75 lies outside.
+        harness.state_mut().scene.scene_clip = Some(cirrus_render::ClipBox::new(
+            Aabb::new([-0.1, -0.1, -1.0], [1.3, 2.1, 1.0]),
+            true,
+        ));
+        begin(&mut harness);
+        wait_for_the_run(&mut harness);
+        let found = harness.state().clutter_dialog.found.as_ref().unwrap();
+        let points: Vec<u64> = found.rows.iter().map(|r| r.points).collect();
+        assert_eq!(points, [245]);
+    }
+
+    #[test]
+    fn the_assign_hover_after_an_undo_says_to_find_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = found(dir.path());
+        let app = harness.state_mut();
+        app.assign_clutter();
+        app.undo();
+        let state = app.clutter_assign_state();
+        assert!(
+            state.unwrap_err().contains("find clutter again"),
+            "{state:?}"
+        );
     }
 
     #[test]

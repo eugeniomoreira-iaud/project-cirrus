@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use cirrus_core::clutter::{find_clutter, ClutterObject, ClutterParams, StructurePlane};
-use cirrus_core::edits::{ClassIndex, CloudClip};
+use cirrus_core::edits::{ClassIndex, ClipFrame, CloudClip};
 use cirrus_core::field::{field_nodes, FieldHeader, FieldWriter};
 use cirrus_core::{CancelToken, Error, NodeData};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,8 @@ pub struct ClutterWork {
     pub visible: HashSet<ClassIndex>,
     /// The cloud's active clip box.
     pub clip: Option<CloudClip>,
+    /// The scene clip box in the cloud's frame.
+    pub scene_clip: Option<ClipFrame>,
     /// The `Object` field file.
     pub path: PathBuf,
 }
@@ -157,7 +159,13 @@ pub fn run(
     let start = Instant::now();
     let p = &work.request;
     let keep = |node: &str, data: &NodeData| {
-        eligible_mask(&work.stack, p.cloud, &work.visible, work.clip, node, data)
+        let mut mask = eligible_mask(&work.stack, p.cloud, &work.visible, work.clip, node, data);
+        if let Some(frame) = &work.scene_clip {
+            for (keep, position) in mask.iter_mut().zip(&data.positions) {
+                *keep = *keep && frame.keeps(position.map(f64::from));
+            }
+        }
+        mask
     };
     let result = find_clutter(
         &work.cloud.octree,
@@ -225,7 +233,7 @@ pub fn records(
         name: FIELD_NAME.to_owned(),
         unit: String::new(),
         run: 0,
-        coverage: if work.clip.is_some() {
+        coverage: if work.clip.is_some() || work.scene_clip.is_some() {
             Coverage::ClipBox
         } else {
             Coverage::WholeCloud
@@ -351,6 +359,7 @@ mod tests {
             stack: EditStack::default(),
             visible: (0..256).collect(),
             clip: None,
+            scene_clip: None,
             path: dir.join("fields").join("clutter-1.field"),
         };
         (work, run)
