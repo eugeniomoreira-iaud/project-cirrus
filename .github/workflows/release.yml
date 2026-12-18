@@ -32,14 +32,14 @@ jobs:
         run: |
           mkdir -p dist
           cd target/release
-          7z a "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip" nebula-app.exe ../../LICENSE ../../NOTICE ../../crates/nebula-app/assets/fonts/OFL-*.txt ../../crates/nebula-app/assets/fonts/LICENSE-*.txt
-          7z l "../../dist/cirrus-$VERSION-x86_64-pc-windows-msvc.zip"
+          7z a "../../dist/nebula-$VERSION-x86_64-pc-windows-msvc.zip" nebula-app.exe ../../LICENSE ../../NOTICE ../../crates/nebula-app/assets/fonts/OFL-*.txt ../../crates/nebula-app/assets/fonts/LICENSE-*.txt
+          7z l "../../dist/nebula-$VERSION-x86_64-pc-windows-msvc.zip"
       - name: Installer
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" "/O$PWD\dist" `
-            "/Fcirrus-$env:VERSION-x86_64-pc-windows-msvc-setup" packaging\windows\cirrus.iss
+            "/Fnebula-$env:VERSION-x86_64-pc-windows-msvc-setup" packaging\windows\nebula.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
@@ -66,7 +66,7 @@ jobs:
       - run: cargo build --release --locked -p nebula-app --target x86_64-apple-darwin
       - name: Universal app bundle and dmg
         run: |
-          app=staging/Cirrus.app
+          app=staging/Nebula.app
           mkdir -p "$app/Contents/MacOS" dist
           lipo -create -output "$app/Contents/MacOS/nebula-app" \
             target/aarch64-apple-darwin/release/nebula-app \
@@ -77,8 +77,8 @@ jobs:
           cp LICENSE NOTICE crates/nebula-app/assets/fonts/OFL-*.txt crates/nebula-app/assets/fonts/LICENSE-*.txt staging/
           ln -s /Applications staging/Applications
           ls -l staging
-          hdiutil create -volname Cirrus -srcfolder staging -format UDZO \
-            "dist/cirrus-$VERSION-universal-apple-darwin.dmg"
+          hdiutil create -volname Nebula -srcfolder staging -format UDZO \
+            "dist/nebula-$VERSION-universal-apple-darwin.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -95,6 +95,6 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Cirrus $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Nebula $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

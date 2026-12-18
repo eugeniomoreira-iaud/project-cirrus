@@ -1,13 +1,13 @@
 ; Inno Setup script for the Windows installer. Built by .github/workflows/release.yml:
-;   iscc /DVersion=0.1.0 /O<out-dir> /F<file-name> packaging\windows\cirrus.iss
-; Installs per user (no administrator rights) into %LOCALAPPDATA%\Programs\Cirrus.
+;   iscc /DVersion=0.1.0 /O<out-dir> /F<file-name> packaging\windows\nebula.iss
+; Installs per user (no administrator rights) into %LOCALAPPDATA%\Programs\Nebula.
 
 [Setup]
 AppId={{8F1F0D3F-3CE2-4AF8-B7F0-F908F943A35E}
-AppName=Cirrus
+AppName=Nebula
 AppVersion={#Version}
-AppPublisher=Project Cirrus
-DefaultDirName={autopf}\Cirrus
+AppPublisher=Project Nebula
+DefaultDirName={autopf}\Nebula
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -29,8 +29,13 @@ Source: "..\..\crates\nebula-app\assets\fonts\OFL-*.txt"; DestDir: "{app}"; Flag
 Source: "..\..\crates\nebula-app\assets\fonts\LICENSE-*.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Cirrus"; Filename: "{app}\nebula-app.exe"
-Name: "{autodesktop}\Cirrus"; Filename: "{app}\nebula-app.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Nebula"; Filename: "{app}\nebula-app.exe"
+Name: "{autodesktop}\Nebula"; Filename: "{app}\nebula-app.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\nebula-app.exe"; Description: "Launch Cirrus"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\nebula-app.exe"; Description: "Launch Nebula"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+Type: files; Name: "{app}\cirrus-app.exe"
+Type: files; Name: "{autoprograms}\Cirrus.lnk"
+Type: files; Name: "{autodesktop}\Cirrus.lnk"

@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Cirrus</string>
+    <string>Nebula</string>
     <key>CFBundleDisplayName</key>
-    <string>Cirrus</string>
+    <string>Nebula</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.eugeniomoreira-iaud.cirrus</string>
+    <string>io.github.eugeniomoreira-iaud.nebula</string>
     <key>CFBundleExecutable</key>
     <string>nebula-app</string>
     <key>CFBundlePackageType</key>
