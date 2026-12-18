@@ -172,8 +172,8 @@ fn fields_list(ui: &mut egui::Ui, fields: &mut BTreeSet<String>, list: &FieldLis
                     if *clouds < total {
                         ui.label(muted(format!("in {clouds} of {total} clouds")));
                     }
-                    let cut = ticked.iter().position(|t| t == name);
-                    if let Some(at) = cut.filter(|at| written[*at] != *name) {
+                    let at = ticked.iter().position(|t| t == name);
+                    if let Some(at) = at.filter(|at| written[*at] != *name) {
                         response.on_hover_text(format!("Written as {}", written[at]));
                     }
                 });
@@ -219,8 +219,11 @@ impl CirrusApp {
         // ponytail: opens each field file every frame the dialog is open; cache the
         // list by (clouds, fields) if a slow disk ever stalls the dialog.
         let list = self.field_list(&chosen_ids);
+        // Ticks outlive a cloud's being unchosen; only a name no cloud has is dropped.
+        let every_id: Vec<u64> = listed.iter().map(|(id, ..)| *id).collect();
+        let every = self.field_list(&every_id);
         self.export_dialog
-            .sync_fields(list.usable.iter().map(|field| field.0.as_str()));
+            .sync_fields(every.usable.iter().map(|field| field.0.as_str()));
         let dialog = &self.export_dialog;
         let chosen: Vec<&(u64, String, u64)> = listed
             .iter()
@@ -487,7 +490,9 @@ impl CirrusApp {
             let left_out = self.cloud_fields(source.id).1;
             skipped.extend(
                 (left_out.into_iter())
-                    .filter(|(name, _)| dialog.fields.contains(name))
+                    // A field no chosen cloud could export was never listed as
+                    // usable, so it is left out of `seen`; only an unticked one is not reported.
+                    .filter(|(name, _)| !dialog.seen.contains(name) || dialog.fields.contains(name))
                     .map(|(name, reason)| format!("{name} — {}: {reason}", source.name)),
             );
         }
@@ -898,5 +903,32 @@ mod tests {
             .get_by_label("Roughness")
             .accesskit_node()
             .is_disabled());
+    }
+
+    #[test]
+    fn a_field_skipped_in_every_chosen_cloud_is_in_the_report() {
+        let (mut harness, _dir) = dialog_scene(true);
+        let record = &mut harness.state_mut().scene.analysis.fields[0];
+        record.name = "Partial".to_owned();
+        record.coverage = Coverage::VisiblePart;
+        harness.run();
+        let folder = run_export(&mut harness);
+        let report = std::fs::read_to_string(folder.path().join("cloud 1.report.md")).unwrap();
+        assert!(
+            report.contains("Partial — cloud 1: preview only"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn unchoosing_a_cloud_keeps_its_ticks() {
+        let (mut harness, _dir) = dialog_scene(false);
+        harness.state_mut().export_dialog.fields.remove("Roughness");
+        harness.state_mut().export_dialog.clouds = vec![2];
+        harness.run();
+        harness.state_mut().export_dialog.clouds = vec![1, 2];
+        harness.run();
+        // Still unticked, and "Test field" is still ticked.
+        assert_eq!(ticked(&harness), ["Test field"]);
     }
 }
