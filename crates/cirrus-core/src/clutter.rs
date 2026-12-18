@@ -141,9 +141,9 @@ fn find(parent: &mut [usize], mut i: usize) -> usize {
 /// candidates, not the cloud. Voxels that touch (26 neighbours) are joined
 /// into groups; a group of at least `min_points` points is an object, the
 /// rest is noise. `progress` counts points read.
-// shortcut: two clusters up to √3 × the distance apart can join through
-// touching voxels, no exact distance test; add one if objects merge that
-// should not.
+// shortcut: points in touching voxels can be up to 2√3 × the distance apart
+// (about 0.17 m at the default), so two clusters that far apart can join; no
+// exact distance test, add one if objects merge that should not.
 pub fn find_clutter(
     octree: &Octree,
     local_to_world: &[[f64; 4]; 4],

@@ -15,7 +15,7 @@ Plan: [plan-1-clutter-finder.md](plan-1-clutter-finder.md). Spec: [clutter-finde
 ### ✅ Task 1: The core finder
 
 - **You get:** `clutter::find_clutter`, with a speed measure.
-- **Checks:** `cargo test -p cirrus-core --test clutter` 10 passed; core gate green (fmt, clippy, `test -p cirrus-core`). Commit e7c5db3.
+- **Checks:** `cargo test -p cirrus-core --test clutter` 12 passed; core gate green (fmt, clippy, `test -p cirrus-core`). Commit e7c5db3.
 - **Speed:** `cargo bench -p cirrus-core --bench clutter`, room with one table-top object: 1 M points 2.43 ms (415 M points/s), 10 M points 22.3 ms (452 M points/s). Target 20 M points/s at 10 M: met. The objects are few (37 k candidates in 10 M), so this is mostly the plane test; a cluttered scan costs more in the grouping.
 - **Left:** nothing.
 

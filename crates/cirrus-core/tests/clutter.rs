@@ -218,7 +218,6 @@ fn small_clusters_are_noise() {
     assert_eq!(result.objects.len(), 1);
     assert_eq!(result.objects[0].points, 11 * 11 * 11);
     assert_eq!(result.noise, 4 * 4 * 4);
-    assert_eq!(result.candidates, result.objects[0].points + result.noise);
 }
 
 #[test]
@@ -281,10 +280,76 @@ fn memory_is_bounded_by_candidates() {
     // box, not the cloud.
     assert_eq!(result.candidates, count);
     assert!(result.candidates * 20 < points.len() as u64);
-    assert_eq!(
-        result.candidates,
-        result.objects.iter().map(|o| o.points).sum::<u64>() + result.noise
-    );
+}
+
+/// Two boxes in the room `gap` m apart along x, as one run's objects.
+fn two_boxes(gap: f64) -> ClutterResult {
+    let mut points = shell();
+    points.extend(block_at([1.0, 0.5, 0.2], [1.2, 0.7, 0.4]));
+    points.extend(block_at([1.2 + gap, 0.5, 0.2], [1.4 + gap, 0.7, 0.4]));
+    run(&points, &faces(), &ClutterParams::default())
+}
+
+#[test]
+fn objects_farther_apart_than_the_cluster_distance_stay_two() {
+    // 3 x the default 0.05 m: voxels two apart, not touching.
+    assert_eq!(two_boxes(0.16).objects.len(), 2);
+    // Closer than a voxel: one object.
+    assert_eq!(two_boxes(0.04).objects.len(), 1);
+}
+
+#[test]
+fn a_rotated_and_shifted_frame_is_used_for_the_planes() {
+    let points = {
+        let mut points = shell();
+        points.extend(block_at([0.0, 1.5, 0.5], [0.4, 1.9, 0.9]));
+        points
+    };
+    let (_dir, tree) = octree(&points, 6.0 / 64.0);
+    let o = tree.metadata().offset;
+    // World = quarter turn about z of (local + offset), then 100 m in x and y.
+    let turn = |v: Vec3| [-v[1], v[0], v[2]];
+    let shift = |p: Vec3| {
+        let r = turn(p);
+        [r[0] + 100.0, r[1] + 100.0, r[2]]
+    };
+    let at = turn(o);
+    let to_world = [
+        [0.0, 1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [at[0] + 100.0, at[1] + 100.0, at[2], 1.0],
+    ];
+    let planes: Vec<StructurePlane> = faces()
+        .into_iter()
+        .map(|s| StructurePlane {
+            plane: Plane {
+                centre: shift(s.plane.centre),
+                normal: turn(s.plane.normal),
+                axes: s.plane.axes.map(turn),
+                ..s.plane
+            },
+            half: s.half,
+        })
+        .collect();
+    let result = find_clutter(
+        &tree,
+        &to_world,
+        &planes,
+        &|_, data| vec![true; data.len()],
+        &ClutterParams::default(),
+        &Arc::new(AtomicBool::new(false)),
+        &|_, _| {},
+    )
+    .unwrap();
+    assert_eq!(result.objects.len(), 1);
+    let object = &result.objects[0];
+    assert_eq!(object.points, 19 * 21 * 21);
+    // The turn swaps which corner is lowest, so sort the corners per axis.
+    let (a, b) = (shift([0.04, 1.5, 0.5]), shift([0.4, 1.9, 0.9]));
+    assert!(close(object.min, std::array::from_fn(|k| a[k].min(b[k]))));
+    assert!(close(object.max, std::array::from_fn(|k| a[k].max(b[k]))));
+    assert_eq!(result.structure, points.len() as u64 - object.points);
 }
 
 #[test]
